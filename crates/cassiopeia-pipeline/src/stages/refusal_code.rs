@@ -6,23 +6,22 @@ use crate::stages::{
     unusable_value_report,
 };
 use cassiopeia_diagnostic::code::diagnostic_code::DiagnosticCode;
-use cassiopeia_geometry::refusal::GeometryRefusal;
 use cassiopeia_mapping::{
-    reading::value_refusal::ValueRefusal,
-    template::error::{ResolutionFailure, TemplateError},
+    reading::refusal_kind::RefusalKind,
+    template::{error::TemplateError, failure_kind::FailureKind},
 };
 use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
 
-/// The code a refused value is published under: the code the run counts the same refusal under
+/// The code a refusal of `kind` is published under: the code the run counts the same refusal under
 /// when a declaration's transformation refuses the value, so a value reads the same wrong whether a
 /// transformation or a reading filter met it.
-pub(crate) fn refusal_code(refusal: &ValueRefusal) -> DiagnosticCode {
-    match refusal {
-        ValueRefusal::Geometry(GeometryRefusal::Inadmissible(error)) => DiagnosticCode::Geometry(error.code()),
-        ValueRefusal::Geometry(GeometryRefusal::OutsideWgs84(_)) => OUT_OF_RANGE_CODE,
-        ValueRefusal::JsonPayload(_) => REFUSED_PAYLOAD_CODE,
-        ValueRefusal::UnreadableTimestamp { .. } => unreadable_timestamp_report::code(TimestampLoss::AttributeValue),
-        ValueRefusal::UnusableValue { required, .. } => unusable_value_report::code(*required),
+pub(crate) fn refusal_code(kind: RefusalKind) -> DiagnosticCode {
+    match kind {
+        RefusalKind::InadmissibleGeometry(error) => DiagnosticCode::Geometry(error.code()),
+        RefusalKind::GeometryOutsideWgs84 => OUT_OF_RANGE_CODE,
+        RefusalKind::JsonPayload(_) => REFUSED_PAYLOAD_CODE,
+        RefusalKind::UnreadableTimestamp => unreadable_timestamp_report::code(TimestampLoss::AttributeValue),
+        RefusalKind::Unusable(required) => unusable_value_report::code(required),
     }
 }
 
@@ -34,11 +33,9 @@ pub(crate) fn refusal_code(refusal: &ValueRefusal) -> DiagnosticCode {
 /// code (see [`refusal_code`]), wherever the template sits. Every other failure is the template's,
 /// counted under the place's code.
 pub(crate) fn reading_code(error: &TemplateError) -> Option<DiagnosticCode> {
-    match error.failure.as_ref() {
-        ResolutionFailure::Unreadable { refusal, .. } => Some(refusal_code(refusal)),
-        ResolutionFailure::MissingField { .. } | ResolutionFailure::NullField { .. } | ResolutionFailure::Render { .. } | ResolutionFailure::Decode { .. } => {
-            None
-        }
+    match FailureKind::from(error) {
+        FailureKind::Refused(kind) => Some(refusal_code(kind)),
+        FailureKind::Unresolved => None,
     }
 }
 
@@ -48,7 +45,7 @@ mod tests {
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode, geometry_code::GeometryCode};
     use cassiopeia_geometry::{error::GeometryError, geometry::NgsiLdGeometry, refusal::GeometryRefusal, wgs84::check_range};
     use cassiopeia_mapping::{
-        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        reading::{refusal_kind::RefusalKind, required_value::RequiredValue, value_refusal::ValueRefusal},
         template::{
             TemplateSource,
             error::{ResolutionFailure, TemplateError},
@@ -82,7 +79,7 @@ mod tests {
             (RequiredValue::NonNull, ExtractorCode::ValueOnlyNull),
         ] {
             assert_eq!(
-                refusal_code(&ValueRefusal::unusable(required, "x")),
+                refusal_code(RefusalKind::from(&ValueRefusal::unusable(required, "x"))),
                 DiagnosticCode::Extractor(code),
                 "{required}"
             );
@@ -97,19 +94,21 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(
-            refusal_code(&ValueRefusal::from(GeometryRefusal::from(GeometryError::UnclosedRing))),
+            refusal_code(RefusalKind::from(&ValueRefusal::from(GeometryRefusal::from(GeometryError::UnclosedRing)))),
             DiagnosticCode::Geometry(GeometryCode::UnclosedRing)
         );
         assert_eq!(
-            refusal_code(&ValueRefusal::from(GeometryRefusal::from(position))),
+            refusal_code(RefusalKind::from(&ValueRefusal::from(GeometryRefusal::from(position)))),
             DiagnosticCode::Geometry(GeometryCode::CoordinatesOutOfRange)
         );
         assert_eq!(
-            refusal_code(&ValueRefusal::UnreadableTimestamp { text: Box::from("noon") }),
+            refusal_code(RefusalKind::from(&ValueRefusal::UnreadableTimestamp { text: Box::from("noon") })),
             DiagnosticCode::Extractor(ExtractorCode::TimestampUnreadable)
         );
         assert_eq!(
-            refusal_code(&ValueRefusal::from(JsonPayloadError::NotAnObject { found: JsonShape::Number })),
+            refusal_code(RefusalKind::from(&ValueRefusal::from(JsonPayloadError::NotAnObject {
+                found: JsonShape::Number
+            }))),
             DiagnosticCode::Extractor(ExtractorCode::JsonPayloadMisshapen)
         );
     }

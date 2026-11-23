@@ -37,7 +37,9 @@ impl TemplateResolver {
     }
 
     /// Evaluates one compiled template against a source record, counting in `omitted` each null a
-    /// reading filter leaves out of the value, as the transformation it reads like counts it.
+    /// reading filter leaves out of the value, as the transformation it reads like counts it. The
+    /// nulls are counted only when the template resolves, since a failed one gives no value to have
+    /// lost them from.
     ///
     /// Only `Expression` and `Complex` templates enter Tera; the other shapes are resolved by direct
     /// lookup, which is what keeps the common case out of the templating engine entirely. A
@@ -54,8 +56,10 @@ impl TemplateResolver {
         match compiled {
             // The return type owns its `JsonValue`, so the literal is cloned into an owned string.
             CompiledTemplate::Static(literal) => Ok(JsonValue::String(literal.clone())),
-            CompiledTemplate::Simple { reference, origin } => reference.read(input, omitted).map_err(|refusal| origin.unreadable(refusal)),
-            CompiledTemplate::Composite { parts, origin } => Ok(Self::join_complete(parts, input, omitted)
+            CompiledTemplate::Simple { reference, origin } => {
+                counted_on_success(omitted, |read| reference.read(input, read)).map_err(|refusal| origin.unreadable(refusal))
+            }
+            CompiledTemplate::Composite { parts, origin } => Ok(counted_on_success(omitted, |read| Self::join_complete(parts, input, read))
                 .map_err(|refusal| origin.unreadable(refusal))?
                 .map_or(JsonValue::Null, JsonValue::String)),
             CompiledTemplate::Expression(template) => self.evaluate(template, input, omitted),
@@ -120,7 +124,8 @@ impl TemplateResolver {
     /// only `no` present still joins to ` 7`. Only when nothing the list reads is there do its static
     /// parts stand alone, and they are then no value, whatever text they hold, so `["Station-",
     /// "{{ id }}"]` over a record with no `id` is absent rather than `Station-`. A list of static
-    /// parts alone reads no field and resolves to them.
+    /// parts alone reads no field and resolves to them. The empty text `{{ t | as_string }}` gives
+    /// is a value, as the `string` transformation keeps it.
     ///
     /// # Errors
     /// Returns the errors of [`resolve`](Self::resolve).
@@ -131,7 +136,7 @@ impl TemplateResolver {
             let value = self.resolve(template, input, omitted)?;
             reads = match (reads, template) {
                 (Reads::Present, _) | (_, CompiledTemplate::Static(_)) => reads,
-                (Reads::Nothing | Reads::OnlyAbsent, _) if is_absent(&value) => Reads::OnlyAbsent,
+                (Reads::Nothing | Reads::OnlyAbsent, _) if gives_nothing(template, &value) => Reads::OnlyAbsent,
                 (Reads::Nothing | Reads::OnlyAbsent, _) => Reads::Present,
             };
             values.push(value);
@@ -294,9 +299,33 @@ impl TemplateResolver {
     }
 }
 
+/// Runs `read` with a null count of its own, and adds that count to `omitted` only when the read
+/// succeeds, since a refused read gives no value to have lost nulls from.
+fn counted_on_success<T>(omitted: &mut OmittedNulls, read: impl FnOnce(&mut OmittedNulls) -> Result<T, ValueRefusal>) -> Result<T, ValueRefusal> {
+    let mut counted = OmittedNulls::default();
+    let value = read(&mut counted)?;
+    *omitted += counted;
+    Ok(value)
+}
+
 /// Keeps a resolved field value, or yields `None` when it is absent: null or empty text.
 fn present(value: JsonValue) -> Option<JsonValue> {
     if is_absent(&value) { None } else { Some(value) }
+}
+
+/// Whether `template` resolving to `value` gave no value: null, or empty text unless the template is a
+/// lone plain reference that keeps empty text (see
+/// [`FieldReference::keeps_empty_text`](crate::template::field_reference::FieldReference::keeps_empty_text)), as
+/// `{{ t | as_string }}` keeps the empty text the `string` transformation keeps.
+fn gives_nothing(template: &CompiledTemplate, value: &JsonValue) -> bool {
+    match template {
+        CompiledTemplate::Simple { reference, .. } if reference.keeps_empty_text() => value.is_null(),
+        CompiledTemplate::Static(_)
+        | CompiledTemplate::Simple { .. }
+        | CompiledTemplate::Composite { .. }
+        | CompiledTemplate::Expression(_)
+        | CompiledTemplate::Complex(_) => is_absent(value),
+    }
 }
 
 /// Whether a resolved value is absent: null, or empty text.
@@ -1093,5 +1122,104 @@ mod tests {
 
         assert_eq!(error.location, location());
         assert!(matches!(error.failure.as_ref(), ResolutionFailure::Unreadable { template, .. } if template.as_str() == "Station-{{ t | as_integer }}"));
+    }
+
+    /// What `source`, compiled, resolves to against `record`, with the value a reading filter
+    /// refused in place of the failure it caused, and the nulls its reading filters left out.
+    fn read_or_refused(source: &str, record: &JsonValue) -> (Result<JsonValue, ValueRefusal>, OmittedNulls) {
+        let (resolved, omitted) = reading(source, record);
+        let resolved = resolved.map_err(|error| match *error.failure {
+            ResolutionFailure::Unreadable { refusal, .. } => refusal,
+            other @ (ResolutionFailure::MissingField { .. }
+            | ResolutionFailure::NullField { .. }
+            | ResolutionFailure::Render { .. }
+            | ResolutionFailure::Decode { .. }) => panic!("`{source}` failed otherwise: {other}"),
+        });
+        (resolved, omitted)
+    }
+
+    #[test]
+    fn a_reading_filter_gives_the_same_value_refusal_and_nulls_with_or_without_tera() {
+        let inputs = [
+            json!("21,5"),
+            json!("7.9"),
+            json!("Yes"),
+            json!("maybe"),
+            json!(" HTTP://Example.org/a "),
+            json!("URN:Ex:a"),
+            json!(r#"{"b":1,"a":null}"#),
+            json!("{oops"),
+            json!("[1,null]"),
+            json!("BS IN"),
+            json!(7),
+            json!(2.5),
+            json!(true),
+            json!({"b": 1, "a": [1, null], "c": {"z": null, "y": 2}}),
+            json!({"type": "Point", "coordinates": [9.17, 45.47]}),
+            json!(["5", 12, null]),
+            json!("  "),
+            json!(""),
+            JsonValue::Null,
+        ];
+
+        for filter in [
+            "as_string",
+            "as_number",
+            "as_integer",
+            "as_boolean",
+            "as_json",
+            "as_array",
+            "as_object",
+            "as_iri",
+            "as_urn",
+            "as_geometry",
+        ] {
+            for input in &inputs {
+                let record = json!({"t": input});
+                // `this.t` is no plain reference, so the second template is rendered by Tera.
+                assert_eq!(
+                    read_or_refused(&format!("{{{{ t | {filter} }}}}"), &record),
+                    read_or_refused(&format!("{{{{ this.t | {filter} }}}}"), &record),
+                    "`{filter}` over {input}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_object_a_reading_filter_writes_as_text_inside_tera_keeps_its_member_order() {
+        let record = json!({"payload": {"b": 1, "a": 2, "c": 3}});
+
+        for _ in 0..8 {
+            assert_eq!(read_through("{{ payload | as_string | upper }}", &record), json!(r#"{"B":1,"A":2,"C":3}"#));
+        }
+    }
+
+    #[test]
+    fn the_empty_text_as_string_gives_is_a_value_of_a_list_form_source() {
+        let mut runner = TemplateRunner::new();
+        let templates = vec![runner.compile(&TemplateSource::new("{{ t | as_string }}"), &location()).unwrap()];
+        let resolver = runner.resolver();
+
+        assert_eq!(
+            resolver
+                .resolve_parts(&templates, input(&json!({"t": ""})), &mut OmittedNulls::default())
+                .unwrap(),
+            Some(vec![json!("")])
+        );
+        assert_eq!(
+            resolver.resolve_parts(&templates, input(&json!({})), &mut OmittedNulls::default()).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_empty_text_as_string_gives_still_makes_a_composite_absent() {
+        assert_eq!(read_through("Station-{{ t | as_string }}", &json!({"t": ""})), JsonValue::Null);
+    }
+
+    #[test]
+    fn a_reading_filter_that_reads_nothing_mid_chain_gives_nothing() {
+        assert_eq!(read_through("{{ t | as_integer | ascii_id }}", &json!({"t": "  "})), JsonValue::Null);
     }
 }

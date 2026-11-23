@@ -30,13 +30,26 @@ thread_local! {
 /// reading filters it ran left in the log.
 ///
 /// The log open before is restored afterwards, so the call nests, although no filter renders a
-/// template of its own.
+/// template of its own. It is restored even when `render` panics, so a caught panic leaves no log
+/// open for a later reading outside a render to write into.
 pub(crate) fn during<T>(render: impl FnOnce() -> T) -> (T, ReadingLog) {
-    let outer = OPEN.replace(Some(ReadingLog::default()));
+    let outer = OuterLog(OPEN.replace(Some(ReadingLog::default())));
     let rendered = render();
-    let log = OPEN.replace(outer).unwrap_or_default();
+    let log = OPEN.take().unwrap_or_default();
+    drop(outer);
 
     (rendered, log)
+}
+
+/// The log that was open on this thread before [`during`] opened its own, put back when this is
+/// dropped, whether the render returned or unwound.
+struct OuterLog(Option<ReadingLog>);
+
+// Restoring the outer log is cleanup that must run on unwinding too, which only `Drop` does.
+impl Drop for OuterLog {
+    fn drop(&mut self) {
+        OPEN.set(self.0.take());
+    }
 }
 
 /// Counts the nulls a reading filter left out in the log open on this thread.
@@ -68,10 +81,11 @@ pub(crate) fn refuse(refusal: ValueRefusal) {
 mod tests {
     use crate::{
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
-        template::reading_log::{count, during, refuse},
+        template::reading_log::{OPEN, count, during, refuse},
     };
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
+    use std::panic;
 
     /// One null array item.
     const ONE_ITEM: OmittedNulls = OmittedNulls {
@@ -116,6 +130,14 @@ mod tests {
         assert!(inner.refusal.is_some());
         assert_eq!(outer.omitted.array_items, 2);
         assert_eq!(outer.refusal, None);
+    }
+
+    #[test]
+    fn a_render_that_panics_leaves_no_log_open() {
+        let unwound = panic::catch_unwind(|| during::<()>(|| panic!("the render unwinds")));
+
+        assert!(unwound.is_err());
+        assert!(OPEN.with_borrow(Option::is_none));
     }
 
     #[test]

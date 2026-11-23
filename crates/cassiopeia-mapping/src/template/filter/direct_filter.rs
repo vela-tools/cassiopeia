@@ -1,17 +1,13 @@
 use crate::{
-    conversion::value_reading::{IdentifierReading, ValueReading},
+    conversion::value_reading::ValueReading,
     reading::value_refusal::ValueRefusal,
     template::{
-        filter::{
-            ascii_id::ascii_id_of,
-            reading::{gather, read_items, read_one},
-            tokens::collect_tokens,
-        },
+        filter::{ascii_id::ascii_id_of, reading::read_as, tokens::collect_tokens},
         reading_log,
         registrar::Registrar,
     },
+    transformation::Transformation,
 };
-use cassiopeia_geometry::target::GeometryTarget;
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
 use std::borrow::Cow;
@@ -23,11 +19,11 @@ use tera::{Error, Kwargs, State, TeraResult, Value};
 ///
 /// These filters exist to reproduce what a declaration does to the value it reads: `ascii_id` and
 /// `tokens` what an identity and a `ListRelationship` do, and each reading filter what the
-/// transformation it is named after does. All of them treat a missing or null field as no value, and
-/// all but `as_string` treat empty text that way too. A filter Tera runs fails over a missing field
+/// transformation it reads like does. All of them treat a missing or null field as no value, and all
+/// but `as_string` treat empty text that way too. A filter Tera runs fails over a missing field
 /// instead, so a plain reference followed only by these filters is read without Tera and resolves to
 /// nothing over such a field, as the plain reference alone does. Both paths run
-/// [`apply`](DirectFilter::apply), so each rule exists once.
+/// [`apply`](DirectFilter::apply), so each rule exists once. None of them takes an argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumIter, EnumString, IntoStaticStr)]
 // A filter is named in the snake_case every Tera filter name uses.
 #[strum(serialize_all = "snake_case")]
@@ -61,59 +57,88 @@ pub enum DirectFilter {
     AsGeometry,
 }
 
+/// What a [`DirectFilter`] does to the value it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilterWork {
+    /// Cleans the value into an identifier segment.
+    Clean,
+    /// Splits the value into identifiers.
+    Split,
+    /// Reads the value as the transformation does.
+    Read(Transformation),
+}
+
 impl DirectFilter {
+    /// What this filter does, the one place each reading filter is tied to its transformation.
+    const fn work(self) -> FilterWork {
+        match self {
+            DirectFilter::AsciiId => FilterWork::Clean,
+            DirectFilter::Tokens => FilterWork::Split,
+            DirectFilter::AsString => FilterWork::Read(Transformation::String),
+            DirectFilter::AsNumber => FilterWork::Read(Transformation::Float),
+            DirectFilter::AsInteger => FilterWork::Read(Transformation::Integer),
+            DirectFilter::AsBoolean => FilterWork::Read(Transformation::Boolean),
+            DirectFilter::AsJson => FilterWork::Read(Transformation::Json),
+            DirectFilter::AsArray => FilterWork::Read(Transformation::Array),
+            DirectFilter::AsObject => FilterWork::Read(Transformation::Object),
+            DirectFilter::AsIri => FilterWork::Read(Transformation::Iri),
+            DirectFilter::AsUrn => FilterWork::Read(Transformation::Urn),
+            DirectFilter::AsGeometry => FilterWork::Read(Transformation::Geometry),
+        }
+    }
+
+    /// The transformation a reading filter reads like, or `None` for `ascii_id` and `tokens`, which
+    /// read no value the way a transformation does.
+    #[must_use]
+    pub const fn transformation(self) -> Option<Transformation> {
+        match self.work() {
+            FilterWork::Read(transformation) => Some(transformation),
+            FilterWork::Clean | FilterWork::Split => None,
+        }
+    }
+
     /// The value this filter gives for `value`, counting in `omitted` each null a reading filter
     /// leaves out of it: text for `ascii_id`, an array of text for `tokens`, and what the
-    /// transformation reads for a reading filter, null when it reads nothing.
+    /// transformation reads for a reading filter (see [`read_as`]), null when it reads nothing.
     ///
     /// # Errors
     /// Returns the [`ValueRefusal`] of a value a reading filter cannot read, as its transformation
     /// refuses it.
     pub fn apply(self, value: Cow<'_, JsonValue>, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
-        match self {
-            DirectFilter::AsciiId => Ok(JsonValue::String(ascii_id_of(&value))),
-            DirectFilter::Tokens => {
+        match self.work() {
+            FilterWork::Clean => Ok(JsonValue::String(ascii_id_of(&value))),
+            FilterWork::Split => {
                 let mut tokens = Vec::new();
                 collect_tokens(&value, &mut tokens);
                 Ok(JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect()))
             }
             // A reading consumes the value it reads, and the record keeps its own.
-            DirectFilter::AsString => read_one(value.into_owned(), ValueReading::Text, omitted),
-            DirectFilter::AsNumber => read_items(value.into_owned(), ValueReading::Float, omitted),
-            DirectFilter::AsInteger => read_items(value.into_owned(), ValueReading::Integer, omitted),
-            DirectFilter::AsBoolean => read_items(value.into_owned(), ValueReading::Boolean, omitted),
-            DirectFilter::AsJson => read_one(value.into_owned(), ValueReading::Json, omitted),
-            DirectFilter::AsArray => gather(value.into_owned(), omitted),
-            DirectFilter::AsObject => read_one(value.into_owned(), ValueReading::Object, omitted),
-            DirectFilter::AsIri => read_items(value.into_owned(), ValueReading::Identifier(IdentifierReading::Iri), omitted),
-            DirectFilter::AsUrn => read_items(value.into_owned(), ValueReading::Identifier(IdentifierReading::Urn), omitted),
-            DirectFilter::AsGeometry => read_one(value.into_owned(), ValueReading::Geometry(GeometryTarget::Preserve), omitted),
+            FilterWork::Read(transformation) => read_as(transformation, value.into_owned(), omitted),
         }
     }
 
     /// Whether this filter reads empty text as a value, rather than as a field the record does not
-    /// carry: only `as_string`, as the `string` transformation keeps empty text.
+    /// carry: only a filter reading like `string`, since the text reading is the one reading that
+    /// keeps blank text (see
+    /// [`read_value`](crate::reading::value_reader::read_value)).
     #[must_use]
     pub const fn keeps_empty_text(self) -> bool {
-        match self {
-            DirectFilter::AsString => true,
-            DirectFilter::AsciiId
-            | DirectFilter::Tokens
-            | DirectFilter::AsNumber
-            | DirectFilter::AsInteger
-            | DirectFilter::AsBoolean
-            | DirectFilter::AsJson
-            | DirectFilter::AsArray
-            | DirectFilter::AsObject
-            | DirectFilter::AsIri
-            | DirectFilter::AsUrn
-            | DirectFilter::AsGeometry => false,
+        match self.work() {
+            FilterWork::Read(transformation) => matches!(ValueReading::of(transformation), Some(ValueReading::Text)),
+            FilterWork::Clean | FilterWork::Split => false,
         }
     }
 
     /// Applies this filter to a value inside a template Tera renders, writing the nulls it leaves
     /// out, and a value it refuses, into the reading log of the render (see [`reading_log`]).
-    fn apply_in_engine(self, value: &Value) -> TeraResult<Value> {
+    ///
+    /// # Errors
+    /// Returns Tera's error for an argument the filter was given, since it takes none, and for a
+    /// value it refuses.
+    fn apply_in_engine(self, value: &Value, kwargs: &Kwargs) -> TeraResult<Value> {
+        if kwargs.iter().next().is_some() {
+            return Err(Error::message(format!("`{self}` takes no arguments")));
+        }
         let read = serde_json::to_value(value).map_err(|error| Error::message(format!("`{self}` cannot read the {} value: {error}", value.name())))?;
         let mut omitted = OmittedNulls::default();
         let applied = self.apply(Cow::Owned(read), &mut omitted);
@@ -133,8 +158,8 @@ impl DirectFilter {
 /// Registers every [`DirectFilter`] on a Tera engine under its name.
 pub fn register(registrar: &mut Registrar) {
     for filter in DirectFilter::iter() {
-        registrar.filter(filter.into(), move |value: &Value, _kwargs: Kwargs, _state: &State| -> TeraResult<Value> {
-            filter.apply_in_engine(value)
+        registrar.filter(filter.into(), move |value: &Value, kwargs: Kwargs, _state: &State| -> TeraResult<Value> {
+            filter.apply_in_engine(value, &kwargs)
         });
     }
 }
@@ -148,6 +173,7 @@ mod tests {
             reading_log::during,
             registrar::Registrar,
         },
+        transformation::Transformation,
     };
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
@@ -240,6 +266,38 @@ mod tests {
             ),
         ] {
             assert_eq!(apply(filter, value), Ok(read), "{filter}");
+        }
+    }
+
+    #[test]
+    fn each_reading_filter_reads_like_one_transformation() {
+        for (filter, transformation) in [
+            (DirectFilter::AsciiId, None),
+            (DirectFilter::Tokens, None),
+            (DirectFilter::AsString, Some(Transformation::String)),
+            (DirectFilter::AsNumber, Some(Transformation::Float)),
+            (DirectFilter::AsInteger, Some(Transformation::Integer)),
+            (DirectFilter::AsBoolean, Some(Transformation::Boolean)),
+            (DirectFilter::AsJson, Some(Transformation::Json)),
+            (DirectFilter::AsArray, Some(Transformation::Array)),
+            (DirectFilter::AsObject, Some(Transformation::Object)),
+            (DirectFilter::AsIri, Some(Transformation::Iri)),
+            (DirectFilter::AsUrn, Some(Transformation::Urn)),
+            (DirectFilter::AsGeometry, Some(Transformation::Geometry)),
+        ] {
+            assert_eq!(filter.transformation(), transformation, "{filter}");
+        }
+    }
+
+    #[test]
+    fn a_direct_filter_given_an_argument_fails_the_render() {
+        for template in [
+            "{{ value | as_integer(base=2) }}",
+            "{{ value | tokens(sep=',') }}",
+            "{{ value | ascii_id(keep='-') }}",
+        ] {
+            let error = rendered(template, Value::from("7")).unwrap_err().to_string();
+            assert!(error.contains("takes no arguments"), "{template}: {error}");
         }
     }
 

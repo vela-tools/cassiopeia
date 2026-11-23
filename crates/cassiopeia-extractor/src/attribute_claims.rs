@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(
             BatchSink::from(dropped.templates)
                 .into_entries()
-                .map(|(attribute, _)| attribute)
+                .map(|(unresolved, _)| unresolved.declaration)
                 .collect::<Vec<_>>(),
             [name("operatedBy")]
         );

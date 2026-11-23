@@ -120,7 +120,7 @@ mod tests {
         let kept = expansion.keep(minted, owner);
         let lost = BatchSink::from(losses.links)
             .into_entries()
-            .map(|(path, lost)| (path.to_string(), lost.entity.to_string()))
+            .map(|(path, lost)| (path.declaration.to_string(), lost.entity.to_string()))
             .collect();
         Kept { kept, lost }
     }

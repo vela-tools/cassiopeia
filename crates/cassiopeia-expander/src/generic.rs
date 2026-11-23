@@ -423,7 +423,7 @@ mod tests {
         fn lost_links(self) -> Vec<(String, String, u64)> {
             BatchSink::from(self.losses.links)
                 .into_entries()
-                .map(|(path, lost)| (path.to_string(), lost.entity.to_string(), lost.occurrences.get()))
+                .map(|(path, lost)| (path.declaration.to_string(), lost.entity.to_string(), lost.occurrences.get()))
                 .collect()
         }
     }

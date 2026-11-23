@@ -8,7 +8,7 @@ use cassiopeia_diagnostic::{
     severity::Severity,
 };
 use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
-use cassiopeia_unresolved_templates::unresolved_template::UnresolvedTemplate;
+use cassiopeia_unresolved_templates::{unresolved_declaration::UnresolvedDeclaration, unresolved_template::UnresolvedTemplate};
 
 /// The one-line summary: which template failed and where it is declared, an entity it failed for,
 /// the attribute that was dropped, and that the entity was kept.
@@ -26,12 +26,15 @@ fn headline(attribute: &NameBuf, record: &UnresolvedTemplate) -> String {
 
 /// The diagnostic naming one attribute a template failure dropped.
 ///
-/// One diagnostic per attribute, however many entities lost it: the attribute and the code are the
-/// failure, the first entity rides on the headline and as an incidental context field, and the
-/// first failure's cause chain names the template as written with what to change, then what Tera
-/// objected to. The code is the reader's when a reading filter refused the value (see
-/// [`reading_code`]).
-pub(crate) fn unresolved_template_diagnostic(attribute: NameBuf, record: &UnresolvedTemplate) -> Diagnostic {
+/// One diagnostic per attribute and way its template failed, however many entities lost it: the
+/// attribute and the code are the failure, the first entity rides on the headline and as an
+/// incidental context field, and the first failure's cause chain names the template as written
+/// with what to change, then what Tera objected to. The code is the reader's when a reading filter
+/// refused the value (see [`reading_code`]).
+pub(crate) fn unresolved_template_diagnostic(
+    UnresolvedDeclaration { declaration: attribute, .. }: UnresolvedDeclaration<NameBuf>,
+    record: &UnresolvedTemplate,
+) -> Diagnostic {
     let entities = minted_id(&record.entity).map(|first| ContextField::Entities {
         first,
         additional: record.occurrences.get() - 1,
@@ -57,6 +60,7 @@ mod tests {
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
     use cassiopeia_mapping::{
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         template::{
             TemplateSource,
             error::{ResolutionFailure, TemplateError},
@@ -148,5 +152,33 @@ mod tests {
             sink.diagnostics()[0].headline,
             "The attribute `hasLeadActor.castSize` template in the mapping document at 'rel.json5' could not be resolved for `urn:ngsi-ld:Film:A`, so attribute `hasLeadActor` was dropped; the entity itself was kept"
         );
+    }
+
+    #[test]
+    fn one_attribute_failing_two_ways_is_named_once_per_way_under_each_ways_code() {
+        let sink = RecordingReporter::new();
+        let unresolved = UnresolvedTemplates::new();
+        let refused = TemplateError {
+            location: failure().location,
+            failure: Box::new(ResolutionFailure::Unreadable {
+                template: TemplateSource::new("{{ codes | split(pat=',') | as_integer }}"),
+                refusal: ValueRefusal::unusable(RequiredValue::Integer, "x"),
+            }),
+        };
+        unresolved.record(&name("codes"), &urn("urn:ngsi-ld:Country:Bonaire"), failure());
+        unresolved.record(&name("codes"), &urn("urn:ngsi-ld:Country:Curacao"), refused);
+
+        let total = report_sink(&sink, unresolved, unresolved_template_diagnostic);
+
+        let reported = sink.diagnostics();
+        assert_eq!(total, 2);
+        assert_eq!(
+            reported.iter().map(|diagnostic| (diagnostic.code, diagnostic.occurrences)).collect::<Vec<_>>(),
+            [
+                (DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable), 1),
+                (DiagnosticCode::Extractor(ExtractorCode::NumberUnreadable), 1),
+            ]
+        );
+        assert!(reported[1].causes.iter().any(|cause| cause == "`x` is not an integer"), "{:?}", reported[1]);
     }
 }

@@ -7588,6 +7588,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61e0cadeeb54426080b4c5395d59769ce8293f542cc25511c167c742b2175809"
 dependencies = [
  "ahash",
+ "indexmap 2.14.2",
  "itoa",
  "pulldown-cmark-escape",
  "serde",
