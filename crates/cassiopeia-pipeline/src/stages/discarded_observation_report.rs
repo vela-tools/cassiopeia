@@ -1,3 +1,4 @@
+use crate::stages::refusal_code::reading_code;
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -29,8 +30,9 @@ fn headline(discarded: &DiscardedObservation) -> String {
 /// records it cost.
 ///
 /// The code is the one the extractor reports the same failure under when the failing record is the
-/// one kept, so a template failure reads the same whichever record of an entity won its ranking.
-/// Each discarded record is one warning, as each record the extractor reports is.
+/// one kept, so a template failure reads the same whichever record of an entity won its ranking:
+/// the reader's when a reading filter refused the value (see [`reading_code`]). Each discarded
+/// record is one warning, as each record the extractor reports is.
 pub(crate) fn report_discarded_observations(sink: &dyn DiagnosticSink, discarded: DiscardedObservations) -> u64 {
     if discarded.is_empty() {
         return 0;
@@ -44,7 +46,7 @@ pub(crate) fn report_discarded_observations(sink: &dyn DiagnosticSink, discarded
         sink.report(
             &DiagnosticBuilder::new(
                 Severity::Warning,
-                DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable),
+                reading_code(&entry.error).unwrap_or(DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable)),
                 headline(&entry),
             )
             .with_causes(causes_of(&entry.error))

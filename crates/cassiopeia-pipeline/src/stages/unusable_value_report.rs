@@ -6,7 +6,8 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
-use cassiopeia_extractor::{required_value::RequiredValue, unusable_value::UnusableValue};
+use cassiopeia_extractor::unusable_value::UnusableValue;
+use cassiopeia_mapping::reading::required_value::RequiredValue;
 
 /// The code a value its kind cannot hold, or its transformation cannot read, is published under.
 ///
@@ -15,7 +16,7 @@ use cassiopeia_extractor::{required_value::RequiredValue, unusable_value::Unusab
 /// value that spells no geometry, and a value holding nothing but nulls are different mistakes with
 /// different fixes, so each publishes its own code. An integer and a float share one, since both
 /// read a number and differ only in its kind.
-const fn code(required: RequiredValue) -> DiagnosticCode {
+pub(crate) const fn code(required: RequiredValue) -> DiagnosticCode {
     match required {
         RequiredValue::Boolean => DiagnosticCode::Extractor(ExtractorCode::BooleanUnreadable),
         RequiredValue::Integer | RequiredValue::Float => DiagnosticCode::Extractor(ExtractorCode::NumberUnreadable),
@@ -56,7 +57,8 @@ mod tests {
         code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
         context_field::ContextField,
     };
-    use cassiopeia_extractor::{required_value::RequiredValue, unusable_values::UnusableValues};
+    use cassiopeia_extractor::unusable_values::UnusableValues;
+    use cassiopeia_mapping::reading::required_value::RequiredValue;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 

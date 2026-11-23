@@ -3,7 +3,7 @@ use serde_json::Value as JsonValue;
 
 /// What one reading of a declaration's source produced, before the declaration's type admits it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ReadValue {
+pub enum ReadValue {
     /// Raw JSON the `object` or `json` reading kept as the source held it, every null included.
     Json(JsonValue),
     /// A value a scalar, text, temporal, identifier, or geometry reading built.
@@ -30,7 +30,7 @@ impl From<ReadValue> for JsonValue {
 /// them, while a `ListProperty` leaves out a null item and refuses an item that is there but reads
 /// as nothing, since no item may vanish from a list unannounced.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ValueRead {
+pub enum ValueRead {
     /// What the reading built.
     Read(ReadValue),
     /// Why the value carried nothing to read.
@@ -39,7 +39,8 @@ pub(crate) enum ValueRead {
 
 impl ValueRead {
     /// What the reading built, or `None` whichever way the value carried nothing.
-    pub(crate) fn into_read(self) -> Option<ReadValue> {
+    #[must_use]
+    pub fn into_read(self) -> Option<ReadValue> {
         match self {
             ValueRead::Read(read) => Some(read),
             ValueRead::Absent(Absence::Null | Absence::Blank(_) | Absence::SpelledNull) => None,
@@ -49,7 +50,7 @@ impl ValueRead {
 
 /// Why a value carried nothing to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Absence {
+pub enum Absence {
     /// The value is null, a field the record does not carry.
     Null,
     /// The value is blank text (see [`is_blank`](cassiopeia_ngsi_ld::value::reported_text::is_blank)),
@@ -62,7 +63,7 @@ pub(crate) enum Absence {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::conversion::value_read::{Absence, ReadValue, ValueRead};
+    use crate::reading::value_read::{Absence, ReadValue, ValueRead};
     use cassiopeia_ngsi_ld::value::types::Value;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};

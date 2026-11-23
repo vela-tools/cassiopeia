@@ -29,6 +29,7 @@ pub(crate) mod out_of_range_geometry_report;
 pub(crate) mod profiler;
 pub(crate) mod pump;
 pub(crate) mod record_entity;
+pub(crate) mod refusal_code;
 pub(crate) mod refused_json_payload_report;
 pub(crate) mod renamed_columns_report;
 pub(crate) mod renamed_readings_report;

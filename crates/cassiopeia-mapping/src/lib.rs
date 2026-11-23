@@ -15,6 +15,7 @@ pub mod observation_plan;
 pub mod observation_slot;
 pub mod observed_at;
 pub mod observed_template;
+pub mod reading;
 mod reserved_names;
 pub mod scope;
 pub mod source_reads;

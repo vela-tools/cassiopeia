@@ -7,7 +7,7 @@ use crate::{
     template_location::TemplateLocation,
     template_site::TemplateSite,
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::omitted_nulls::OmittedNulls};
 use serde_json::Value as JsonValue;
 use smallvec::SmallVec;
 use std::{path::Path, result, sync::Arc};
@@ -205,9 +205,15 @@ impl ObservationPlan {
     }
 
     /// Renders every distinct template once for one record, read with its run variables.
+    ///
+    /// An observation time is read as a time, which holds no null, so the nulls a reading filter
+    /// leaves out of it are not counted.
     #[must_use]
     pub fn observe(&self, resolver: &TemplateResolver, input: TemplateInput<'_>) -> RenderedObservations {
-        self.templates.iter().map(|template| resolver.resolve(template.compiled(), input)).collect()
+        self.templates
+            .iter()
+            .map(|template| resolver.resolve(template.compiled(), input, &mut OmittedNulls::default()))
+            .collect()
     }
 }
 

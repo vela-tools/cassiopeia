@@ -883,7 +883,6 @@ dependencies = [
  "rayon",
  "serde_json",
  "smallvec",
- "strum",
  "thiserror 2.0.21",
  "urn-rs",
 ]
@@ -1024,12 +1023,14 @@ dependencies = [
  "cassiopeia-value-type-expansion",
  "cefact-units",
  "chrono",
+ "compact_str 0.10.0",
  "derive_more",
  "deunicode",
  "geohash",
  "geojson",
  "getset",
  "indexmap 2.14.2",
+ "iri-rs",
  "langtag",
  "lazy-regex",
  "md5",
@@ -1046,6 +1047,7 @@ dependencies = [
  "typed-builder",
  "unicode-ident",
  "unicode-normalization",
+ "urn-rs",
 ]
 
 [[package]]

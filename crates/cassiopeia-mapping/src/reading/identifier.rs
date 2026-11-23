@@ -1,5 +1,7 @@
-use crate::attribute::refusal::AttributeRefusal;
-use cassiopeia_mapping::conversion::value_reading::{IdentifierReading, ValueReading};
+use crate::{
+    conversion::value_reading::{IdentifierReading, ValueReading},
+    reading::value_refusal::ValueRefusal,
+};
 use cassiopeia_ngsi_ld::value::types::Value;
 use compact_str::CompactString;
 use iri_rs::IriBuf;
@@ -9,7 +11,7 @@ use urn_rs::Urn;
 /// An identifier an identifier reading parsed, in its normal form, kept as the type it was parsed
 /// as.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Identifier {
+pub enum Identifier {
     /// An absolute IRI (RFC 3987 clause 2.2).
     Iri(IriBuf),
     /// A URN (RFC 8141 clause 2).
@@ -54,33 +56,33 @@ impl From<Identifier> for JsonValue {
 /// reaches here.
 ///
 /// # Errors
-/// Returns [`AttributeRefusal::UnusableValue`] quoting the value (see [`Value::quoted`]) as not the
-/// identifier the reading requires (see [`AttributeRefusal::unreadable`]).
-pub(crate) fn read_identifier(value: &Value, reading: IdentifierReading) -> Result<Identifier, AttributeRefusal> {
+/// Returns [`ValueRefusal::UnusableValue`] quoting the value (see [`Value::quoted`]) as not the
+/// identifier the reading requires (see [`ValueRefusal::unreadable`]).
+pub fn read_identifier(value: &Value, reading: IdentifierReading) -> Result<Identifier, ValueRefusal> {
     let text = value.quoted();
     let identifier = match reading {
         IdentifierReading::Iri => IriBuf::new(text.to_string()).ok().map(|iri| Identifier::Iri(iri.normalized_for_scheme())),
         IdentifierReading::Urn => text.parse::<Urn>().ok().map(Identifier::Urn),
     };
 
-    identifier.ok_or_else(|| AttributeRefusal::unreadable(ValueReading::Identifier(reading), &text))
+    identifier.ok_or_else(|| ValueRefusal::unreadable(ValueReading::Identifier(reading), &text))
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        attribute::{
-            conversion::identifier::{Identifier, read_identifier},
-            refusal::AttributeRefusal,
+        conversion::value_reading::IdentifierReading,
+        reading::{
+            identifier::{Identifier, read_identifier},
+            required_value::RequiredValue,
+            value_refusal::ValueRefusal,
         },
-        required_value::RequiredValue,
     };
-    use cassiopeia_mapping::conversion::value_reading::IdentifierReading;
     use cassiopeia_ngsi_ld::value::types::Value;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
 
-    fn read(json: JsonValue, reading: IdentifierReading) -> Result<Value, AttributeRefusal> {
+    fn read(json: JsonValue, reading: IdentifierReading) -> Result<Value, ValueRefusal> {
         read_identifier(&Value::try_from(json).unwrap(), reading).map(Value::from)
     }
 
@@ -110,15 +112,9 @@ mod tests {
     #[test]
     fn text_that_is_no_absolute_iri_is_refused_quoting_it() {
         for text in ["not an iri", "/a/b"] {
-            assert_eq!(
-                read(json!(text), IdentifierReading::Iri),
-                Err(AttributeRefusal::unusable(RequiredValue::Iri, text))
-            );
+            assert_eq!(read(json!(text), IdentifierReading::Iri), Err(ValueRefusal::unusable(RequiredValue::Iri, text)));
         }
-        assert_eq!(
-            read(json!(12), IdentifierReading::Iri),
-            Err(AttributeRefusal::unusable(RequiredValue::Iri, "12"))
-        );
+        assert_eq!(read(json!(12), IdentifierReading::Iri), Err(ValueRefusal::unusable(RequiredValue::Iri, "12")));
     }
 
     #[test]
@@ -135,10 +131,7 @@ mod tests {
     #[test]
     fn text_that_is_no_urn_is_refused_quoting_it() {
         for text in ["B-12", "http://example.org"] {
-            assert_eq!(
-                read(json!(text), IdentifierReading::Urn),
-                Err(AttributeRefusal::unusable(RequiredValue::Urn, text))
-            );
+            assert_eq!(read(json!(text), IdentifierReading::Urn), Err(ValueRefusal::unusable(RequiredValue::Urn, text)));
         }
     }
 

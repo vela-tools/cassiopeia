@@ -1,4 +1,11 @@
-use cassiopeia_diagnostic::code::{expander_code::ExpanderCode, extractor_code::ExtractorCode, geometry_code::GeometryCode, transform_code::TransformCode};
+use crate::stages::refusal_code::reading_code;
+use cassiopeia_diagnostic::code::{
+    diagnostic_code::DiagnosticCode,
+    expander_code::ExpanderCode,
+    extractor_code::ExtractorCode,
+    geometry_code::GeometryCode,
+    transform_code::TransformCode,
+};
 use cassiopeia_expander::{
     error::ExpanderError,
     urn::{error::UrnError, scope_error::ScopeError},
@@ -21,23 +28,29 @@ pub(crate) trait CodedError {
     fn code(&self) -> Self::Code;
 }
 
+/// An identity, scope, or `expiresAt` template a reading filter failed is counted under the reader's
+/// code rather than the expander's (see [`reading_code`]), which is why the code is not only an
+/// [`ExpanderCode`].
 impl CodedError for ExpanderError {
-    type Code = ExpanderCode;
+    type Code = DiagnosticCode;
 
-    fn code(&self) -> ExpanderCode {
-        match self {
-            ExpanderError::Urn(UrnError::GeneratedIdEmpty { .. }) => ExpanderCode::IdAbsent,
-            ExpanderError::Urn(UrnError::Template(_) | UrnError::BuildUrn { .. } | UrnError::RelationshipMissingSource | UrnError::NoRelationshipTarget) => {
-                ExpanderCode::IdUnresolvable
+    fn code(&self) -> DiagnosticCode {
+        let (template, place) = match self {
+            ExpanderError::Urn(UrnError::GeneratedIdEmpty { .. }) => (None, ExpanderCode::IdAbsent),
+            ExpanderError::Urn(UrnError::Template(template)) => (Some(template), ExpanderCode::IdUnresolvable),
+            ExpanderError::Urn(UrnError::BuildUrn { .. } | UrnError::RelationshipMissingSource | UrnError::NoRelationshipTarget) => {
+                (None, ExpanderCode::IdUnresolvable)
             }
-            ExpanderError::Scope(ScopeError::Template(_)) => ExpanderCode::ScopeUnresolvable,
+            ExpanderError::Scope(ScopeError::Template(template)) => (Some(template), ExpanderCode::ScopeUnresolvable),
             ExpanderError::Scope(
                 ScopeError::Invalid { .. } | ScopeError::FieldNotText { .. } | ScopeError::ValueNotText { .. } | ScopeError::ItemNotText { .. },
-            ) => ExpanderCode::ScopeUnreadable,
-            ExpanderError::Expiry(_) => ExpanderCode::ExpiresAtUnresolvable,
-            ExpanderError::UnmatchedCollection(_) => ExpanderCode::CollectionUnmatched,
-            ExpanderError::CollectionMissing => ExpanderCode::CollectionMissing,
-        }
+            ) => (None, ExpanderCode::ScopeUnreadable),
+            ExpanderError::Expiry(template) => (Some(template), ExpanderCode::ExpiresAtUnresolvable),
+            ExpanderError::UnmatchedCollection(_) => (None, ExpanderCode::CollectionUnmatched),
+            ExpanderError::CollectionMissing => (None, ExpanderCode::CollectionMissing),
+        };
+
+        template.and_then(reading_code).unwrap_or(DiagnosticCode::Expander(place))
     }
 }
 
@@ -85,7 +98,13 @@ impl CodedError for GeometryError {
 mod tests {
     use crate::stages::coded_error::CodedError;
     use cassiopeia_common::collection::CollectionName;
-    use cassiopeia_diagnostic::code::{expander_code::ExpanderCode, geometry_code::GeometryCode, transform_code::TransformCode};
+    use cassiopeia_diagnostic::code::{
+        diagnostic_code::DiagnosticCode,
+        expander_code::ExpanderCode,
+        extractor_code::ExtractorCode,
+        geometry_code::GeometryCode,
+        transform_code::TransformCode,
+    };
     use cassiopeia_expander::{
         compiler::ExpanderCompiler,
         error::ExpanderError,
@@ -108,7 +127,7 @@ mod tests {
 
     /// The code the expander stage publishes when an entity of `data` under the mapping `document`
     /// fails to expand.
-    fn expansion_code(document: &str, data: Value) -> ExpanderCode {
+    fn expansion_code(document: &str, data: Value) -> DiagnosticCode {
         let mut runner = TemplateRunner::new();
         let mut mapping = Mapping::from_json5(document, Path::new("sites.json5"), &mut runner).unwrap();
         ExpanderCompiler::compile(&mut mapping, Path::new("sites.json5"), &mut runner).unwrap();
@@ -141,7 +160,7 @@ mod tests {
     }
 
     /// The code a `Site` entity named by `{{ site }}` is not written under for its `scope`.
-    fn scope_code(scope: &str, data: Value) -> ExpanderCode {
+    fn scope_code(scope: &str, data: Value) -> DiagnosticCode {
         expansion_code(&site_mapping("{{ site }}", Some(scope)), data)
     }
 
@@ -158,14 +177,17 @@ mod tests {
 
     #[test]
     fn an_identity_over_a_missing_field_is_absent() {
-        assert_eq!(expansion_code(&site_mapping("{{ site }}", None), json!({"a": 1})), ExpanderCode::IdAbsent);
+        assert_eq!(
+            expansion_code(&site_mapping("{{ site }}", None), json!({"a": 1})),
+            DiagnosticCode::Expander(ExpanderCode::IdAbsent)
+        );
     }
 
     #[test]
     fn an_identity_cleaning_to_nothing_is_absent() {
         assert_eq!(
             expansion_code(&site_mapping("{{ site }}", None), json!({"site": "-", "a": 1})),
-            ExpanderCode::IdAbsent
+            DiagnosticCode::Expander(ExpanderCode::IdAbsent)
         );
     }
 
@@ -173,19 +195,28 @@ mod tests {
     fn an_identity_template_that_fails_to_render_is_unresolvable() {
         let document = site_mapping("{{ site | split(pat='-') | first | upper }}", None);
 
-        assert_eq!(expansion_code(&document, json!({"site": 5, "a": 1})), ExpanderCode::IdUnresolvable);
+        assert_eq!(
+            expansion_code(&document, json!({"site": 5, "a": 1})),
+            DiagnosticCode::Expander(ExpanderCode::IdUnresolvable)
+        );
     }
 
     #[test]
     fn an_identity_under_an_entity_type_that_cannot_form_a_urn_is_unresolvable() {
         let document = site_mapping("{{ site }}", None).replace(r#"dataModel: "Site""#, r#"dataModel: "Straße""#);
 
-        assert_eq!(expansion_code(&document, json!({"site": "A", "a": 1})), ExpanderCode::IdUnresolvable);
+        assert_eq!(
+            expansion_code(&document, json!({"site": "A", "a": 1})),
+            DiagnosticCode::Expander(ExpanderCode::IdUnresolvable)
+        );
     }
 
     #[test]
     fn a_relationship_with_a_target_and_no_source_is_unresolvable() {
-        assert_eq!(expansion_code(&owner_mapping(""), json!({"site": "A"})), ExpanderCode::IdUnresolvable);
+        assert_eq!(
+            expansion_code(&owner_mapping(""), json!({"site": "A"})),
+            DiagnosticCode::Expander(ExpanderCode::IdUnresolvable)
+        );
     }
 
     #[test]
@@ -197,20 +228,23 @@ mod tests {
 
         assert_eq!(
             expansion_code(&owner_mapping(owner), json!({"site": "A", "owner": "O1"})),
-            ExpanderCode::IdUnresolvable
+            DiagnosticCode::Expander(ExpanderCode::IdUnresolvable)
         );
     }
 
     #[test]
     fn a_scope_template_that_fails_to_render_is_unresolvable() {
-        assert_eq!(scope_code(r#""{{ zone | upper }}""#, json!({"site": "A"})), ExpanderCode::ScopeUnresolvable);
+        assert_eq!(
+            scope_code(r#""{{ zone | upper }}""#, json!({"site": "A"})),
+            DiagnosticCode::Expander(ExpanderCode::ScopeUnresolvable)
+        );
     }
 
     #[test]
     fn a_scope_that_is_no_legal_scope_is_unreadable() {
         assert_eq!(
             scope_code(r#""/{{ zone }}""#, json!({"site": "A", "zone": "Novo mesto"})),
-            ExpanderCode::ScopeUnreadable
+            DiagnosticCode::Expander(ExpanderCode::ScopeUnreadable)
         );
     }
 
@@ -218,7 +252,7 @@ mod tests {
     fn a_scope_reading_a_boolean_is_unreadable() {
         assert_eq!(
             scope_code(r#""{{ indoor }}""#, json!({"site": "A", "indoor": true})),
-            ExpanderCode::ScopeUnreadable
+            DiagnosticCode::Expander(ExpanderCode::ScopeUnreadable)
         );
     }
 
@@ -226,7 +260,7 @@ mod tests {
     fn a_scope_resolving_to_the_ngsi_ld_null_is_unreadable() {
         assert_eq!(
             scope_code(r#""{{ s }}""#, json!({"site": "A", "s": "urn:ngsi-ld:null"})),
-            ExpanderCode::ScopeUnreadable
+            DiagnosticCode::Expander(ExpanderCode::ScopeUnreadable)
         );
     }
 
@@ -234,16 +268,31 @@ mod tests {
     fn a_scope_list_with_an_item_that_is_not_text_is_unreadable() {
         assert_eq!(
             scope_code(r#""{{ areas }}""#, json!({"site": "A", "areas": ["/A", 5]})),
-            ExpanderCode::ScopeUnreadable
+            DiagnosticCode::Expander(ExpanderCode::ScopeUnreadable)
+        );
+    }
+
+    #[test]
+    fn an_identity_or_a_scope_a_reading_filter_refused_is_counted_under_the_readers_code() {
+        assert_eq!(
+            expansion_code(&site_mapping("{{ site | as_integer }}", None), json!({"site": "abc", "a": 1})),
+            DiagnosticCode::Extractor(ExtractorCode::NumberUnreadable)
+        );
+        assert_eq!(
+            scope_code(r#""/{{ zone | as_urn }}""#, json!({"site": "A", "zone": "B-12"})),
+            DiagnosticCode::Extractor(ExtractorCode::UrnUnreadable)
         );
     }
 
     #[test]
     fn an_expander_failure_names_its_reason() {
-        assert_eq!(ExpanderError::CollectionMissing.code(), ExpanderCode::CollectionMissing);
+        assert_eq!(
+            ExpanderError::CollectionMissing.code(),
+            DiagnosticCode::Expander(ExpanderCode::CollectionMissing)
+        );
         assert_eq!(
             ExpanderError::UnmatchedCollection(CollectionName::from("Camera")).code(),
-            ExpanderCode::CollectionUnmatched
+            DiagnosticCode::Expander(ExpanderCode::CollectionUnmatched)
         );
     }
 

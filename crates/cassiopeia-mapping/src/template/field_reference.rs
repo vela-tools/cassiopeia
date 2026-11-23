@@ -1,9 +1,13 @@
-use crate::template::{field_path::FieldPath, filter::direct_filter::DirectFilter, resolver::is_absent, template_input::TemplateInput};
+use crate::{
+    reading::value_refusal::ValueRefusal,
+    template::{field_path::FieldPath, filter::direct_filter::DirectFilter, template_input::TemplateInput},
+};
+use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
 use std::{borrow::Cow, fmt};
 
-/// A plain reference: a field path, followed by the filters Cassiopeia applies itself, such as `id`
-/// or `code | ascii_id`.
+/// A plain reference: a field path, followed by the filters Cassiopeia applies itself, such as `id`,
+/// `code | ascii_id`, or `t | as_number`.
 ///
 /// It is what one `{{ }}` of a template Cassiopeia resolves without Tera holds, so reading it never
 /// enters the engine.
@@ -36,26 +40,44 @@ impl FieldReference {
     }
 
     /// Reads the value this reference gives out of a template input, or [`JsonValue::Null`] when
-    /// [`value`](Self::value) gives none.
-    #[must_use]
-    pub fn read(&self, input: TemplateInput<'_>) -> JsonValue {
-        self.value(input).map_or(JsonValue::Null, Cow::into_owned)
+    /// [`value`](Self::value) gives none, counting in `omitted` each null a reading filter leaves
+    /// out.
+    ///
+    /// # Errors
+    /// Returns the [`ValueRefusal`] of a value a reading filter cannot read.
+    pub fn read(&self, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+        Ok(self.value(input, omitted)?.map_or(JsonValue::Null, Cow::into_owned))
     }
 
     /// The value this reference gives in a template input: the field's value with every filter
-    /// applied, or `None` when the input does not have the field.
+    /// applied, or `None` when the input does not have the field, counting in `omitted` each null a
+    /// reading filter leaves out.
     ///
-    /// A filtered reference also gives `None` when the field holds null or empty text, so `{{ code |
-    /// ascii_id }}` names no identifier over such a field, as `{{ code }}` names none. An unfiltered
-    /// reference gives the value borrowed from the input, null and empty text included.
-    #[must_use]
-    pub fn value<'a>(&self, input: TemplateInput<'a>) -> Option<Cow<'a, JsonValue>> {
-        let found = self.path.lookup(input)?;
-        match self.filters.split_first() {
-            None => Some(Cow::Borrowed(found)),
-            Some(_) if is_absent(found) => None,
-            Some((first, rest)) => Some(Cow::Owned(rest.iter().fold(first.apply(found), |value, filter| filter.apply(&value)))),
+    /// A filtered reference also gives `None` when the field holds null, or empty text that its
+    /// first filter does not keep (see [`DirectFilter::keeps_empty_text`]), so `{{ code | ascii_id
+    /// }}` and `{{ t | as_number }}` name no value over such a field, as `{{ code }}` names none,
+    /// while `{{ t | as_string }}` keeps the empty text the `string` transformation keeps. It gives
+    /// `None` too when its filters read nothing. An unfiltered reference gives the value borrowed
+    /// from the input, null and empty text included.
+    ///
+    /// # Errors
+    /// Returns the [`ValueRefusal`] of a value a reading filter cannot read.
+    pub fn value<'a>(&self, input: TemplateInput<'a>, omitted: &mut OmittedNulls) -> Result<Option<Cow<'a, JsonValue>>, ValueRefusal> {
+        let Some(found) = self.path.lookup(input) else {
+            return Ok(None);
+        };
+        let Some(first) = self.filters.first() else {
+            return Ok(Some(Cow::Borrowed(found)));
+        };
+        if found.is_null() || matches!(found, JsonValue::String(text) if text.is_empty() && !first.keeps_empty_text()) {
+            return Ok(None);
         }
+
+        let filtered = self
+            .filters
+            .iter()
+            .try_fold(Cow::Borrowed(found), |value, filter| filter.apply(value, omitted).map(Cow::Owned))?;
+        Ok(if filtered.is_null() { None } else { Some(filtered) })
     }
 }
 
@@ -71,13 +93,17 @@ impl fmt::Display for FieldReference {
 
 #[cfg(test)]
 mod tests {
-    use crate::template::{
-        field_path::FieldPath,
-        field_reference::FieldReference,
-        filter::direct_filter::DirectFilter,
-        run_variables::RunVariables,
-        template_input::TemplateInput,
+    use crate::{
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        template::{
+            field_path::FieldPath,
+            field_reference::FieldReference,
+            filter::direct_filter::DirectFilter,
+            run_variables::RunVariables,
+            template_input::TemplateInput,
+        },
     };
+    use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use std::borrow::Cow;
@@ -87,9 +113,16 @@ mod tests {
         FieldReference::new(FieldPath::new(path), filters.to_vec())
     }
 
+    /// What `reference` reads from `record`, with the nulls its filters left out.
+    fn read_counting(reference: &FieldReference, record: &JsonValue) -> (Result<JsonValue, ValueRefusal>, OmittedNulls) {
+        let mut omitted = OmittedNulls::default();
+        let read = reference.read(TemplateInput::new(record, &RunVariables::none()), &mut omitted);
+        (read, omitted)
+    }
+
     /// What `reference` reads from `record`.
     fn read(reference: &FieldReference, record: &JsonValue) -> JsonValue {
-        reference.read(TemplateInput::new(record, &RunVariables::none()))
+        read_counting(reference, record).0.unwrap()
     }
 
     #[test]
@@ -105,9 +138,9 @@ mod tests {
     fn an_unfiltered_reference_borrows_the_value_from_the_input() {
         let record = json!({"code": "E7W"});
         let variables = RunVariables::none();
-        let value = reference("code", &[]).value(TemplateInput::new(&record, &variables));
+        let value = reference("code", &[]).value(TemplateInput::new(&record, &variables), &mut OmittedNulls::default());
 
-        assert!(matches!(value, Some(Cow::Borrowed(found)) if found == "E7W"));
+        assert!(matches!(value, Ok(Some(Cow::Borrowed(found))) if found == "E7W"));
     }
 
     #[test]
@@ -120,6 +153,7 @@ mod tests {
             read(&reference("codes", &[DirectFilter::Tokens]), &json!({"codes": "744 777, 320"})),
             json!(["744", "777", "320"])
         );
+        assert_eq!(read(&reference("t", &[DirectFilter::AsNumber]), &json!({"t": "21,5"})), json!(21.5));
     }
 
     #[test]
@@ -134,15 +168,53 @@ mod tests {
             read(&reference("codes", &[DirectFilter::AsciiId, DirectFilter::Tokens]), &record),
             json!(["a-1b-2"])
         );
+        assert_eq!(
+            read(&reference("stops", &[DirectFilter::Tokens, DirectFilter::AsInteger]), &json!({"stops": "5 12"})),
+            json!([5, 12])
+        );
     }
 
     #[test]
     fn a_filtered_reference_over_a_missing_null_or_empty_field_gives_nothing() {
-        for filter in [DirectFilter::AsciiId, DirectFilter::Tokens] {
+        for filter in [DirectFilter::AsciiId, DirectFilter::Tokens, DirectFilter::AsNumber, DirectFilter::AsJson] {
             for record in [json!({}), json!({"code": null}), json!({"code": ""})] {
                 assert_eq!(read(&reference("code", &[filter]), &record), JsonValue::Null, "{filter} over {record}");
             }
         }
+    }
+
+    #[test]
+    fn as_string_keeps_empty_text_and_gives_nothing_over_a_missing_or_null_field() {
+        let as_string = reference("t", &[DirectFilter::AsString]);
+
+        assert_eq!(read(&as_string, &json!({"t": ""})), json!(""));
+        assert_eq!(read(&as_string, &json!({"t": null})), JsonValue::Null);
+        assert_eq!(read(&as_string, &json!({})), JsonValue::Null);
+    }
+
+    #[test]
+    fn a_reading_filter_that_reads_nothing_gives_nothing() {
+        let variables = RunVariables::none();
+        let record = json!({"t": "  "});
+        let value = reference("t", &[DirectFilter::AsInteger]).value(TemplateInput::new(&record, &variables), &mut OmittedNulls::default());
+
+        assert_eq!(value, Ok(None));
+    }
+
+    #[test]
+    fn a_value_a_reading_filter_cannot_read_is_refused() {
+        assert_eq!(
+            read_counting(&reference("t", &[DirectFilter::AsInteger]), &json!({"t": "abc"})).0,
+            Err(ValueRefusal::unusable(RequiredValue::Integer, "abc"))
+        );
+    }
+
+    #[test]
+    fn the_nulls_a_reading_filter_leaves_out_are_counted() {
+        let (read, omitted) = read_counting(&reference("tags", &[DirectFilter::AsString]), &json!({"tags": ["a", null]}));
+
+        assert_eq!(read, Ok(json!(r#"["a"]"#)));
+        assert_eq!(omitted.array_items, 1);
     }
 
     #[test]
@@ -158,5 +230,6 @@ mod tests {
             reference("codes", &[DirectFilter::Tokens, DirectFilter::AsciiId]).to_string(),
             "codes | tokens | ascii_id"
         );
+        assert_eq!(reference("t", &[DirectFilter::AsNumber]).to_string(), "t | as_number");
     }
 }

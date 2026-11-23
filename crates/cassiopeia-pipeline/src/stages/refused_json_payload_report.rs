@@ -9,6 +9,9 @@ use cassiopeia_diagnostic::{
 use cassiopeia_extractor::refused_json_payload::RefusedJsonPayload;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
+/// The code a `JsonProperty` source that is no JSON object or array of objects is published under.
+pub(crate) const REFUSED_PAYLOAD_CODE: DiagnosticCode = DiagnosticCode::Extractor(ExtractorCode::JsonPayloadMisshapen);
+
 /// The diagnostic naming one `JsonProperty` whose source was no JSON object or array of objects.
 ///
 /// One diagnostic per attribute and refusal, however many records were refused the same way. The
@@ -16,7 +19,7 @@ use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 pub(crate) fn refused_json_payload_diagnostic(refused: RefusedJsonPayload, record: &Occurrences) -> Diagnostic {
     let headline = refused.to_string();
 
-    DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::JsonPayloadMisshapen), headline)
+    DiagnosticBuilder::new(Severity::Warning, REFUSED_PAYLOAD_CODE, headline)
         .with_context(ContextField::Attribute(AttributePath::top_level(refused.attribute)))
         .with_occurrences(record.occurrences())
         .build()

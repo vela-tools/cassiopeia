@@ -1,16 +1,8 @@
-use crate::attribute::{
-    conversion::{
-        attribute_conversion::AttributeConversion,
-        part_merge,
-        read_context::ReadContext,
-        source_parts::SourceParts,
-        value_admission,
-        value_read::ReadValue,
-        value_reading,
-    },
-    refusal::AttributeRefusal,
+use crate::attribute::conversion::{attribute_conversion::AttributeConversion, source_parts::SourceParts, value_reading};
+use cassiopeia_mapping::{
+    conversion::property_conversion::PropertyConversion,
+    reading::{aggregate::aggregate, read_context::ReadContext, value_admission, value_read::ReadValue, value_refusal::ValueRefusal},
 };
-use cassiopeia_mapping::conversion::property_conversion::PropertyConversion;
 use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
 use serde_json::Value as JsonValue;
 
@@ -24,14 +16,14 @@ impl AttributeConversion for PropertyConversion {
     type Content = Value;
     type Reading = ReadValue;
 
-    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<ReadValue>, AttributeRefusal> {
+    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<ReadValue>, ValueRefusal> {
         match self {
             PropertyConversion::One(reading) => value_reading::read(parts, reading, ctx),
-            PropertyConversion::Array => Ok(part_merge::aggregate(parts).map(|items| ReadValue::Json(JsonValue::Array(items)))),
+            PropertyConversion::Array => Ok(aggregate(parts).map(|items| ReadValue::Json(JsonValue::Array(items)))),
         }
     }
 
-    fn admit(self, reading: ReadValue, omitted: &mut OmittedNulls) -> Result<Option<Value>, AttributeRefusal> {
+    fn admit(self, reading: ReadValue, omitted: &mut OmittedNulls) -> Result<Option<Value>, ValueRefusal> {
         match reading {
             ReadValue::Json(json) => value_admission::admit(json, omitted).into_value(),
             ReadValue::Value(value) => Ok(Some(value)),
@@ -45,16 +37,24 @@ impl AttributeConversion for PropertyConversion {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::fixtures::{applied_counting, apply, assembled, assembled_property, converted, default_of, member, omitted, property, street},
-            refusal::AttributeRefusal,
-        },
-        required_value::RequiredValue,
+    use crate::attribute::conversion::fixtures::{
+        applied_counting,
+        apply,
+        assembled,
+        assembled_property,
+        converted,
+        default_of,
+        member,
+        omitted,
+        property,
+        street,
     };
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ir::attribute_content::AttributeContent;
-    use cassiopeia_mapping::transformation::Transformation;
+    use cassiopeia_mapping::{
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        transformation::Transformation,
+    };
     use cassiopeia_ngsi_ld::{
         entity::attribute::NgsiLdAttributeKind,
         value::{omitted_nulls::OmittedNulls, types::Value},
@@ -95,7 +95,7 @@ mod tests {
         for transformation in [Transformation::Geometry, Transformation::Point, Transformation::MultiPolygon] {
             assert_eq!(
                 apply(street(), assembled_property(transformation), None),
-                Err(AttributeRefusal::unusable(RequiredValue::Geometry, r#"{"street":"Ring"}"#)),
+                Err(ValueRefusal::unusable(RequiredValue::Geometry, r#"{"street":"Ring"}"#)),
                 "{transformation}"
             );
         }
@@ -266,7 +266,7 @@ mod tests {
     fn text_that_is_not_json_under_an_object_transformation_is_refused_quoting_it() {
         assert_eq!(
             apply(smallvec![json!("{not json")], property(Transformation::Object), None),
-            Err(AttributeRefusal::unusable(RequiredValue::JsonObject, "{not json"))
+            Err(ValueRefusal::unusable(RequiredValue::JsonObject, "{not json"))
         );
     }
 
@@ -275,7 +275,7 @@ mod tests {
         for text in ["[1,2]", "5", "\"k\"", "null"] {
             assert_eq!(
                 apply(smallvec![json!(text)], property(Transformation::Object), None),
-                Err(AttributeRefusal::unusable(RequiredValue::JsonObject, text)),
+                Err(ValueRefusal::unusable(RequiredValue::JsonObject, text)),
                 "{text}"
             );
         }
@@ -295,7 +295,7 @@ mod tests {
         for (part, rendering) in [(json!([1, 2]), "[1,2]"), (json!(5), "5"), (json!(true), "true")] {
             assert_eq!(
                 apply(smallvec![part], property(Transformation::Object), None),
-                Err(AttributeRefusal::unusable(RequiredValue::JsonObject, rendering)),
+                Err(ValueRefusal::unusable(RequiredValue::JsonObject, rendering)),
                 "{rendering}"
             );
         }
@@ -365,7 +365,7 @@ mod tests {
     fn text_that_is_not_json_under_a_json_transformation_is_refused_quoting_it() {
         assert_eq!(
             apply(smallvec![json!("hello")], property(Transformation::Json), None),
-            Err(AttributeRefusal::unusable(RequiredValue::Json, "hello"))
+            Err(ValueRefusal::unusable(RequiredValue::Json, "hello"))
         );
     }
 
@@ -411,7 +411,7 @@ mod tests {
     fn an_object_of_only_nulls_on_a_property_is_refused() {
         let (content, omitted) = applied_counting(smallvec![json!({"maybe": null})], property(Transformation::Object));
 
-        assert_eq!(content, Err(AttributeRefusal::unusable(RequiredValue::NonNull, r#"{"maybe":null}"#)));
+        assert_eq!(content, Err(ValueRefusal::unusable(RequiredValue::NonNull, r#"{"maybe":null}"#)));
         assert!(omitted.is_empty());
     }
 
@@ -419,7 +419,7 @@ mod tests {
     fn an_array_of_only_nulls_on_a_property_is_refused() {
         assert_eq!(
             apply(smallvec![json!([null, null])], property(Transformation::Array), None),
-            Err(AttributeRefusal::unusable(RequiredValue::NonNull, "[null,null]"))
+            Err(ValueRefusal::unusable(RequiredValue::NonNull, "[null,null]"))
         );
     }
 
@@ -502,7 +502,7 @@ mod tests {
         for text in ["not an iri", "/a/b"] {
             assert_eq!(
                 apply(smallvec![json!(text)], property(Transformation::Iri), None),
-                Err(AttributeRefusal::unusable(RequiredValue::Iri, text))
+                Err(ValueRefusal::unusable(RequiredValue::Iri, text))
             );
         }
         assert_eq!(apply(smallvec![json!("")], property(Transformation::Iri), None), Ok(None));
@@ -524,7 +524,7 @@ mod tests {
         for text in ["B-12", "http://example.org"] {
             assert_eq!(
                 apply(smallvec![json!(text)], property(Transformation::Urn), None),
-                Err(AttributeRefusal::unusable(RequiredValue::Urn, text))
+                Err(ValueRefusal::unusable(RequiredValue::Urn, text))
             );
         }
     }

@@ -1,11 +1,16 @@
-use crate::template::{
-    CompiledTemplate,
-    TemplatePart,
-    field_path::FieldPath,
-    field_reference::FieldReference,
-    filter::direct_filter::DirectFilter,
-    identifier::is_identifier,
-    resolver::RECORD_VARIABLE,
+use crate::{
+    template::{
+        CompiledTemplate,
+        TemplatePart,
+        TemplateSource,
+        field_path::FieldPath,
+        field_reference::FieldReference,
+        filter::direct_filter::DirectFilter,
+        identifier::is_identifier,
+        resolver::RECORD_VARIABLE,
+        template_origin::TemplateOrigin,
+    },
+    template_location::TemplateLocation,
 };
 use lazy_regex::regex;
 
@@ -41,13 +46,19 @@ const BOOLEAN_SEGMENTS: [&str; 4] = ["true", "True", "false", "False"];
 /// left to Tera, which either evaluates it or reports why it cannot. This is the one definition of
 /// the direct forms; classifying a template and splitting it are the same pass, so they cannot
 /// disagree.
-pub(crate) fn compile(source: &str) -> Option<CompiledTemplate> {
-    if source.contains("{%") || source.contains("{#") {
+///
+/// A plain reference keeps `source` and `location` as its origin, since a reading filter it applies
+/// can fail for one record.
+pub(crate) fn compile(source: &TemplateSource, location: &TemplateLocation) -> Option<CompiledTemplate> {
+    let text = source.as_str();
+    if text.contains("{%") || text.contains("{#") {
         return None;
     }
 
+    // The compiled template outlives the mapping the source and its location are borrowed from.
+    let origin = || TemplateOrigin::new(source.clone(), location.clone());
     let mut parts = Vec::new();
-    let mut rest = source;
+    let mut rest = text;
     while let Some((literal, opened)) = rest.split_once("{{") {
         let (body, closed) = opened.split_once("}}")?;
         if !literal.is_empty() {
@@ -62,9 +73,9 @@ pub(crate) fn compile(source: &str) -> Option<CompiledTemplate> {
 
     Some(match <[TemplatePart; 1]>::try_from(parts) {
         Ok([TemplatePart::Static(literal)]) => CompiledTemplate::Static(literal),
-        Ok([TemplatePart::Dynamic(reference)]) => CompiledTemplate::Simple(reference),
+        Ok([TemplatePart::Dynamic(reference)]) => CompiledTemplate::Simple { reference, origin: origin() },
         Err(parts) if parts.is_empty() => CompiledTemplate::Static(String::new()),
-        Err(parts) => CompiledTemplate::Composite(parts),
+        Err(parts) => CompiledTemplate::Composite { parts, origin: origin() },
     })
 }
 
@@ -127,15 +138,31 @@ fn field_path(body: &str) -> Option<FieldPath> {
 
 #[cfg(test)]
 mod tests {
-    use crate::template::{
-        CompiledTemplate,
-        TemplatePart,
-        direct_form::{compile, field_reference},
-        filter::direct_filter::DirectFilter,
-        run_variables::RunVariables,
-        template_input::TemplateInput,
+    use crate::{
+        template::{
+            CompiledTemplate,
+            TemplatePart,
+            TemplateSource,
+            direct_form::{self, field_reference},
+            filter::direct_filter::DirectFilter,
+            run_variables::RunVariables,
+            template_input::TemplateInput,
+        },
+        template_location::TemplateLocation,
+        template_site::TemplateSite,
     };
+    use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
+    use std::{path::Path, sync::Arc};
+
+    /// The direct form `source` compiles to, declared as an entity name, or `None` when it needs
+    /// Tera.
+    fn compile(source: &str) -> Option<CompiledTemplate> {
+        direct_form::compile(
+            &TemplateSource::new(source),
+            &TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::EntityName),
+        )
+    }
 
     /// The plain reference a body holds, as text, or `None` when it is not a plain reference.
     fn reference(body: &str) -> Option<String> {
@@ -150,12 +177,12 @@ mod tests {
 
     #[test]
     fn a_lone_reference_is_a_direct_lookup() {
-        assert!(matches!(compile("{{ id }}"), Some(CompiledTemplate::Simple(key)) if key.path().as_str() == "id"));
+        assert!(matches!(compile("{{ id }}"), Some(CompiledTemplate::Simple { reference: key, .. }) if key.path().as_str() == "id"));
     }
 
     #[test]
     fn literal_text_around_references_is_a_concatenation() {
-        let Some(CompiledTemplate::Composite(parts)) = compile("a{{ x }}b{{ y }}") else {
+        let Some(CompiledTemplate::Composite { parts, .. }) = compile("a{{ x }}b{{ y }}") else {
             panic!("expected a concatenation");
         };
 
@@ -168,7 +195,7 @@ mod tests {
 
     #[test]
     fn two_adjacent_references_are_a_concatenation() {
-        assert!(matches!(compile("{{ a }}{{ b }}"), Some(CompiledTemplate::Composite(parts)) if parts.len() == 2));
+        assert!(matches!(compile("{{ a }}{{ b }}"), Some(CompiledTemplate::Composite { parts, .. }) if parts.len() == 2));
     }
 
     #[test]
@@ -305,12 +332,12 @@ mod tests {
 
     #[test]
     fn a_lone_non_ascii_reference_is_a_direct_lookup() {
-        assert!(matches!(compile("{{ čas }}"), Some(CompiledTemplate::Simple(key)) if key.path().as_str() == "čas"));
+        assert!(matches!(compile("{{ čas }}"), Some(CompiledTemplate::Simple { reference: key, .. }) if key.path().as_str() == "čas"));
     }
 
     #[test]
     fn literal_text_around_a_non_ascii_reference_is_a_concatenation() {
-        let Some(CompiledTemplate::Composite(parts)) = compile("Ura-{{ čas }}") else {
+        let Some(CompiledTemplate::Composite { parts, .. }) = compile("Ura-{{ čas }}") else {
             panic!("expected a concatenation");
         };
 
@@ -322,14 +349,17 @@ mod tests {
 
     #[test]
     fn a_dotted_non_ascii_path_is_a_direct_lookup_of_both_segments() {
-        let Some(CompiledTemplate::Simple(path)) = compile("{{ ulica.številka }}") else {
+        let Some(CompiledTemplate::Simple { reference: path, .. }) = compile("{{ ulica.številka }}") else {
             panic!("expected a direct lookup");
         };
 
         assert_eq!(path.path().as_str(), "ulica.številka");
         let variables = RunVariables::none();
         let record = serde_json::json!({"ulica": {"številka": 12}});
-        assert_eq!(path.read(TemplateInput::new(&record, &variables)), serde_json::json!(12));
+        assert_eq!(
+            path.read(TemplateInput::new(&record, &variables), &mut OmittedNulls::default()),
+            Ok(serde_json::json!(12))
+        );
     }
 
     #[test]
@@ -350,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_reference_followed_by_a_direct_filter_is_a_direct_lookup() {
-        let Some(CompiledTemplate::Simple(reference)) = compile("{{ code | ascii_id }}") else {
+        let Some(CompiledTemplate::Simple { reference, .. }) = compile("{{ code | ascii_id }}") else {
             panic!("expected a direct lookup");
         };
 
@@ -360,7 +390,7 @@ mod tests {
 
     #[test]
     fn literal_text_around_a_filtered_reference_is_a_concatenation() {
-        let Some(CompiledTemplate::Composite(parts)) = compile("urn:ngsi-ld:Dataset:{{ name | ascii_id }}") else {
+        let Some(CompiledTemplate::Composite { parts, .. }) = compile("urn:ngsi-ld:Dataset:{{ name | ascii_id }}") else {
             panic!("expected a concatenation");
         };
 
@@ -415,5 +445,55 @@ mod tests {
         ] {
             assert!(compile(template).is_none(), "{template}");
         }
+    }
+
+    #[test]
+    fn a_reference_followed_only_by_reading_filters_is_a_direct_lookup() {
+        for (template, reference) in [
+            ("{{ t | as_number }}", "t | as_number"),
+            ("{{ payload|as_json }}", "payload | as_json"),
+            ("{{ stops | tokens | as_integer }}", "stops | tokens | as_integer"),
+            ("{{ this['open?'] | as_boolean }}", "open? | as_boolean"),
+        ] {
+            assert!(
+                matches!(compile(template), Some(CompiledTemplate::Simple { reference: found, .. }) if found.to_string() == reference),
+                "{template}"
+            );
+        }
+    }
+
+    #[test]
+    fn literal_text_around_a_reading_filter_is_a_concatenation() {
+        let Some(CompiledTemplate::Composite { parts, .. }) = compile("{{ t | as_number }} °C") else {
+            panic!("expected a concatenation");
+        };
+
+        assert!(matches!(
+            parts.as_slice(),
+            [TemplatePart::Dynamic(reference), TemplatePart::Static(unit)] if reference.to_string() == "t | as_number" && unit == " °C"
+        ));
+    }
+
+    #[test]
+    fn a_reading_filter_inside_a_larger_expression_needs_the_engine() {
+        for template in [
+            "{{ (t + 1) | as_number }}",
+            "{{ t | as_number | round }}",
+            "{{ s | split(pat=',') | as_integer }}",
+            "{{ t | as_number() }}",
+            "{% if open | as_boolean %}open{% endif %}",
+        ] {
+            assert!(compile(template).is_none(), "{template}");
+        }
+    }
+
+    #[test]
+    fn a_direct_lookup_keeps_where_it_was_written() {
+        let Some(CompiledTemplate::Simple { origin, .. }) = compile("{{ t | as_integer }}") else {
+            panic!("expected a direct lookup");
+        };
+
+        assert_eq!(origin.source, TemplateSource::new("{{ t | as_integer }}"));
+        assert_eq!(origin.location.site, TemplateSite::EntityName);
     }
 }

@@ -104,7 +104,7 @@ mod tests {
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use pretty_assertions::assert_eq;
 
-    fn records() -> SkippedRecords<ExpanderCode, ExpanderError> {
+    fn records() -> SkippedRecords<DiagnosticCode, ExpanderError> {
         SkippedRecords::new()
     }
 
@@ -136,7 +136,7 @@ mod tests {
             skipped
                 .groups
                 .keys()
-                .all(|reason| DiagnosticCode::from(reason.code) == DiagnosticCode::Expander(ExpanderCode::CollectionUnmatched))
+                .all(|reason| reason.code == DiagnosticCode::Expander(ExpanderCode::CollectionUnmatched))
         );
     }
 

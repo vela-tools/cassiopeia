@@ -1,16 +1,8 @@
-use crate::attribute::{
-    conversion::{
-        attribute_conversion::AttributeConversion,
-        part_merge,
-        read_context::ReadContext,
-        source_parts::SourceParts,
-        value_admission,
-        value_read::{Absence, ReadValue, ValueRead},
-        value_reading,
-    },
-    refusal::AttributeRefusal,
+use crate::attribute::conversion::{attribute_conversion::AttributeConversion, source_parts::SourceParts};
+use cassiopeia_mapping::{
+    conversion::list_conversion::ListConversion,
+    reading::{aggregate::aggregate, item_reading::read_each, read_context::ReadContext, value_admission, value_refusal::ValueRefusal},
 };
-use cassiopeia_mapping::conversion::{list_conversion::ListConversion, value_reading::ValueReading};
 use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
 use serde_json::Value as JsonValue;
 
@@ -21,31 +13,26 @@ use serde_json::Value as JsonValue;
 /// included, so the list is admitted as it is read: what a member contributes is the `valueList`
 /// itself, whatever type holds the object.
 ///
-/// The parts are gathered as the `array` transformation gathers them (see [`part_merge::aggregate`]),
-/// so a source that is no list is its one item. Kept as read, the list is admitted as any value is,
-/// without its null items (see [`value_admission::admit`]). Read one way, each item that is not null
-/// is read as that reading reads one value, and an item the reading refuses, or reads as nothing,
-/// refuses the whole list, since a list's order carries meaning and no item may vanish from it
-/// unannounced; each null item is left out and counted.
+/// The parts are gathered as the `array` transformation gathers them (see [`aggregate`]), so a
+/// source that is no list is its one item. Kept as read, the list is admitted as any value is,
+/// without its null items (see [`value_admission::admit`]). Read one way, each item is read as that
+/// reading reads one value (see [`read_each`]).
 impl AttributeConversion for ListConversion {
     type Content = Value;
     type Reading = Value;
 
-    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Value>, AttributeRefusal> {
-        let Some(items) = part_merge::aggregate(parts) else {
+    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Value>, ValueRefusal> {
+        let Some(items) = aggregate(parts) else {
             return Ok(None);
         };
 
         match self {
             ListConversion::AsRead => value_admission::admit(JsonValue::Array(items), ctx.omitted).into_value(),
-            ListConversion::Each(reading) => {
-                let items = items.into_iter().map(|item| read_item(item, reading, ctx)).collect::<Result<Vec<_>, _>>()?;
-                admit_each(items, ctx.omitted).map(Some)
-            }
+            ListConversion::Each(reading) => read_each(items, reading, ctx).map(Some),
         }
     }
 
-    fn admit(self, reading: Value, _omitted: &mut OmittedNulls) -> Result<Option<Value>, AttributeRefusal> {
+    fn admit(self, reading: Value, _omitted: &mut OmittedNulls) -> Result<Option<Value>, ValueRefusal> {
         Ok(Some(reading))
     }
 
@@ -54,63 +41,15 @@ impl AttributeConversion for ListConversion {
     }
 }
 
-/// Reads one item the way `reading` names (see [`value_reading::read_value`]), or `None` for a null
-/// item, which [`admit_each`] leaves out, refusing an item that is there but reads as nothing.
-///
-/// A blank item never reaches a reading, since gathering the list leaves it out (see
-/// [`part_merge::aggregate`]); the `json` reading text spelling `null` is an item that is there but
-/// reads as nothing, so it refuses the list, quoting it.
-///
-/// # Errors
-/// Returns the refusal of the reading, or of an item that reads as nothing (see
-/// [`AttributeRefusal::unreadable`]).
-fn read_item(item: JsonValue, reading: ValueReading, ctx: &mut ReadContext<'_>) -> Result<Option<ReadValue>, AttributeRefusal> {
-    match value_reading::read_value(item, reading, ctx)? {
-        ValueRead::Read(read) => Ok(Some(read)),
-        ValueRead::Absent(Absence::Null) => Ok(None),
-        ValueRead::Absent(Absence::Blank(text)) => Err(AttributeRefusal::unreadable(reading, &text)),
-        ValueRead::Absent(Absence::SpelledNull) => Err(AttributeRefusal::unreadable(reading, "null")),
-    }
-}
-
-/// Admits the items read one way as the list, leaving out and counting each null item.
-///
-/// What the `object` and `json` readings keep as raw JSON is admitted as an item (see
-/// [`value_admission::Admission::into_item`]).
-///
-/// # Errors
-/// Returns [`AttributeRefusal::UnusableValue`] quoting a list of only nulls, or an item that admits
-/// nothing, as not [`RequiredValue::NonNull`](crate::required_value::RequiredValue::NonNull).
-fn admit_each(items: Vec<Option<ReadValue>>, omitted: &mut OmittedNulls) -> Result<Value, AttributeRefusal> {
-    if value_admission::only_nulls(items.iter(), Option::is_none) {
-        return Err(value_admission::only_nulls_refusal(&JsonValue::from(items)));
-    }
-
-    items
-        .into_iter()
-        .filter_map(|item| match item {
-            None => {
-                omitted.array_items += 1;
-                None
-            }
-            Some(ReadValue::Value(value)) => Some(Ok(value)),
-            Some(ReadValue::Json(json)) => Some(value_admission::admit(json, omitted).into_item()),
-        })
-        .collect::<Result<Vec<Value>, AttributeRefusal>>()
-        .map(Value::Array)
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::fixtures::{apply, converted, declared, default_of, member, omitted},
-            refusal::AttributeRefusal,
-        },
-        required_value::RequiredValue,
-    };
+    use crate::attribute::conversion::fixtures::{apply, converted, declared, default_of, member, omitted};
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
-    use cassiopeia_mapping::{conversion::Conversion, transformation::Transformation};
+    use cassiopeia_mapping::{
+        conversion::Conversion,
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        transformation::Transformation,
+    };
     use cassiopeia_ngsi_ld::{
         entity::attribute::NgsiLdAttributeKind,
         value::{
@@ -201,7 +140,7 @@ mod tests {
     fn a_list_of_only_null_items_is_refused() {
         assert_eq!(
             apply(smallvec![json!([null])], default_of(NgsiLdAttributeKind::ListProperty), None),
-            Err(AttributeRefusal::unusable(RequiredValue::NonNull, "[null]"))
+            Err(ValueRefusal::unusable(RequiredValue::NonNull, "[null]"))
         );
     }
 
@@ -241,7 +180,7 @@ mod tests {
     fn an_unreadable_item_refuses_the_whole_list() {
         assert_eq!(
             apply(smallvec![json!(["1", "x"])], list(Transformation::Integer), None),
-            Err(AttributeRefusal::unusable(RequiredValue::Integer, "x"))
+            Err(ValueRefusal::unusable(RequiredValue::Integer, "x"))
         );
     }
 
@@ -285,7 +224,7 @@ mod tests {
         );
         assert_eq!(
             apply(smallvec![json!(["nope"])], list(Transformation::DateTime), None),
-            Err(AttributeRefusal::UnreadableTimestamp { text: Box::from("nope") })
+            Err(ValueRefusal::UnreadableTimestamp { text: Box::from("nope") })
         );
     }
 
@@ -297,7 +236,7 @@ mod tests {
         );
         assert_eq!(
             apply(smallvec![json!([1])], list(Transformation::Object), None),
-            Err(AttributeRefusal::unusable(RequiredValue::JsonObject, "1"))
+            Err(ValueRefusal::unusable(RequiredValue::JsonObject, "1"))
         );
     }
 
@@ -305,7 +244,7 @@ mod tests {
     fn an_item_of_only_nulls_refuses_a_typed_list() {
         assert_eq!(
             apply(smallvec![json!([{"a": null}])], list(Transformation::Object), None),
-            Err(AttributeRefusal::unusable(RequiredValue::NonNull, r#"{"a":null}"#))
+            Err(ValueRefusal::unusable(RequiredValue::NonNull, r#"{"a":null}"#))
         );
     }
 
@@ -313,7 +252,7 @@ mod tests {
     fn an_empty_item_refuses_a_typed_list() {
         assert_eq!(
             apply(smallvec![json!([{}])], list(Transformation::Object), None),
-            Err(AttributeRefusal::unusable(RequiredValue::NonNull, "{}"))
+            Err(ValueRefusal::unusable(RequiredValue::NonNull, "{}"))
         );
     }
 
@@ -354,7 +293,7 @@ mod tests {
     fn a_typed_list_of_only_null_items_is_refused() {
         assert_eq!(
             apply(smallvec![json!([null, null])], list(Transformation::Integer), None),
-            Err(AttributeRefusal::unusable(RequiredValue::NonNull, "[null,null]"))
+            Err(ValueRefusal::unusable(RequiredValue::NonNull, "[null,null]"))
         );
     }
 
@@ -362,7 +301,7 @@ mod tests {
     fn json_text_spelling_null_refuses_a_list_read_as_json() {
         assert_eq!(
             apply(smallvec![json!(["1", "null"])], list(Transformation::Json), None),
-            Err(AttributeRefusal::unusable(RequiredValue::Json, "null"))
+            Err(ValueRefusal::unusable(RequiredValue::Json, "null"))
         );
     }
 
@@ -384,7 +323,7 @@ mod tests {
         );
         assert_eq!(
             apply(smallvec![json!(["urn:ex:b", "nope"])], list(Transformation::Urn), None),
-            Err(AttributeRefusal::unusable(RequiredValue::Urn, "nope"))
+            Err(ValueRefusal::unusable(RequiredValue::Urn, "nope"))
         );
     }
 
@@ -400,7 +339,7 @@ mod tests {
     fn the_member_read_of_a_typed_list_refuses_an_unreadable_item() {
         assert_eq!(
             member(smallvec![json!(["1", "x"])], list(Transformation::Integer)).0,
-            Err(AttributeRefusal::unusable(RequiredValue::Integer, "x"))
+            Err(ValueRefusal::unusable(RequiredValue::Integer, "x"))
         );
     }
 
@@ -423,7 +362,7 @@ mod tests {
         for conversion in [default_of(NgsiLdAttributeKind::ListProperty), list(Transformation::Integer)] {
             assert_eq!(
                 member(smallvec![json!([null, null])], conversion).0,
-                Err(AttributeRefusal::unusable(RequiredValue::NonNull, "[null,null]")),
+                Err(ValueRefusal::unusable(RequiredValue::NonNull, "[null,null]")),
                 "{conversion:?}"
             );
         }

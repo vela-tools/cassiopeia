@@ -1,13 +1,18 @@
-use crate::template::{
-    CompiledTemplate,
-    TemplatePart,
-    error::{ResolutionFailure, Result},
-    filter::tokens::collect_tokens,
-    registered_template::RegisteredTemplate,
-    render_diagnosis::diagnose,
-    run_variables::VARIABLES,
-    template_input::TemplateInput,
+use crate::{
+    reading::value_refusal::ValueRefusal,
+    template::{
+        CompiledTemplate,
+        TemplatePart,
+        error::{ResolutionFailure, Result},
+        filter::tokens::collect_tokens,
+        reading_log,
+        registered_template::RegisteredTemplate,
+        render_diagnosis::diagnose,
+        run_variables::VARIABLES,
+        template_input::TemplateInput,
+    },
 };
+use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::{Map, Value as JsonValue};
 use std::{borrow::Cow, sync::Arc};
 use tera::{Context, Tera};
@@ -31,7 +36,8 @@ impl TemplateResolver {
         TemplateResolver { tera }
     }
 
-    /// Evaluates one compiled template against a source record.
+    /// Evaluates one compiled template against a source record, counting in `omitted` each null a
+    /// reading filter leaves out of the value, as the transformation it reads like counts it.
     ///
     /// Only `Expression` and `Complex` templates enter Tera; the other shapes are resolved by direct
     /// lookup, which is what keeps the common case out of the templating engine entirely. A
@@ -40,17 +46,20 @@ impl TemplateResolver {
     ///
     /// # Errors
     /// Returns a [`TemplateError`](crate::template::error::TemplateError) when a Tera template fails
-    /// to render, or an `Expression` template's rendering is not the JSON encoding of a value; it
-    /// names the template's declaration, and its [`ResolutionFailure`] names a field the record lacks
-    /// or holds as null when that is what Tera failed on.
-    pub fn resolve(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>) -> Result<JsonValue> {
+    /// to render, an `Expression` template's rendering is not the JSON encoding of a value, or a
+    /// reading filter refuses the value it reads; it names the template's declaration, and its
+    /// [`ResolutionFailure`] names a field the record lacks or holds as null when that is what Tera
+    /// failed on, or the value the reading filter refused.
+    pub fn resolve(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue> {
         match compiled {
             // The return type owns its `JsonValue`, so the literal is cloned into an owned string.
             CompiledTemplate::Static(literal) => Ok(JsonValue::String(literal.clone())),
-            CompiledTemplate::Simple(key) => Ok(key.read(input)),
-            CompiledTemplate::Composite(parts) => Ok(Self::join_complete(parts, input).map_or(JsonValue::Null, JsonValue::String)),
-            CompiledTemplate::Expression(template) => self.evaluate(template, input),
-            CompiledTemplate::Complex(template) => Ok(JsonValue::String(self.render(template, input)?)),
+            CompiledTemplate::Simple { reference, origin } => reference.read(input, omitted).map_err(|refusal| origin.unreadable(refusal)),
+            CompiledTemplate::Composite { parts, origin } => Ok(Self::join_complete(parts, input, omitted)
+                .map_err(|refusal| origin.unreadable(refusal))?
+                .map_or(JsonValue::Null, JsonValue::String)),
+            CompiledTemplate::Expression(template) => self.evaluate(template, input, omitted),
+            CompiledTemplate::Complex(template) => Ok(JsonValue::String(self.render(template, input, omitted)?)),
         }
     }
 
@@ -62,14 +71,17 @@ impl TemplateResolver {
     /// fields a template read, so an `Expression` or `Complex` template is judged by its result alone.
     /// A static literal is never absent: it reads no field, so it is complete by construction.
     ///
+    /// The value is an identifier, a scope, or a time, never an attribute's, so the nulls a reading
+    /// filter leaves out of it are not counted: there is no attribute to report them under.
+    ///
     /// # Errors
     /// Returns the errors of [`resolve`](Self::resolve).
     pub fn resolve_complete(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>) -> Result<Option<JsonValue>> {
         match compiled {
             // The return type owns its `JsonValue`, so the literal is cloned into an owned string.
             CompiledTemplate::Static(literal) => Ok(Some(JsonValue::String(literal.clone()))),
-            CompiledTemplate::Simple(_) | CompiledTemplate::Composite(_) | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
-                Ok(present(self.resolve(compiled, input)?))
+            CompiledTemplate::Simple { .. } | CompiledTemplate::Composite { .. } | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
+                Ok(present(self.resolve(compiled, input, &mut OmittedNulls::default())?))
             }
         }
     }
@@ -100,7 +112,8 @@ impl TemplateResolver {
 
     /// Resolves the templates of a list-form source, one value per template in order, or yields
     /// `None` when the list reads the record and every template that reads it resolves to an absent
-    /// value (see the private `present`).
+    /// value (see the private `present`), counting in `omitted` each null a reading filter leaves
+    /// out.
     ///
     /// The values are what [`resolve`](Self::resolve) yields, absent ones included, for the
     /// declaration's conversion to merge: a source such as `["{{ street }}", " ", "{{ no }}"]` with
@@ -111,11 +124,11 @@ impl TemplateResolver {
     ///
     /// # Errors
     /// Returns the errors of [`resolve`](Self::resolve).
-    pub fn resolve_parts(&self, templates: &[CompiledTemplate], input: TemplateInput<'_>) -> Result<Option<Vec<JsonValue>>> {
+    pub fn resolve_parts(&self, templates: &[CompiledTemplate], input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<Option<Vec<JsonValue>>> {
         let mut values = Vec::with_capacity(templates.len());
         let mut reads = Reads::Nothing;
         for template in templates {
-            let value = self.resolve(template, input)?;
+            let value = self.resolve(template, input, omitted)?;
             reads = match (reads, template) {
                 (Reads::Present, _) | (_, CompiledTemplate::Static(_)) => reads,
                 (Reads::Nothing | Reads::OnlyAbsent, _) if is_absent(&value) => Reads::OnlyAbsent,
@@ -135,14 +148,15 @@ impl TemplateResolver {
     ///
     /// An absent value, including a `Composite` with any field absent, contributes no token. The
     /// expander tokenizes a list relationship's source through this to mint one relationship object
-    /// per token.
+    /// per token. The tokens are identifiers, so the nulls a reading filter leaves out of them are
+    /// not counted, as [`resolve_complete`](Self::resolve_complete) does not count them.
     ///
     /// # Errors
     /// Returns the errors of [`resolve`](Self::resolve).
     pub fn resolve_tokens(&self, templates: &[CompiledTemplate], input: TemplateInput<'_>) -> Result<Vec<String>> {
         let mut tokens = Vec::new();
         for template in templates {
-            collect_tokens(&self.resolve(template, input)?, &mut tokens);
+            collect_tokens(&self.resolve(template, input, &mut OmittedNulls::default())?, &mut tokens);
         }
 
         Ok(tokens)
@@ -155,14 +169,22 @@ impl TemplateResolver {
     /// as nothing, would turn `Station-{{ id }}` over a record with no `id` into `Station-null` or
     /// `Station-`: a legal NGSI-LD entity id (ETSI GS CIM 009 v1.9.1 clause 4.5.1) that names an
     /// entity the source never described, into which every such record would merge.
-    fn join_complete(parts: &[TemplatePart], input: TemplateInput<'_>) -> Option<String> {
-        parts.iter().try_fold(String::with_capacity(Self::joined_capacity(parts)), |mut out, part| {
+    ///
+    /// # Errors
+    /// Returns the [`ValueRefusal`] of a value a reading filter of a part cannot read.
+    fn join_complete(parts: &[TemplatePart], input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<Option<String>, ValueRefusal> {
+        let mut out = String::with_capacity(Self::joined_capacity(parts));
+        for part in parts {
             match part {
                 TemplatePart::Static(literal) => out.push_str(literal),
-                TemplatePart::Dynamic(reference) => append_value(&mut out, &present(reference.read(input))?),
+                TemplatePart::Dynamic(reference) => match present(reference.read(input, omitted)?) {
+                    Some(value) => append_value(&mut out, &value),
+                    None => return Ok(None),
+                },
             }
-            Some(out)
-        })
+        }
+
+        Ok(Some(out))
     }
 
     /// Sizes a composite's output buffer from its known static text plus a small allowance per
@@ -184,23 +206,24 @@ impl TemplateResolver {
     /// [`typed_form`](crate::template::value_expression::typed_form)), so the rendering is either that
     /// encoding, padded only by the whitespace around the guards, or nothing at all when a guard
     /// suppressed the expression; nothing is an absent value.
-    fn evaluate(&self, template: &RegisteredTemplate, input: TemplateInput<'_>) -> Result<JsonValue> {
-        let rendered = self.render(template, input)?;
+    fn evaluate(&self, template: &RegisteredTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue> {
+        let rendered = self.render(template, input, omitted)?;
         let encoded = rendered.trim();
         if encoded.is_empty() {
             return Ok(JsonValue::Null);
         }
 
         serde_json::from_str(encoded).map_err(|source| {
-            template.fail(ResolutionFailure::Decode {
+            template.origin.fail(ResolutionFailure::Decode {
                 // The failure outlives the mapping the template is borrowed from.
-                template: template.source.clone(),
+                template: template.origin.source.clone(),
                 source,
             })
         })
     }
 
-    /// Renders a registered Tera template against a source record and its run variables.
+    /// Renders a registered Tera template against a source record and its run variables, counting in
+    /// `omitted` each null the reading filters it runs leave out.
     ///
     /// Top-level fields are inserted as bare names and the whole record is also bound to `this`, so a
     /// field whose name is not a valid Tera identifier stays reachable as `this['CO(GT)']`. The run
@@ -209,7 +232,12 @@ impl TemplateResolver {
     /// record is bound to `this` as an array instead, so a Tera expression can index it as `this[0]`;
     /// object key access, which the direct-lookup path uses, cannot be written inside a Tera
     /// expression.
-    fn render(&self, template: &RegisteredTemplate, input: TemplateInput<'_>) -> Result<String> {
+    ///
+    /// The render runs with a reading log open (see [`reading_log`]): a value a reading filter
+    /// refused is what failed the render, so the failure is that refusal, whatever Tera made of it.
+    /// The nulls left out are counted only when the render succeeds, since a failed one gives no
+    /// value to have lost them from.
+    fn render(&self, template: &RegisteredTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<String> {
         let mut context = Context::new();
         let record = input.record();
 
@@ -231,9 +259,15 @@ impl TemplateResolver {
             context.insert(RECORD_VARIABLE, record);
         }
 
-        self.tera
-            .render(template.name.as_str(), &context)
-            .map_err(|engine| template.fail(diagnose(&self.tera, template, input, engine)))
+        let (rendered, log) = reading_log::during(|| self.tera.render(template.name.as_str(), &context));
+        match (rendered, log.refusal) {
+            (Ok(text), _) => {
+                *omitted += log.omitted;
+                Ok(text)
+            }
+            (Err(_), Some(refusal)) => Err(template.origin.unreadable(refusal)),
+            (Err(engine), None) => Err(template.origin.fail(diagnose(&self.tera, template, input, engine))),
+        }
     }
 
     /// Views a record as a positional array when its keys are exactly the contiguous zero-based
@@ -302,11 +336,12 @@ pub(crate) fn printed_text(value: &JsonValue) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use crate::{
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         template::{
             CompiledTemplate,
             TemplatePart,
             TemplateSource,
-            error::ResolutionFailure,
+            error::{ResolutionFailure, TemplateError},
             field_path::FieldPath,
             field_reference::FieldReference,
             registered_template::RegisteredTemplate,
@@ -315,11 +350,15 @@ mod tests {
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_name::TemplateName,
+            template_origin::TemplateOrigin,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+    use cassiopeia_ngsi_ld::{
+        entity::{attribute_path::AttributePath, name::NameBuf},
+        value::omitted_nulls::OmittedNulls,
+    };
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value as JsonValue, json};
     use std::{
@@ -330,6 +369,24 @@ mod tests {
     /// A plain reference to `path`, with no filter.
     fn field(path: &str) -> FieldReference {
         FieldReference::new(FieldPath::new(path), Vec::new())
+    }
+
+    /// Where every template a test builds by hand is declared.
+    fn origin() -> TemplateOrigin {
+        TemplateOrigin::new(TemplateSource::new("{{ … }}"), location())
+    }
+
+    /// A lone plain reference to `path`, with no filter.
+    fn simple(path: &str) -> CompiledTemplate {
+        CompiledTemplate::Simple {
+            reference: field(path),
+            origin: origin(),
+        }
+    }
+
+    /// A concatenation of `parts`.
+    fn composite(parts: Vec<TemplatePart>) -> CompiledTemplate {
+        CompiledTemplate::Composite { parts, origin: origin() }
     }
 
     /// The empty run variables every record is read with unless a test sets some.
@@ -352,7 +409,10 @@ mod tests {
     fn resolve_with(source: &str, record: &JsonValue, variables: &RunVariables) -> JsonValue {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
-        runner.resolver().resolve(&compiled, TemplateInput::new(record, variables)).unwrap()
+        runner
+            .resolver()
+            .resolve(&compiled, TemplateInput::new(record, variables), &mut OmittedNulls::default())
+            .unwrap()
     }
 
     #[test]
@@ -414,36 +474,47 @@ mod tests {
         let resolver = TemplateRunner::new().resolver();
         let compiled = CompiledTemplate::Static("Start".to_string());
 
-        assert_eq!(resolver.resolve(&compiled, input(&json!({}))).unwrap(), json!("Start"));
+        assert_eq!(
+            resolver.resolve(&compiled, input(&json!({})), &mut OmittedNulls::default()).unwrap(),
+            json!("Start")
+        );
     }
 
     #[test]
     fn a_simple_template_reads_the_named_field() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Simple(field("count"));
+        let compiled = simple("count");
 
-        assert_eq!(resolver.resolve(&compiled, input(&json!({"count": 7}))).unwrap(), json!(7));
+        assert_eq!(
+            resolver.resolve(&compiled, input(&json!({"count": 7})), &mut OmittedNulls::default()).unwrap(),
+            json!(7)
+        );
     }
 
     #[test]
     fn a_composite_template_concatenates_and_stringifies() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(field("id"))]);
+        let compiled = composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(field("id"))]);
 
-        assert_eq!(resolver.resolve(&compiled, input(&json!({"id": 42}))).unwrap(), json!("Station-42"));
+        assert_eq!(
+            resolver.resolve(&compiled, input(&json!({"id": 42})), &mut OmittedNulls::default()).unwrap(),
+            json!("Station-42")
+        );
     }
 
     #[test]
     fn a_composite_with_every_field_present_resolves_to_its_concatenation() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![
+        let compiled = composite(vec![
             TemplatePart::Dynamic(field("first")),
             TemplatePart::Static(" ".to_string()),
             TemplatePart::Dynamic(field("last")),
         ]);
 
         assert_eq!(
-            resolver.resolve(&compiled, input(&json!({"first": "John", "last": "Doe"}))).unwrap(),
+            resolver
+                .resolve(&compiled, input(&json!({"first": "John", "last": "Doe"})), &mut OmittedNulls::default())
+                .unwrap(),
             json!("John Doe")
         );
     }
@@ -451,17 +522,21 @@ mod tests {
     #[test]
     fn a_composite_with_a_missing_null_or_empty_field_resolves_to_null_rather_than_the_text_null() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(field("id"))]);
+        let compiled = composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(field("id"))]);
 
         for record in [json!({}), json!({"id": null}), json!({"id": ""})] {
-            assert_eq!(resolver.resolve(&compiled, input(&record)).unwrap(), json!(null), "{record}");
+            assert_eq!(
+                resolver.resolve(&compiled, input(&record), &mut OmittedNulls::default()).unwrap(),
+                json!(null),
+                "{record}"
+            );
         }
     }
 
     #[test]
     fn a_complete_composite_resolves_to_its_concatenation() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![
+        let compiled = composite(vec![
             TemplatePart::Static("/".to_string()),
             TemplatePart::Dynamic(field("country")),
             TemplatePart::Static("/".to_string()),
@@ -479,7 +554,7 @@ mod tests {
     #[test]
     fn a_composite_with_a_missing_null_or_empty_field_is_incomplete() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![
+        let compiled = composite(vec![
             TemplatePart::Static("/".to_string()),
             TemplatePart::Dynamic(field("country")),
             TemplatePart::Static("/".to_string()),
@@ -498,7 +573,7 @@ mod tests {
     #[test]
     fn a_complete_composite_stringifies_a_non_string_field() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("/Zone".to_string()), TemplatePart::Dynamic(field("zone"))]);
+        let compiled = composite(vec![TemplatePart::Static("/Zone".to_string()), TemplatePart::Dynamic(field("zone"))]);
 
         assert_eq!(resolver.resolve_complete(&compiled, input(&json!({"zone": 7}))).unwrap(), Some(json!("/Zone7")));
     }
@@ -506,7 +581,7 @@ mod tests {
     #[test]
     fn a_simple_template_over_an_absent_field_is_incomplete() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Simple(field("city"));
+        let compiled = simple("city");
 
         assert_eq!(resolver.resolve_complete(&compiled, input(&json!({}))).unwrap(), None);
         assert_eq!(resolver.resolve_complete(&compiled, input(&json!({"city": ""}))).unwrap(), None);
@@ -529,11 +604,10 @@ mod tests {
         let resolver = TemplateRunner::new().resolver();
         let compiled = CompiledTemplate::Complex(RegisteredTemplate {
             name: TemplateName::for_source("{{ missing | upper }}"),
-            source: TemplateSource::new("{{ missing | upper }}"),
-            location: location(),
+            origin: TemplateOrigin::new(TemplateSource::new("{{ missing | upper }}"), location()),
         });
 
-        assert!(resolver.resolve(&compiled, input(&json!({}))).is_err());
+        assert!(resolver.resolve(&compiled, input(&json!({})), &mut OmittedNulls::default()).is_err());
     }
 
     #[test]
@@ -541,7 +615,10 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new("{{ n + 1 }}"), &location()).unwrap();
 
-        let error = runner.resolver().resolve(&compiled, input(&json!({"id": "a"}))).unwrap_err();
+        let error = runner
+            .resolver()
+            .resolve(&compiled, input(&json!({"id": "a"})), &mut OmittedNulls::default())
+            .unwrap_err();
 
         assert_eq!(error.location, location());
         assert!(matches!(error.failure.as_ref(), ResolutionFailure::MissingField { field, .. } if field.as_str() == "n"));
@@ -552,7 +629,10 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new("{{ nothere }}-{{ id | lower }}"), &location()).unwrap();
 
-        let error = runner.resolver().resolve(&compiled, input(&json!({"id": "A"}))).unwrap_err();
+        let error = runner
+            .resolver()
+            .resolve(&compiled, input(&json!({"id": "A"})), &mut OmittedNulls::default())
+            .unwrap_err();
 
         assert_eq!(
             error.failure.to_string(),
@@ -569,7 +649,11 @@ mod tests {
 
         let error = runner
             .resolver()
-            .resolve(&compiled, input(&json!({"id": "A", "address": {"street": "Main"}})))
+            .resolve(
+                &compiled,
+                input(&json!({"id": "A", "address": {"street": "Main"}})),
+                &mut OmittedNulls::default(),
+            )
             .unwrap_err();
 
         assert_eq!(
@@ -599,11 +683,14 @@ mod tests {
         let record = json!({"id": "A", "address": {}});
         let resolver = runner.resolver();
 
-        let error = resolver.resolve(&failing, input(&record)).unwrap_err();
+        let error = resolver.resolve(&failing, input(&record), &mut OmittedNulls::default()).unwrap_err();
 
         assert!(matches!(error.failure.as_ref(), ResolutionFailure::MissingField { field, .. } if field.as_str() == "address.street"));
-        assert_eq!(resolver.resolve(&defaulted, input(&record)).unwrap(), json!("none-a"));
-        assert_eq!(resolver.resolve(&guarded, input(&record)).unwrap(), json!("-a"));
+        assert_eq!(
+            resolver.resolve(&defaulted, input(&record), &mut OmittedNulls::default()).unwrap(),
+            json!("none-a")
+        );
+        assert_eq!(resolver.resolve(&guarded, input(&record), &mut OmittedNulls::default()).unwrap(), json!("-a"));
     }
 
     #[test]
@@ -611,7 +698,10 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new("{{ address.city | upper }}"), &location()).unwrap();
 
-        let error = runner.resolver().resolve(&compiled, input(&json!({"address": {"city": null}}))).unwrap_err();
+        let error = runner
+            .resolver()
+            .resolve(&compiled, input(&json!({"address": {"city": null}})), &mut OmittedNulls::default())
+            .unwrap_err();
 
         assert!(matches!(error.failure.as_ref(), ResolutionFailure::NullField { field, .. } if field.as_str() == "address.city"));
     }
@@ -621,7 +711,10 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new("{{ code | split(pat=' ') }}"), &location()).unwrap();
 
-        let error = runner.resolver().resolve(&compiled, input(&json!({"code": null}))).unwrap_err();
+        let error = runner
+            .resolver()
+            .resolve(&compiled, input(&json!({"code": null})), &mut OmittedNulls::default())
+            .unwrap_err();
 
         assert!(matches!(error.failure.as_ref(), ResolutionFailure::NullField { field, .. } if field.as_str() == "code"));
     }
@@ -631,14 +724,26 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new("{% if n %}{{ n + 1 }}{% endif %}"), &location()).unwrap();
 
-        assert_eq!(runner.resolver().resolve(&compiled, input(&json!({"id": "a"}))).unwrap(), JsonValue::Null);
-        assert_eq!(runner.resolver().resolve(&compiled, input(&json!({"n": 1}))).unwrap(), json!(2));
+        assert_eq!(
+            runner
+                .resolver()
+                .resolve(&compiled, input(&json!({"id": "a"})), &mut OmittedNulls::default())
+                .unwrap(),
+            JsonValue::Null
+        );
+        assert_eq!(
+            runner
+                .resolver()
+                .resolve(&compiled, input(&json!({"n": 1})), &mut OmittedNulls::default())
+                .unwrap(),
+            json!(2)
+        );
     }
 
     #[test]
     fn resolve_joined_concatenates_and_stringifies_numbers() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), CompiledTemplate::Simple(field("id"))];
+        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), simple("id")];
 
         assert_eq!(
             resolver.resolve_joined(&templates, input(&json!({"id": 535}))).unwrap().as_deref(),
@@ -649,7 +754,7 @@ mod tests {
     #[test]
     fn resolve_joined_of_a_lone_absent_field_is_absent_rather_than_the_text_null() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Simple(field("missing"))];
+        let templates = vec![simple("missing")];
 
         assert_eq!(resolver.resolve_joined(&templates, input(&json!({}))).unwrap(), None);
     }
@@ -657,7 +762,7 @@ mod tests {
     #[test]
     fn resolve_joined_is_absent_when_a_field_part_is_absent_rather_than_joining_the_static_parts() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), CompiledTemplate::Simple(field("id"))];
+        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), simple("id")];
 
         for record in [json!({}), json!({"id": null}), json!({"id": ""})] {
             assert_eq!(resolver.resolve_joined(&templates, input(&record)).unwrap(), None, "{record}");
@@ -666,11 +771,7 @@ mod tests {
 
     /// The list-form source `["{{ street }}", separator, "{{ no }}"]`.
     fn address(separator: &str) -> Vec<CompiledTemplate> {
-        vec![
-            CompiledTemplate::Simple(field("street")),
-            CompiledTemplate::Static(separator.to_string()),
-            CompiledTemplate::Simple(field("no")),
-        ]
+        vec![simple("street"), CompiledTemplate::Static(separator.to_string()), simple("no")]
     }
 
     #[test]
@@ -680,7 +781,9 @@ mod tests {
         for separator in [" ", ", ", "Station-"] {
             for record in [json!({}), json!({"street": null, "no": ""}), json!({"street": "", "no": null})] {
                 assert_eq!(
-                    resolver.resolve_parts(&address(separator), input(&record)).unwrap(),
+                    resolver
+                        .resolve_parts(&address(separator), input(&record), &mut OmittedNulls::default())
+                        .unwrap(),
                     None,
                     "{separator:?} {record}"
                 );
@@ -693,7 +796,9 @@ mod tests {
         let resolver = TemplateRunner::new().resolver();
 
         assert_eq!(
-            resolver.resolve_parts(&address(", "), input(&json!({"no": 7}))).unwrap(),
+            resolver
+                .resolve_parts(&address(", "), input(&json!({"no": 7})), &mut OmittedNulls::default())
+                .unwrap(),
             Some(vec![JsonValue::Null, json!(", "), json!(7)])
         );
     }
@@ -704,7 +809,7 @@ mod tests {
         let templates = vec![CompiledTemplate::Static("N/A".to_string()), CompiledTemplate::Static(" ".to_string())];
 
         assert_eq!(
-            resolver.resolve_parts(&templates, input(&json!({}))).unwrap(),
+            resolver.resolve_parts(&templates, input(&json!({})), &mut OmittedNulls::default()).unwrap(),
             Some(vec![json!("N/A"), json!(" ")])
         );
     }
@@ -715,10 +820,10 @@ mod tests {
         let source = TemplateSource::new("{% if street %}{{ street }}{% else %}unknown{% endif %}");
         let fallback = runner.compile(&source, &location()).unwrap();
         let resolver = runner.resolver();
-        let templates = vec![fallback, CompiledTemplate::Static(" ".to_string()), CompiledTemplate::Simple(field("no"))];
+        let templates = vec![fallback, CompiledTemplate::Static(" ".to_string()), simple("no")];
 
         assert_eq!(
-            resolver.resolve_parts(&templates, input(&json!({}))).unwrap(),
+            resolver.resolve_parts(&templates, input(&json!({})), &mut OmittedNulls::default()).unwrap(),
             Some(vec![json!("unknown"), json!(" "), JsonValue::Null])
         );
     }
@@ -734,10 +839,7 @@ mod tests {
     #[test]
     fn resolve_tokens_yields_no_token_for_a_composite_over_an_absent_field() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Composite(vec![
-            TemplatePart::Static("Gate-".to_string()),
-            TemplatePart::Dynamic(field("gate")),
-        ])];
+        let templates = vec![composite(vec![TemplatePart::Static("Gate-".to_string()), TemplatePart::Dynamic(field("gate"))])];
 
         assert_eq!(resolver.resolve_tokens(&templates, input(&json!({}))).unwrap(), [] as [String; 0]);
     }
@@ -745,7 +847,7 @@ mod tests {
     #[test]
     fn resolve_tokens_splits_a_delimited_source_and_drops_empties() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Simple(field("equipment"))];
+        let templates = vec![simple("equipment")];
 
         assert_eq!(
             resolver.resolve_tokens(&templates, input(&json!({"equipment": "744,  ,777"}))).unwrap(),
@@ -756,7 +858,7 @@ mod tests {
     #[test]
     fn resolve_tokens_yields_no_tokens_for_an_absent_source() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Simple(field("missing"))];
+        let templates = vec![simple("missing")];
 
         assert_eq!(resolver.resolve_tokens(&templates, input(&json!({}))).unwrap(), [] as [String; 0]);
     }
@@ -806,9 +908,7 @@ mod tests {
 
         assert_eq!(
             resolver.resolve_tokens(&filtered, input(&record)).unwrap(),
-            resolver
-                .resolve_tokens(&[CompiledTemplate::Simple(field("equipment"))], input(&record))
-                .unwrap()
+            resolver.resolve_tokens(&[simple("equipment")], input(&record)).unwrap()
         );
     }
 
@@ -817,11 +917,14 @@ mod tests {
         let mut runner = TemplateRunner::new();
         for source in ["{{ code | ascii_id }}", "{{ code | tokens }}", "Gate-{{ code | ascii_id }}"] {
             let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
-            assert!(matches!(compiled, CompiledTemplate::Simple(_) | CompiledTemplate::Composite(_)), "{source}");
+            assert!(
+                matches!(compiled, CompiledTemplate::Simple { .. } | CompiledTemplate::Composite { .. }),
+                "{source}"
+            );
 
             for record in [json!({}), json!({"code": null}), json!({"code": ""})] {
                 assert_eq!(
-                    runner.resolver().resolve(&compiled, input(&record)).unwrap(),
+                    runner.resolver().resolve(&compiled, input(&record), &mut OmittedNulls::default()).unwrap(),
                     JsonValue::Null,
                     "{source} over {record}"
                 );
@@ -837,7 +940,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            runner.resolver().resolve(&compiled, input(&json!({"name": "München Hbf"}))).unwrap(),
+            runner
+                .resolver()
+                .resolve(&compiled, input(&json!({"name": "München Hbf"})), &mut OmittedNulls::default())
+                .unwrap(),
             json!("urn:ngsi-ld:Dataset:MunchenHbf")
         );
     }
@@ -847,7 +953,13 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new("Gate-{{ code | ascii_id }}"), &location()).unwrap();
 
-        assert_eq!(runner.resolver().resolve(&compiled, input(&json!({"code": "!?"}))).unwrap(), JsonValue::Null);
+        assert_eq!(
+            runner
+                .resolver()
+                .resolve(&compiled, input(&json!({"code": "!?"})), &mut OmittedNulls::default())
+                .unwrap(),
+            JsonValue::Null
+        );
     }
 
     #[test]
@@ -856,5 +968,130 @@ mod tests {
         assert_eq!(printed_text(&json!(1.5)), "1.5");
         assert_eq!(printed_text(&json!(["a", "b"])), r#"["a","b"]"#);
         assert_eq!(printed_text(&json!(null)), "null");
+    }
+
+    /// What `source`, compiled, resolves to against `record`, with the nulls its reading filters
+    /// left out.
+    fn reading(source: &str, record: &JsonValue) -> (Result<JsonValue, TemplateError>, OmittedNulls) {
+        let mut runner = TemplateRunner::new();
+        let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
+        let mut omitted = OmittedNulls::default();
+        let resolved = runner.resolver().resolve(&compiled, input(record), &mut omitted);
+        (resolved, omitted)
+    }
+
+    /// What `source`, compiled, resolves to against `record`, expecting it to resolve.
+    fn read_through(source: &str, record: &JsonValue) -> JsonValue {
+        reading(source, record).0.unwrap()
+    }
+
+    /// The value a reading filter of `source` refused over `record`.
+    fn refused(source: &str, record: &JsonValue) -> ValueRefusal {
+        match *reading(source, record).0.unwrap_err().failure {
+            ResolutionFailure::Unreadable { refusal, .. } => refusal,
+            other @ (ResolutionFailure::MissingField { .. }
+            | ResolutionFailure::NullField { .. }
+            | ResolutionFailure::Render { .. }
+            | ResolutionFailure::Decode { .. }) => panic!("`{source}` failed otherwise: {other}"),
+        }
+    }
+
+    #[test]
+    fn a_reading_filter_reads_the_value_as_its_transformation_does() {
+        assert_eq!(read_through("{{ t | as_number }}", &json!({"t": "21,5"})), json!(21.5));
+        assert_eq!(read_through("{{ t | as_integer }}", &json!({"t": "7.9"})), json!(7));
+        assert_eq!(read_through("{{ t | as_boolean }}", &json!({"t": "Yes"})), json!(true));
+    }
+
+    #[test]
+    fn a_value_a_reading_filter_cannot_read_fails_the_template_naming_the_value() {
+        assert_eq!(
+            refused("{{ t | as_integer }}", &json!({"t": "abc"})),
+            ValueRefusal::unusable(RequiredValue::Integer, "abc")
+        );
+    }
+
+    #[test]
+    fn a_reading_filter_over_a_missing_or_empty_field_resolves_to_nothing() {
+        for record in [json!({}), json!({"t": null}), json!({"t": ""})] {
+            assert_eq!(reading("{{ t | as_number }}", &record).0.unwrap(), JsonValue::Null, "{record}");
+        }
+        assert_eq!(read_through("{{ t | as_string }}", &json!({"t": ""})), json!(""));
+    }
+
+    #[test]
+    fn a_reading_filter_inside_a_larger_expression_follows_teras_rules() {
+        assert!(matches!(
+            *reading("{{ (t + 1) | as_number }}", &json!({})).0.unwrap_err().failure,
+            ResolutionFailure::MissingField { .. }
+        ));
+    }
+
+    #[test]
+    fn a_reading_filter_inside_tera_reads_each_item_of_a_list() {
+        assert_eq!(read_through("{{ s | split(pat=',') | as_integer }}", &json!({"s": "5,12"})), json!([5, 12]));
+        assert_eq!(
+            refused("{{ s | split(pat=',') | as_integer }}", &json!({"s": "5,x"})),
+            ValueRefusal::unusable(RequiredValue::Integer, "x")
+        );
+    }
+
+    #[test]
+    fn as_json_reads_json_text_and_keeps_any_other_value() {
+        for record in [json!({"payload": r#"{"a":1}"#}), json!({"payload": {"a": 1}})] {
+            assert_eq!(read_through("{{ payload | as_json }}", &record), json!({"a": 1}), "{record}");
+        }
+        assert_eq!(
+            refused("{{ payload | as_json }}", &json!({"payload": "{oops"})),
+            ValueRefusal::unusable(RequiredValue::Json, "{oops")
+        );
+    }
+
+    #[test]
+    fn a_reading_filter_beside_literal_text_writes_what_it_read() {
+        assert_eq!(read_through("{{ t | as_number }} °C", &json!({"t": "21,5"})), json!("21.5 °C"));
+        assert_eq!(read_through("{{ t | as_number }} °C", &json!({})), JsonValue::Null);
+    }
+
+    #[test]
+    fn a_reading_filter_decides_a_condition() {
+        let condition = "{% if open | as_boolean %}open{% else %}closed{% endif %}";
+
+        assert_eq!(read_through(condition, &json!({"open": "no"})), json!("closed"));
+        assert_eq!(read_through(condition, &json!({"open": "On"})), json!("open"));
+        assert_eq!(
+            refused(condition, &json!({"open": "maybe"})),
+            ValueRefusal::unusable(RequiredValue::Boolean, "maybe")
+        );
+    }
+
+    #[test]
+    fn the_nulls_a_reading_filter_leaves_out_are_counted_with_or_without_tera() {
+        let record = json!({"tags": ["a", null, null]});
+
+        for (source, resolved) in [
+            ("{{ tags | as_string }}", json!(r#"["a"]"#)),
+            ("{{ tags | as_string | upper }}", json!(r#"["A"]"#)),
+        ] {
+            let (value, omitted) = reading(source, &record);
+            assert_eq!(value.unwrap(), resolved, "{source}");
+            assert_eq!(omitted.array_items, 2, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_template_that_fails_counts_no_null() {
+        let (resolved, omitted) = reading("{{ tags | as_string }}{{ missing + 1 }}", &json!({"tags": [null, 1]}));
+
+        assert!(resolved.is_err());
+        assert!(omitted.is_empty());
+    }
+
+    #[test]
+    fn a_refused_reading_is_reported_against_the_templates_declaration() {
+        let error = reading("Station-{{ t | as_integer }}", &json!({"t": "abc"})).0.unwrap_err();
+
+        assert_eq!(error.location, location());
+        assert!(matches!(error.failure.as_ref(), ResolutionFailure::Unreadable { template, .. } if template.as_str() == "Station-{{ t | as_integer }}"));
     }
 }

@@ -1,11 +1,8 @@
-use crate::{
-    attribute::{
-        conversion::{attribute_conversion::AttributeConversion, identifier::Identifier, read_context::ReadContext, source_parts::SourceParts, value_reading},
-        refusal::AttributeRefusal,
-    },
-    required_value::RequiredValue,
+use crate::attribute::conversion::{attribute_conversion::AttributeConversion, source_parts::SourceParts, value_reading};
+use cassiopeia_mapping::{
+    conversion::value_reading::IdentifierReading,
+    reading::{identifier::Identifier, read_context::ReadContext, required_value::RequiredValue, value_refusal::ValueRefusal},
 };
-use cassiopeia_mapping::conversion::value_reading::IdentifierReading;
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use iri_rs::IriBuf;
 use serde_json::Value as JsonValue;
@@ -22,19 +19,19 @@ impl AttributeConversion for IdentifierReading {
     type Content = IriBuf;
     type Reading = Identifier;
 
-    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Identifier>, AttributeRefusal> {
+    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Identifier>, ValueRefusal> {
         value_reading::read_identifier(parts, self, ctx.omitted)
     }
 
     /// # Errors
-    /// Returns [`AttributeRefusal::UnusableValue`] quoting a URN that `iri-rs`, which parses IRIs
+    /// Returns [`ValueRefusal::UnusableValue`] quoting a URN that `iri-rs`, which parses IRIs
     /// apart from the URN parser, does not read as an IRI, as not [`RequiredValue::Iri`].
-    fn admit(self, reading: Identifier, _omitted: &mut OmittedNulls) -> Result<Option<IriBuf>, AttributeRefusal> {
+    fn admit(self, reading: Identifier, _omitted: &mut OmittedNulls) -> Result<Option<IriBuf>, ValueRefusal> {
         match reading {
             Identifier::Iri(iri) => Ok(Some(iri)),
             Identifier::Urn(urn) => IriBuf::new(urn.to_string())
                 .map(Some)
-                .map_err(|_| AttributeRefusal::unusable(RequiredValue::Iri, urn.as_str())),
+                .map_err(|_| ValueRefusal::unusable(RequiredValue::Iri, urn.as_str())),
         }
     }
 
@@ -45,22 +42,19 @@ impl AttributeConversion for IdentifierReading {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::fixtures::{apply, declared, default_of, member},
-            refusal::AttributeRefusal,
-        },
-        required_value::RequiredValue,
-    };
+    use crate::attribute::conversion::fixtures::{apply, declared, default_of, member};
     use cassiopeia_ir::attribute_content::AttributeContent;
-    use cassiopeia_mapping::transformation::Transformation;
+    use cassiopeia_mapping::{
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        transformation::Transformation,
+    };
     use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use smallvec::smallvec;
 
-    fn vocab(part: JsonValue) -> Result<Option<AttributeContent>, AttributeRefusal> {
+    fn vocab(part: JsonValue) -> Result<Option<AttributeContent>, ValueRefusal> {
         apply(smallvec![part], default_of(NgsiLdAttributeKind::VocabProperty), None)
     }
 
@@ -86,8 +80,8 @@ mod tests {
 
     #[test]
     fn a_vocab_property_refuses_text_that_is_no_iri() {
-        assert_eq!(vocab(json!("not an iri")), Err(AttributeRefusal::unusable(RequiredValue::Iri, "not an iri")));
-        assert_eq!(vocab(json!(12)), Err(AttributeRefusal::unusable(RequiredValue::Iri, "12")));
+        assert_eq!(vocab(json!("not an iri")), Err(ValueRefusal::unusable(RequiredValue::Iri, "not an iri")));
+        assert_eq!(vocab(json!(12)), Err(ValueRefusal::unusable(RequiredValue::Iri, "12")));
     }
 
     #[test]
@@ -100,7 +94,7 @@ mod tests {
         );
         assert_eq!(
             apply(smallvec![json!("https://x.org")], urn, None),
-            Err(AttributeRefusal::unusable(RequiredValue::Urn, "https://x.org"))
+            Err(ValueRefusal::unusable(RequiredValue::Urn, "https://x.org"))
         );
     }
 

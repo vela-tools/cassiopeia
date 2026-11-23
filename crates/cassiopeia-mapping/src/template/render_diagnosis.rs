@@ -30,14 +30,14 @@ use tera::Tera;
 pub(crate) fn diagnose(tera: &Tera, template: &RegisteredTemplate, input: TemplateInput<'_>, engine: tera::Error) -> ResolutionFailure {
     let source = EngineReport::unlocated(engine);
     // The failure outlives the record and the mapping the template is borrowed from.
-    let text = template.source.clone();
+    let text = template.origin.source.clone();
     if let Some(field) = source.undefined_variable().map(FieldPath::new) {
         return ResolutionFailure::MissingField { template: text, field, source };
     }
     if !input.record().is_object() {
         return ResolutionFailure::Render { template: text, source };
     }
-    let paths = field_reads(template.source.as_str(), &read_variables(tera, template));
+    let paths = field_reads(template.origin.source.as_str(), &read_variables(tera, template));
     let mut missing = paths.iter().filter_map(|path| path.missing_prefix(input));
 
     let found = match source.undefined_field() {
@@ -75,6 +75,7 @@ mod tests {
             run_variables::RunVariables,
             template_input::TemplateInput,
             template_name::TemplateName,
+            template_origin::TemplateOrigin,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -88,8 +89,10 @@ mod tests {
     fn diagnosis(source: &str, data: &JsonValue) -> ResolutionFailure {
         let template = RegisteredTemplate {
             name: TemplateName::for_source(source),
-            source: TemplateSource::new(source),
-            location: TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::EntityName),
+            origin: TemplateOrigin::new(
+                TemplateSource::new(source),
+                TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::EntityName),
+            ),
         };
         let mut tera = Tera::default();
         tera.add_raw_template(template.name.as_str(), source).unwrap();
@@ -153,7 +156,10 @@ mod tests {
     fn missing_field(source: &str, data: &JsonValue) -> Option<String> {
         match diagnosis(source, data) {
             ResolutionFailure::MissingField { field, .. } => Some(field.to_string()),
-            ResolutionFailure::NullField { .. } | ResolutionFailure::Render { .. } | ResolutionFailure::Decode { .. } => None,
+            ResolutionFailure::NullField { .. }
+            | ResolutionFailure::Render { .. }
+            | ResolutionFailure::Unreadable { .. }
+            | ResolutionFailure::Decode { .. } => None,
         }
     }
 

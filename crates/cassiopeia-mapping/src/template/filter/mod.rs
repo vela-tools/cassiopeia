@@ -5,6 +5,7 @@ pub mod direct_filter;
 pub mod elementary;
 pub mod get;
 pub mod json_decode;
+pub(crate) mod reading;
 pub mod rounding;
 pub mod timestamp;
 pub mod tokens;
@@ -60,6 +61,26 @@ mod tests {
     fn the_ascii_id_and_tokens_filters_are_registered() {
         assert_eq!(render(r#"{{ "E 7/W" | ascii_id }}"#), "E7W");
         assert_eq!(render(r#"{{ "744 777, 320" | tokens | last }}"#), "320");
+    }
+
+    #[test]
+    fn the_reading_filters_are_registered() {
+        assert_eq!(
+            render(r#"{{ "21,5" | as_number }} {{ "7.9" | as_integer }} {{ "Yes" | as_boolean }} {{ 5 | as_string }}"#),
+            "21.5 7 true 5"
+        );
+        assert_eq!(
+            render(r#"{{ '{"a":1}' | as_json | get(key="a") }} {{ '{"a":2}' | as_object | get(key="a") }}"#),
+            "1 2"
+        );
+        assert_eq!(
+            render(r#"{{ "[1,2]" | as_array | length }} {{ "URN:Ex:a" | as_urn }} {{ "HTTP://A.org" | as_iri }}"#),
+            "2 urn:ex:a http://a.org/"
+        );
+        assert_eq!(
+            render(r#"{{ '{"type":"Point","coordinates":[1,2]}' | as_geometry | get(key="type") }}"#),
+            "Point"
+        );
     }
 
     #[test]

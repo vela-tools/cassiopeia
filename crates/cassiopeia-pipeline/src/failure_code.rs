@@ -28,7 +28,7 @@ impl From<&PipelineError> for DiagnosticCode {
             // A resolution failure is the composition's, not one stage's: the fragment resolver and
             // its two backing stores fail as one subsystem.
             PipelineError::Resolver(_) | PipelineError::EntityStore(_) | PipelineError::RelationshipStore(_) => RunCode::ResolutionFailed.into(),
-            PipelineError::Expander(error) => error.code().into(),
+            PipelineError::Expander(error) => error.code(),
             PipelineError::Extraction(error) => error.code().into(),
             PipelineError::Transformation(error) => error.code().into(),
             PipelineError::Writer(error) => writer_code(error),

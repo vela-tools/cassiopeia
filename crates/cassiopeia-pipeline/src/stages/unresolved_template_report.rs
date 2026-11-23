@@ -1,3 +1,4 @@
+use crate::stages::refusal_code::reading_code;
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -28,7 +29,8 @@ fn headline(attribute: &NameBuf, record: &UnresolvedTemplate) -> String {
 /// One diagnostic per attribute, however many entities lost it: the attribute and the code are the
 /// failure, the first entity rides on the headline and as an incidental context field, and the
 /// first failure's cause chain names the template as written with what to change, then what Tera
-/// objected to.
+/// objected to. The code is the reader's when a reading filter refused the value (see
+/// [`reading_code`]).
 pub(crate) fn unresolved_template_diagnostic(attribute: NameBuf, record: &UnresolvedTemplate) -> Diagnostic {
     let entities = minted_id(&record.entity).map(|first| ContextField::Entities {
         first,
@@ -37,7 +39,7 @@ pub(crate) fn unresolved_template_diagnostic(attribute: NameBuf, record: &Unreso
 
     DiagnosticBuilder::new(
         Severity::Warning,
-        DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable),
+        reading_code(&record.error).unwrap_or(DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable)),
         headline(&attribute, record),
     )
     .with_causes(causes_of(&record.error))

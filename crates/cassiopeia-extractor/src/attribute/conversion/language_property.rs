@@ -1,18 +1,6 @@
-use crate::{
-    attribute::{
-        conversion::{
-            attribute_conversion::AttributeConversion,
-            json_text,
-            part_merge::PartMerge,
-            read_context::ReadContext,
-            source_parts::SourceParts,
-            value_reading,
-        },
-        refusal::AttributeRefusal,
-    },
-    required_value::RequiredValue,
-};
+use crate::attribute::conversion::{attribute_conversion::AttributeConversion, json_text, part_merge::PartMerge, source_parts::SourceParts, value_reading};
 use cassiopeia_ir::attribute_content::AttributeContent;
+use cassiopeia_mapping::reading::{read_context::ReadContext, required_value::RequiredValue, value_refusal::ValueRefusal};
 use cassiopeia_ngsi_ld::{
     entity::attribute::language_property::LanguageMap,
     value::{json_payload::JsonObject, omitted_nulls::OmittedNulls, types::Value},
@@ -42,7 +30,7 @@ impl AttributeConversion for LanguageMapConversion {
     type Content = LanguageMap;
     type Reading = LanguageMap;
 
-    fn read(self, parts: SourceParts, _ctx: &mut ReadContext<'_>) -> Result<Option<LanguageMap>, AttributeRefusal> {
+    fn read(self, parts: SourceParts, _ctx: &mut ReadContext<'_>) -> Result<Option<LanguageMap>, ValueRefusal> {
         PartMerge::Text
             .merge(parts)
             .map_or(Ok(None), |value| json_text::read_object(value, RequiredValue::LanguageMap))?
@@ -50,7 +38,7 @@ impl AttributeConversion for LanguageMapConversion {
             .transpose()
     }
 
-    fn admit(self, reading: LanguageMap, _omitted: &mut OmittedNulls) -> Result<Option<LanguageMap>, AttributeRefusal> {
+    fn admit(self, reading: LanguageMap, _omitted: &mut OmittedNulls) -> Result<Option<LanguageMap>, ValueRefusal> {
         Ok(Some(reading))
     }
 
@@ -66,11 +54,11 @@ impl AttributeConversion for LanguageTextConversion {
     type Content = Value;
     type Reading = Value;
 
-    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Value>, AttributeRefusal> {
+    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Value>, ValueRefusal> {
         Ok(value_reading::read_text(parts, ctx.omitted))
     }
 
-    fn admit(self, reading: Value, _omitted: &mut OmittedNulls) -> Result<Option<Value>, AttributeRefusal> {
+    fn admit(self, reading: Value, _omitted: &mut OmittedNulls) -> Result<Option<Value>, ValueRefusal> {
         Ok(Some(reading))
     }
 
@@ -82,16 +70,16 @@ impl AttributeConversion for LanguageTextConversion {
 /// The entries of an object that can enter a `languageMap`.
 ///
 /// # Errors
-/// Returns [`AttributeRefusal::UnusableValue`] quoting the object as its compact JSON text when no
+/// Returns [`ValueRefusal::UnusableValue`] quoting the object as its compact JSON text when no
 /// entry can.
-fn language_map(entries: JsonObject) -> Result<LanguageMap, AttributeRefusal> {
+fn language_map(entries: JsonObject) -> Result<LanguageMap, ValueRefusal> {
     let map = entries
         .iter()
         .filter_map(|(language, text)| Some((LangTagBuf::new(language.clone()).ok()?, text.as_str()?.to_owned())))
         .collect::<LanguageMap>();
 
     if map.is_empty() {
-        Err(AttributeRefusal::unusable(RequiredValue::LanguageMap, &JsonValue::Object(entries).to_string()))
+        Err(ValueRefusal::unusable(RequiredValue::LanguageMap, &JsonValue::Object(entries).to_string()))
     } else {
         Ok(map)
     }
@@ -99,16 +87,11 @@ fn language_map(entries: JsonObject) -> Result<LanguageMap, AttributeRefusal> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::fixtures::{apply, converted, declared, default_of},
-            refusal::AttributeRefusal,
-        },
-        required_value::RequiredValue,
-    };
+    use crate::attribute::conversion::fixtures::{apply, converted, declared, default_of};
     use cassiopeia_ir::attribute_content::AttributeContent;
     use cassiopeia_mapping::{
         conversion::{Conversion, declaration_shape::DeclarationShape},
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         transformation::Transformation,
     };
     use cassiopeia_ngsi_ld::{
@@ -120,7 +103,7 @@ mod tests {
     use serde_json::{Value as JsonValue, json};
     use smallvec::smallvec;
 
-    fn language(part: JsonValue) -> Result<Option<AttributeContent>, AttributeRefusal> {
+    fn language(part: JsonValue) -> Result<Option<AttributeContent>, ValueRefusal> {
         apply(smallvec![part], default_of(NgsiLdAttributeKind::LanguageProperty), None)
     }
 
@@ -163,7 +146,7 @@ mod tests {
     fn plain_text_is_no_language_map_and_is_refused_quoting_the_text() {
         assert_eq!(
             language(json!("plain text")),
-            Err(AttributeRefusal::unusable(RequiredValue::LanguageMap, "plain text"))
+            Err(ValueRefusal::unusable(RequiredValue::LanguageMap, "plain text"))
         );
     }
 
@@ -171,7 +154,7 @@ mod tests {
     fn an_object_with_no_tagged_text_is_refused_quoting_its_rendering() {
         assert_eq!(
             language(json!({"not a tag!": "hello", "en": 7})),
-            Err(AttributeRefusal::unusable(RequiredValue::LanguageMap, r#"{"not a tag!":"hello","en":7}"#))
+            Err(ValueRefusal::unusable(RequiredValue::LanguageMap, r#"{"not a tag!":"hello","en":7}"#))
         );
     }
 

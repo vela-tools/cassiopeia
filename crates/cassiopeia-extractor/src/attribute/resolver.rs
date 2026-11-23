@@ -1,8 +1,7 @@
 use crate::attribute::{
-    conversion::{self, attribute_conversion::ConversionOutput, read_context::ReadContext, source_parts::SourceParts},
+    conversion::{self, attribute_conversion::ConversionOutput, source_parts::SourceParts},
     declaration_output::DeclarationOutput,
     metadata::MetadataExtractor,
-    refusal::AttributeRefusal,
     resolution_context::ResolutionContext,
     resolution_error::{ResolutionError, Result},
 };
@@ -14,6 +13,7 @@ use cassiopeia_mapping::{
         declaration_trail::{DeclarationTrail, Nesting},
         instance::AttributeInstance,
     },
+    reading::{read_context::ReadContext, value_refusal::ValueRefusal},
     template::CompiledTemplate,
 };
 use cassiopeia_ngsi_ld::{
@@ -114,8 +114,9 @@ fn resolve_instances(
             contents.push(None);
             continue;
         }
-        let parts = collect_source_parts(ctx, instance.source().as_ref(), instance.compiled_source().as_ref())?;
-        contents.push(transform(ctx, attr_name, config, parts));
+        let mut omitted = OmittedNulls::default();
+        let parts = collect_source_parts(ctx, instance.source().as_ref(), instance.compiled_source().as_ref(), &mut omitted)?;
+        contents.push(transform(ctx, attr_name, config, parts, omitted));
     }
 
     record_metadata(ctx, attr_name, config)?;
@@ -149,8 +150,9 @@ fn resolve_relationship(ctx: &mut ResolutionContext, attr_name: &NameBuf, config
 fn resolve_language_property(ctx: &mut ResolutionContext, attr_name: &NameBuf, config: &Attribute) -> Result<Option<LanguageMap>> {
     let mut language_map = LanguageMap::default();
     for (language, child_config) in config.language_map() {
-        let parts = collect_source_parts(ctx, child_config.source().as_ref(), child_config.compiled_source().as_ref())?;
-        if let Some(AttributeContent::Value(Value::String(text))) = transform(ctx, attr_name, child_config, parts)
+        let mut omitted = OmittedNulls::default();
+        let parts = collect_source_parts(ctx, child_config.source().as_ref(), child_config.compiled_source().as_ref(), &mut omitted)?;
+        if let Some(AttributeContent::Value(Value::String(text))) = transform(ctx, attr_name, child_config, parts, omitted)
             && !text.is_empty()
         {
             // The map owns its tags, which are only borrowed from the mapping's declaration.
@@ -176,15 +178,16 @@ fn resolve_object<C: ConversionOutput>(ctx: &mut ResolutionContext, attr_name: &
     let object = assemble(ctx, attr_name, config)?;
     record_metadata(ctx, attr_name, config)?;
 
-    Ok(object.and_then(|object| transform(ctx, attr_name, config, smallvec![JsonValue::Object(object)])))
+    Ok(object.and_then(|object| transform(ctx, attr_name, config, smallvec![JsonValue::Object(object)], OmittedNulls::default())))
 }
 
 /// Resolves a leaf declaration: reads its source values and applies its transformation.
 fn resolve_leaf<C: ConversionOutput>(ctx: &mut ResolutionContext, attr_name: &NameBuf, config: &Attribute) -> Result<Option<C>> {
-    let parts = collect_source_parts(ctx, config.source().as_ref(), config.compiled_source().as_ref())?;
+    let mut omitted = OmittedNulls::default();
+    let parts = collect_source_parts(ctx, config.source().as_ref(), config.compiled_source().as_ref(), &mut omitted)?;
     record_metadata(ctx, attr_name, config)?;
 
-    Ok(transform(ctx, attr_name, config, parts))
+    Ok(transform(ctx, attr_name, config, parts, omitted))
 }
 
 /// Converts one declaration's source values into what they produce where the declaration sits,
@@ -196,10 +199,17 @@ fn resolve_leaf<C: ConversionOutput>(ctx: &mut ResolutionContext, attr_name: &Na
 /// kind's default on every path. The declaration's `geometry` policy is settled here, once: one it
 /// declares none of is lossless-only.
 ///
-/// The nulls left out are recorded only when the declaration keeps a value: a refused or absent
-/// value lost the whole declaration, not some of its members.
-fn transform<C: ConversionOutput>(ctx: &ResolutionContext, attr_name: &NameBuf, config: &Attribute, parts: SourceParts) -> Option<C> {
-    let mut omitted = OmittedNulls::default();
+/// `omitted` holds the nulls the reading filters of the declaration's templates already left out of
+/// the parts, and the conversion adds the ones it leaves out. They are recorded only when the
+/// declaration keeps a value: a refused or absent value lost the whole declaration, not some of
+/// its members.
+fn transform<C: ConversionOutput>(
+    ctx: &ResolutionContext,
+    attr_name: &NameBuf,
+    config: &Attribute,
+    parts: SourceParts,
+    mut omitted: OmittedNulls,
+) -> Option<C> {
     let outcome = conversion::convert(
         parts,
         config.conversion(),
@@ -219,22 +229,22 @@ fn transform<C: ConversionOutput>(ctx: &ResolutionContext, attr_name: &NameBuf, 
 /// A refusal is not a record failure: the attribute drops, the entity is still emitted, and the run
 /// reports what was lost and why. Every conversion the resolver runs binds its outcome here, so none
 /// of them can forget to.
-fn bind_refusal<T>(ctx: &ResolutionContext, attr_name: &NameBuf, outcome: result::Result<Option<T>, AttributeRefusal>) -> Option<T> {
+fn bind_refusal<T>(ctx: &ResolutionContext, attr_name: &NameBuf, outcome: result::Result<Option<T>, ValueRefusal>) -> Option<T> {
     match outcome {
         Ok(value) => value,
-        Err(AttributeRefusal::Geometry(GeometryRefusal::Inadmissible(refusal))) => {
+        Err(ValueRefusal::Geometry(GeometryRefusal::Inadmissible(refusal))) => {
             ctx.dropped.geometries.record(ctx.path_of(attr_name), refusal);
             None
         }
-        Err(AttributeRefusal::Geometry(GeometryRefusal::OutsideWgs84(position))) => {
+        Err(ValueRefusal::Geometry(GeometryRefusal::OutsideWgs84(position))) => {
             ctx.dropped.out_of_range_geometries.record(ctx.path_of(attr_name), &position);
             None
         }
-        Err(AttributeRefusal::JsonPayload(refusal)) => {
+        Err(ValueRefusal::JsonPayload(refusal)) => {
             ctx.dropped.json_payloads.record(attr_name, refusal);
             None
         }
-        Err(AttributeRefusal::UnreadableTimestamp { text }) => {
+        Err(ValueRefusal::UnreadableTimestamp { text }) => {
             // An `observedAt` that does not read costs its attribute the qualifier whatever
             // transformation it declares, so the loss is the qualifier's, filed under that attribute.
             match ctx.observed_at_owner(attr_name) {
@@ -243,7 +253,7 @@ fn bind_refusal<T>(ctx: &ResolutionContext, attr_name: &NameBuf, outcome: result
             }
             None
         }
-        Err(AttributeRefusal::UnusableValue { required, text }) => {
+        Err(ValueRefusal::UnusableValue { required, text }) => {
             ctx.dropped.unusable_values.record(ctx.path_of(attr_name), required, &text);
             None
         }
@@ -259,14 +269,20 @@ fn bind_refusal<T>(ctx: &ResolutionContext, attr_name: &NameBuf, outcome: result
 /// none of what it reads yields no values (see [`TemplateResolver::resolve_parts`]), so its literal
 /// parts are not written alone, as a single template's would not be. Taking the source and its
 /// compiled templates as arguments lets both an [`Attribute`] and one of its [`AttributeInstance`]s
-/// be read through the same path.
+/// be read through the same path. Each null a reading filter of a template leaves out is counted in
+/// `omitted`.
 ///
 /// [`TemplateResolver::resolve_parts`]: cassiopeia_mapping::template::resolver::TemplateResolver::resolve_parts
-fn collect_source_parts(ctx: &ResolutionContext, source: Option<&JsonValue>, compiled: Option<&Vec<CompiledTemplate>>) -> Result<SourceParts> {
+fn collect_source_parts(
+    ctx: &ResolutionContext,
+    source: Option<&JsonValue>,
+    compiled: Option<&Vec<CompiledTemplate>>,
+    omitted: &mut OmittedNulls,
+) -> Result<SourceParts> {
     // The compiled form, not the source text, decides: `{{context}}` and `{{ context }}` are the
     // same reference however they are spaced.
     if matches!(source, Some(JsonValue::String(_)))
-        && matches!(compiled.map(Vec::as_slice), Some([CompiledTemplate::Simple(reference)]) if reference.is_whole_record())
+        && matches!(compiled.map(Vec::as_slice), Some([CompiledTemplate::Simple { reference, .. }]) if reference.is_whole_record())
     {
         return Ok(smallvec![ctx.input.record().clone()]);
     }
@@ -274,7 +290,7 @@ fn collect_source_parts(ctx: &ResolutionContext, source: Option<&JsonValue>, com
     let mut parts = SourceParts::new();
     match source {
         Some(JsonValue::String(literal)) => match compiled.and_then(|templates| templates.first()) {
-            Some(template) => parts.push(ctx.resolver.resolve(template, ctx.input)?),
+            Some(template) => parts.push(ctx.resolver.resolve(template, ctx.input, omitted)?),
             None => parts.push(JsonValue::String(literal.clone())),
         },
         Some(JsonValue::Array(sources)) => match compiled {
@@ -282,7 +298,7 @@ fn collect_source_parts(ctx: &ResolutionContext, source: Option<&JsonValue>, com
             Some(templates) => {
                 return Ok(ctx
                     .resolver
-                    .resolve_parts(templates, ctx.input)?
+                    .resolve_parts(templates, ctx.input, omitted)?
                     .map_or_else(SourceParts::new, SourceParts::from_vec));
             }
             None => parts.extend(sources.iter().cloned()),

@@ -1,9 +1,9 @@
-use crate::attribute::{
-    conversion::{attribute_conversion::AttributeConversion, part_merge::PartMerge, read_context::ReadContext, source_parts::SourceParts},
-    refusal::AttributeRefusal,
-};
+use crate::attribute::conversion::{attribute_conversion::AttributeConversion, part_merge::PartMerge, source_parts::SourceParts};
 use cassiopeia_geometry::target::GeometryTarget;
-use cassiopeia_mapping::conversion::value_reading::ValueReading;
+use cassiopeia_mapping::{
+    conversion::value_reading::ValueReading,
+    reading::{read_context::ReadContext, value_refusal::ValueRefusal},
+};
 use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
 use serde_json::Value as JsonValue;
 
@@ -16,18 +16,18 @@ impl AttributeConversion for GeometryTarget {
     type Content = Value;
     type Reading = Value;
 
-    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Value>, AttributeRefusal> {
+    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Value>, ValueRefusal> {
         let Some(value) = PartMerge::Structured.merge(parts).and_then(|merged| Value::from_json(merged, ctx.omitted)) else {
             return Ok(None);
         };
 
         match value.to_geometry(self, &ctx.policy)? {
             Some(geometry) => Ok(Some(Value::Geospatial(Box::new(geometry)))),
-            None => Err(AttributeRefusal::unreadable(ValueReading::Geometry(self), &value.quoted())),
+            None => Err(ValueRefusal::unreadable(ValueReading::Geometry(self), &value.quoted())),
         }
     }
 
-    fn admit(self, reading: Value, _omitted: &mut OmittedNulls) -> Result<Option<Value>, AttributeRefusal> {
+    fn admit(self, reading: Value, _omitted: &mut OmittedNulls) -> Result<Option<Value>, ValueRefusal> {
         Ok(Some(reading))
     }
 
@@ -38,14 +38,9 @@ impl AttributeConversion for GeometryTarget {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::fixtures::{apply, converted, default_of},
-            refusal::AttributeRefusal,
-        },
-        required_value::RequiredValue,
-    };
+    use crate::attribute::conversion::fixtures::{apply, converted, default_of};
     use cassiopeia_geometry::{error::GeometryError, geometry::NgsiLdGeometry, policy::GeometryPolicy, refusal::GeometryRefusal, strategy::ConversionStrategy};
+    use cassiopeia_mapping::reading::{required_value::RequiredValue, value_refusal::ValueRefusal};
     use cassiopeia_ngsi_ld::{entity::attribute::NgsiLdAttributeKind, value::types::Value};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -96,7 +91,7 @@ mod tests {
         ] {
             assert_eq!(
                 apply(smallvec![part], default_of(NgsiLdAttributeKind::GeoProperty), None),
-                Err(AttributeRefusal::unusable(RequiredValue::Geometry, quoted)),
+                Err(ValueRefusal::unusable(RequiredValue::Geometry, quoted)),
                 "{quoted}"
             );
         }
@@ -125,7 +120,7 @@ mod tests {
 
         assert_eq!(
             apply(smallvec![source], default_of(NgsiLdAttributeKind::GeoProperty), None),
-            Err(AttributeRefusal::Geometry(GeometryRefusal::Inadmissible(GeometryError::GeometryCollection)))
+            Err(ValueRefusal::Geometry(GeometryRefusal::Inadmissible(GeometryError::GeometryCollection)))
         );
     }
 }

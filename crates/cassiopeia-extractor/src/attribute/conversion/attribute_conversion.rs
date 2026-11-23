@@ -1,8 +1,6 @@
-use crate::attribute::{
-    conversion::{read_context::ReadContext, source_parts::SourceParts},
-    refusal::AttributeRefusal,
-};
+use crate::attribute::conversion::source_parts::SourceParts;
 use cassiopeia_ir::attribute_content::AttributeContent;
+use cassiopeia_mapping::reading::{read_context::ReadContext, value_refusal::ValueRefusal};
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
 
@@ -22,15 +20,15 @@ pub(crate) trait AttributeConversion: Copy {
     /// Reads the parts, or `Ok(None)` when the source carried no value.
     ///
     /// # Errors
-    /// Returns the [`AttributeRefusal`] naming what the reading could not use.
-    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Self::Reading>, AttributeRefusal>;
+    /// Returns the [`ValueRefusal`] naming what the reading could not use.
+    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Self::Reading>, ValueRefusal>;
 
     /// Admits what was read as the content of the type, counting in `omitted` each null it leaves
     /// out, or `Ok(None)` when what was read carries no value.
     ///
     /// # Errors
-    /// Returns the [`AttributeRefusal`] naming why the type cannot hold what was read.
-    fn admit(self, reading: Self::Reading, omitted: &mut OmittedNulls) -> Result<Option<Self::Content>, AttributeRefusal>;
+    /// Returns the [`ValueRefusal`] naming why the type cannot hold what was read.
+    fn admit(self, reading: Self::Reading, omitted: &mut OmittedNulls) -> Result<Option<Self::Content>, ValueRefusal>;
 
     /// The raw JSON a reading contributes to an object nested `mappings` assemble.
     fn into_json(reading: Self::Reading) -> JsonValue;
@@ -41,13 +39,13 @@ pub(crate) trait ConversionOutput: From<AttributeContent> {
     /// Converts the parts through `conversion`, or `Ok(None)` when the source carried no value.
     ///
     /// # Errors
-    /// Returns the [`AttributeRefusal`] naming what the declaration could not take.
-    fn convert<C: AttributeConversion>(conversion: C, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Self>, AttributeRefusal>;
+    /// Returns the [`ValueRefusal`] naming what the declaration could not take.
+    fn convert<C: AttributeConversion>(conversion: C, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Self>, ValueRefusal>;
 }
 
 /// An attribute's own content: what was read, admitted by the attribute's type.
 impl ConversionOutput for AttributeContent {
-    fn convert<C: AttributeConversion>(conversion: C, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<AttributeContent>, AttributeRefusal> {
+    fn convert<C: AttributeConversion>(conversion: C, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<AttributeContent>, ValueRefusal> {
         Ok(conversion
             .read(parts, ctx)?
             .map_or(Ok(None), |reading| conversion.admit(reading, ctx.omitted))?
@@ -58,7 +56,7 @@ impl ConversionOutput for AttributeContent {
 /// A member of an object nested `mappings` assemble: what was read, not admitted by the member's
 /// own type, since the type of the attribute holding the object admits it once.
 impl ConversionOutput for JsonValue {
-    fn convert<C: AttributeConversion>(conversion: C, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<JsonValue>, AttributeRefusal> {
+    fn convert<C: AttributeConversion>(conversion: C, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<JsonValue>, ValueRefusal> {
         Ok(conversion.read(parts, ctx)?.map(C::into_json))
     }
 }

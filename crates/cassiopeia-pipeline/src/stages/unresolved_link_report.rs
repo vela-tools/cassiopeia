@@ -1,3 +1,4 @@
+use crate::stages::refusal_code::reading_code;
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
@@ -29,7 +30,8 @@ fn headline(relationship: &RelationshipPath, record: &UnresolvedTemplate) -> Str
 /// One diagnostic per relationship, however many entities lost it: the relationship and the code
 /// are the failure, the first entity rides on the headline and as an incidental context field, and
 /// the first failure's cause chain names the template as written with what to change, then what
-/// Tera objected to. The code is the expander's, the stage that mints relationship objects.
+/// Tera objected to. The code is the expander's, the stage that mints relationship objects, or the
+/// reader's when a reading filter refused the value (see [`reading_code`]).
 pub(crate) fn unresolved_link_diagnostic(relationship: RelationshipPath, record: &UnresolvedTemplate) -> Diagnostic {
     let entities = minted_id(&record.entity).map(|first| ContextField::Entities {
         first,
@@ -44,7 +46,8 @@ pub(crate) fn unresolved_link_diagnostic(relationship: RelationshipPath, record:
     }
     .map(|root| ContextField::Attribute(AttributePath::top_level(root)));
 
-    DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Expander(ExpanderCode::RelationshipUnresolvable), headline)
+    let code = reading_code(&record.error).unwrap_or(DiagnosticCode::Expander(ExpanderCode::RelationshipUnresolvable));
+    DiagnosticBuilder::new(Severity::Warning, code, headline)
         .with_causes(causes_of(&record.error))
         .with_optional_context(attribute)
         .with_optional_context(entities)

@@ -16,12 +16,14 @@ cassiopeia-unit-notation.workspace = true
 cassiopeia-value-type-expansion.workspace = true
 cefact-units = "1.0.0"
 chrono = { version = "0.4.45", features = ["serde"] }
+compact_str = "0.10.0"
 derive_more = { version = "2.1.1", features = ["deref", "display", "into"] }
 deunicode = "1.6.2"
 geohash = "0.13.2"
 geojson = "1.0.0"
 getset = "0.1.7"
 indexmap = { version = "2.14.2", features = ["serde"] }
+iri-rs = "4.1.1"
 langtag = { version = "1.1.0", features = ["serde"] }
 lazy-regex = "3.6.2"
 md5 = "0.8.1"
@@ -37,6 +39,7 @@ thiserror = "2.0.21"
 typed-builder = "0.23.2"
 unicode-ident = "1.0.27"
 unicode-normalization = "0.1.26"
+urn-rs = "1.0.0"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

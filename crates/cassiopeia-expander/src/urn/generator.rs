@@ -3,11 +3,21 @@ use cassiopeia_mapping::{
     attribute::{Attribute, instance::AttributeInstance},
     mapping::Mapping,
     scope::{CompiledScope, CompiledScopeTemplate},
-    template::{CompiledTemplate, TemplatePart, filter::tokens::collect_tokens, resolver::TemplateResolver, template_input::TemplateInput},
+    template::{
+        CompiledTemplate,
+        TemplatePart,
+        filter::tokens::collect_tokens,
+        resolver::TemplateResolver,
+        template_input::TemplateInput,
+        template_origin::TemplateOrigin,
+    },
 };
-use cassiopeia_ngsi_ld::entity::{
-    name::NameBuf,
-    scope::{NgsiLdScope, ScopeBuf},
+use cassiopeia_ngsi_ld::{
+    entity::{
+        name::NameBuf,
+        scope::{NgsiLdScope, ScopeBuf},
+    },
+    value::omitted_nulls::OmittedNulls,
 };
 use serde_json::Value;
 use std::slice;
@@ -259,8 +269,8 @@ impl UrnGenerator {
     /// of its own.
     fn collect_scopes(&self, template: &CompiledScopeTemplate, input: TemplateInput<'_>, scopes: &mut Vec<ScopeBuf>) -> Result<(), ScopeError> {
         match &template.compiled {
-            CompiledTemplate::Composite(parts) => Self::refuse_non_text_parts(template, parts, input)?,
-            CompiledTemplate::Static(_) | CompiledTemplate::Simple(_) | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {}
+            CompiledTemplate::Composite { parts, origin } => Self::refuse_non_text_parts(template, parts, origin, input)?,
+            CompiledTemplate::Static(_) | CompiledTemplate::Simple { .. } | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {}
         }
 
         match self.resolver.resolve_complete(&template.compiled, input)? {
@@ -304,10 +314,23 @@ impl UrnGenerator {
 
     /// Refuses a concatenated scope template whose plain reference gives a boolean, an array or an
     /// object, none of which prints as a level the source meant.
-    fn refuse_non_text_parts(template: &CompiledScopeTemplate, parts: &[TemplatePart], input: TemplateInput<'_>) -> Result<(), ScopeError> {
+    ///
+    /// A plain reference whose reading filter refuses its value fails the template written as
+    /// `origin`. A scope holds no null, so the nulls a reading filter leaves out are not counted.
+    fn refuse_non_text_parts(
+        template: &CompiledScopeTemplate,
+        parts: &[TemplatePart],
+        origin: &TemplateOrigin,
+        input: TemplateInput<'_>,
+    ) -> Result<(), ScopeError> {
         parts.iter().try_for_each(|part| match part {
             TemplatePart::Static(_) => Ok(()),
-            TemplatePart::Dynamic(field) => match field.value(input).as_deref().and_then(NonTextShape::of) {
+            TemplatePart::Dynamic(field) => match field
+                .value(input, &mut OmittedNulls::default())
+                .map_err(|refusal| origin.unreadable(refusal))?
+                .as_deref()
+                .and_then(NonTextShape::of)
+            {
                 None | Some(NonTextShape::Number) => Ok(()),
                 Some(shape @ (NonTextShape::Boolean | NonTextShape::Array | NonTextShape::Object)) => Err(ScopeError::FieldNotText {
                     // The error outlives the record and the mapping the template is borrowed from.
@@ -325,12 +348,12 @@ impl UrnGenerator {
         // The error outlives the record and the mapping the template is borrowed from.
         let source = template.source.clone();
         match &template.compiled {
-            CompiledTemplate::Simple(field) => ScopeError::FieldNotText {
+            CompiledTemplate::Simple { reference: field, .. } => ScopeError::FieldNotText {
                 template: source,
                 field: field.clone(),
                 shape,
             },
-            CompiledTemplate::Static(_) | CompiledTemplate::Composite(_) | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
+            CompiledTemplate::Static(_) | CompiledTemplate::Composite { .. } | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
                 ScopeError::ValueNotText { template: source, shape }
             }
         }
