@@ -11,7 +11,7 @@ A record's fields are available by name. Use dot access to follow a path into ne
 {{ properties.name }}
 ~~~
 
-A `{{ }}` that holds nothing but a field reference is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. A plain reference is one of these:
+A `{{ }}` that holds nothing but a field reference, optionally followed by the [`ascii_id`](#identifier-segments) or [`tokens`](#tokens) filter, is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. The field reference is one of these:
 
 - A name, or a dotted path of names such as `properties.name`. A name starts with a letter or `_` and continues with letters, digits, and `_`. Letters outside ASCII count, so `{{ čas }}` and `{{ ulica.številka }}` are plain references.
 - `this['key']`, a single-quoted key that contains no `.` and no `\`.
@@ -19,7 +19,9 @@ A `{{ }}` that holds nothing but a field reference is a plain reference, and Cas
 
 Tera reads `true`, `false`, `none`, `null`, `not`, and a bare `this` as keywords, so `{{ none }}` is not a reference to a field called `none`. Read such a field as `{{ this['none'] }}`.
 
-A template made only of literal text and plain references, such as `Station-{{ id }}` or `{{ first }} {{ last }}`, joins them as text. Tera evaluates every other template: one with a filter, an operator, a literal, a tag, a comment, or whitespace control.
+The field reference may be followed by `| ascii_id`, `| tokens`, or a chain of the two, as in `{{ code | ascii_id }}` or `{{ codes | tokens }}`, written without arguments. Any other filter, or one of these with arguments, makes the `{{ }}` a template Tera evaluates.
+
+A template made only of literal text and plain references, such as `Station-{{ id }}`, `{{ first }} {{ last }}`, or `urn:ngsi-ld:Dataset:{{ name | ascii_id }}`, joins them as text. Tera evaluates every other template: one with another filter, an operator, a literal, a tag, a comment, or whitespace control.
 
 For a field name that is not a valid identifier, such as one with spaces, parentheses, hyphens, or punctuation, index it through `this`, which is the current record:
 
@@ -33,7 +35,7 @@ Inside a filter, an operator, or a tag, Tera reads only ASCII names. Write a fie
 
 A run's variables are read the same way, as `{{ vars.NAME }}`, from the `vars` a manifest sets or from `--var` on the command line. A bare `vars` always names them, so a source field called `vars` is read through `this`, as `{{ this['vars'] }}`. See [Run variables](manifest.md#run-variables).
 
-A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. A field that holds empty text resolves to empty text, and Cassiopeia writes the attribute with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
+A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id` or `tokens` it also resolves to nothing over a field that holds empty text, without a warning. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
 
 Inside a template that Tera evaluates, the operation decides what a missing or null field does. A filter such as `upper` or `split` fails on a missing or null field. Arithmetic, an ordering comparison such as `>`, and printing a field the record does not have fail on a missing field. Other operations treat the field as empty: `~` joins it as empty text, `==` compares it as unequal, and printing a null field prints nothing. Guard or default a field that can be absent, as in `{% if code %}{{ code | split(pat=' ') }}{% endif %}`.
 
@@ -110,10 +112,52 @@ Cassiopeia adds these filters to the built-in set.
 | Filter | Effect |
 | --- | --- |
 | `cefact_unit` | Translate a unit notation into the UN/CEFACT code that `unitCode` holds. `unitCode: { source: "{{ unit \| cefact_unit }}" }`. A text such as `µg/m³`, `ug/m3`, `https://qudt.org/vocab/unit/MicroGM-PER-M3`, or `microgram per cubic metre` becomes `GQ`. A SensorThings `unitOfMeasurement` object is read through its `definition`, then its `symbol`, then its `name`, and the first that resolves gives the code. A text that resolves to no code is written unchanged, and so is an object's `symbol`, else its `name`, else its `definition`, when none of them resolves. Null yields nothing. A number, boolean, or array fails the template. See [Unit codes](#unit-codes). |
+| `ascii_id` | Clean a value into an identifier segment exactly as `identity.entityName` is cleaned, so an identifier a mapping builds itself matches the one an identity mints. `{{ name \| ascii_id }}`. See [Identifier segments](#identifier-segments). |
 | `clean` | Fold every run of whitespace to a single space and trim the ends. `{{ name \| clean }}`. |
 | `get(key=..., default=...)` | Read `key` from a map value. It returns the entry, `default` if given, or nothing when the key is absent. Unlike Tera's built-in `get`, a missing key does not cause an error. |
 | `json_decode` | Parse a JSON string into a structured value the template can index and iterate, the decode counterpart of `json_encode`. `{{ cast \| json_decode \| first \| get(key='id') }}`. As the whole expression, it gives the decoded value itself, which `transformation: "object"` or `"array"` keeps, as do a `ListProperty` and a `JsonProperty` with no transformation. To read a whole field that holds JSON text, name the `json`, `object`, or `array` transformation instead, or declare a `JsonProperty`, which reads it with none. A non-string passes through unchanged, and empty text yields nothing. A non-empty, malformed string fails the template, so the attribute is dropped with a warning. |
 | `date_subtract_seconds(seconds=..., format=...)` | Shift a timestamp backwards by `seconds` and format it. `seconds` defaults to 0, and `format` defaults to `%Y-%m-%dT%H:%M:%SZ`. The input may be an epoch number or a textual date-time. |
+| `tokens` | Split a value into a list of identifiers exactly as a `ListRelationship` splits its `source`. `{{ codes \| tokens }}`. See [Tokens](#tokens). |
+
+### Identifier segments
+
+`ascii_id` applies the cleaning `identity.entityName` gets before it becomes the `<name>` of `urn:ngsi-ld:<Type>:<name>`. A `datasetId`, a Property that holds another entity's URN, or an IRI a mapping builds from the same field then names the same segment, as in `urn:ngsi-ld:Dataset:{{ name | ascii_id }}`.
+
+- Text that is all ASCII keeps only `A`-`Z`, `a`-`z`, `0`-`9`, `-`, and `_`. Every other character is dropped.
+- Other text is transliterated to ASCII, normalized, and filtered the same way.
+- Text with no letter or digit left gives empty text, as an identity gives no entity for it.
+- A value that is not text is cleaned as its JSON text, as an identity cleans it.
+
+| Input | Output |
+| --- | --- |
+| `E7W` | `E7W` |
+| `E 7/W` | `E7W` |
+| `München Hbf` | `MunchenHbf` |
+| `A—B` | `A--B` |
+| `-a`, `_7_` | `-a`, `_7_` |
+| `-`, `—`, `!?`, `_` | empty |
+| the number `1.5`, the boolean `true` | `15`, `true` |
+
+### Tokens
+
+`tokens` applies the splitting a `ListRelationship` `source` gets, so a `ListProperty` or any other template reads a list the same way.
+
+- Text is split on runs of whitespace and commas, and blank tokens are dropped.
+- An array contributes its items: a text item is split the same way, a number gives its text, a nested array its own items, and a null, boolean, or object item nothing.
+- A number gives its text as one token.
+- Text with no token in it, such as `" , "`, gives an empty list.
+
+| Input | Output |
+| --- | --- |
+| `"744 777"` | `["744", "777"]` |
+| `"744,777"`, `" 744 ,, 777 "` | `["744", "777"]` |
+| `["a b", "c"]` | `["a", "b", "c"]` |
+| `["744", 320, null, true]` | `["744", "320"]` |
+| `" , "` | `[]` |
+
+A `ListProperty` with `source: "{{ codes | tokens }}"` over `744 777, 320` writes `["744", "777", "320"]`.
+
+As a plain reference, `{{ code | ascii_id }}` and `{{ codes | tokens }}` resolve to nothing, with no warning, when the field is missing, null, or empty, as `identity.entityName` and a `ListRelationship` `source` do over such a field. Inside a template Tera evaluates, such as `{{ code | ascii_id | lower }}`, Tera's rules apply: a missing field fails the template, and null gives empty text or an empty list.
 
 ### Unit codes
 

@@ -1,4 +1,4 @@
-use crate::urn::cleaner::Cleaner;
+use cassiopeia_mapping::template::filter::ascii_id::ascii_id;
 
 /// A cleaned, non-empty entity identifier: the `<id>` in `urn:ngsi-ld:<Type>:<id>`.
 ///
@@ -10,19 +10,16 @@ use crate::urn::cleaner::Cleaner;
 pub(crate) struct IdSegment(String);
 
 impl IdSegment {
-    /// Cleans a raw identifier into a segment, or yields `None` when no letter or digit survives.
+    /// Cleans a raw identifier into a segment by the rule of the `ascii_id` template filter (see
+    /// [`ascii_id`]), or yields `None` when it cleans to empty text.
     ///
-    /// Raw text made only of characters the [`Cleaner`] drops (`"!!"`, say) is as absent as empty
-    /// text: both would leave the identifier segment empty. So is text that cleans to separators
-    /// alone: a placeholder such as `-` or `—` (transliterated to `--`) names no record, and minting
-    /// it would merge every record carrying that placeholder into one `urn:ngsi-ld:<Type>:--`.
+    /// Raw text made only of characters the cleaning drops (`"!!"`, say) is as absent as empty text:
+    /// both would leave the identifier segment empty. So is text that cleans to separators alone: a
+    /// placeholder such as `-` or `—` (transliterated to `--`) names no record, and minting it would
+    /// merge every record carrying that placeholder into one `urn:ngsi-ld:<Type>:--`.
     pub(crate) fn clean(raw_id: &str) -> Option<IdSegment> {
-        let cleaned = Cleaner::clean(raw_id);
-        if cleaned.chars().any(char::is_alphanumeric) {
-            Some(IdSegment(cleaned))
-        } else {
-            None
-        }
+        let cleaned = ascii_id(raw_id);
+        (!cleaned.is_empty()).then_some(IdSegment(cleaned))
     }
 
     /// The segment's text.

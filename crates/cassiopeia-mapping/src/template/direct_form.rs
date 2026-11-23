@@ -1,4 +1,12 @@
-use crate::template::{CompiledTemplate, TemplatePart, field_path::FieldPath, identifier::is_identifier, resolver::RECORD_VARIABLE};
+use crate::template::{
+    CompiledTemplate,
+    TemplatePart,
+    field_path::FieldPath,
+    field_reference::FieldReference,
+    filter::direct_filter::DirectFilter,
+    identifier::is_identifier,
+    resolver::RECORD_VARIABLE,
+};
 use lazy_regex::regex;
 
 /// Head identifiers a bare reference may not start with, because Tera does not read them as a
@@ -28,7 +36,7 @@ const BOOLEAN_SEGMENTS: [&str; 4] = ["true", "True", "false", "False"];
 /// Tera.
 ///
 /// A template resolves directly when it holds no `{%` tag and no `{#` comment, and every `{{` is
-/// closed by a `}}` around exactly one field reference (see [`field_reference`]). Text outside the
+/// closed by a `}}` around exactly one plain reference (see [`field_reference`]). Text outside the
 /// delimiters is literal, exactly as Tera emits it. Anything else, malformed templates included, is
 /// left to Tera, which either evaluates it or reports why it cannot. This is the one definition of
 /// the direct forms; classifying a template and splitting it are the same pass, so they cannot
@@ -54,14 +62,34 @@ pub(crate) fn compile(source: &str) -> Option<CompiledTemplate> {
 
     Some(match <[TemplatePart; 1]>::try_from(parts) {
         Ok([TemplatePart::Static(literal)]) => CompiledTemplate::Static(literal),
-        Ok([TemplatePart::Dynamic(key)]) => CompiledTemplate::Simple(key),
+        Ok([TemplatePart::Dynamic(reference)]) => CompiledTemplate::Simple(reference),
         Err(parts) if parts.is_empty() => CompiledTemplate::Static(String::new()),
         Err(parts) => CompiledTemplate::Composite(parts),
     })
 }
 
-/// Reads the body of one `{{ }}` as a field reference, or returns `None` when it is any other
+/// Reads the body of one `{{ }}` as a plain reference, or returns `None` when it is any other
 /// expression.
+///
+/// A plain reference is a field path (see [`field_path`]) followed by any number of
+/// [`DirectFilter`]s, each written as `|` and the filter's name with no arguments, with the ASCII
+/// whitespace Tera skips around them: `code | ascii_id`, `codes|tokens`. The filters are read from
+/// the end of the body, so a `|` inside a quoted `this['a|b']` key is never taken for one.
+fn field_reference(body: &str) -> Option<FieldReference> {
+    let mut filters = Vec::new();
+    let mut rest = body;
+    while let Some((head, name)) = rest.rsplit_once('|')
+        && let Ok(filter) = name.trim_matches(|character: char| character.is_ascii_whitespace()).parse::<DirectFilter>()
+    {
+        filters.push(filter);
+        rest = head;
+    }
+    filters.reverse();
+
+    Some(FieldReference::new(field_path(rest)?, filters))
+}
+
+/// Reads a field path, or returns `None` when the text is any other expression.
 ///
 /// The grammar is the subset of Tera's expression syntax whose meaning a [`FieldPath`] reproduces
 /// exactly, surrounded by the ASCII whitespace Tera skips inside delimiters:
@@ -74,9 +102,9 @@ pub(crate) fn compile(source: &str) -> Option<CompiledTemplate> {
 ///   reads one key) and no `\` (Tera unescapes it);
 /// - `this[n]`, a decimal column index that Tera's lexer accepts as an integer, named by its value.
 ///
-/// A `-` whitespace-control marker, an operator, a filter, a call, or a literal makes the body
+/// A `-` whitespace-control marker, an operator, a filter, a call, or a literal makes the text
 /// something else, as does whitespace between the tokens of a path.
-fn field_reference(body: &str) -> Option<FieldPath> {
+fn field_path(body: &str) -> Option<FieldPath> {
     let reference = body.trim_matches(|character: char| character.is_ascii_whitespace());
 
     if let Some(captures) = regex!(r"^this\[(?:'([^'.\\]*)'|([0-9]+))\]$").captures(reference) {
@@ -103,14 +131,15 @@ mod tests {
         CompiledTemplate,
         TemplatePart,
         direct_form::{compile, field_reference},
+        filter::direct_filter::DirectFilter,
         run_variables::RunVariables,
         template_input::TemplateInput,
     };
     use pretty_assertions::assert_eq;
 
-    /// The field path a body reads, as text, or `None` when it is not a field reference.
+    /// The plain reference a body holds, as text, or `None` when it is not a plain reference.
     fn reference(body: &str) -> Option<String> {
-        field_reference(body).map(|path| path.to_string())
+        field_reference(body).map(|reference| reference.to_string())
     }
 
     #[test]
@@ -121,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_lone_reference_is_a_direct_lookup() {
-        assert!(matches!(compile("{{ id }}"), Some(CompiledTemplate::Simple(key)) if key.as_str() == "id"));
+        assert!(matches!(compile("{{ id }}"), Some(CompiledTemplate::Simple(key)) if key.path().as_str() == "id"));
     }
 
     #[test]
@@ -133,7 +162,7 @@ mod tests {
         assert!(matches!(
             parts.as_slice(),
             [TemplatePart::Static(a), TemplatePart::Dynamic(x), TemplatePart::Static(b), TemplatePart::Dynamic(y)]
-                if a == "a" && x.as_str() == "x" && b == "b" && y.as_str() == "y"
+                if a == "a" && x.path().as_str() == "x" && b == "b" && y.path().as_str() == "y"
         ));
     }
 
@@ -197,8 +226,8 @@ mod tests {
 
     #[test]
     fn a_vars_key_on_this_reads_the_record_while_a_bare_vars_path_reads_the_run_variables() {
-        assert_eq!(field_reference("this['vars']").unwrap().record_key(), Some("vars"));
-        assert_eq!(field_reference("vars.network").unwrap().record_key(), None);
+        assert_eq!(field_reference("this['vars']").unwrap().path().record_key(), Some("vars"));
+        assert_eq!(field_reference("vars.network").unwrap().path().record_key(), None);
     }
 
     #[test]
@@ -276,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_lone_non_ascii_reference_is_a_direct_lookup() {
-        assert!(matches!(compile("{{ čas }}"), Some(CompiledTemplate::Simple(key)) if key.as_str() == "čas"));
+        assert!(matches!(compile("{{ čas }}"), Some(CompiledTemplate::Simple(key)) if key.path().as_str() == "čas"));
     }
 
     #[test]
@@ -287,7 +316,7 @@ mod tests {
 
         assert!(matches!(
             parts.as_slice(),
-            [TemplatePart::Static(prefix), TemplatePart::Dynamic(key)] if prefix == "Ura-" && key.as_str() == "čas"
+            [TemplatePart::Static(prefix), TemplatePart::Dynamic(key)] if prefix == "Ura-" && key.path().as_str() == "čas"
         ));
     }
 
@@ -297,7 +326,7 @@ mod tests {
             panic!("expected a direct lookup");
         };
 
-        assert_eq!(path.as_str(), "ulica.številka");
+        assert_eq!(path.path().as_str(), "ulica.številka");
         let variables = RunVariables::none();
         let record = serde_json::json!({"ulica": {"številka": 12}});
         assert_eq!(path.read(TemplateInput::new(&record, &variables)), serde_json::json!(12));
@@ -317,5 +346,74 @@ mod tests {
         }
         assert!(compile("{{ č as }}").is_none());
         assert!(compile("{{ č-a }}").is_none());
+    }
+
+    #[test]
+    fn a_reference_followed_by_a_direct_filter_is_a_direct_lookup() {
+        let Some(CompiledTemplate::Simple(reference)) = compile("{{ code | ascii_id }}") else {
+            panic!("expected a direct lookup");
+        };
+
+        assert_eq!(reference.path().as_str(), "code");
+        assert_eq!(reference.to_string(), "code | ascii_id");
+    }
+
+    #[test]
+    fn literal_text_around_a_filtered_reference_is_a_concatenation() {
+        let Some(CompiledTemplate::Composite(parts)) = compile("urn:ngsi-ld:Dataset:{{ name | ascii_id }}") else {
+            panic!("expected a concatenation");
+        };
+
+        assert!(matches!(
+            parts.as_slice(),
+            [TemplatePart::Static(prefix), TemplatePart::Dynamic(reference)]
+                if prefix == "urn:ngsi-ld:Dataset:" && reference.to_string() == "name | ascii_id"
+        ));
+    }
+
+    #[test]
+    fn direct_filters_are_read_however_they_are_spaced_and_chained() {
+        assert_eq!(reference("codes|tokens").as_deref(), Some("codes | tokens"));
+        assert_eq!(reference(" codes \t|\n tokens | ascii_id ").as_deref(), Some("codes | tokens | ascii_id"));
+        assert_eq!(reference("this[2] | tokens").as_deref(), Some("2 | tokens"));
+        assert_eq!(reference("čas | ascii_id").as_deref(), Some("čas | ascii_id"));
+    }
+
+    #[test]
+    fn a_bar_inside_a_quoted_key_is_part_of_the_key() {
+        assert_eq!(field_reference("this['a|ascii_id']").unwrap().path().as_str(), "a|ascii_id");
+
+        let filtered = field_reference("this['a|b'] | tokens").unwrap();
+        assert_eq!(filtered.path().as_str(), "a|b");
+        assert_eq!(filtered, field_reference("this['a|b']|tokens").unwrap());
+    }
+
+    #[test]
+    fn a_filtered_reference_holds_its_filters_in_written_order() {
+        let reference = field_reference("codes | tokens | ascii_id").unwrap();
+
+        assert_eq!(reference.to_string(), "codes | tokens | ascii_id");
+        assert_ne!(reference, field_reference("codes | ascii_id | tokens").unwrap());
+        assert_eq!(
+            field_reference("code | ascii_id").unwrap().to_string(),
+            format!("code | {}", DirectFilter::AsciiId)
+        );
+    }
+
+    #[test]
+    fn any_other_filter_or_a_direct_filter_with_arguments_needs_the_engine() {
+        for template in [
+            "{{ code | ascii_id | upper }}",
+            "{{ code | upper | ascii_id }}",
+            "{{ code | ascii_id() }}",
+            "{{ code | tokens(sep=',') }}",
+            "{{ | ascii_id }}",
+            "{{ code || ascii_id }}",
+            "{{ code | \u{a0}ascii_id }}",
+            "{{ code | asciiId }}",
+            "Station-{{ code | ascii_id | lower }}",
+        ] {
+            assert!(compile(template).is_none(), "{template}");
+        }
     }
 }

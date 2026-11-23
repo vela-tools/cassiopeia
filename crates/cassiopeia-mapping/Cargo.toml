@@ -17,6 +17,7 @@ cassiopeia-value-type-expansion.workspace = true
 cefact-units = "1.0.0"
 chrono = { version = "0.4.45", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["deref", "display", "into"] }
+deunicode = "1.6.2"
 geohash = "0.13.2"
 geojson = "1.0.0"
 getset = "0.1.7"
@@ -35,6 +36,7 @@ tera-contrib = { version = "0.3.0", features = ["base64", "date", "filesize_form
 thiserror = "2.0.21"
 typed-builder = "0.23.2"
 unicode-ident = "1.0.27"
+unicode-normalization = "0.1.26"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

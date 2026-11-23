@@ -1,10 +1,13 @@
+pub mod ascii_id;
 pub mod cefact_unit;
 pub mod clean;
+pub mod direct_filter;
 pub mod elementary;
 pub mod get;
 pub mod json_decode;
 pub mod rounding;
 pub mod timestamp;
+pub mod tokens;
 pub mod trigonometry;
 
 use crate::template::{
@@ -21,6 +24,7 @@ pub fn register(registrar: &mut Registrar) {
     registrar.filter("get", get);
     registrar.filter("date_subtract_seconds", date_subtract_seconds);
     cefact_unit::register(registrar);
+    direct_filter::register(registrar);
     elementary::register(registrar);
     json_decode::register(registrar);
     rounding::register(registrar);
@@ -50,6 +54,12 @@ mod tests {
     #[test]
     fn the_clean_filter_is_registered() {
         assert_eq!(render(r#"{{ "Main   Street " | clean }}"#), "Main Street");
+    }
+
+    #[test]
+    fn the_ascii_id_and_tokens_filters_are_registered() {
+        assert_eq!(render(r#"{{ "E 7/W" | ascii_id }}"#), "E7W");
+        assert_eq!(render(r#"{{ "744 777, 320" | tokens | last }}"#), "320");
     }
 
     #[test]

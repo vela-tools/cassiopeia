@@ -7,6 +7,7 @@ pub mod engine_report;
 pub mod error;
 pub mod field_path;
 pub(crate) mod field_reads;
+pub mod field_reference;
 pub mod filter;
 pub mod function;
 pub(crate) mod identifier;
@@ -25,7 +26,7 @@ pub mod template_name;
 pub mod value_expression;
 pub mod vocabulary;
 
-use crate::template::{field_path::FieldPath, registered_template::RegisteredTemplate};
+use crate::template::{field_reference::FieldReference, registered_template::RegisteredTemplate};
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
 
@@ -61,10 +62,11 @@ pub enum CompiledTemplate {
     /// A literal with no interpolation, such as `Start`.
     Static(String),
 
-    /// A single field reference, such as `{{ field }}`, resolved by direct lookup.
-    Simple(FieldPath),
+    /// A single plain reference, such as `{{ field }}` or `{{ code | ascii_id }}`, resolved by direct
+    /// lookup.
+    Simple(FieldReference),
 
-    /// A concatenation of literals and field references, such as `Station-{{ id }}`.
+    /// A concatenation of literals and plain references, such as `Station-{{ id }}`.
     Composite(Vec<TemplatePart>),
 
     /// A template whose whole output is one expression needing filters, arithmetic, or a guard,
@@ -88,8 +90,8 @@ pub enum TemplatePart {
     /// Literal text, emitted as-is.
     Static(String),
 
-    /// A source field path, looked up per record.
-    Dynamic(FieldPath),
+    /// A plain reference, looked up per record.
+    Dynamic(FieldReference),
 }
 
 #[cfg(test)]

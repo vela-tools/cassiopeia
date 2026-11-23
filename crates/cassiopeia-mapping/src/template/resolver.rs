@@ -2,13 +2,14 @@ use crate::template::{
     CompiledTemplate,
     TemplatePart,
     error::{ResolutionFailure, Result},
+    filter::tokens::collect_tokens,
     registered_template::RegisteredTemplate,
     render_diagnosis::diagnose,
     run_variables::VARIABLES,
     template_input::TemplateInput,
 };
 use serde_json::{Map, Value as JsonValue};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 use tera::{Context, Tera};
 
 /// The variable a template reads the whole record through, so it can reach any field, one whose
@@ -89,7 +90,7 @@ impl TemplateResolver {
         let mut combined = String::new();
         for template in templates {
             match self.resolve_complete(template, input)? {
-                Some(value) => append_value(&mut combined, value),
+                Some(value) => append_value(&mut combined, &value),
                 None => return Ok(None),
             }
         }
@@ -129,19 +130,19 @@ impl TemplateResolver {
         })
     }
 
-    /// Resolves several templates and splits their combined output into identifier tokens.
+    /// Resolves several templates and splits their combined output into identifier tokens, by the
+    /// rule of the `tokens` filter (see [`collect_tokens`]).
     ///
-    /// A resolved array contributes one token per element and a string one per whitespace- or
-    /// comma-separated token, empty tokens dropped so they cannot mint an empty URN. An absent value,
-    /// including a `Composite` with any field absent, contributes no token. The expander tokenizes a
-    /// list relationship's source through this to mint one relationship object per token.
+    /// An absent value, including a `Composite` with any field absent, contributes no token. The
+    /// expander tokenizes a list relationship's source through this to mint one relationship object
+    /// per token.
     ///
     /// # Errors
     /// Returns the errors of [`resolve`](Self::resolve).
     pub fn resolve_tokens(&self, templates: &[CompiledTemplate], input: TemplateInput<'_>) -> Result<Vec<String>> {
         let mut tokens = Vec::new();
         for template in templates {
-            collect_identifiers(self.resolve(template, input)?, &mut tokens);
+            collect_tokens(&self.resolve(template, input)?, &mut tokens);
         }
 
         Ok(tokens)
@@ -158,7 +159,7 @@ impl TemplateResolver {
         parts.iter().try_fold(String::with_capacity(Self::joined_capacity(parts)), |mut out, part| {
             match part {
                 TemplatePart::Static(literal) => out.push_str(literal),
-                TemplatePart::Dynamic(key) => append_value(&mut out, present(key.read(input))?),
+                TemplatePart::Dynamic(reference) => append_value(&mut out, &present(reference.read(input))?),
             }
             Some(out)
         })
@@ -265,7 +266,7 @@ fn present(value: JsonValue) -> Option<JsonValue> {
 }
 
 /// Whether a resolved value is absent: null, or empty text.
-const fn is_absent(value: &JsonValue) -> bool {
+pub(crate) const fn is_absent(value: &JsonValue) -> bool {
     match value {
         JsonValue::Null => true,
         JsonValue::String(text) => text.is_empty(),
@@ -284,48 +285,18 @@ enum Reads {
     Present,
 }
 
-/// Appends one field value to a composite's output, a string as its text and anything else as its
-/// JSON rendering.
-fn append_value(out: &mut String, value: JsonValue) {
-    match value {
-        JsonValue::String(text) => out.push_str(&text),
-        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_)) => {
-            out.push_str(&other.to_string());
-        }
-    }
+/// Appends one field value to a composite's output, as its printed text (see [`printed_text`]).
+fn append_value(out: &mut String, value: &JsonValue) {
+    out.push_str(&printed_text(value));
 }
 
-/// Appends the identifiers a resolved source contributes: every element of an array (recursively),
-/// and every whitespace- or comma-separated token of a string. Empty tokens are skipped so they
-/// cannot mint an empty URN; a number contributes its text; null, booleans, and objects contribute
-/// nothing.
-///
-/// Exposed for the expander's uncompiled-source fallback, which tokenizes a raw literal source that
-/// never went through the resolver; every compiled path goes through
-/// [`resolve_tokens`](TemplateResolver::resolve_tokens) instead.
-pub fn collect_identifiers(value: JsonValue, identifiers: &mut Vec<String>) {
+/// The text a value is printed as where a template joins it into text: a string as itself, and any
+/// other value as its compact JSON text.
+pub(crate) fn printed_text(value: &JsonValue) -> Cow<'_, str> {
     match value {
-        JsonValue::Array(elements) => {
-            for element in elements {
-                collect_identifiers(element, identifiers);
-            }
-        }
-        JsonValue::String(text) => {
-            identifiers.extend(
-                text.split(is_identifier_separator)
-                    .map(str::trim)
-                    .filter(|token| !token.is_empty())
-                    .map(str::to_string),
-            );
-        }
-        JsonValue::Number(number) => identifiers.push(number.to_string()),
-        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Object(_) => {}
+        JsonValue::String(text) => Cow::Borrowed(text),
+        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_)) => Cow::Owned(other.to_string()),
     }
-}
-
-/// Whether `character` separates identifiers in a delimited list-relationship source.
-const fn is_identifier_separator(character: char) -> bool {
-    character.is_whitespace() || character == ','
 }
 
 #[cfg(test)]
@@ -337,8 +308,9 @@ mod tests {
             TemplateSource,
             error::ResolutionFailure,
             field_path::FieldPath,
+            field_reference::FieldReference,
             registered_template::RegisteredTemplate,
-            resolver::collect_identifiers,
+            resolver::printed_text,
             run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
@@ -354,6 +326,11 @@ mod tests {
         path::Path,
         sync::{Arc, LazyLock},
     };
+
+    /// A plain reference to `path`, with no filter.
+    fn field(path: &str) -> FieldReference {
+        FieldReference::new(FieldPath::new(path), Vec::new())
+    }
 
     /// The empty run variables every record is read with unless a test sets some.
     static NO_VARIABLES: LazyLock<RunVariables> = LazyLock::new(RunVariables::none);
@@ -443,7 +420,7 @@ mod tests {
     #[test]
     fn a_simple_template_reads_the_named_field() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Simple(FieldPath::new("count"));
+        let compiled = CompiledTemplate::Simple(field("count"));
 
         assert_eq!(resolver.resolve(&compiled, input(&json!({"count": 7}))).unwrap(), json!(7));
     }
@@ -451,7 +428,7 @@ mod tests {
     #[test]
     fn a_composite_template_concatenates_and_stringifies() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(FieldPath::new("id"))]);
+        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(field("id"))]);
 
         assert_eq!(resolver.resolve(&compiled, input(&json!({"id": 42}))).unwrap(), json!("Station-42"));
     }
@@ -460,9 +437,9 @@ mod tests {
     fn a_composite_with_every_field_present_resolves_to_its_concatenation() {
         let resolver = TemplateRunner::new().resolver();
         let compiled = CompiledTemplate::Composite(vec![
-            TemplatePart::Dynamic(FieldPath::new("first")),
+            TemplatePart::Dynamic(field("first")),
             TemplatePart::Static(" ".to_string()),
-            TemplatePart::Dynamic(FieldPath::new("last")),
+            TemplatePart::Dynamic(field("last")),
         ]);
 
         assert_eq!(
@@ -474,7 +451,7 @@ mod tests {
     #[test]
     fn a_composite_with_a_missing_null_or_empty_field_resolves_to_null_rather_than_the_text_null() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(FieldPath::new("id"))]);
+        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("Station-".to_string()), TemplatePart::Dynamic(field("id"))]);
 
         for record in [json!({}), json!({"id": null}), json!({"id": ""})] {
             assert_eq!(resolver.resolve(&compiled, input(&record)).unwrap(), json!(null), "{record}");
@@ -486,9 +463,9 @@ mod tests {
         let resolver = TemplateRunner::new().resolver();
         let compiled = CompiledTemplate::Composite(vec![
             TemplatePart::Static("/".to_string()),
-            TemplatePart::Dynamic(FieldPath::new("country")),
+            TemplatePart::Dynamic(field("country")),
             TemplatePart::Static("/".to_string()),
-            TemplatePart::Dynamic(FieldPath::new("city")),
+            TemplatePart::Dynamic(field("city")),
         ]);
 
         assert_eq!(
@@ -504,9 +481,9 @@ mod tests {
         let resolver = TemplateRunner::new().resolver();
         let compiled = CompiledTemplate::Composite(vec![
             TemplatePart::Static("/".to_string()),
-            TemplatePart::Dynamic(FieldPath::new("country")),
+            TemplatePart::Dynamic(field("country")),
             TemplatePart::Static("/".to_string()),
-            TemplatePart::Dynamic(FieldPath::new("city")),
+            TemplatePart::Dynamic(field("city")),
         ]);
 
         for record in [
@@ -521,7 +498,7 @@ mod tests {
     #[test]
     fn a_complete_composite_stringifies_a_non_string_field() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("/Zone".to_string()), TemplatePart::Dynamic(FieldPath::new("zone"))]);
+        let compiled = CompiledTemplate::Composite(vec![TemplatePart::Static("/Zone".to_string()), TemplatePart::Dynamic(field("zone"))]);
 
         assert_eq!(resolver.resolve_complete(&compiled, input(&json!({"zone": 7}))).unwrap(), Some(json!("/Zone7")));
     }
@@ -529,7 +506,7 @@ mod tests {
     #[test]
     fn a_simple_template_over_an_absent_field_is_incomplete() {
         let resolver = TemplateRunner::new().resolver();
-        let compiled = CompiledTemplate::Simple(FieldPath::new("city"));
+        let compiled = CompiledTemplate::Simple(field("city"));
 
         assert_eq!(resolver.resolve_complete(&compiled, input(&json!({}))).unwrap(), None);
         assert_eq!(resolver.resolve_complete(&compiled, input(&json!({"city": ""}))).unwrap(), None);
@@ -661,7 +638,7 @@ mod tests {
     #[test]
     fn resolve_joined_concatenates_and_stringifies_numbers() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), CompiledTemplate::Simple(FieldPath::new("id"))];
+        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), CompiledTemplate::Simple(field("id"))];
 
         assert_eq!(
             resolver.resolve_joined(&templates, input(&json!({"id": 535}))).unwrap().as_deref(),
@@ -672,7 +649,7 @@ mod tests {
     #[test]
     fn resolve_joined_of_a_lone_absent_field_is_absent_rather_than_the_text_null() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Simple(FieldPath::new("missing"))];
+        let templates = vec![CompiledTemplate::Simple(field("missing"))];
 
         assert_eq!(resolver.resolve_joined(&templates, input(&json!({}))).unwrap(), None);
     }
@@ -680,7 +657,7 @@ mod tests {
     #[test]
     fn resolve_joined_is_absent_when_a_field_part_is_absent_rather_than_joining_the_static_parts() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), CompiledTemplate::Simple(FieldPath::new("id"))];
+        let templates = vec![CompiledTemplate::Static("Airport-".to_string()), CompiledTemplate::Simple(field("id"))];
 
         for record in [json!({}), json!({"id": null}), json!({"id": ""})] {
             assert_eq!(resolver.resolve_joined(&templates, input(&record)).unwrap(), None, "{record}");
@@ -690,9 +667,9 @@ mod tests {
     /// The list-form source `["{{ street }}", separator, "{{ no }}"]`.
     fn address(separator: &str) -> Vec<CompiledTemplate> {
         vec![
-            CompiledTemplate::Simple(FieldPath::new("street")),
+            CompiledTemplate::Simple(field("street")),
             CompiledTemplate::Static(separator.to_string()),
-            CompiledTemplate::Simple(FieldPath::new("no")),
+            CompiledTemplate::Simple(field("no")),
         ]
     }
 
@@ -738,11 +715,7 @@ mod tests {
         let source = TemplateSource::new("{% if street %}{{ street }}{% else %}unknown{% endif %}");
         let fallback = runner.compile(&source, &location()).unwrap();
         let resolver = runner.resolver();
-        let templates = vec![
-            fallback,
-            CompiledTemplate::Static(" ".to_string()),
-            CompiledTemplate::Simple(FieldPath::new("no")),
-        ];
+        let templates = vec![fallback, CompiledTemplate::Static(" ".to_string()), CompiledTemplate::Simple(field("no"))];
 
         assert_eq!(
             resolver.resolve_parts(&templates, input(&json!({}))).unwrap(),
@@ -763,7 +736,7 @@ mod tests {
         let resolver = TemplateRunner::new().resolver();
         let templates = vec![CompiledTemplate::Composite(vec![
             TemplatePart::Static("Gate-".to_string()),
-            TemplatePart::Dynamic(FieldPath::new("gate")),
+            TemplatePart::Dynamic(field("gate")),
         ])];
 
         assert_eq!(resolver.resolve_tokens(&templates, input(&json!({}))).unwrap(), [] as [String; 0]);
@@ -772,7 +745,7 @@ mod tests {
     #[test]
     fn resolve_tokens_splits_a_delimited_source_and_drops_empties() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Simple(FieldPath::new("equipment"))];
+        let templates = vec![CompiledTemplate::Simple(field("equipment"))];
 
         assert_eq!(
             resolver.resolve_tokens(&templates, input(&json!({"equipment": "744,  ,777"}))).unwrap(),
@@ -783,7 +756,7 @@ mod tests {
     #[test]
     fn resolve_tokens_yields_no_tokens_for_an_absent_source() {
         let resolver = TemplateRunner::new().resolver();
-        let templates = vec![CompiledTemplate::Simple(FieldPath::new("missing"))];
+        let templates = vec![CompiledTemplate::Simple(field("missing"))];
 
         assert_eq!(resolver.resolve_tokens(&templates, input(&json!({}))).unwrap(), [] as [String; 0]);
     }
@@ -825,34 +798,63 @@ mod tests {
     }
 
     #[test]
-    fn an_array_source_yields_one_identifier_per_element() {
-        let mut identifiers = Vec::new();
-        collect_identifiers(json!(["744", "777", 320]), &mut identifiers);
+    fn resolve_tokens_splits_a_source_read_through_the_tokens_filter_as_it_splits_the_field() {
+        let mut runner = TemplateRunner::new();
+        let filtered = vec![runner.compile(&TemplateSource::new("{{ equipment | tokens }}"), &location()).unwrap()];
+        let resolver = runner.resolver();
+        let record = json!({"equipment": "744,  ,777 320"});
 
-        assert_eq!(identifiers, ["744", "777", "320"]);
+        assert_eq!(
+            resolver.resolve_tokens(&filtered, input(&record)).unwrap(),
+            resolver
+                .resolve_tokens(&[CompiledTemplate::Simple(field("equipment"))], input(&record))
+                .unwrap()
+        );
     }
 
     #[test]
-    fn a_delimited_string_source_splits_into_identifiers() {
-        let mut identifiers = Vec::new();
-        collect_identifiers(json!("744 777"), &mut identifiers);
+    fn a_filtered_reference_over_a_missing_null_or_empty_field_resolves_to_nothing_without_tera() {
+        let mut runner = TemplateRunner::new();
+        for source in ["{{ code | ascii_id }}", "{{ code | tokens }}", "Gate-{{ code | ascii_id }}"] {
+            let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
+            assert!(matches!(compiled, CompiledTemplate::Simple(_) | CompiledTemplate::Composite(_)), "{source}");
 
-        assert_eq!(identifiers, ["744", "777"]);
+            for record in [json!({}), json!({"code": null}), json!({"code": ""})] {
+                assert_eq!(
+                    runner.resolver().resolve(&compiled, input(&record)).unwrap(),
+                    JsonValue::Null,
+                    "{source} over {record}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn empty_tokens_between_separators_are_skipped() {
-        let mut identifiers = Vec::new();
-        collect_identifiers(json!("744,  ,777"), &mut identifiers);
+    fn a_composite_with_a_filtered_reference_joins_the_filtered_text() {
+        let mut runner = TemplateRunner::new();
+        let compiled = runner
+            .compile(&TemplateSource::new("urn:ngsi-ld:Dataset:{{ name | ascii_id }}"), &location())
+            .unwrap();
 
-        assert_eq!(identifiers, ["744", "777"]);
+        assert_eq!(
+            runner.resolver().resolve(&compiled, input(&json!({"name": "München Hbf"}))).unwrap(),
+            json!("urn:ngsi-ld:Dataset:MunchenHbf")
+        );
     }
 
     #[test]
-    fn a_null_source_yields_no_identifiers() {
-        let mut identifiers = Vec::new();
-        collect_identifiers(json!(null), &mut identifiers);
+    fn a_composite_whose_filtered_reference_cleans_to_nothing_is_absent() {
+        let mut runner = TemplateRunner::new();
+        let compiled = runner.compile(&TemplateSource::new("Gate-{{ code | ascii_id }}"), &location()).unwrap();
 
-        assert_eq!(identifiers, [] as [String; 0]);
+        assert_eq!(runner.resolver().resolve(&compiled, input(&json!({"code": "!?"}))).unwrap(), JsonValue::Null);
+    }
+
+    #[test]
+    fn a_value_prints_as_its_text_or_its_compact_json() {
+        assert_eq!(printed_text(&json!("E 7/W")), "E 7/W");
+        assert_eq!(printed_text(&json!(1.5)), "1.5");
+        assert_eq!(printed_text(&json!(["a", "b"])), r#"["a","b"]"#);
+        assert_eq!(printed_text(&json!(null)), "null");
     }
 }
