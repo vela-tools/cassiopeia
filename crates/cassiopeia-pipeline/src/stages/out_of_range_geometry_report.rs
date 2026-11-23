@@ -8,6 +8,9 @@ use cassiopeia_diagnostic::{
 };
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
+/// The code a geometry with a position outside WGS 84 is published under, wherever it was read.
+pub(crate) const OUT_OF_RANGE_CODE: DiagnosticCode = DiagnosticCode::Geometry(GeometryCode::CoordinatesOutOfRange);
+
 /// The diagnostic naming one declaration whose geometries carried a position outside WGS 84.
 ///
 /// One diagnostic per declaration, however many records lost their geometry. The headline names
@@ -21,7 +24,7 @@ pub(crate) fn out_of_range_geometry_diagnostic(attribute: AttributePath, record:
         record.example
     );
 
-    DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Geometry(GeometryCode::CoordinatesOutOfRange), headline)
+    DiagnosticBuilder::new(Severity::Warning, OUT_OF_RANGE_CODE, headline)
         .with_context(ContextField::Attribute(attribute))
         .with_occurrences(record.occurrences())
         .build()

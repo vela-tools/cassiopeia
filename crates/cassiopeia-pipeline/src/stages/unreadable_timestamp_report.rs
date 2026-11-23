@@ -13,7 +13,7 @@ use cassiopeia_unreadable_timestamps::{attribute_loss::AttributeLoss, timestamp_
 ///
 /// The three losses look the same to a mapping author (a source spelling Cassiopeia does not read),
 /// but they cost different things, so each publishes its own code.
-const fn code(loss: TimestampLoss) -> DiagnosticCode {
+pub(crate) const fn code(loss: TimestampLoss) -> DiagnosticCode {
     match loss {
         TimestampLoss::AttributeValue => DiagnosticCode::Extractor(ExtractorCode::TimestampUnreadable),
         TimestampLoss::ObservedAt => DiagnosticCode::Transform(TransformCode::ObservedAtUnreadable),

@@ -1,32 +1,29 @@
 pub(crate) mod attribute_conversion;
 pub(crate) mod geo_property;
-pub(crate) mod identifier;
 pub(crate) mod json_property;
 pub(crate) mod json_text;
 pub(crate) mod language_property;
 pub(crate) mod list_property;
 pub(crate) mod part_merge;
 pub(crate) mod property;
-pub(crate) mod read_context;
 pub(crate) mod source_parts;
-pub(crate) mod value_admission;
-pub(crate) mod value_read;
 pub(crate) mod value_reading;
 pub(crate) mod vocab_property;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
+#[cfg(test)]
+mod reading_filter_agreement;
 
-use crate::attribute::{
-    conversion::{
-        attribute_conversion::ConversionOutput,
-        language_property::{LanguageMapConversion, LanguageTextConversion},
-        read_context::ReadContext,
-        source_parts::SourceParts,
-    },
-    refusal::AttributeRefusal,
+use crate::attribute::conversion::{
+    attribute_conversion::ConversionOutput,
+    language_property::{LanguageMapConversion, LanguageTextConversion},
+    source_parts::SourceParts,
 };
-use cassiopeia_mapping::conversion::Conversion;
+use cassiopeia_mapping::{
+    conversion::Conversion,
+    reading::{read_context::ReadContext, value_refusal::ValueRefusal},
+};
 
 /// Converts the source values collected for one declaration into what it produces as `O`: an
 /// attribute's own content, or the raw JSON a member of an object nested `mappings` assemble
@@ -43,8 +40,8 @@ use cassiopeia_mapping::conversion::Conversion;
 /// `Ok(None)` means the source carried no value.
 ///
 /// # Errors
-/// Returns the [`AttributeRefusal`] naming what the declaration could not take.
-pub(crate) fn convert<O: ConversionOutput>(parts: SourceParts, conversion: Conversion, ctx: &mut ReadContext<'_>) -> Result<Option<O>, AttributeRefusal> {
+/// Returns the [`ValueRefusal`] naming what the declaration could not take.
+pub(crate) fn convert<O: ConversionOutput>(parts: SourceParts, conversion: Conversion, ctx: &mut ReadContext<'_>) -> Result<Option<O>, ValueRefusal> {
     match conversion {
         Conversion::Property(conversion) => O::convert(conversion, parts, ctx),
         Conversion::ListProperty(conversion) => O::convert(conversion, parts, ctx),

@@ -1,10 +1,13 @@
+use derive_more::AddAssign;
+
 /// The JSON nulls one reading of JSON into a [`Value`](crate::value::types::Value) left out, counted
 /// by where they sat.
 ///
 /// A null cannot sit anywhere inside an NGSI-LD Value (ETSI GS CIM 009 v1.9.1 clauses 3.1 and
 /// 4.5.0), so reading JSON leaves each one out and counts it here, letting the stage that read the
-/// source report what the value lost.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// source report what the value lost. Counts taken by several readings of one value add up, field
+/// by field.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, AddAssign)]
 pub struct OmittedNulls {
     /// Array items that were null.
     pub array_items: u64,
@@ -23,6 +26,7 @@ impl OmittedNulls {
 #[cfg(test)]
 mod tests {
     use crate::value::omitted_nulls::OmittedNulls;
+    use pretty_assertions::assert_eq;
 
     #[test]
     fn a_fresh_count_is_empty() {
@@ -44,6 +48,26 @@ mod tests {
                 object_members: 1,
             }
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn counts_add_up_field_by_field() {
+        let mut total = OmittedNulls {
+            array_items: 1,
+            object_members: 2,
+        };
+        total += OmittedNulls {
+            array_items: 3,
+            object_members: 0,
+        };
+
+        assert_eq!(
+            total,
+            OmittedNulls {
+                array_items: 4,
+                object_members: 2,
+            }
         );
     }
 }

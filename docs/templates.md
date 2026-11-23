@@ -11,7 +11,7 @@ A record's fields are available by name. Use dot access to follow a path into ne
 {{ properties.name }}
 ~~~
 
-A `{{ }}` that holds nothing but a field reference, optionally followed by the [`ascii_id`](#identifier-segments) or [`tokens`](#tokens) filter, is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. The field reference is one of these:
+A `{{ }}` that holds nothing but a field reference, optionally followed by the [`ascii_id`](#identifier-segments) or [`tokens`](#tokens) filter or a [reading filter](#reading-filters), is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. The field reference is one of these:
 
 - A name, or a dotted path of names such as `properties.name`. A name starts with a letter or `_` and continues with letters, digits, and `_`. Letters outside ASCII count, so `{{ čas }}` and `{{ ulica.številka }}` are plain references.
 - `this['key']`, a single-quoted key that contains no `.` and no `\`.
@@ -19,9 +19,9 @@ A `{{ }}` that holds nothing but a field reference, optionally followed by the [
 
 Tera reads `true`, `false`, `none`, `null`, `not`, and a bare `this` as keywords, so `{{ none }}` is not a reference to a field called `none`. Read such a field as `{{ this['none'] }}`.
 
-The field reference may be followed by `| ascii_id`, `| tokens`, or a chain of the two, as in `{{ code | ascii_id }}` or `{{ codes | tokens }}`, written without arguments. Any other filter, or one of these with arguments, makes the `{{ }}` a template Tera evaluates.
+The field reference may be followed by `| ascii_id`, `| tokens`, a reading filter such as `| as_number`, or a chain of them, as in `{{ code | ascii_id }}`, `{{ codes | tokens }}`, or `{{ t | as_number }}`, written without arguments. Any other filter, or one of these with arguments, makes the `{{ }}` a template Tera evaluates.
 
-A template made only of literal text and plain references, such as `Station-{{ id }}`, `{{ first }} {{ last }}`, or `urn:ngsi-ld:Dataset:{{ name | ascii_id }}`, joins them as text. Tera evaluates every other template: one with another filter, an operator, a literal, a tag, a comment, or whitespace control.
+A template made only of literal text and plain references, such as `Station-{{ id }}`, `{{ first }} {{ last }}`, `urn:ngsi-ld:Dataset:{{ name | ascii_id }}`, or `{{ t | as_number }} °C`, joins them as text. Tera evaluates every other template: one with another filter, an operator, a literal, a tag, a comment, or whitespace control.
 
 For a field name that is not a valid identifier, such as one with spaces, parentheses, hyphens, or punctuation, index it through `this`, which is the current record:
 
@@ -35,7 +35,7 @@ Inside a filter, an operator, or a tag, Tera reads only ASCII names. Write a fie
 
 A run's variables are read the same way, as `{{ vars.NAME }}`, from the `vars` a manifest sets or from `--var` on the command line. A bare `vars` always names them, so a source field called `vars` is read through `this`, as `{{ this['vars'] }}`. See [Run variables](manifest.md#run-variables).
 
-A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id` or `tokens` it also resolves to nothing over a field that holds empty text, without a warning. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
+A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id`, `tokens`, or a reading filter other than `as_string`, it also resolves to nothing over a field that holds empty text, without a warning; `as_string` keeps the empty text, as the `string` transformation does. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
 
 Inside a template that Tera evaluates, the operation decides what a missing or null field does. A filter such as `upper` or `split` fails on a missing or null field. Arithmetic, an ordering comparison such as `>`, and printing a field the record does not have fail on a missing field. Other operations treat the field as empty: `~` joins it as empty text, `==` compares it as unequal, and printing a null field prints nothing. Guard or default a field that can be absent, as in `{% if code %}{{ code | split(pat=' ') }}{% endif %}`.
 
@@ -71,6 +71,7 @@ When a template's whole output is one `{{ }}` expression, the attribute receives
 - `get` gives the entry with its own type.
 - `geo_convert`, `geo_centroid`, and `geo_bbox` give a GeoJSON geometry object.
 - `dms_point` and `geohash` give text.
+- A [reading filter](#reading-filters) gives the value it read: `as_number` and `as_integer` a number, `as_boolean` a boolean, `as_array` an array, `as_object` an object, `as_json` whatever the text encodes, and `as_geometry` a GeoJSON geometry object.
 
 This is how a text source such as CSV builds a list value from one cell:
 
@@ -113,9 +114,10 @@ Cassiopeia adds these filters to the built-in set.
 | --- | --- |
 | `cefact_unit` | Translate a unit notation into the UN/CEFACT code that `unitCode` holds. `unitCode: { source: "{{ unit \| cefact_unit }}" }`. A text such as `µg/m³`, `ug/m3`, `https://qudt.org/vocab/unit/MicroGM-PER-M3`, or `microgram per cubic metre` becomes `GQ`. A SensorThings `unitOfMeasurement` object is read through its `definition`, then its `symbol`, then its `name`, and the first that resolves gives the code. A text that resolves to no code is written unchanged, and so is an object's `symbol`, else its `name`, else its `definition`, when none of them resolves. Null yields nothing. A number, boolean, or array fails the template. See [Unit codes](#unit-codes). |
 | `ascii_id` | Clean a value into an identifier segment exactly as `identity.entityName` is cleaned, so an identifier a mapping builds itself matches the one an identity mints. `{{ name \| ascii_id }}`. See [Identifier segments](#identifier-segments). |
+| `as_string`, `as_number`, `as_integer`, `as_boolean`, `as_json`, `as_array`, `as_object`, `as_iri`, `as_urn`, `as_geometry` | Read a value the way the matching transformation reads it, with the same result and the same warning: `as_number` as `float` does, `as_integer` as `integer` does, and so on. `{{ t \| as_number }} °C`. See [Reading filters](#reading-filters). |
 | `clean` | Fold every run of whitespace to a single space and trim the ends. `{{ name \| clean }}`. |
 | `get(key=..., default=...)` | Read `key` from a map value. It returns the entry, `default` if given, or nothing when the key is absent. Unlike Tera's built-in `get`, a missing key does not cause an error. |
-| `json_decode` | Parse a JSON string into a structured value the template can index and iterate, the decode counterpart of `json_encode`. `{{ cast \| json_decode \| first \| get(key='id') }}`. As the whole expression, it gives the decoded value itself, which `transformation: "object"` or `"array"` keeps, as do a `ListProperty` and a `JsonProperty` with no transformation. To read a whole field that holds JSON text, name the `json`, `object`, or `array` transformation instead, or declare a `JsonProperty`, which reads it with none. A non-string passes through unchanged, and empty text yields nothing. A non-empty, malformed string fails the template, so the attribute is dropped with a warning. |
+| `json_decode` | Parse a JSON string into a structured value the template can index and iterate, the decode counterpart of `json_encode`. `{{ cast \| json_decode \| first \| get(key='id') }}`. As the whole expression, it gives the decoded value itself, which `transformation: "object"` or `"array"` keeps, as do a `ListProperty` and a `JsonProperty` with no transformation. To read a whole field that holds JSON text, name the `json`, `object`, or `array` transformation instead, or declare a `JsonProperty`, which reads it with none. A non-string passes through unchanged, and empty text yields nothing. A non-empty, malformed string fails the template, so the attribute is dropped with a warning. `as_json` decodes the same way, but counts malformed text under `extractor-json-text-unreadable`, as the `json` transformation does. |
 | `date_subtract_seconds(seconds=..., format=...)` | Shift a timestamp backwards by `seconds` and format it. `seconds` defaults to 0, and `format` defaults to `%Y-%m-%dT%H:%M:%SZ`. The input may be an epoch number or a textual date-time. |
 | `tokens` | Split a value into a list of identifiers exactly as a `ListRelationship` splits its `source`. `{{ codes \| tokens }}`. See [Tokens](#tokens). |
 
@@ -158,6 +160,42 @@ Cassiopeia adds these filters to the built-in set.
 A `ListProperty` with `source: "{{ codes | tokens }}"` over `744 777, 320` writes `["744", "777", "320"]`.
 
 As a plain reference, `{{ code | ascii_id }}` and `{{ codes | tokens }}` resolve to nothing, with no warning, when the field is missing, null, or empty, as `identity.entityName` and a `ListRelationship` `source` do over such a field. Inside a template Tera evaluates, such as `{{ code | ascii_id | lower }}`, Tera's rules apply: a missing field fails the template, and null gives empty text or an empty list.
+
+### Reading filters
+
+A transformation reads a declaration's whole value: `float` reads `"21,5"` as `21.5`, and `boolean` reads `"yes"` as `true`. A reading filter reads one value inside a template the same way, before the template goes on with it: one expression of a composite, as in `{{ t | as_number }} °C`, the condition of a tag, as in `{% if open | as_boolean %}`, or each item of a list a filter produced. Each filter runs the reader of its transformation, with the same results and the same warnings.
+
+| Filter | Reads | Warns under |
+| --- | --- | --- |
+| `as_string` | Text as it is; a number or boolean as its text; an array or object as its compact JSON text. The reader of `string`. | `extractor-null-dropped`, for a `null` left out of an array or object |
+| `as_number` | A JSON number; a boolean as `1` or `0`; decimal text with `.` or `,`, trimmed and with one pair of surrounding quotes removed. The reader of `float`. | `extractor-number-unreadable` |
+| `as_integer` | Integer text, trimmed and with one pair of surrounding quotes removed; a fraction, as a number or as text with `.` or `,`, truncated toward zero; a boolean as `0` or `1`; 64-bit range. The reader of `integer`. | `extractor-number-unreadable` |
+| `as_boolean` | `true`, `yes`, `on`, `1` and `false`, `no`, `off`, `0` in any case; a number as true unless zero. The reader of `boolean`. | `extractor-boolean-unreadable` |
+| `as_json` | Text as the JSON it encodes; a value that is not text as it is. The reader of `json`. | `extractor-json-text-unreadable` |
+| `as_array` | Its parts gathered into one array: an array contributes its items, JSON array text its decoded items, a null or blank part nothing. The reader of `array`. | `extractor-null-dropped`; `extractor-value-only-null` when nothing but `null` was in it |
+| `as_object` | A JSON object, or text that reads as one. The reader of `object`. | `extractor-object-misshapen` |
+| `as_iri` | An absolute IRI (RFC 3987), trimmed, written in its normal form. The reader of `iri`. | `extractor-iri-unreadable` |
+| `as_urn` | A URN (RFC 8141), trimmed, written in its normal form. The reader of `urn`. | `extractor-urn-unreadable` |
+| `as_geometry` | A GeoJSON geometry, as an object or as its JSON text. The reader of `geometry`. | `extractor-geometry-unreadable`, or the code a `geometry` transformation counts a geometry it cannot hold under |
+
+- **Lists.** `as_number`, `as_integer`, `as_boolean`, `as_iri`, and `as_urn` read an array item by item, as a `ListProperty` declaring that transformation reads its items: `{{ stops | split(pat=',') | as_integer }}` gives an array of integers. A blank item is left out, and a `null` item is left out under `extractor-null-dropped`. The other filters read an array as the table says.
+- **Unreadable values.** A value the filter cannot read fails the template, so it costs what a template failure costs where the template sits (see [When a template fails](#when-a-template-fails)). The run warns under the reader's code, quoting the value, instead of `extractor-template-unresolvable`.
+- **Absent values.** A plain reference followed only by reading filters, such as `{{ t | as_number }}`, resolves to nothing, with no warning, when the field is missing or null, as the plain reference alone does. Empty text is read as the matching transformation reads it: `as_string` keeps it, and every other filter gives nothing. A reading filter inside a larger Tera expression follows Tera's rules, so `{{ (t + 1) | as_number }}` over a record with no `t` fails to render.
+- **The declaration still reads the result.** As for any template whose whole output is one expression (see [Keep a value's type](#keep-a-values-type)), the declaration's `transformation`, or its type's default, then reads what the filter gave. A `Property` without a transformation writes a number or a boolean as its text, and a `ListProperty` without one keeps each item as it is.
+- **`json_decode` keeps working.** `as_json` is the reading-filter form of the same decoding. It differs only in that malformed text is counted under `extractor-json-text-unreadable`, where `json_decode` counts it under `extractor-template-unresolvable`.
+
+| Template | Record | Gives |
+| --- | --- | --- |
+| `{{ t \| as_number }}` | `t` is `"21,5"` | `21.5` |
+| `{{ t \| as_integer }}` | `t` is `"7.9"` | `7` |
+| `{{ t \| as_boolean }}` | `t` is `"Yes"` | `true` |
+| `{{ t \| as_string }}` | `t` is `""` | `""` |
+| `{{ t \| as_number }}` | no `t`, or `t` is `""` | nothing |
+| `{{ t \| as_number }} °C` | `t` is `"21,5"` | `"21.5 °C"` |
+| `{% if open \| as_boolean %}open{% else %}closed{% endif %}` | `open` is `"no"` | `"closed"` |
+| `{{ s \| split(pat=',') \| as_integer }}` | `s` is `"5,12"` | `[5, 12]` |
+| `{{ payload \| as_json }}` | `payload` is `"{\"a\":1}"` or `{"a": 1}` | `{"a": 1}` |
+| `{{ t \| as_integer }}` | `t` is `"abc"` | fails, under `extractor-number-unreadable` |
 
 ### Unit codes
 
@@ -299,6 +337,14 @@ A nested field is named by its path, down to the first part the record does not 
 ~~~
 
 Any other failure reads `` `…` failed to render ``. Run with `-v` to see Tera's reason and how many entities lost the attribute. The run summary counts these warnings under `extractor-template-unresolvable`.
+
+A value a [reading filter](#reading-filters) cannot read fails its template at the same cost, but the warning is counted under the code the matching transformation's refusal is counted under, such as `extractor-number-unreadable`, wherever the template sits, and its hint quotes the value:
+
+~~~text
+! The attribute `count` template in the mapping document at 'maps/thing.json5' could not be resolved for `urn:ngsi-ld:Thing:T-a`, so attribute `count` was dropped; the entity itself was kept
+  ├─ `{{ c | as_integer }}` could not read the value it was given
+  ╰─ `abc` is not an integer
+~~~
 
 A relationship's `source`, or the identity of the synthetic entity it declares, that fails for a record costs only that link and that synthetic entity. The entity is still written, and the warning is counted under `expander-relationship-unresolvable`. A template that names the entity itself fails differently: there is no entity without an ID, so when `identity.entityName` or a `scope` template fails for a record, Cassiopeia does not write that entity and warns, counted under `expander-id-unresolvable` for the identity and `expander-scope-unresolvable` for the scope. An entity `expiresAt` template that fails keeps the entity from being written the same way, counted under `expander-expires-at-unresolvable`. Such a failure costs only the entity whose template failed. The other entities of the record, the main entity or the synthetic entities it declares, are still written, and a link to an entity that is not written is left out. When the main entity is not written, a synthetic entity's identity or relationship `source` that fails has no link to cost, so it keeps that synthetic entity from being written under `expander-id-unresolvable`. See [Emit a related entity](mapping.md#emit-a-related-entity).
 

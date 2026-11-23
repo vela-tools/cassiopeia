@@ -90,8 +90,8 @@ impl ExpanderCompiler {
                 })?;
             }
             CompiledTemplate::Static(_)
-            | CompiledTemplate::Simple(_)
-            | CompiledTemplate::Composite(_)
+            | CompiledTemplate::Simple { .. }
+            | CompiledTemplate::Composite { .. }
             | CompiledTemplate::Expression(_)
             | CompiledTemplate::Complex(_) => {}
         }
@@ -538,7 +538,7 @@ mod tests {
         let Some([CompiledTemplate::Expression(template)]) = observed_at.compiled_source().as_deref() else {
             panic!("expected one typed Tera template");
         };
-        assert_eq!(template.location.site, sub_attribute("temperature", &["observedAt"]));
+        assert_eq!(template.origin.location.site, sub_attribute("temperature", &["observedAt"]));
     }
 
     #[test]
@@ -609,7 +609,7 @@ mod tests {
         let mapping = compile(&document("S-{{ id }}", "", r#"{ time: { source: "{{ čas }}" } }"#)).unwrap();
 
         let time = &mapping.attributes()[&NameBuf::new("time").unwrap()];
-        assert!(matches!(time.compiled_source().as_deref(), Some([CompiledTemplate::Simple(key)]) if key.path().as_str() == "čas"));
+        assert!(matches!(time.compiled_source().as_deref(), Some([CompiledTemplate::Simple { reference: key, .. }]) if key.path().as_str() == "čas"));
     }
 
     #[test]
@@ -628,8 +628,8 @@ mod tests {
         let Some([CompiledTemplate::Expression(template)]) = temperature.compiled_source().as_deref() else {
             panic!("expected one typed Tera template");
         };
-        assert_eq!(*template.location.document, *Path::new(ORIGIN));
-        assert_eq!(template.location.site, attribute("temperature"));
+        assert_eq!(*template.origin.location.document, *Path::new(ORIGIN));
+        assert_eq!(template.origin.location.site, attribute("temperature"));
     }
 
     fn keys(names: &[&str]) -> SourceReads {

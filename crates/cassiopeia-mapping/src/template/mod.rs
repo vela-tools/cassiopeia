@@ -14,6 +14,7 @@ pub(crate) mod identifier;
 pub mod identifier_lint;
 pub mod lexer;
 pub mod numeric_value;
+pub(crate) mod reading_log;
 pub mod registered_template;
 pub mod registrar;
 pub(crate) mod render_diagnosis;
@@ -23,10 +24,11 @@ pub mod runner;
 pub mod source_position;
 pub mod template_input;
 pub mod template_name;
+pub mod template_origin;
 pub mod value_expression;
 pub mod vocabulary;
 
-use crate::template::{field_reference::FieldReference, registered_template::RegisteredTemplate};
+use crate::template::{field_reference::FieldReference, registered_template::RegisteredTemplate, template_origin::TemplateOrigin};
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
 
@@ -62,12 +64,26 @@ pub enum CompiledTemplate {
     /// A literal with no interpolation, such as `Start`.
     Static(String),
 
-    /// A single plain reference, such as `{{ field }}` or `{{ code | ascii_id }}`, resolved by direct
-    /// lookup.
-    Simple(FieldReference),
+    /// A single plain reference, such as `{{ field }}`, `{{ code | ascii_id }}`, or `{{ t | as_number
+    /// }}`, resolved by direct lookup.
+    ///
+    /// A reading filter can refuse the value it reads, which fails the template, so the template's
+    /// origin is kept for that failure to be reported against.
+    Simple {
+        /// The reference the template is.
+        reference: FieldReference,
+        /// The template as the mapping document wrote it, and where it is declared.
+        origin: TemplateOrigin,
+    },
 
-    /// A concatenation of literals and plain references, such as `Station-{{ id }}`.
-    Composite(Vec<TemplatePart>),
+    /// A concatenation of literals and plain references, such as `Station-{{ id }}` or `{{ t |
+    /// as_number }} °C`.
+    Composite {
+        /// The literals and references, in the order they are written.
+        parts: Vec<TemplatePart>,
+        /// The template as the mapping document wrote it, and where it is declared.
+        origin: TemplateOrigin,
+    },
 
     /// A template whose whole output is one expression needing filters, arithmetic, or a guard,
     /// such as `{{ field | split(pat=" ") }}` or `{% if field %}{{ field | upper }}{% endif %}`.

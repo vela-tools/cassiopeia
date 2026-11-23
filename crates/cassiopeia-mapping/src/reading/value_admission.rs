@@ -1,4 +1,4 @@
-use crate::{attribute::refusal::AttributeRefusal, required_value::RequiredValue};
+use crate::reading::{required_value::RequiredValue, value_refusal::ValueRefusal};
 use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
 use serde_json::Value as JsonValue;
 
@@ -9,7 +9,7 @@ use serde_json::Value as JsonValue;
 /// value stands decides what each outcome means (see [`Admission::into_value`] and
 /// [`Admission::into_item`]).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Admission {
+pub enum Admission {
     /// The value, without its nulls.
     Admitted(Value),
     /// An object or array with nothing in it.
@@ -27,7 +27,7 @@ impl Admission {
     /// # Errors
     /// Returns the refusal of a value of only nulls (see [`only_nulls_refusal`]): the source carried
     /// it, so the run names it rather than losing it unannounced.
-    pub(crate) fn into_value(self) -> Result<Option<Value>, AttributeRefusal> {
+    pub fn into_value(self) -> Result<Option<Value>, ValueRefusal> {
         match self {
             Admission::Admitted(value) => Ok(Some(value)),
             Admission::Empty(_) => Ok(None),
@@ -43,7 +43,7 @@ impl Admission {
     /// # Errors
     /// Returns the refusal of an empty item or one of only nulls, quoting it, as not
     /// [`RequiredValue::NonNull`].
-    pub(crate) fn into_item(self) -> Result<Value, AttributeRefusal> {
+    pub fn into_item(self) -> Result<Value, ValueRefusal> {
         match self {
             Admission::Admitted(value) => Ok(value),
             Admission::Empty(json) | Admission::OnlyNulls(json) => Err(only_nulls_refusal(&json)),
@@ -55,7 +55,8 @@ impl Admission {
 /// null nested in it and counting each in `omitted`.
 ///
 /// Nothing is counted for JSON that admits nothing: no value is written without its nulls.
-pub(crate) fn admit(json: JsonValue, omitted: &mut OmittedNulls) -> Admission {
+#[must_use]
+pub fn admit(json: JsonValue, omitted: &mut OmittedNulls) -> Admission {
     let empty = match &json {
         JsonValue::Null => return Admission::OnlyNulls(json),
         JsonValue::Array(items) if only_nulls(items.iter(), JsonValue::is_null) => return Admission::OnlyNulls(json),
@@ -73,30 +74,30 @@ pub(crate) fn admit(json: JsonValue, omitted: &mut OmittedNulls) -> Admission {
 }
 
 /// Whether a container's entries, at least one of them, are every one null.
-pub(crate) fn only_nulls<I: ExactSizeIterator>(mut entries: I, is_null: impl FnMut(I::Item) -> bool) -> bool {
+#[must_use]
+pub fn only_nulls<I: ExactSizeIterator>(mut entries: I, is_null: impl FnMut(I::Item) -> bool) -> bool {
     entries.len() > 0 && entries.all(is_null)
 }
 
 /// The refusal of a value that holds nothing but nulls, or nothing at all, quoting it as its
 /// compact JSON text, as not [`RequiredValue::NonNull`].
-pub(crate) fn only_nulls_refusal(json: &JsonValue) -> AttributeRefusal {
-    AttributeRefusal::unusable(RequiredValue::NonNull, &json.to_string())
+#[must_use]
+pub fn only_nulls_refusal(json: &JsonValue) -> ValueRefusal {
+    ValueRefusal::unusable(RequiredValue::NonNull, &json.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::value_admission::{Admission, admit, only_nulls},
-            refusal::AttributeRefusal,
-        },
+    use crate::reading::{
         required_value::RequiredValue,
+        value_admission::{Admission, admit, only_nulls},
+        value_refusal::ValueRefusal,
     };
     use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
 
-    fn admitted(json: JsonValue) -> (Result<Option<Value>, AttributeRefusal>, OmittedNulls) {
+    fn admitted(json: JsonValue) -> (Result<Option<Value>, ValueRefusal>, OmittedNulls) {
         let mut omitted = OmittedNulls::default();
         let admitted = admit(json, &mut omitted).into_value();
         (admitted, omitted)
@@ -121,7 +122,7 @@ mod tests {
         for (json, quoted) in [(json!({"maybe": null}), r#"{"maybe":null}"#), (json!([null, null]), "[null,null]")] {
             let (value, omitted) = admitted(json);
 
-            assert_eq!(value, Err(AttributeRefusal::unusable(RequiredValue::NonNull, quoted)));
+            assert_eq!(value, Err(ValueRefusal::unusable(RequiredValue::NonNull, quoted)));
             assert!(omitted.is_empty(), "{quoted}");
         }
     }
@@ -157,7 +158,7 @@ mod tests {
     #[test]
     fn an_item_that_admits_nothing_is_refused_quoting_it() {
         for (admission, quoted) in [(Admission::Empty(json!({})), "{}"), (Admission::OnlyNulls(json!([null])), "[null]")] {
-            assert_eq!(admission.into_item(), Err(AttributeRefusal::unusable(RequiredValue::NonNull, quoted)));
+            assert_eq!(admission.into_item(), Err(ValueRefusal::unusable(RequiredValue::NonNull, quoted)));
         }
         assert_eq!(Admission::Admitted(Value::Boolean(true)).into_item(), Ok(Value::Boolean(true)));
     }

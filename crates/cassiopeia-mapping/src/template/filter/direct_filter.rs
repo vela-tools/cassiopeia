@@ -1,18 +1,32 @@
-use crate::template::{
-    filter::{ascii_id::ascii_id_of, tokens::collect_tokens},
-    registrar::Registrar,
+use crate::{
+    conversion::value_reading::{IdentifierReading, ValueReading},
+    reading::value_refusal::ValueRefusal,
+    template::{
+        filter::{
+            ascii_id::ascii_id_of,
+            reading::{gather, read_items, read_one},
+            tokens::collect_tokens,
+        },
+        reading_log,
+        registrar::Registrar,
+    },
 };
+use cassiopeia_geometry::target::GeometryTarget;
+use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
+use std::borrow::Cow;
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 use tera::{Error, Kwargs, State, TeraResult, Value};
 
 /// A filter Cassiopeia applies itself when it follows a plain reference, as in `{{ code | ascii_id
-/// }}`, and that is registered with Tera for every other template.
+/// }}` or `{{ t | as_number }}`, and that is registered with Tera for every other template.
 ///
-/// These filters exist to reproduce what an identity and a `ListRelationship` do to the value they
-/// read, and both treat a missing, null or empty field as no value. A filter Tera runs fails over a
-/// missing field instead, so a plain reference followed only by these filters is read without Tera
-/// and resolves to nothing over such a field, as the plain reference alone does. Both paths run
+/// These filters exist to reproduce what a declaration does to the value it reads: `ascii_id` and
+/// `tokens` what an identity and a `ListRelationship` do, and each reading filter what the
+/// transformation it is named after does. All of them treat a missing or null field as no value, and
+/// all but `as_string` treat empty text that way too. A filter Tera runs fails over a missing field
+/// instead, so a plain reference followed only by these filters is read without Tera and resolves to
+/// nothing over such a field, as the plain reference alone does. Both paths run
 /// [`apply`](DirectFilter::apply), so each rule exists once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumIter, EnumString, IntoStaticStr)]
 // A filter is named in the snake_case every Tera filter name uses.
@@ -24,26 +38,95 @@ pub enum DirectFilter {
     /// `tokens`: splits the value into identifiers exactly as a `ListRelationship` splits its
     /// source (see [`collect_tokens`]).
     Tokens,
+    /// `as_string`: reads the value as the `string` transformation does: text as it is, and any
+    /// other value as its compact JSON text.
+    AsString,
+    /// `as_number`: reads the value as the `float` transformation does, an array item by item.
+    AsNumber,
+    /// `as_integer`: reads the value as the `integer` transformation does, an array item by item.
+    AsInteger,
+    /// `as_boolean`: reads the value as the `boolean` transformation does, an array item by item.
+    AsBoolean,
+    /// `as_json`: reads the value as the `json` transformation does: text as the JSON it encodes.
+    AsJson,
+    /// `as_array`: gathers the value into one array as the `array` transformation does.
+    AsArray,
+    /// `as_object`: reads the value as the `object` transformation does.
+    AsObject,
+    /// `as_iri`: reads the value as the `iri` transformation does, an array item by item.
+    AsIri,
+    /// `as_urn`: reads the value as the `urn` transformation does, an array item by item.
+    AsUrn,
+    /// `as_geometry`: reads the value as the `geometry` transformation does.
+    AsGeometry,
 }
 
 impl DirectFilter {
-    /// The value this filter gives for `value`: text for `ascii_id`, an array of text for `tokens`.
-    #[must_use]
-    pub fn apply(self, value: &JsonValue) -> JsonValue {
+    /// The value this filter gives for `value`, counting in `omitted` each null a reading filter
+    /// leaves out of it: text for `ascii_id`, an array of text for `tokens`, and what the
+    /// transformation reads for a reading filter, null when it reads nothing.
+    ///
+    /// # Errors
+    /// Returns the [`ValueRefusal`] of a value a reading filter cannot read, as its transformation
+    /// refuses it.
+    pub fn apply(self, value: Cow<'_, JsonValue>, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
         match self {
-            DirectFilter::AsciiId => JsonValue::String(ascii_id_of(value)),
+            DirectFilter::AsciiId => Ok(JsonValue::String(ascii_id_of(&value))),
             DirectFilter::Tokens => {
                 let mut tokens = Vec::new();
-                collect_tokens(value, &mut tokens);
-                JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect())
+                collect_tokens(&value, &mut tokens);
+                Ok(JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect()))
             }
+            // A reading consumes the value it reads, and the record keeps its own.
+            DirectFilter::AsString => read_one(value.into_owned(), ValueReading::Text, omitted),
+            DirectFilter::AsNumber => read_items(value.into_owned(), ValueReading::Float, omitted),
+            DirectFilter::AsInteger => read_items(value.into_owned(), ValueReading::Integer, omitted),
+            DirectFilter::AsBoolean => read_items(value.into_owned(), ValueReading::Boolean, omitted),
+            DirectFilter::AsJson => read_one(value.into_owned(), ValueReading::Json, omitted),
+            DirectFilter::AsArray => gather(value.into_owned(), omitted),
+            DirectFilter::AsObject => read_one(value.into_owned(), ValueReading::Object, omitted),
+            DirectFilter::AsIri => read_items(value.into_owned(), ValueReading::Identifier(IdentifierReading::Iri), omitted),
+            DirectFilter::AsUrn => read_items(value.into_owned(), ValueReading::Identifier(IdentifierReading::Urn), omitted),
+            DirectFilter::AsGeometry => read_one(value.into_owned(), ValueReading::Geometry(GeometryTarget::Preserve), omitted),
         }
     }
 
-    /// Applies this filter to a value inside a template Tera renders.
+    /// Whether this filter reads empty text as a value, rather than as a field the record does not
+    /// carry: only `as_string`, as the `string` transformation keeps empty text.
+    #[must_use]
+    pub const fn keeps_empty_text(self) -> bool {
+        match self {
+            DirectFilter::AsString => true,
+            DirectFilter::AsciiId
+            | DirectFilter::Tokens
+            | DirectFilter::AsNumber
+            | DirectFilter::AsInteger
+            | DirectFilter::AsBoolean
+            | DirectFilter::AsJson
+            | DirectFilter::AsArray
+            | DirectFilter::AsObject
+            | DirectFilter::AsIri
+            | DirectFilter::AsUrn
+            | DirectFilter::AsGeometry => false,
+        }
+    }
+
+    /// Applies this filter to a value inside a template Tera renders, writing the nulls it leaves
+    /// out, and a value it refuses, into the reading log of the render (see [`reading_log`]).
     fn apply_in_engine(self, value: &Value) -> TeraResult<Value> {
         let read = serde_json::to_value(value).map_err(|error| Error::message(format!("`{self}` cannot read the {} value: {error}", value.name())))?;
-        Value::try_from_serializable(&self.apply(&read))
+        let mut omitted = OmittedNulls::default();
+        let applied = self.apply(Cow::Owned(read), &mut omitted);
+        reading_log::count(omitted);
+
+        match applied {
+            Ok(json) => Value::try_from_serializable(&json),
+            Err(refusal) => {
+                let message = format!("`{self}` could not read the value it was given: {refusal}");
+                reading_log::refuse(refusal);
+                Err(Error::message(message))
+            }
+        }
     }
 }
 
@@ -58,16 +141,23 @@ pub fn register(registrar: &mut Registrar) {
 
 #[cfg(test)]
 mod tests {
-    use crate::template::{
-        filter::direct_filter::{DirectFilter, register},
-        registrar::Registrar,
+    use crate::{
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        template::{
+            filter::direct_filter::{DirectFilter, register},
+            reading_log::during,
+            registrar::Registrar,
+        },
     };
+    use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Value as JsonValue, json};
+    use std::borrow::Cow;
+    use strum::IntoEnumIterator;
     use tera::{Context, Value};
 
     /// Renders `template` with `value` bound to `value`.
-    fn render(template: &str, value: Value) -> String {
+    fn rendered(template: &str, value: Value) -> Result<String, tera::Error> {
         let mut registrar = Registrar::with_engine_builtins();
         register(&mut registrar);
         let (mut tera, _) = registrar.finish();
@@ -76,7 +166,17 @@ mod tests {
         let mut context = Context::new();
         context.insert_value("value", value);
 
-        tera.render("t", &context).unwrap()
+        tera.render("t", &context)
+    }
+
+    /// Renders `template` with `value` bound to `value`, expecting it to render.
+    fn render(template: &str, value: Value) -> String {
+        rendered(template, value).unwrap()
+    }
+
+    /// What `filter` gives for `value`.
+    fn apply(filter: DirectFilter, value: JsonValue) -> Result<JsonValue, ValueRefusal> {
+        filter.apply(Cow::Owned(value), &mut OmittedNulls::default())
     }
 
     #[test]
@@ -88,16 +188,66 @@ mod tests {
     }
 
     #[test]
+    fn each_reading_filter_is_named_as_its_reading() {
+        assert_eq!(
+            DirectFilter::iter().map(|filter| filter.to_string()).collect::<Vec<_>>(),
+            [
+                "ascii_id",
+                "tokens",
+                "as_string",
+                "as_number",
+                "as_integer",
+                "as_boolean",
+                "as_json",
+                "as_array",
+                "as_object",
+                "as_iri",
+                "as_urn",
+                "as_geometry",
+            ]
+        );
+    }
+
+    #[test]
     fn a_name_that_is_no_direct_filter_does_not_parse() {
-        for name in ["upper", "asciiId", "ascii-id", "Tokens", " tokens"] {
+        for name in ["upper", "asciiId", "ascii-id", "Tokens", " tokens", "as_float", "asNumber", "int"] {
             assert!(name.parse::<DirectFilter>().is_err(), "{name}");
         }
     }
 
     #[test]
     fn ascii_id_gives_text_and_tokens_an_array() {
-        assert_eq!(DirectFilter::AsciiId.apply(&json!("E 7/W")), json!("E7W"));
-        assert_eq!(DirectFilter::Tokens.apply(&json!("744 777, 320")), json!(["744", "777", "320"]));
+        assert_eq!(apply(DirectFilter::AsciiId, json!("E 7/W")), Ok(json!("E7W")));
+        assert_eq!(apply(DirectFilter::Tokens, json!("744 777, 320")), Ok(json!(["744", "777", "320"])));
+    }
+
+    #[test]
+    fn each_reading_filter_gives_what_its_transformation_reads() {
+        for (filter, value, read) in [
+            (DirectFilter::AsString, json!(7), json!("7")),
+            (DirectFilter::AsNumber, json!("21,5"), json!(21.5)),
+            (DirectFilter::AsInteger, json!("7.9"), json!(7)),
+            (DirectFilter::AsBoolean, json!("Yes"), json!(true)),
+            (DirectFilter::AsJson, json!(r#"{"a":1}"#), json!({"a": 1})),
+            (DirectFilter::AsArray, json!("[1,2]"), json!([1, 2])),
+            (DirectFilter::AsObject, json!(r#"{"a":null}"#), json!({"a": null})),
+            (DirectFilter::AsIri, json!(" HTTP://Example.org/a "), json!("http://example.org/a")),
+            (DirectFilter::AsUrn, json!("URN:Ex:a"), json!("urn:ex:a")),
+            (
+                DirectFilter::AsGeometry,
+                json!(r#"{"type":"Point","coordinates":[9.17,45.47]}"#),
+                json!({"type": "Point", "coordinates": [9.17, 45.47]}),
+            ),
+        ] {
+            assert_eq!(apply(filter, value), Ok(read), "{filter}");
+        }
+    }
+
+    #[test]
+    fn only_as_string_keeps_empty_text() {
+        for filter in DirectFilter::iter() {
+            assert_eq!(filter.keeps_empty_text(), filter == DirectFilter::AsString, "{filter}");
+        }
     }
 
     #[test]
@@ -128,5 +278,36 @@ mod tests {
     fn a_null_tera_holds_gives_empty_text_and_no_token() {
         assert_eq!(render("{{ value | ascii_id }}", Value::none()), "");
         assert_eq!(render("{{ value | tokens | length }}", Value::none()), "0");
+    }
+
+    #[test]
+    fn a_reading_filter_gives_tera_the_value_it_read() {
+        assert_eq!(render("{{ value | as_number + 1 }}", Value::from("21,5")), "22.5");
+        assert_eq!(
+            render("{% if value | as_boolean %}open{% else %}closed{% endif %}", Value::from("no")),
+            "closed"
+        );
+        assert_eq!(render("{{ value | split(pat=',') | as_integer | join(sep='+') }}", Value::from("5,12")), "5+12");
+    }
+
+    #[test]
+    fn a_value_a_reading_filter_refuses_fails_the_render_and_is_logged() {
+        let (rendered, log) = during(|| rendered("{{ value | split(pat=',') | as_integer }}", Value::from("5,x")));
+
+        let error = rendered.unwrap_err().to_string();
+        assert!(
+            error.contains("`as_integer` could not read the value it was given: `x` is not an integer"),
+            "{error}"
+        );
+        assert_eq!(log.refusal, Some(ValueRefusal::unusable(RequiredValue::Integer, "x")));
+    }
+
+    #[test]
+    fn the_nulls_a_reading_filter_leaves_out_inside_tera_are_logged() {
+        let (rendered, log) = during(|| rendered("{{ value | as_string }}", Value::try_from_serializable(&json!([1, null, null])).unwrap()));
+
+        assert_eq!(rendered.unwrap(), "[1]");
+        assert_eq!(log.omitted.array_items, 2);
+        assert_eq!(log.refusal, None);
     }
 }

@@ -15,6 +15,7 @@ use crate::{
         registrar::Registrar,
         resolver::TemplateResolver,
         template_name::TemplateName,
+        template_origin::TemplateOrigin,
         value_expression,
         vocabulary::Vocabulary,
     },
@@ -81,7 +82,7 @@ impl TemplateRunner {
 
         // Literals, lone field references, and concatenations of the two resolve without Tera on
         // the per-record path; only what that grammar rejects is registered with the engine.
-        if let Some(direct) = direct_form::compile(text) {
+        if let Some(direct) = direct_form::compile(source, location) {
             return Ok(direct);
         }
         if let Some(reference) = ambiguous_hyphen(text) {
@@ -96,8 +97,7 @@ impl TemplateRunner {
         // borrowed from.
         let registered = |name| RegisteredTemplate {
             name,
-            source: source.clone(),
-            location: location.clone(),
+            origin: TemplateOrigin::new(source.clone(), location.clone()),
         };
         let name = TemplateName::for_source(text);
         let tera = Arc::make_mut(&mut self.tera);
@@ -130,8 +130,8 @@ impl TemplateRunner {
     pub fn source_reads(&self, template: &CompiledTemplate) -> SourceReads {
         match template {
             CompiledTemplate::Static(_) => SourceReads::nothing(),
-            CompiledTemplate::Simple(reference) => SourceReads::of_reference(reference),
-            CompiledTemplate::Composite(parts) => {
+            CompiledTemplate::Simple { reference, .. } => SourceReads::of_reference(reference),
+            CompiledTemplate::Composite { parts, .. } => {
                 let mut reads = SourceReads::nothing();
                 for part in parts {
                     match part {
@@ -145,7 +145,7 @@ impl TemplateRunner {
                 .tera
                 .get_template_variables(registered.name.as_str())
                 .map_or(SourceReads::Everything, |variables| {
-                    SourceReads::of_engine_template(variables, registered.source.as_str())
+                    SourceReads::of_engine_template(variables, registered.origin.source.as_str())
                 }),
         }
     }
@@ -167,6 +167,7 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
+    use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value as JsonValue, json};
     use std::{error::Error, path::Path, sync::Arc};
@@ -198,7 +199,10 @@ mod tests {
     fn resolve_with(source: &str, data: &JsonValue, variables: &RunVariables) -> JsonValue {
         let (runner, compiled) = compile(source);
 
-        runner.resolver().resolve(&compiled, TemplateInput::new(data, variables)).unwrap()
+        runner
+            .resolver()
+            .resolve(&compiled, TemplateInput::new(data, variables), &mut OmittedNulls::default())
+            .unwrap()
     }
 
     /// Run variables holding the single variable `name`.
@@ -219,14 +223,14 @@ mod tests {
     fn a_lone_field_reference_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ id }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "id"));
+        assert!(matches!(compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "id"));
     }
 
     #[test]
     fn a_prefixed_field_reference_compiles_to_a_concatenation() {
         let (_, compiled) = compile("Station-{{ id }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Composite(parts) if parts.len() == 2));
+        assert!(matches!(compiled, CompiledTemplate::Composite { parts, .. } if parts.len() == 2));
     }
 
     #[test]
@@ -297,14 +301,14 @@ mod tests {
     fn a_bracketed_field_name_does_not_force_the_tera_path() {
         let (_, compiled) = compile("{{ this['CO(GT)'] }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "CO(GT)"));
+        assert!(matches!(compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "CO(GT)"));
     }
 
     #[test]
     fn a_positional_accessor_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ this[4] }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "4"));
+        assert!(matches!(compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "4"));
     }
 
     #[test]
@@ -422,7 +426,11 @@ mod tests {
 
         assert_eq!(
             resolver
-                .resolve(&compiled, TemplateInput::new(&json!({"value": "x"}), &RunVariables::none()))
+                .resolve(
+                    &compiled,
+                    TemplateInput::new(&json!({"value": "x"}), &RunVariables::none()),
+                    &mut OmittedNulls::default()
+                )
                 .unwrap(),
             json!("X")
         );
@@ -435,7 +443,7 @@ mod tests {
         assert!(
             runner
                 .resolver()
-                .resolve(&compiled, TemplateInput::new(&json!({}), &RunVariables::none()))
+                .resolve(&compiled, TemplateInput::new(&json!({}), &RunVariables::none()), &mut OmittedNulls::default())
                 .is_err()
         );
     }
@@ -484,7 +492,11 @@ mod tests {
         assert_eq!(
             runner
                 .resolver()
-                .resolve(&compiled, TemplateInput::new(&json!({"a": "x"}), &RunVariables::none()))
+                .resolve(
+                    &compiled,
+                    TemplateInput::new(&json!({"a": "x"}), &RunVariables::none()),
+                    &mut OmittedNulls::default()
+                )
                 .unwrap(),
             json!("X")
         );
@@ -622,7 +634,7 @@ mod tests {
             ("this[007]", &positional),
         ] {
             let (_, direct) = compile(&format!("{{{{ {reference} }}}}"));
-            assert!(matches!(direct, CompiledTemplate::Simple(_)), "{reference}: {direct:?}");
+            assert!(matches!(direct, CompiledTemplate::Simple { .. }), "{reference}: {direct:?}");
 
             // The identity filter pair forces the same reference through Tera.
             let through_tera = format!("{{{{ {reference} | json_encode | json_decode }}}}");
@@ -634,14 +646,14 @@ mod tests {
     fn a_dotted_path_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ a.b.c }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "a.b.c"));
+        assert!(matches!(compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "a.b.c"));
     }
 
     #[test]
     fn the_whole_record_reference_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ context }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "context"));
+        assert!(matches!(compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "context"));
     }
 
     #[test]
@@ -650,7 +662,7 @@ mod tests {
             let (_, compiled) = compile(source);
 
             assert!(
-                matches!(&compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "id"),
+                matches!(&compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "id"),
                 "{source}: {compiled:?}"
             );
         }
@@ -660,14 +672,14 @@ mod tests {
     fn a_positional_accessor_with_leading_zeros_names_the_column_tera_would_index() {
         let (_, compiled) = compile("{{ this[007] }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "7"));
+        assert!(matches!(compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "7"));
     }
 
     #[test]
     fn literal_text_around_several_field_references_compiles_to_a_concatenation() {
         let (_, compiled) = compile("/{{ country }}/{{ this['City Name'] }}-{{ this[0] }}");
 
-        let CompiledTemplate::Composite(parts) = compiled else {
+        let CompiledTemplate::Composite { parts, .. } = compiled else {
             panic!("expected a concatenation, got {compiled:?}");
         };
         let rendered: Vec<String> = parts
@@ -715,7 +727,11 @@ mod tests {
         assert_eq!(
             runner
                 .resolver()
-                .resolve(&compiled, TemplateInput::new(&json!({"value": "x"}), &RunVariables::none()))
+                .resolve(
+                    &compiled,
+                    TemplateInput::new(&json!({"value": "x"}), &RunVariables::none()),
+                    &mut OmittedNulls::default()
+                )
                 .unwrap(),
             json!("X")
         );
@@ -807,7 +823,7 @@ mod tests {
     fn a_lone_non_ascii_reference_reads_its_field_without_tera() {
         let (_, compiled) = compile("{{ čas }}");
 
-        assert!(matches!(&compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "čas"));
+        assert!(matches!(&compiled, CompiledTemplate::Simple { reference: key, .. } if key.path().as_str() == "čas"));
         assert_eq!(resolve("{{ čas }}", &json!({"čas": "10:00"})), json!("10:00"));
         assert_eq!(resolve("Ura-{{ čas }}", &json!({"čas": "10:00"})), json!("Ura-10:00"));
     }
@@ -831,8 +847,8 @@ mod tests {
         let CompiledTemplate::Expression(template) = compiled else {
             panic!("expected a typed Tera template, got {compiled:?}");
         };
-        assert_eq!(template.source, TemplateSource::new("{{ name | upper }}"));
-        assert_eq!(template.location, location());
+        assert_eq!(template.origin.source, TemplateSource::new("{{ name | upper }}"));
+        assert_eq!(template.origin.location, location());
     }
 
     /// The top-level keys the template `source` reads, once compiled.

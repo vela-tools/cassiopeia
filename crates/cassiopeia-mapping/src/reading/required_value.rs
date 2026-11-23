@@ -45,7 +45,7 @@ pub enum RequiredValue {
 
 #[cfg(test)]
 mod tests {
-    use crate::required_value::RequiredValue;
+    use crate::reading::required_value::RequiredValue;
     use pretty_assertions::assert_eq;
 
     #[test]

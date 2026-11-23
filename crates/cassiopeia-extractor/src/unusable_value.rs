@@ -1,4 +1,4 @@
-use crate::required_value::RequiredValue;
+use cassiopeia_mapping::reading::required_value::RequiredValue;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
 /// One attribute, sub-attribute, or instance dropped because its value is not what its NGSI-LD kind

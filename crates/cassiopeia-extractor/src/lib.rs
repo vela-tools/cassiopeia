@@ -44,6 +44,5 @@ pub mod extractor;
 pub mod out_of_range_geometries;
 pub mod refused_json_payload;
 pub mod refused_json_payloads;
-pub mod required_value;
 pub mod unusable_value;
 pub mod unusable_values;

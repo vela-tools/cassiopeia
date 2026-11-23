@@ -182,7 +182,6 @@ mod tests {
         dropped_null::{DroppedNull, NullSite},
         entity_extractor::EntityExtractor,
         extractor::Extractor,
-        required_value::RequiredValue,
     };
     use cassiopeia_batch_sink::{batch_sink::BatchSink, recurring::Recurring};
     use cassiopeia_common::parallelism::Parallelism;
@@ -202,6 +201,7 @@ mod tests {
     };
     use cassiopeia_mapping::{
         mapping::Mapping,
+        reading::required_value::RequiredValue,
         template::{
             error::{ResolutionFailure, TemplateError},
             resolver::TemplateResolver,

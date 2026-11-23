@@ -1,21 +1,18 @@
-use crate::{
-    attribute::{
-        conversion::{
-            identifier::{self, Identifier},
-            json_text,
-            part_merge::PartMerge,
-            read_context::ReadContext,
-            source_parts::{SourceParts, is_absent},
-            value_read::{Absence, ReadValue, ValueRead},
-        },
-        refusal::AttributeRefusal,
-    },
-    required_value::RequiredValue,
+use crate::attribute::conversion::{
+    part_merge::PartMerge,
+    source_parts::{SourceParts, is_absent},
 };
-use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
-use cassiopeia_mapping::conversion::value_reading::{IdentifierReading, ValueReading};
-use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, reported_text::is_blank, types::Value};
-use serde_json::Value as JsonValue;
+use cassiopeia_mapping::{
+    conversion::value_reading::{IdentifierReading, ValueReading},
+    reading::{
+        identifier::{self, Identifier},
+        read_context::ReadContext,
+        value_read::ReadValue,
+        value_reader::read_value,
+        value_refusal::ValueRefusal,
+    },
+};
+use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
 
 /// Reads the source parts as one value, the way `reading` names, or `Ok(None)` when the source
 /// carried no value.
@@ -24,84 +21,11 @@ use serde_json::Value as JsonValue;
 /// then read on its own (see [`read_value`]), reading as no value whichever way it carried nothing.
 ///
 /// # Errors
-/// Returns the [`AttributeRefusal`] naming what the reading could not use.
-pub(crate) fn read(parts: SourceParts, reading: ValueReading, ctx: &mut ReadContext<'_>) -> Result<Option<ReadValue>, AttributeRefusal> {
+/// Returns the [`ValueRefusal`] naming what the reading could not use.
+pub(crate) fn read(parts: SourceParts, reading: ValueReading, ctx: &mut ReadContext<'_>) -> Result<Option<ReadValue>, ValueRefusal> {
     PartMerge::from(reading)
         .merge(parts)
         .map_or(Ok(None), |value| Ok(read_value(value, reading, ctx)?.into_read()))
-}
-
-/// Reads one value, already merged from the parts or taken as one item of a list, the way
-/// `reading` names, saying why when it carried nothing to read.
-///
-/// A null value carries nothing, and so does blank text under every reading but text, which keeps
-/// it as it is; the `json` reading reads text spelling `null` as the null it spells. The object and
-/// JSON readings keep raw JSON with every null in it. Every other reading builds a value, which
-/// holds no null (ETSI GS CIM 009 v1.9.1 clause 4.5.0): a null nested in what it reads is left out
-/// and counted in the context.
-///
-/// A temporal reading refuses text that reads as no supported spelling of a date-time; a boolean,
-/// integer, or float reading refuses a value that spells no such scalar; the object and JSON
-/// readings refuse text that does not read as the JSON they ask for, and the object reading any
-/// other value that is no object; an identifier reading refuses a value that is not the identifier;
-/// and a geometry reading refuses a value that spells no geometry, a geometry the declared type
-/// cannot hold, or one this mapping did not authorise converting. The text reading never refuses a
-/// value.
-///
-/// # Errors
-/// Returns the [`AttributeRefusal`] naming what the reading could not use.
-pub(crate) fn read_value(value: JsonValue, reading: ValueReading, ctx: &mut ReadContext<'_>) -> Result<ValueRead, AttributeRefusal> {
-    let value = match value {
-        JsonValue::Null => return Ok(ValueRead::Absent(Absence::Null)),
-        JsonValue::String(text) if is_blank(&text) && !matches!(reading, ValueReading::Text) => return Ok(ValueRead::Absent(Absence::Blank(text))),
-        present @ (JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_)) => present,
-    };
-
-    match reading {
-        ValueReading::Object => Ok(ValueRead::Read(ReadValue::Json(JsonValue::Object(json_text::object_of(
-            value,
-            RequiredValue::JsonObject,
-        )?)))),
-        ValueReading::Json => Ok(match json_text::json_of(value)? {
-            JsonValue::Null => ValueRead::Absent(Absence::SpelledNull),
-            json @ (JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_)) => {
-                ValueRead::Read(ReadValue::Json(json))
-            }
-        }),
-        ValueReading::Text => built(value, ctx.omitted, |value| Ok(Value::String(value.into_text()))),
-        ValueReading::Boolean => built(value, ctx.omitted, |value| found(value.to_boolean().map(Value::from), reading, &value)),
-        ValueReading::Integer => built(value, ctx.omitted, |value| found(value.to_integer().map(Value::from), reading, &value)),
-        ValueReading::Float => built(value, ctx.omitted, |value| {
-            found(value.to_float().and_then(|float| Value::try_from(float).ok()), reading, &value)
-        }),
-        ValueReading::Temporal(kind) => built(value, ctx.omitted, |value| found(value.to_temporal(kind).map(Value::Temporal), reading, &value)),
-        ValueReading::Identifier(identifier) => built(value, ctx.omitted, |value| identifier::read_identifier(&value, identifier).map(Value::from)),
-        ValueReading::Geometry(target) => {
-            let policy = ctx.policy;
-            built(value, ctx.omitted, |value| any_geometry(&value, target, policy))
-        }
-    }
-}
-
-/// Builds a value from raw JSON the record carries, leaving out and counting every null nested in
-/// it, and reads it through `read`.
-///
-/// # Errors
-/// Returns the refusal `read` names.
-fn built(value: JsonValue, omitted: &mut OmittedNulls, read: impl FnOnce(Value) -> Result<Value, AttributeRefusal>) -> Result<ValueRead, AttributeRefusal> {
-    match Value::from_json(value, omitted) {
-        Some(value) => Ok(ValueRead::Read(ReadValue::Value(read(value)?))),
-        None => Ok(ValueRead::Absent(Absence::Null)),
-    }
-}
-
-/// What `reading` found in `value`, or the refusal of the value when it found nothing (see
-/// [`AttributeRefusal::unreadable`]).
-///
-/// # Errors
-/// Returns the refusal of the value under the reading, quoting it (see [`Value::quoted`]).
-fn found(found: Option<Value>, reading: ValueReading, value: &Value) -> Result<Value, AttributeRefusal> {
-    found.ok_or_else(|| AttributeRefusal::unreadable(reading, &value.quoted()))
 }
 
 /// Reads the source parts as the identifier `reading` names, merged into text as a text reading
@@ -112,7 +36,7 @@ fn found(found: Option<Value>, reading: ValueReading, value: &Value) -> Result<V
 ///
 /// # Errors
 /// Returns the refusal of a value that is not the identifier (see [`identifier::read_identifier`]).
-pub(crate) fn read_identifier(parts: SourceParts, reading: IdentifierReading, omitted: &mut OmittedNulls) -> Result<Option<Identifier>, AttributeRefusal> {
+pub(crate) fn read_identifier(parts: SourceParts, reading: IdentifierReading, omitted: &mut OmittedNulls) -> Result<Option<Identifier>, ValueRefusal> {
     PartMerge::Text
         .merge(parts)
         .filter(|value| !is_absent(value))
@@ -133,33 +57,9 @@ pub(crate) fn read_text(parts: SourceParts, omitted: &mut OmittedNulls) -> Optio
         .map(|value| Value::String(value.into_text()))
 }
 
-/// Reads a value the record carries as the geometry `target` names, under `policy`, as a Value,
-/// which may be any JSON object (ETSI GS CIM 009 v1.9.1 clause 4.5.2): a `GeometryCollection` (RFC
-/// 7946 clause 3.1.8) is kept as its `GeoJSON` object when no conversion or target type was declared
-/// (see [`Value::to_any_geometry`]). A geometry assembled from nested `mappings` is read here too, as
-/// the one part the assembled object is.
-///
-/// # Errors
-/// Returns the refusal of a value that spells no geometry (see [`AttributeRefusal::unreadable`]), or
-/// [`AttributeRefusal::Geometry`] naming why the geometry it spells cannot become the declared type.
-fn any_geometry(value: &Value, target: GeometryTarget, policy: GeometryPolicy) -> Result<Value, AttributeRefusal> {
-    found(value.to_any_geometry(target, &policy)?, ValueReading::Geometry(target), value)
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::{
-                read_context::ReadContext,
-                source_parts::SourceParts,
-                value_read::{Absence, ReadValue, ValueRead},
-                value_reading::{read, read_value},
-            },
-            refusal::AttributeRefusal,
-        },
-        required_value::RequiredValue,
-    };
+    use crate::attribute::conversion::{source_parts::SourceParts, value_reading::read};
     use cassiopeia_geometry::{
         error::GeometryError,
         geometry::{GeometryKind, NgsiLdGeometry},
@@ -168,7 +68,10 @@ mod tests {
         strategy::ConversionStrategy,
         target::GeometryTarget,
     };
-    use cassiopeia_mapping::conversion::value_reading::{IdentifierReading, ValueReading};
+    use cassiopeia_mapping::{
+        conversion::value_reading::{IdentifierReading, ValueReading},
+        reading::{read_context::ReadContext, required_value::RequiredValue, value_read::ReadValue, value_refusal::ValueRefusal},
+    };
     use cassiopeia_ngsi_ld::value::{
         omitted_nulls::OmittedNulls,
         types::{Number, TemporalValueType, Value},
@@ -187,13 +90,13 @@ mod tests {
     const DATE_TIME: ValueReading = ValueReading::Temporal(TemporalValueType::DateTime);
 
     /// What reading the parts the way `reading` names, under `policy`, found.
-    fn read_under(parts: SourceParts, reading: ValueReading, policy: GeometryPolicy) -> Result<Option<ReadValue>, AttributeRefusal> {
+    fn read_under(parts: SourceParts, reading: ValueReading, policy: GeometryPolicy) -> Result<Option<ReadValue>, ValueRefusal> {
         let mut omitted = OmittedNulls::default();
         read(parts, reading, &mut ReadContext { policy, omitted: &mut omitted })
     }
 
     /// What reading the parts the way `reading` names, under the default policy, found.
-    fn read_as(parts: SourceParts, reading: ValueReading) -> Result<Option<ReadValue>, AttributeRefusal> {
+    fn read_as(parts: SourceParts, reading: ValueReading) -> Result<Option<ReadValue>, ValueRefusal> {
         read_under(parts, reading, GeometryPolicy::default())
     }
 
@@ -239,18 +142,14 @@ mod tests {
     fn text_spelling_no_finite_number_under_the_float_reading_is_refused_quoting_it() {
         assert_eq!(
             read_as(smallvec![json!("NaN")], ValueReading::Float),
-            Err(AttributeRefusal::unusable(RequiredValue::Float, "NaN"))
+            Err(ValueRefusal::unusable(RequiredValue::Float, "NaN"))
         );
     }
 
     /// Asserts that `part` under `reading` is refused as not the `required` scalar, quoting
     /// `quoted`.
     fn assert_scalar_refused(part: JsonValue, reading: ValueReading, required: RequiredValue, quoted: &str) {
-        assert_eq!(
-            read_as(smallvec![part], reading),
-            Err(AttributeRefusal::unusable(required, quoted)),
-            "{reading:?}"
-        );
+        assert_eq!(read_as(smallvec![part], reading), Err(ValueRefusal::unusable(required, quoted)), "{reading:?}");
     }
 
     #[test]
@@ -357,7 +256,7 @@ mod tests {
         );
         assert_eq!(
             read_as(smallvec![JsonValue::Null, json!("x"), json!("7")], ValueReading::Integer),
-            Err(AttributeRefusal::unusable(RequiredValue::Integer, "x"))
+            Err(ValueRefusal::unusable(RequiredValue::Integer, "x"))
         );
     }
 
@@ -384,14 +283,14 @@ mod tests {
     fn a_number_too_small_for_an_epoch_is_refused_quoting_it() {
         let refusal = read_as(smallvec![json!(2026)], DATE_TIME);
 
-        assert!(matches!(refusal, Err(AttributeRefusal::UnreadableTimestamp { ref text }) if text.as_ref() == "2026"));
+        assert!(matches!(refusal, Err(ValueRefusal::UnreadableTimestamp { ref text }) if text.as_ref() == "2026"));
     }
 
     #[test]
     fn a_boolean_under_a_temporal_reading_is_refused_quoting_it() {
         let refusal = read_as(smallvec![json!(true)], DATE_TIME);
 
-        assert!(matches!(refusal, Err(AttributeRefusal::UnreadableTimestamp { ref text }) if text.as_ref() == "true"));
+        assert!(matches!(refusal, Err(ValueRefusal::UnreadableTimestamp { ref text }) if text.as_ref() == "true"));
     }
 
     #[test]
@@ -406,7 +305,7 @@ mod tests {
     fn a_geometry_reading_refuses_a_value_that_spells_no_geometry_quoting_it() {
         assert_eq!(
             read_as(smallvec![json!("not a geometry")], GEOMETRY),
-            Err(AttributeRefusal::unusable(RequiredValue::Geometry, "not a geometry"))
+            Err(ValueRefusal::unusable(RequiredValue::Geometry, "not a geometry"))
         );
     }
 
@@ -427,7 +326,7 @@ mod tests {
     fn a_coordinate_part_left_blank_beside_one_present_under_the_point_reading_is_refused_quoting_both() {
         assert_eq!(
             read_as(smallvec![json!(""), json!("46.0")], POINT),
-            Err(AttributeRefusal::unusable(RequiredValue::Geometry, r#"["","46.0"]"#))
+            Err(ValueRefusal::unusable(RequiredValue::Geometry, r#"["","46.0"]"#))
         );
     }
 
@@ -450,12 +349,10 @@ mod tests {
                 smallvec![two_squares(1.0)],
                 ValueReading::Geometry(GeometryTarget::Coerce(GeometryKind::Polygon))
             ),
-            Err(AttributeRefusal::Geometry(GeometryRefusal::Inadmissible(
-                GeometryError::AmbiguousMultiGeometry {
-                    origin: GeometryKind::MultiPolygon,
-                    members: 2,
-                }
-            )))
+            Err(ValueRefusal::Geometry(GeometryRefusal::Inadmissible(GeometryError::AmbiguousMultiGeometry {
+                origin: GeometryKind::MultiPolygon,
+                members: 2,
+            })))
         );
     }
 
@@ -500,7 +397,7 @@ mod tests {
     fn a_quoted_value_that_is_no_number_is_refused_quoting_it_as_written() {
         assert_eq!(
             read_as(smallvec![json!(r#""abc""#)], ValueReading::Integer),
-            Err(AttributeRefusal::unusable(RequiredValue::Integer, r#""abc""#))
+            Err(ValueRefusal::unusable(RequiredValue::Integer, r#""abc""#))
         );
     }
 
@@ -509,45 +406,6 @@ mod tests {
         assert_eq!(
             read_as(smallvec![json!(" URN:Ex:a ")], ValueReading::Identifier(IdentifierReading::Urn)),
             Ok(Some(ReadValue::Value(Value::String("urn:ex:a".into()))))
-        );
-    }
-
-    /// What reading `value` the way `reading` names found.
-    fn read_one(value: JsonValue, reading: ValueReading) -> Result<ValueRead, AttributeRefusal> {
-        let mut omitted = OmittedNulls::default();
-        read_value(
-            value,
-            reading,
-            &mut ReadContext {
-                policy: GeometryPolicy::default(),
-                omitted: &mut omitted,
-            },
-        )
-    }
-
-    #[test]
-    fn reading_one_value_says_why_it_carried_nothing() {
-        assert_eq!(read_one(JsonValue::Null, ValueReading::Integer), Ok(ValueRead::Absent(Absence::Null)));
-        assert_eq!(
-            read_one(json!(" "), ValueReading::Identifier(IdentifierReading::Iri)),
-            Ok(ValueRead::Absent(Absence::Blank(" ".to_owned())))
-        );
-        assert_eq!(read_one(json!("null"), ValueReading::Json), Ok(ValueRead::Absent(Absence::SpelledNull)));
-    }
-
-    #[test]
-    fn the_text_reading_keeps_blank_text_as_it_is() {
-        assert_eq!(
-            read_one(json!(" "), ValueReading::Text),
-            Ok(ValueRead::Read(ReadValue::Value(Value::String(" ".into()))))
-        );
-    }
-
-    #[test]
-    fn the_object_reading_refuses_text_spelling_null() {
-        assert_eq!(
-            read_one(json!("null"), ValueReading::Object),
-            Err(AttributeRefusal::unusable(RequiredValue::JsonObject, "null"))
         );
     }
 }

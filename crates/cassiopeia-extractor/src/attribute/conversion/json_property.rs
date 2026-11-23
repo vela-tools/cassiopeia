@@ -1,17 +1,13 @@
-use crate::{
-    attribute::{
-        conversion::{
-            attribute_conversion::AttributeConversion,
-            json_text,
-            part_merge::{self, PartMerge},
-            read_context::ReadContext,
-            source_parts::SourceParts,
-        },
-        refusal::AttributeRefusal,
-    },
-    required_value::RequiredValue,
+use crate::attribute::conversion::{
+    attribute_conversion::AttributeConversion,
+    json_text,
+    part_merge::{self, PartMerge},
+    source_parts::SourceParts,
 };
-use cassiopeia_mapping::conversion::json_conversion::JsonConversion;
+use cassiopeia_mapping::{
+    conversion::json_conversion::JsonConversion,
+    reading::{aggregate::aggregate, read_context::ReadContext, required_value::RequiredValue, value_refusal::ValueRefusal},
+};
 use cassiopeia_ngsi_ld::value::{json_payload::JsonPayload, omitted_nulls::OmittedNulls};
 use serde_json::Value as JsonValue;
 
@@ -29,18 +25,18 @@ impl AttributeConversion for JsonConversion {
     type Content = JsonPayload;
     type Reading = JsonValue;
 
-    fn read(self, parts: SourceParts, _ctx: &mut ReadContext<'_>) -> Result<Option<JsonValue>, AttributeRefusal> {
+    fn read(self, parts: SourceParts, _ctx: &mut ReadContext<'_>) -> Result<Option<JsonValue>, ValueRefusal> {
         match self {
             JsonConversion::Json => Ok(part_merge::keep_as_read(json_text::decode_parts(parts)?)),
             JsonConversion::Object => Ok(PartMerge::Text
                 .merge(parts)
                 .map_or(Ok(None), |value| json_text::read_object(value, RequiredValue::JsonObject))?
                 .map(JsonValue::Object)),
-            JsonConversion::Array => Ok(part_merge::aggregate(parts).map(JsonValue::Array)),
+            JsonConversion::Array => Ok(aggregate(parts).map(JsonValue::Array)),
         }
     }
 
-    fn admit(self, reading: JsonValue, _omitted: &mut OmittedNulls) -> Result<Option<JsonPayload>, AttributeRefusal> {
+    fn admit(self, reading: JsonValue, _omitted: &mut OmittedNulls) -> Result<Option<JsonPayload>, ValueRefusal> {
         Ok(Some(JsonPayload::try_from(reading)?))
     }
 
@@ -51,14 +47,12 @@ impl AttributeConversion for JsonConversion {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        attribute::{
-            conversion::fixtures::{applied_counting, apply, assembled, declared, default_of, member, payload, street},
-            refusal::AttributeRefusal,
-        },
-        required_value::RequiredValue,
+    use crate::attribute::conversion::fixtures::{applied_counting, apply, assembled, declared, default_of, member, payload, street};
+    use cassiopeia_mapping::{
+        conversion::Conversion,
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        transformation::Transformation,
     };
-    use cassiopeia_mapping::{conversion::Conversion, transformation::Transformation};
     use cassiopeia_ngsi_ld::{
         entity::attribute::NgsiLdAttributeKind,
         value::json_payload_error::{JsonPayloadError, JsonShape},
@@ -95,7 +89,7 @@ mod tests {
     fn a_scalar_part_under_the_json_property_default_is_refused() {
         assert_eq!(
             apply(smallvec![json!(3.5)], default_of(NgsiLdAttributeKind::JsonProperty), None),
-            Err(AttributeRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
+            Err(ValueRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
         );
     }
 
@@ -118,7 +112,7 @@ mod tests {
     fn several_parts_under_the_json_property_default_holding_a_non_object_are_refused() {
         assert_eq!(
             apply(smallvec![json!({"a": 1}), json!([2])], default_of(NgsiLdAttributeKind::JsonProperty), None),
-            Err(AttributeRefusal::JsonPayload(JsonPayloadError::ItemNotAnObject { found: JsonShape::Array }))
+            Err(ValueRefusal::JsonPayload(JsonPayloadError::ItemNotAnObject { found: JsonShape::Array }))
         );
     }
 
@@ -160,7 +154,7 @@ mod tests {
     fn number_text_under_the_json_property_default_is_no_json_property_payload() {
         assert_eq!(
             apply(smallvec![json!("12.5")], default_of(NgsiLdAttributeKind::JsonProperty), None),
-            Err(AttributeRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
+            Err(ValueRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
         );
     }
 
@@ -168,7 +162,7 @@ mod tests {
     fn text_that_is_not_json_under_the_json_property_default_is_refused_quoting_it() {
         assert_eq!(
             apply(smallvec![json!("{oops")], default_of(NgsiLdAttributeKind::JsonProperty), None),
-            Err(AttributeRefusal::unusable(RequiredValue::Json, "{oops"))
+            Err(ValueRefusal::unusable(RequiredValue::Json, "{oops"))
         );
     }
 
@@ -212,7 +206,7 @@ mod tests {
     fn text_that_is_not_json_under_a_decoded_conversion_is_refused_quoting_it() {
         assert_eq!(
             apply(smallvec![json!("{not json")], json_property(Transformation::Json), None),
-            Err(AttributeRefusal::unusable(RequiredValue::Json, "{not json"))
+            Err(ValueRefusal::unusable(RequiredValue::Json, "{not json"))
         );
     }
 
@@ -220,7 +214,7 @@ mod tests {
     fn scalar_text_under_a_decoded_conversion_is_no_json_property_payload() {
         assert_eq!(
             apply(smallvec![json!("5")], json_property(Transformation::Json), None),
-            Err(AttributeRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
+            Err(ValueRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
         );
     }
 
@@ -272,7 +266,7 @@ mod tests {
     fn object_on_a_json_property_refuses_a_value_that_is_no_object() {
         assert_eq!(
             apply(smallvec![json!([{"a": 1}])], json_property(Transformation::Object), None),
-            Err(AttributeRefusal::unusable(RequiredValue::JsonObject, r#"[{"a":1}]"#))
+            Err(ValueRefusal::unusable(RequiredValue::JsonObject, r#"[{"a":1}]"#))
         );
     }
 
@@ -289,11 +283,11 @@ mod tests {
         );
         assert_eq!(
             apply(smallvec![json!("12")], json_property(Transformation::Json), None),
-            Err(AttributeRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
+            Err(ValueRefusal::JsonPayload(JsonPayloadError::NotAnObject { found: JsonShape::Number }))
         );
         assert_eq!(
             apply(smallvec![json!("nope")], json_property(Transformation::Json), None),
-            Err(AttributeRefusal::unusable(RequiredValue::Json, "nope"))
+            Err(ValueRefusal::unusable(RequiredValue::Json, "nope"))
         );
     }
 
@@ -309,7 +303,7 @@ mod tests {
     fn array_on_a_json_property_refuses_a_null_item() {
         assert_eq!(
             apply(smallvec![json!([{"a": 1}, null])], json_property(Transformation::Array), None),
-            Err(AttributeRefusal::JsonPayload(JsonPayloadError::ItemNotAnObject { found: JsonShape::Null }))
+            Err(ValueRefusal::JsonPayload(JsonPayloadError::ItemNotAnObject { found: JsonShape::Null }))
         );
     }
 

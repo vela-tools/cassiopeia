@@ -1,4 +1,5 @@
 use crate::{
+    reading::value_refusal::ValueRefusal,
     template::{TemplateSource, engine_report::EngineReport, field_path::FieldPath},
     template_location::TemplateLocation,
 };
@@ -61,6 +62,21 @@ pub enum ResolutionFailure {
         source: EngineReport,
     },
 
+    /// A reading filter, such as `as_number`, refused the value it read, as the transformation it
+    /// reads like refuses that value.
+    ///
+    /// This is a failure of the template, which costs what any template failure costs where the
+    /// template sits, but it is the value that is wrong rather than the template: the run counts it
+    /// under the reader's code, as it counts the transformation's refusal.
+    #[error("`{template}` could not read the value it was given")]
+    Unreadable {
+        /// The template exactly as the mapping document wrote it.
+        template: TemplateSource,
+        /// What the reading filter could not use, quoting the value.
+        #[source]
+        refusal: ValueRefusal,
+    },
+
     /// A template whose output is one expression rendered text that is not the JSON encoding of a
     /// value, which means the encoding filter it was registered with did not produce its output.
     #[error("`{template}` did not render its value as JSON")]
@@ -79,6 +95,7 @@ pub type Result<T, E = TemplateError> = result::Result<T, E>;
 #[cfg(test)]
 mod tests {
     use crate::{
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         template::{
             TemplateSource,
             engine_report::EngineReport,
@@ -163,5 +180,16 @@ mod tests {
 
         assert_eq!(failure.to_string(), "`{{ x | split(pat=' ') }}` did not render its value as JSON");
         assert!(failure.source().is_some());
+    }
+
+    #[test]
+    fn a_refused_reading_names_the_template_and_chains_the_value_it_refused() {
+        let failure = ResolutionFailure::Unreadable {
+            template: TemplateSource::new("{{ t | as_integer }}"),
+            refusal: ValueRefusal::unusable(RequiredValue::Integer, "abc"),
+        };
+
+        assert_eq!(failure.to_string(), "`{{ t | as_integer }}` could not read the value it was given");
+        assert_eq!(failure.source().unwrap().to_string(), "`abc` is not an integer");
     }
 }

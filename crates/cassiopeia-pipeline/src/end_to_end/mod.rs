@@ -16,6 +16,7 @@ mod locations;
 mod mapping_keys;
 mod multi_datastreams;
 mod observation_ranking;
+mod reading_filters;
 mod reason_codes;
 mod record_merges;
 mod relationship_targets;

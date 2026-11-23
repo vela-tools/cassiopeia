@@ -1,7 +1,4 @@
-use crate::attribute::{
-    conversion::{self, attribute_conversion::ConversionOutput, read_context::ReadContext, source_parts::SourceParts},
-    refusal::AttributeRefusal,
-};
+use crate::attribute::conversion::{self, attribute_conversion::ConversionOutput, source_parts::SourceParts};
 use cassiopeia_geometry::policy::GeometryPolicy;
 use cassiopeia_ir::attribute_content::AttributeContent;
 use cassiopeia_mapping::{
@@ -9,6 +6,7 @@ use cassiopeia_mapping::{
         Conversion,
         declaration_shape::{DeclarationShape, ValueOrigin},
     },
+    reading::{read_context::ReadContext, value_refusal::ValueRefusal},
     transformation::Transformation,
 };
 use cassiopeia_ngsi_ld::{
@@ -59,7 +57,7 @@ fn converting<O: ConversionOutput>(
     parts: SourceParts,
     conversion: Conversion,
     policy: Option<&GeometryPolicy>,
-) -> (Result<Option<O>, AttributeRefusal>, OmittedNulls) {
+) -> (Result<Option<O>, ValueRefusal>, OmittedNulls) {
     let mut omitted = OmittedNulls::default();
     let output = conversion::convert(
         parts,
@@ -73,13 +71,13 @@ fn converting<O: ConversionOutput>(
 }
 
 /// Applies a conversion with a fresh null count, which the caller does not inspect.
-pub(crate) fn apply(parts: SourceParts, conversion: Conversion, policy: Option<&GeometryPolicy>) -> Result<Option<AttributeContent>, AttributeRefusal> {
+pub(crate) fn apply(parts: SourceParts, conversion: Conversion, policy: Option<&GeometryPolicy>) -> Result<Option<AttributeContent>, ValueRefusal> {
     converting(parts, conversion, policy).0
 }
 
 /// Reads the parts as a member of an object nested `mappings` assemble, and returns the raw JSON it
 /// contributes with the nulls it counted.
-pub(crate) fn member(parts: SourceParts, conversion: Conversion) -> (Result<Option<JsonValue>, AttributeRefusal>, OmittedNulls) {
+pub(crate) fn member(parts: SourceParts, conversion: Conversion) -> (Result<Option<JsonValue>, ValueRefusal>, OmittedNulls) {
     converting(parts, conversion, None)
 }
 
@@ -96,7 +94,7 @@ pub(crate) fn payload(parts: SourceParts, conversion: Conversion) -> Option<Json
 }
 
 /// Applies a conversion and returns what it produced with the nulls it left out of the value.
-pub(crate) fn applied_counting(parts: SourceParts, conversion: Conversion) -> (Result<Option<AttributeContent>, AttributeRefusal>, OmittedNulls) {
+pub(crate) fn applied_counting(parts: SourceParts, conversion: Conversion) -> (Result<Option<AttributeContent>, ValueRefusal>, OmittedNulls) {
     converting(parts, conversion, None)
 }
 
