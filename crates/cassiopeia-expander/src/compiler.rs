@@ -609,7 +609,7 @@ mod tests {
         let mapping = compile(&document("S-{{ id }}", "", r#"{ time: { source: "{{ čas }}" } }"#)).unwrap();
 
         let time = &mapping.attributes()[&NameBuf::new("time").unwrap()];
-        assert!(matches!(time.compiled_source().as_deref(), Some([CompiledTemplate::Simple(key)]) if key.as_str() == "čas"));
+        assert!(matches!(time.compiled_source().as_deref(), Some([CompiledTemplate::Simple(key)]) if key.path().as_str() == "čas"));
     }
 
     #[test]

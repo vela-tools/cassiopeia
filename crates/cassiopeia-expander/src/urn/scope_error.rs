@@ -1,5 +1,5 @@
 use crate::urn::non_text_shape::NonTextShape;
-use cassiopeia_mapping::template::{TemplateSource, error::TemplateError, field_path::FieldPath};
+use cassiopeia_mapping::template::{TemplateSource, error::TemplateError, field_reference::FieldReference};
 use cassiopeia_ngsi_ld::entity::error::NgsiLdError;
 use thiserror::Error;
 
@@ -21,17 +21,18 @@ pub enum ScopeError {
         source: NgsiLdError,
     },
 
-    /// A scope template reads a field whose value is not text where a scope needs text: a field read
-    /// as the whole scope holds a boolean, a number or an object, or a field printed into a longer
-    /// scope holds a boolean, an array or an object. Its JSON rendering, such as `true`, would be
-    /// written as a scope the source never meant.
+    /// A scope template reads a field whose value, after the filters its plain reference applies, is
+    /// not text where a scope needs text: a reference read as the whole scope gives a boolean, a
+    /// number or an object, or a reference printed into a longer scope gives a boolean, an array or
+    /// an object. Its JSON rendering, such as `true`, would be written as a scope the source never
+    /// meant.
     #[error("The scope template `{template}` reads `{field}`, which holds {shape}, not a scope")]
     FieldNotText {
         /// The scope template exactly as the mapping document wrote it.
         template: TemplateSource,
-        /// The field the template reads.
-        field: FieldPath,
-        /// What the field holds instead of text.
+        /// The plain reference the template reads, filters included.
+        field: FieldReference,
+        /// What the reference gives instead of text.
         shape: NonTextShape,
     },
 

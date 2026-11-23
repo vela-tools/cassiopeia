@@ -265,7 +265,9 @@ fn bind_refusal<T>(ctx: &ResolutionContext, attr_name: &NameBuf, outcome: result
 fn collect_source_parts(ctx: &ResolutionContext, source: Option<&JsonValue>, compiled: Option<&Vec<CompiledTemplate>>) -> Result<SourceParts> {
     // The compiled form, not the source text, decides: `{{context}}` and `{{ context }}` are the
     // same reference however they are spaced.
-    if matches!(source, Some(JsonValue::String(_))) && matches!(compiled.map(Vec::as_slice), Some([CompiledTemplate::Simple(path)]) if path.is_whole_record()) {
+    if matches!(source, Some(JsonValue::String(_)))
+        && matches!(compiled.map(Vec::as_slice), Some([CompiledTemplate::Simple(reference)]) if reference.is_whole_record())
+    {
         return Ok(smallvec![ctx.input.record().clone()]);
     }
 

@@ -3,12 +3,7 @@ use cassiopeia_mapping::{
     attribute::{Attribute, instance::AttributeInstance},
     mapping::Mapping,
     scope::{CompiledScope, CompiledScopeTemplate},
-    template::{
-        CompiledTemplate,
-        TemplatePart,
-        resolver::{TemplateResolver, collect_identifiers},
-        template_input::TemplateInput,
-    },
+    template::{CompiledTemplate, TemplatePart, filter::tokens::collect_tokens, resolver::TemplateResolver, template_input::TemplateInput},
 };
 use cassiopeia_ngsi_ld::entity::{
     name::NameBuf,
@@ -210,11 +205,10 @@ impl UrnGenerator {
         if let Some(templates) = attribute.compiled_source() {
             Ok(self.resolver.resolve_tokens(templates, input)?)
         } else {
-            // No compiled source: tokenize the raw literal source, cloned because the attribute is
-            // only borrowed here and the tokens must be owned.
+            // No compiled source: tokenize the raw literal source.
             let mut identifiers = Vec::new();
             if let Some(source) = attribute.source() {
-                collect_identifiers(source.clone(), &mut identifiers);
+                collect_tokens(source, &mut identifiers);
             }
             Ok(identifiers)
         }
@@ -308,12 +302,12 @@ impl UrnGenerator {
         Ok(())
     }
 
-    /// Refuses a concatenated scope template whose field holds a boolean, an array or an object,
-    /// none of which prints as a level the source meant.
+    /// Refuses a concatenated scope template whose plain reference gives a boolean, an array or an
+    /// object, none of which prints as a level the source meant.
     fn refuse_non_text_parts(template: &CompiledScopeTemplate, parts: &[TemplatePart], input: TemplateInput<'_>) -> Result<(), ScopeError> {
         parts.iter().try_for_each(|part| match part {
             TemplatePart::Static(_) => Ok(()),
-            TemplatePart::Dynamic(field) => match field.lookup(input).and_then(NonTextShape::of) {
+            TemplatePart::Dynamic(field) => match field.value(input).as_deref().and_then(NonTextShape::of) {
                 None | Some(NonTextShape::Number) => Ok(()),
                 Some(shape @ (NonTextShape::Boolean | NonTextShape::Array | NonTextShape::Object)) => Err(ScopeError::FieldNotText {
                     // The error outlives the record and the mapping the template is borrowed from.
@@ -326,7 +320,7 @@ impl UrnGenerator {
     }
 
     /// The error for a scope template that resolved to a value of `shape` rather than text, naming
-    /// the field when the template reads one field whole.
+    /// the plain reference when the template is one.
     fn non_text_scope(template: &CompiledScopeTemplate, shape: NonTextShape) -> ScopeError {
         // The error outlives the record and the mapping the template is borrowed from.
         let source = template.source.clone();
@@ -362,12 +356,14 @@ mod tests {
     };
     use cassiopeia_mapping::{
         mapping::Mapping,
-        template::{run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+        template::{TemplateSource, run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+        template_location::TemplateLocation,
+        template_site::TemplateSite,
     };
     use cassiopeia_ngsi_ld::entity::error::NgsiLdError;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use std::path::Path;
+    use std::{path::Path, sync::Arc};
 
     /// A generator and the compiled mapping `document` declares.
     fn generator(document: &str) -> (UrnGenerator, Mapping) {
@@ -453,7 +449,7 @@ mod tests {
         matches!(
             result,
             Err(ScopeError::FieldNotText { template: refused, field: read, shape: held })
-                if refused.as_str() == template && read.as_str() == field && *held == shape
+                if refused.as_str() == template && read.to_string() == field && *held == shape
         )
     }
 
@@ -735,5 +731,122 @@ mod tests {
         let result = generate_aircraft_type_id("{{ code }}", &json!({"code": 320}));
 
         assert_eq!(result.unwrap(), "urn:ngsi-ld:AircraftType:320");
+    }
+
+    /// The segment the `AircraftType` identity `{{ code }}` mints for a record whose `code` is
+    /// `code`, or empty text when it mints none.
+    fn identity_segment(code: &Value) -> String {
+        match generate_aircraft_type_id("{{ code }}", &json!({ "code": code })) {
+            Ok(urn) => urn.strip_prefix("urn:ngsi-ld:AircraftType:").unwrap().to_string(),
+            Err(UrnError::GeneratedIdEmpty { .. }) => String::new(),
+            Err(other) => panic!("{code}: {other}"),
+        }
+    }
+
+    /// What `source` resolves to over a record whose `code` is `code`, as text, with empty text for
+    /// no value.
+    fn resolved_text(source: &str, code: &Value) -> String {
+        let mut runner = TemplateRunner::new();
+        let location = TemplateLocation::new(Arc::from(Path::new("test.json5")), TemplateSite::EntityName);
+        let compiled = runner.compile(&TemplateSource::new(source), &location).unwrap();
+        let record = json!({ "id": 1, "code": code });
+        let variables = RunVariables::none();
+
+        match runner.resolver().resolve_complete(&compiled, TemplateInput::new(&record, &variables)).unwrap() {
+            Some(Value::String(text)) => text,
+            None => String::new(),
+            Some(other) => panic!("{source} over {code} resolves to {other}"),
+        }
+    }
+
+    #[test]
+    fn the_ascii_id_filter_gives_the_segment_an_identity_mints_with_no_entity_as_empty_text() {
+        let texts = [
+            "E7W",
+            "E 7/W",
+            "hello-world_42",
+            "hello world",
+            "  a!b@c  ",
+            "München",
+            "München Hbf",
+            "",
+            "---___aaa",
+            "abcdefg!hijklmno",
+            "\"\"",
+            " !? ",
+            "-",
+            "_",
+            "- _ -",
+            "—",
+            "–",
+            "-a",
+            "_7_",
+            "A—B",
+        ];
+        let codes = texts
+            .map(Value::from)
+            .into_iter()
+            .chain([json!(1.5), json!(320), json!(true), json!(["a", "b"]), json!(null)]);
+
+        for code in codes {
+            let segment = identity_segment(&code);
+            assert_eq!(resolved_text("{{ code | ascii_id }}", &code), segment, "{code}");
+            assert_eq!(
+                resolved_text("{% if id %}{{ code | ascii_id }}{% endif %}", &code),
+                segment,
+                "{code} through Tera"
+            );
+        }
+    }
+
+    /// A generator and a `Route` mapping whose `usesEquipment` `ListRelationship` reads `source`.
+    fn route_generator(source: &str) -> (UrnGenerator, Mapping) {
+        generator(&format!(
+            r#"{{ version: "v4", dataModel: "Route", identity: {{ entityName: "R-{{{{ id }}}}" }}, attributes: {{ usesEquipment: {{ type: "ListRelationship", source: "{source}", target: {{ entity: "Equipment" }} }} }} }}"#
+        ))
+    }
+
+    /// The identifiers and the target URNs the `ListRelationship` that reads `source` gives for a
+    /// record whose `equipment` is `equipment`.
+    fn list_targets(source: &str, equipment: &Value) -> (Vec<String>, Vec<String>) {
+        let (generator, mapping) = route_generator(source);
+        let attribute = &mapping.attributes()[0];
+        let record = json!({ "id": 1, "equipment": equipment });
+        let variables = RunVariables::none();
+        let input = TemplateInput::new(&record, &variables);
+
+        let identifiers = generator.source_identifiers(attribute, input).unwrap();
+        let urns = generator
+            .generate_child_ids(attribute, input)
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        (identifiers, urns)
+    }
+
+    #[test]
+    fn the_tokens_filter_gives_the_identifiers_a_list_relationship_reads_from_its_source() {
+        for equipment in [
+            json!("744 777"),
+            json!("744,777"),
+            json!(" 744 ,, 777 "),
+            json!("744,  ,777"),
+            json!("744 • 777"),
+            json!(" , "),
+            json!(["a b", "c"]),
+            json!(["744", 320, null, true]),
+            json!(["744", "?", "777"]),
+            json!(320),
+            json!(null),
+        ] {
+            let read = list_targets("{{ equipment }}", &equipment);
+            assert_eq!(list_targets("{{ equipment | tokens }}", &equipment), read, "{equipment}");
+            assert_eq!(
+                list_targets("{% if id %}{{ equipment | tokens }}{% endif %}", &equipment),
+                read,
+                "{equipment} through Tera"
+            );
+        }
     }
 }

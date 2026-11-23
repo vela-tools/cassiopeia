@@ -1,4 +1,4 @@
-use crate::template::{field_path::FieldPath, resolver::RECORD_VARIABLE, run_variables::VARIABLES};
+use crate::template::{field_reference::FieldReference, resolver::RECORD_VARIABLE, run_variables::VARIABLES};
 use derive_more::Display;
 use lazy_regex::regex;
 use std::collections::BTreeSet;
@@ -46,15 +46,15 @@ impl SourceReads {
         SourceReads::Keys(BTreeSet::new())
     }
 
-    /// What a direct field reference reads: its first segment, the whole record for the reference
-    /// an attribute source uses to take the record as its value, or no key at all for a run
-    /// variable, which is not part of the record.
+    /// What a plain reference reads: the first segment of its path, the whole record for the
+    /// reference an attribute source uses to take the record as its value, or no key at all for a
+    /// run variable, which is not part of the record. A filter reads nothing more.
     #[must_use]
-    pub fn of_field(path: &FieldPath) -> SourceReads {
-        if path.is_whole_record() {
+    pub fn of_reference(reference: &FieldReference) -> SourceReads {
+        if reference.is_whole_record() {
             return SourceReads::Everything;
         }
-        SourceReads::Keys(path.record_key().map(SourceKey::new).into_iter().collect())
+        SourceReads::Keys(reference.path().record_key().map(SourceKey::new).into_iter().collect())
     }
 
     /// What a template the engine renders reads, from the top-level variables the engine reports and
@@ -110,10 +110,15 @@ impl SourceReads {
 mod tests {
     use crate::{
         source_reads::{SourceKey, SourceReads},
-        template::field_path::FieldPath,
+        template::{field_path::FieldPath, field_reference::FieldReference, filter::direct_filter::DirectFilter},
     };
     use pretty_assertions::assert_eq;
     use std::collections::BTreeSet;
+
+    /// A plain reference to `path`, with no filter.
+    fn plain(path: FieldPath) -> FieldReference {
+        FieldReference::new(path, Vec::new())
+    }
 
     fn keys(names: &[&str]) -> SourceReads {
         SourceReads::Keys(names.iter().map(|name| SourceKey::new(name)).collect::<BTreeSet<SourceKey>>())
@@ -121,19 +126,33 @@ mod tests {
 
     #[test]
     fn a_field_reference_reads_its_first_segment() {
-        assert_eq!(SourceReads::of_field(&FieldPath::new("properties.name")), keys(&["properties"]));
-        assert_eq!(SourceReads::of_field(&FieldPath::new("3")), keys(&["3"]));
+        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("properties.name"))), keys(&["properties"]));
+        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("3"))), keys(&["3"]));
+    }
+
+    #[test]
+    fn a_filtered_reference_reads_the_first_segment_of_its_path() {
+        let filtered = FieldReference::new(FieldPath::new("properties.code"), vec![DirectFilter::AsciiId]);
+
+        assert_eq!(SourceReads::of_reference(&filtered), keys(&["properties"]));
+    }
+
+    #[test]
+    fn a_filtered_context_reference_reads_only_the_context_key() {
+        let filtered = FieldReference::new(FieldPath::new("context"), vec![DirectFilter::Tokens]);
+
+        assert_eq!(SourceReads::of_reference(&filtered), keys(&["context"]));
     }
 
     #[test]
     fn the_whole_record_reference_reads_everything() {
-        assert_eq!(SourceReads::of_field(&FieldPath::new("context")), SourceReads::Everything);
+        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("context"))), SourceReads::Everything);
     }
 
     #[test]
     fn a_run_variable_reads_no_key_and_a_record_field_called_vars_reads_its_key() {
-        assert_eq!(SourceReads::of_field(&FieldPath::new("vars.network")), SourceReads::nothing());
-        assert_eq!(SourceReads::of_field(&FieldPath::in_record("vars")), keys(&["vars"]));
+        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("vars.network"))), SourceReads::nothing());
+        assert_eq!(SourceReads::of_reference(&plain(FieldPath::in_record("vars"))), keys(&["vars"]));
     }
 
     #[test]

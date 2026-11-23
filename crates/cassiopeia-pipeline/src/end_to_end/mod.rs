@@ -30,6 +30,7 @@ mod shared_attribute_names;
 mod station_mappings;
 mod stopped_cycles;
 mod synthetic_entities;
+mod template_filters;
 mod things;
 mod unit_codes;
 mod unreadable_geometries;

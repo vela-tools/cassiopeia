@@ -122,21 +122,21 @@ impl TemplateRunner {
 
     /// The top-level source keys a template this runner compiled reads (see [`SourceReads`]).
     ///
-    /// A direct form reads the first segment of each field it references; a template the engine
-    /// renders reads what the engine reports for it. A template the engine does not hold, which only a
-    /// template compiled by another runner can be, is taken to read everything, since nothing narrower
-    /// can be shown.
+    /// A direct form reads the first segment of the field each of its plain references reads; a
+    /// template the engine renders reads what the engine reports for it. A template the engine does
+    /// not hold, which only a template compiled by another runner can be, is taken to read
+    /// everything, since nothing narrower can be shown.
     #[must_use]
     pub fn source_reads(&self, template: &CompiledTemplate) -> SourceReads {
         match template {
             CompiledTemplate::Static(_) => SourceReads::nothing(),
-            CompiledTemplate::Simple(path) => SourceReads::of_field(path),
+            CompiledTemplate::Simple(reference) => SourceReads::of_reference(reference),
             CompiledTemplate::Composite(parts) => {
                 let mut reads = SourceReads::nothing();
                 for part in parts {
                     match part {
                         TemplatePart::Static(_) => {}
-                        TemplatePart::Dynamic(path) => reads.absorb(SourceReads::of_field(path)),
+                        TemplatePart::Dynamic(reference) => reads.absorb(SourceReads::of_reference(reference)),
                     }
                 }
                 reads
@@ -219,7 +219,7 @@ mod tests {
     fn a_lone_field_reference_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ id }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.as_str() == "id"));
+        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "id"));
     }
 
     #[test]
@@ -297,14 +297,14 @@ mod tests {
     fn a_bracketed_field_name_does_not_force_the_tera_path() {
         let (_, compiled) = compile("{{ this['CO(GT)'] }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.as_str() == "CO(GT)"));
+        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "CO(GT)"));
     }
 
     #[test]
     fn a_positional_accessor_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ this[4] }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.as_str() == "4"));
+        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "4"));
     }
 
     #[test]
@@ -634,14 +634,14 @@ mod tests {
     fn a_dotted_path_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ a.b.c }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.as_str() == "a.b.c"));
+        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "a.b.c"));
     }
 
     #[test]
     fn the_whole_record_reference_compiles_to_a_direct_lookup() {
         let (_, compiled) = compile("{{ context }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.as_str() == "context"));
+        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "context"));
     }
 
     #[test]
@@ -650,7 +650,7 @@ mod tests {
             let (_, compiled) = compile(source);
 
             assert!(
-                matches!(&compiled, CompiledTemplate::Simple(key) if key.as_str() == "id"),
+                matches!(&compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "id"),
                 "{source}: {compiled:?}"
             );
         }
@@ -660,7 +660,7 @@ mod tests {
     fn a_positional_accessor_with_leading_zeros_names_the_column_tera_would_index() {
         let (_, compiled) = compile("{{ this[007] }}");
 
-        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.as_str() == "7"));
+        assert!(matches!(compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "7"));
     }
 
     #[test]
@@ -807,7 +807,7 @@ mod tests {
     fn a_lone_non_ascii_reference_reads_its_field_without_tera() {
         let (_, compiled) = compile("{{ čas }}");
 
-        assert!(matches!(&compiled, CompiledTemplate::Simple(key) if key.as_str() == "čas"));
+        assert!(matches!(&compiled, CompiledTemplate::Simple(key) if key.path().as_str() == "čas"));
         assert_eq!(resolve("{{ čas }}", &json!({"čas": "10:00"})), json!("10:00"));
         assert_eq!(resolve("Ura-{{ čas }}", &json!({"čas": "10:00"})), json!("Ura-10:00"));
     }

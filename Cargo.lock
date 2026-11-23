@@ -853,14 +853,12 @@ dependencies = [
  "cassiopeia-unreadable-timestamps",
  "cassiopeia-unresolved-templates",
  "chrono",
- "deunicode",
  "indexmap 2.14.2",
  "pretty_assertions",
  "rayon",
  "serde_json",
  "strum",
  "thiserror 2.0.21",
- "unicode-normalization",
  "urn-rs",
 ]
 
@@ -1027,6 +1025,7 @@ dependencies = [
  "cefact-units",
  "chrono",
  "derive_more",
+ "deunicode",
  "geohash",
  "geojson",
  "getset",
@@ -1046,6 +1045,7 @@ dependencies = [
  "thiserror 2.0.21",
  "typed-builder",
  "unicode-ident",
+ "unicode-normalization",
 ]
 
 [[package]]
