@@ -5,6 +5,7 @@ pub mod contrib;
 pub(crate) mod direct_form;
 pub mod engine_report;
 pub mod error;
+pub mod failure_kind;
 pub mod field_path;
 pub(crate) mod field_reads;
 pub mod field_reference;

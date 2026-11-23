@@ -117,3 +117,53 @@ fn a_plain_reference_read_through_a_reading_filter_over_a_missing_null_or_empty_
         assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
+
+/// A parcel whose payload is read as JSON, whose label is read as text, and whose next number is
+/// read from arithmetic Tera evaluates.
+const PARCEL: &str = r#"{
+    version: "v4",
+    dataModel: "Parcel",
+    identity: { entityName: "{{ id }}" },
+    attributes: {
+        payload: { type: "JsonProperty", source: "{{ p | as_json }}" },
+        label: { source: "{{ l | as_string }}" },
+        next: { source: "{{ (n + 1) | as_number }}" },
+    },
+}"#;
+
+#[test]
+fn as_json_as_string_and_a_reading_filter_inside_tera_are_read_end_to_end() {
+    for store in STORES {
+        let outcome = run_end_to_end(
+            store,
+            &[RunInput {
+                binding: RunBinding::Mapping(PARCEL),
+                records: json!([
+                    { "id": "P1", "p": r#"{"a":1}"#, "l": "", "n": 1 },
+                    { "id": "P2", "p": { "a": 1 }, "l": "x" },
+                    { "id": "P3", "p": "{oops", "n": 1 },
+                ]),
+            }],
+            &["Parcel"],
+            "",
+        );
+
+        let first = entity(&outcome, "urn:ngsi-ld:Parcel:P1");
+        assert_eq!(first["payload"]["json"], json!({ "a": 1 }), "{store:?}");
+        assert_eq!(first["label"]["value"], "", "{store:?}");
+        assert_eq!(first["next"]["value"], "2", "{store:?}");
+        let second = entity(&outcome, "urn:ngsi-ld:Parcel:P2");
+        assert_eq!(second["payload"]["json"], json!({ "a": 1 }), "{store:?}");
+        assert!(second.get("next").is_none(), "{store:?}: {second:?}");
+        let third = entity(&outcome, "urn:ngsi-ld:Parcel:P3");
+        assert!(third.get("payload").is_none(), "{store:?}: {third:?}");
+
+        let unresolvable = outcome.coded(DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable));
+        assert_eq!(unresolvable.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
+        assert!(unresolvable[0].headline.contains("`next`"), "{store:?}: {}", unresolvable[0].headline);
+        let json = outcome.coded(DiagnosticCode::Extractor(ExtractorCode::JsonTextUnreadable));
+        assert_eq!(json.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
+        assert!(json[0].causes.iter().any(|cause| cause == "`{oops` is not JSON"), "{store:?}: {:?}", json[0]);
+        assert_eq!(outcome.warnings, 2, "{store:?}: {:?}", outcome.diagnostics);
+    }
+}

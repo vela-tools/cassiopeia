@@ -53,12 +53,14 @@ impl FieldReference {
     /// applied, or `None` when the input does not have the field, counting in `omitted` each null a
     /// reading filter leaves out.
     ///
-    /// A filtered reference also gives `None` when the field holds null, or empty text that its
-    /// first filter does not keep (see [`DirectFilter::keeps_empty_text`]), so `{{ code | ascii_id
-    /// }}` and `{{ t | as_number }}` name no value over such a field, as `{{ code }}` names none,
-    /// while `{{ t | as_string }}` keeps the empty text the `string` transformation keeps. It gives
-    /// `None` too when its filters read nothing. An unfiltered reference gives the value borrowed
-    /// from the input, null and empty text included.
+    /// A filtered reference also gives `None` as soon as a filter would be handed null, or empty
+    /// text it does not keep (see [`DirectFilter::keeps_empty_text`]), whether the field holds it
+    /// or an earlier filter gave it. So `{{ code | ascii_id }}` and `{{ t | as_number }}` name no
+    /// value over such a field, as `{{ code }}` names none, `{{ t | as_integer | ascii_id }}` names
+    /// none over blank text `as_integer` reads as nothing, and `{{ t | as_string }}` keeps the empty
+    /// text the `string` transformation keeps. It gives `None` too when its last filter reads
+    /// nothing. An unfiltered reference gives the value borrowed from the input, null and empty text
+    /// included.
     ///
     /// # Errors
     /// Returns the [`ValueRefusal`] of a value a reading filter cannot read.
@@ -66,18 +68,26 @@ impl FieldReference {
         let Some(found) = self.path.lookup(input) else {
             return Ok(None);
         };
-        let Some(first) = self.filters.first() else {
+        if self.filters.is_empty() {
             return Ok(Some(Cow::Borrowed(found)));
-        };
-        if found.is_null() || matches!(found, JsonValue::String(text) if text.is_empty() && !first.keeps_empty_text()) {
-            return Ok(None);
         }
 
-        let filtered = self
-            .filters
-            .iter()
-            .try_fold(Cow::Borrowed(found), |value, filter| filter.apply(value, omitted).map(Cow::Owned))?;
-        Ok(if filtered.is_null() { None } else { Some(filtered) })
+        let mut value = Cow::Borrowed(found);
+        for filter in &self.filters {
+            if value.is_null() || matches!(value.as_ref(), JsonValue::String(text) if text.is_empty() && !filter.keeps_empty_text()) {
+                return Ok(None);
+            }
+            value = Cow::Owned(filter.apply(value, omitted)?);
+        }
+        Ok(if value.is_null() { None } else { Some(value) })
+    }
+
+    /// Whether empty text this reference gives is a value rather than no value: when its last
+    /// filter keeps empty text (see [`DirectFilter::keeps_empty_text`]), as `{{ t | as_string }}`
+    /// does over empty text.
+    #[must_use]
+    pub fn keeps_empty_text(&self) -> bool {
+        self.filters.last().is_some_and(|filter| filter.keeps_empty_text())
     }
 }
 
@@ -199,6 +209,38 @@ mod tests {
         let value = reference("t", &[DirectFilter::AsInteger]).value(TemplateInput::new(&record, &variables), &mut OmittedNulls::default());
 
         assert_eq!(value, Ok(None));
+    }
+
+    #[test]
+    fn a_filter_that_reads_nothing_ends_the_chain_with_nothing() {
+        let record = json!({"t": "  "});
+
+        for filters in [
+            [DirectFilter::AsInteger, DirectFilter::AsciiId],
+            [DirectFilter::AsInteger, DirectFilter::Tokens],
+            [DirectFilter::AsJson, DirectFilter::AsString],
+        ] {
+            assert_eq!(read(&reference("t", &filters), &record), JsonValue::Null, "{filters:?}");
+        }
+    }
+
+    #[test]
+    fn empty_text_a_filter_gives_ends_the_chain_unless_the_next_filter_keeps_it() {
+        let record = json!({"t": ""});
+
+        assert_eq!(
+            read(&reference("t", &[DirectFilter::AsString, DirectFilter::AsciiId]), &record),
+            JsonValue::Null
+        );
+        assert_eq!(read(&reference("t", &[DirectFilter::AsString, DirectFilter::AsString]), &record), json!(""));
+    }
+
+    #[test]
+    fn only_a_reference_ending_in_as_string_keeps_empty_text() {
+        assert!(reference("t", &[DirectFilter::AsString]).keeps_empty_text());
+        assert!(reference("t", &[DirectFilter::AsciiId, DirectFilter::AsString]).keeps_empty_text());
+        assert!(!reference("t", &[DirectFilter::AsString, DirectFilter::AsciiId]).keeps_empty_text());
+        assert!(!reference("t", &[]).keeps_empty_text());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! How a reading filter, such as `as_number`, reads the value it is given.
 //!
-//! Each runs the reader of the transformation it is named after (see [`read_value`]), under the
-//! default geometry policy since a template declares none, so it gives what that transformation
-//! reads and refuses what it refuses.
+//! Each runs the reader of the transformation it reads like (see [`read_value`]), under the default
+//! geometry policy since a template declares none, so it gives what that transformation reads and
+//! refuses what it refuses.
 
 use crate::{
     conversion::value_reading::ValueReading,
@@ -14,17 +14,44 @@ use crate::{
         value_reader::read_value,
         value_refusal::ValueRefusal,
     },
+    transformation::Transformation,
 };
 use cassiopeia_geometry::policy::GeometryPolicy;
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
+
+/// Reads `value` as `transformation` reads it: the reading `transformation` names (see
+/// [`ValueReading::of`]), item by item over an array for a reading that finds no value in a whole
+/// array (see [`reads_each_item`]), and as the `array` transformation gathers parts for `array`,
+/// which names no reading of one value.
+///
+/// # Errors
+/// Returns the [`ValueRefusal`] of the value, or of the first item the reading refuses.
+pub(crate) fn read_as(transformation: Transformation, value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+    match ValueReading::of(transformation) {
+        Some(reading) if reads_each_item(reading) => read_items(value, reading, omitted),
+        Some(reading) => read_one(value, reading, omitted),
+        None => gather(value, omitted),
+    }
+}
+
+/// Whether `reading` reads an array item by item, as a `ListProperty` declaring its transformation
+/// reads its items: a scalar, temporal, or identifier reading, which finds no value in a whole
+/// array. The text, object, JSON, and geometry readings read a whole array, as its text, as a value
+/// that is no object, as itself, or as coordinates.
+const fn reads_each_item(reading: ValueReading) -> bool {
+    match reading {
+        ValueReading::Boolean | ValueReading::Integer | ValueReading::Float | ValueReading::Temporal(_) | ValueReading::Identifier(_) => true,
+        ValueReading::Text | ValueReading::Object | ValueReading::Json | ValueReading::Geometry(_) => false,
+    }
+}
 
 /// Reads `value` as one value, the way `reading` names, giving null when it carries nothing to
 /// read, such as blank text under every reading but text.
 ///
 /// # Errors
 /// Returns the [`ValueRefusal`] of the value under the reading.
-pub(crate) fn read_one(value: JsonValue, reading: ValueReading, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+fn read_one(value: JsonValue, reading: ValueReading, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
     Ok(read_value(value, reading, &mut context(omitted))?
         .into_read()
         .map_or(JsonValue::Null, JsonValue::from))
@@ -38,7 +65,7 @@ pub(crate) fn read_one(value: JsonValue, reading: ValueReading, omitted: &mut Om
 ///
 /// # Errors
 /// Returns the [`ValueRefusal`] of the value, or of the first item the reading refuses.
-pub(crate) fn read_items(value: JsonValue, reading: ValueReading, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+fn read_items(value: JsonValue, reading: ValueReading, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
     match value {
         array @ JsonValue::Array(_) => match aggregate([array]) {
             Some(items) => Ok(JsonValue::from(read_each(items, reading, &mut context(omitted))?)),
@@ -57,7 +84,7 @@ pub(crate) fn read_items(value: JsonValue, reading: ValueReading, omitted: &mut 
 ///
 /// # Errors
 /// Returns the refusal of an array that held nothing but nulls.
-pub(crate) fn gather(value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+fn gather(value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
     let Some(items) = aggregate([value]) else {
         return Ok(JsonValue::Null);
     };

@@ -9,7 +9,7 @@ use cassiopeia_diagnostic::{
 };
 use cassiopeia_ir::relationship_path::RelationshipPath;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
-use cassiopeia_unresolved_templates::unresolved_template::UnresolvedTemplate;
+use cassiopeia_unresolved_templates::{unresolved_declaration::UnresolvedDeclaration, unresolved_template::UnresolvedTemplate};
 
 /// The one-line summary: which template failed and where it is declared, an entity it failed for,
 /// the relationship that was left out, and that the entity was kept.
@@ -27,12 +27,16 @@ fn headline(relationship: &RelationshipPath, record: &UnresolvedTemplate) -> Str
 
 /// The diagnostic naming one relationship a template failure left out.
 ///
-/// One diagnostic per relationship, however many entities lost it: the relationship and the code
-/// are the failure, the first entity rides on the headline and as an incidental context field, and
-/// the first failure's cause chain names the template as written with what to change, then what
-/// Tera objected to. The code is the expander's, the stage that mints relationship objects, or the
-/// reader's when a reading filter refused the value (see [`reading_code`]).
-pub(crate) fn unresolved_link_diagnostic(relationship: RelationshipPath, record: &UnresolvedTemplate) -> Diagnostic {
+/// One diagnostic per relationship and way its template failed, however many entities lost it:
+/// the relationship and the code are the failure, the first entity rides on the headline and as an
+/// incidental context field, and the first failure's cause chain names the template as written
+/// with what to change, then what Tera objected to. The code is the expander's, the stage that
+/// mints relationship objects, or the reader's when a reading filter refused the value (see
+/// [`reading_code`]).
+pub(crate) fn unresolved_link_diagnostic(
+    UnresolvedDeclaration { declaration: relationship, .. }: UnresolvedDeclaration<RelationshipPath>,
+    record: &UnresolvedTemplate,
+) -> Diagnostic {
     let entities = minted_id(&record.entity).map(|first| ContextField::Entities {
         first,
         additional: record.occurrences.get() - 1,

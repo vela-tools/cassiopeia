@@ -11,5 +11,6 @@
 //! about diagnostics: it gathers what was lost, and the stage that owns the loss decides what to call
 //! it.
 
+pub mod unresolved_declaration;
 pub mod unresolved_template;
 pub mod unresolved_templates;

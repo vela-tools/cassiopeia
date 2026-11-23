@@ -1203,7 +1203,7 @@ mod tests {
 
         assert_eq!(result.instance_relationships(), &None);
         assert_eq!(
-            BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>()[0].0,
+            BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>()[0].0.declaration,
             name("servesAirports")
         );
     }
@@ -1616,7 +1616,7 @@ mod tests {
         assert_eq!(value, None);
         let entries = BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0, name("dafifCode"));
+        assert_eq!(entries[0].0.declaration, name("dafifCode"));
         assert_eq!(entries[0].1.entity, urn("urn:ngsi-ld:Country:Bonaire"));
         assert_eq!(entries[0].1.occurrences.get(), 1);
     }
@@ -1753,7 +1753,10 @@ mod tests {
 
         assert!(!result.relationships().contains_key(&name("owner")));
         assert!(result.values().as_ref().expect("values set").contains_key(&name("reference")));
-        assert_eq!(BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>()[0].0, name("owner"));
+        assert_eq!(
+            BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>()[0].0.declaration,
+            name("owner")
+        );
     }
 
     #[test]
@@ -2314,7 +2317,7 @@ mod tests {
             .into_entries()
             .next()
             .expect("a template failure is recorded");
-        (attribute, record.error)
+        (attribute.declaration, record.error)
     }
 
     /// The site of the declaration `sub_attributes` name, outermost first, beneath `root`.
