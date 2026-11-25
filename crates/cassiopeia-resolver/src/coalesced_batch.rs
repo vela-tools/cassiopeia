@@ -12,7 +12,7 @@ use crate::{
 use cassiopeia_common::parallelism::Parallelism;
 use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, source_position::SourcePosition};
 use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
-use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
+use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -20,12 +20,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use urn_rs::Urn;
 
 /// The owned half of one entity-store write, set apart from the mapping whose read set the write
 /// borrows.
 struct OwnedWrite {
-    base_id: Urn,
+    base_id: NgsiLdUri,
     source_data: Value,
     position: SourcePosition,
     mapping_id: MappingId,
@@ -148,10 +147,10 @@ mod tests {
         template::runner::TemplateRunner,
     };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     /// A mapping that reads nothing of a record but its `temperature`.
     const READING_TEMPERATURE: &str = r#"{
@@ -174,8 +173,8 @@ mod tests {
             Box::new(RedbRelationshipStore::new().unwrap()),
             runner.resolver(),
         );
-        let quiet: Urn = "urn:ngsi-ld:Station:quiet".parse().unwrap();
-        let loud: Urn = "urn:ngsi-ld:Station:loud".parse().unwrap();
+        let quiet: NgsiLdUri = "urn:ngsi-ld:Station:quiet".parse().unwrap();
+        let loud: NgsiLdUri = "urn:ngsi-ld:Station:loud".parse().unwrap();
         let batch = [
             (&quiet, json!({"level": 2, "temperature": 20})),
             (&quiet, json!({"level": 10, "temperature": 20})),
@@ -185,7 +184,7 @@ mod tests {
         .into_iter()
         .map(|(id, record)| {
             Mapped::new(
-                Fragment::builder().source_data(record).target_urn(id.clone()).position(next_position()).build(),
+                Fragment::builder().source_data(record).target_id(id.clone()).position(next_position()).build(),
                 Arc::clone(&reading),
             )
         })

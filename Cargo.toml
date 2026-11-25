@@ -128,6 +128,7 @@ cassiopeia-ir = { path = "crates/cassiopeia-ir" }
 cassiopeia-manifest = { path = "crates/cassiopeia-manifest" }
 cassiopeia-mapping = { path = "crates/cassiopeia-mapping" }
 cassiopeia-mapping-v4 = { path = "crates/cassiopeia-mapping-v4" }
+cassiopeia-mapping-v5 = { path = "crates/cassiopeia-mapping-v5" }
 cassiopeia-ngsi-ld = { path = "crates/cassiopeia-ngsi-ld" }
 cassiopeia-pipeline = { path = "crates/cassiopeia-pipeline", default-features = false }
 cassiopeia-profiler = { path = "crates/cassiopeia-profiler" }

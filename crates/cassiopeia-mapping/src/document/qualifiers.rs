@@ -1,6 +1,6 @@
 use crate::{
     conversion::property_conversion::PropertyConversion,
-    document::{template_form::TemplateForm, value_declaration::ValueDeclaration},
+    document::{dataset_id_declaration::DatasetIdDeclaration, template_form::TemplateForm, value_declaration::ValueDeclaration},
 };
 use derive_where::derive_where;
 use getset::{CopyGetters, Getters};
@@ -35,7 +35,7 @@ impl<F: TemplateForm> QualifierDeclaration<F> {
 #[getset(get = "pub")]
 pub struct Qualifiers<F: TemplateForm> {
     /// The `datasetId`, which tells the instances of a multi-attribute apart (clause 4.5.5).
-    dataset_id: Option<QualifierDeclaration<F>>,
+    dataset_id: Option<DatasetIdDeclaration<F>>,
     /// The `observedAt`, the instant the value was observed at.
     observed_at: Option<QualifierDeclaration<F>>,
     /// The `expiresAt`, the instant after which the value ceases to hold (clause 4.22).
@@ -46,7 +46,7 @@ impl<F: TemplateForm> Qualifiers<F> {
     /// The qualifiers `dataset_id`, `observed_at` and `expires_at`, each when declared.
     #[must_use]
     pub const fn new(
-        dataset_id: Option<QualifierDeclaration<F>>,
+        dataset_id: Option<DatasetIdDeclaration<F>>,
         observed_at: Option<QualifierDeclaration<F>>,
         expires_at: Option<QualifierDeclaration<F>>,
     ) -> Qualifiers<F> {

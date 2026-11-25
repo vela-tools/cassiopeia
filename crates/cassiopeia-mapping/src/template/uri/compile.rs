@@ -10,7 +10,7 @@ use crate::{
         template_namespaces::TemplateNamespaces,
         template_origin::TemplateOrigin,
         uri::{
-            compiled_uri_template::{CompiledUriPart, CompiledUriTemplate},
+            compiled_uri_template::{CompiledUriForm, CompiledUriPart, CompiledUriTemplate},
             uri_part::UriPart,
             uri_template::{UriForm, UriTemplate},
         },
@@ -28,15 +28,14 @@ impl TemplateRunner {
     /// [`compile`](TemplateRunner::compile)).
     pub fn compile_uri(&mut self, template: &UriTemplate, location: &TemplateLocation) -> Result<CompiledUriTemplate, Box<TemplateCompileError>> {
         let namespaces = template.namespaces();
-        match template.form() {
+        let form = match template.form() {
             // The compiled template is held apart from the document it was compiled from.
-            UriForm::Literal(uri) => Ok(CompiledUriTemplate::Literal(uri.clone())),
-            UriForm::Whole(source) => Ok(CompiledUriTemplate::Whole(self.compile(source, location, namespaces)?)),
-            UriForm::Composite(parts) => Ok(CompiledUriTemplate::Composite(
-                parts.try_mapped_ref(|part| self.compile_uri_part(part, location, namespaces))?,
-            )),
-            UriForm::Rendered(source) => Ok(CompiledUriTemplate::Rendered(self.register_uri(source, location, namespaces)?)),
-        }
+            UriForm::Literal(uri) => CompiledUriForm::Literal(uri.clone()),
+            UriForm::Whole(source) => CompiledUriForm::Whole(self.compile(source, location, namespaces)?),
+            UriForm::Composite(parts) => CompiledUriForm::Composite(parts.try_mapped_ref(|part| self.compile_uri_part(part, location, namespaces))?),
+            UriForm::Rendered(source) => CompiledUriForm::Rendered(self.register_uri(source, location, namespaces)?),
+        };
+        Ok(CompiledUriTemplate::new(form, namespaces))
     }
 
     /// Compiles one part of a composite URI template.
@@ -64,10 +63,10 @@ impl TemplateRunner {
     /// [`source_reads`](TemplateRunner::source_reads)).
     #[must_use]
     pub fn uri_source_reads(&self, template: &CompiledUriTemplate) -> SourceReads {
-        match template {
-            CompiledUriTemplate::Literal(_) => SourceReads::nothing(),
-            CompiledUriTemplate::Whole(compiled) => self.source_reads(compiled),
-            CompiledUriTemplate::Composite(parts) => {
+        match template.form() {
+            CompiledUriForm::Literal(_) => SourceReads::nothing(),
+            CompiledUriForm::Whole(compiled) => self.source_reads(compiled),
+            CompiledUriForm::Composite(parts) => {
                 let mut reads = SourceReads::nothing();
                 for part in parts {
                     match part {
@@ -78,7 +77,7 @@ impl TemplateRunner {
                 }
                 reads
             }
-            CompiledUriTemplate::Rendered(registered) => self.registered_source_reads(registered),
+            CompiledUriForm::Rendered(registered) => self.registered_source_reads(registered),
         }
     }
 
@@ -126,7 +125,7 @@ mod tests {
             template_namespaces::TemplateNamespaces,
             template_origin::TemplateOrigin,
             uri::{
-                compiled_uri_template::{CompiledUriPart, CompiledUriTemplate},
+                compiled_uri_template::{CompiledUriForm, CompiledUriPart, CompiledUriTemplate},
                 filter_section::FilterSection,
                 insertion::Insertion,
                 uri_part::UriPart,
@@ -136,7 +135,8 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_uri_template::{rendered_uri::RenderedUri, uri_text::UriText};
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+    use cassiopeia_uri_template::uri_text::UriText;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{collections::BTreeSet, path::Path, sync::Arc};
@@ -167,12 +167,12 @@ mod tests {
 
     #[test]
     fn a_literal_compiles_to_the_uri_it_names_and_reads_nothing() {
-        let uri = RenderedUri::parse("urn:ngsi-ld:Device:gateway".to_owned()).unwrap();
+        let uri = NgsiLdUri::parse("urn:ngsi-ld:Device:gateway".to_owned()).unwrap();
 
         let (runner, compiled) = compile(UriForm::Literal(uri.clone()), TemplateNamespaces::Entities);
         let compiled = compiled.unwrap();
 
-        assert_eq!(compiled, CompiledUriTemplate::Literal(uri));
+        assert_eq!(compiled, CompiledUriTemplate::new(CompiledUriForm::Literal(uri), TemplateNamespaces::Entities));
         assert_eq!(runner.uri_source_reads(&compiled), SourceReads::nothing());
     }
 
@@ -183,7 +183,10 @@ mod tests {
 
         assert_eq!(
             compiled,
-            CompiledUriTemplate::Whole(compiled_template("{{ uri }}", TemplateNamespaces::Entities))
+            CompiledUriTemplate::new(
+                CompiledUriForm::Whole(compiled_template("{{ uri }}", TemplateNamespaces::Entities)),
+                TemplateNamespaces::Entities
+            )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["uri"]));
     }
@@ -208,18 +211,21 @@ mod tests {
 
         assert_eq!(
             compiled,
-            CompiledUriTemplate::Composite(vec1![
-                CompiledUriPart::Literal(UriText::new("urn:ngsi-ld:T:").unwrap()),
-                CompiledUriPart::Expression {
-                    template: compiled_template("{{ x }}", TemplateNamespaces::Entities),
-                    insertion: Insertion::Encoded,
-                },
-                CompiledUriPart::Literal(UriText::new("-").unwrap()),
-                CompiledUriPart::Expression {
-                    template: compiled_template("{{ y }}", TemplateNamespaces::Entities),
-                    insertion: Insertion::Raw,
-                },
-            ])
+            CompiledUriTemplate::new(
+                CompiledUriForm::Composite(vec1![
+                    CompiledUriPart::Literal(UriText::new("urn:ngsi-ld:T:").unwrap()),
+                    CompiledUriPart::Expression {
+                        template: compiled_template("{{ x }}", TemplateNamespaces::Entities),
+                        insertion: Insertion::Encoded,
+                    },
+                    CompiledUriPart::Literal(UriText::new("-").unwrap()),
+                    CompiledUriPart::Expression {
+                        template: compiled_template("{{ y }}", TemplateNamespaces::Entities),
+                        insertion: Insertion::Raw,
+                    },
+                ]),
+                TemplateNamespaces::Entities
+            )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["x", "y"]));
     }
@@ -234,16 +240,19 @@ mod tests {
 
         assert_eq!(
             compiled,
-            CompiledUriTemplate::Composite(vec1![
-                CompiledUriPart::Literal(UriText::new("urn:ngsi-ld:T:").unwrap()),
-                CompiledUriPart::Section {
-                    filter: DirectFilter::AsciiId,
-                    body: vec1![
-                        compiled_template("Station-{{ x }}", TemplateNamespaces::Entities),
-                        compiled_template("{{ y }}", TemplateNamespaces::Entities),
-                    ],
-                },
-            ])
+            CompiledUriTemplate::new(
+                CompiledUriForm::Composite(vec1![
+                    CompiledUriPart::Literal(UriText::new("urn:ngsi-ld:T:").unwrap()),
+                    CompiledUriPart::Section {
+                        filter: DirectFilter::AsciiId,
+                        body: vec1![
+                            compiled_template("Station-{{ x }}", TemplateNamespaces::Entities),
+                            compiled_template("{{ y }}", TemplateNamespaces::Entities),
+                        ],
+                    },
+                ]),
+                TemplateNamespaces::Entities
+            )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["x", "y"]));
     }
@@ -257,11 +266,14 @@ mod tests {
 
         assert_eq!(
             compiled,
-            CompiledUriTemplate::Rendered(RegisteredTemplate {
-                name: TemplateName::for_uri_source(text),
-                origin: TemplateOrigin::new(source(text), location()),
-                namespaces: TemplateNamespaces::Entities,
-            })
+            CompiledUriTemplate::new(
+                CompiledUriForm::Rendered(RegisteredTemplate {
+                    name: TemplateName::for_uri_source(text),
+                    origin: TemplateOrigin::new(source(text), location()),
+                    namespaces: TemplateNamespaces::Entities,
+                }),
+                TemplateNamespaces::Entities
+            )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["a"]));
         let record = json!({ "a": "x1" });
@@ -270,7 +282,7 @@ mod tests {
                 .resolver()
                 .resolve_uri(&compiled, TemplateInput::new(&record, &RunVariables::none()))
                 .unwrap(),
-            Some(RenderedUri::parse("urn:ngsi-ld:T:x1".to_owned()).unwrap())
+            Some(NgsiLdUri::parse("urn:ngsi-ld:T:x1".to_owned()).unwrap())
         );
     }
 
@@ -285,6 +297,22 @@ mod tests {
     }
 
     #[test]
+    fn every_compiled_form_keeps_the_namespaces_it_was_compiled_under() {
+        let literal = UriForm::Literal(NgsiLdUri::parse("urn:ngsi-ld:T:1".to_owned()).unwrap());
+        for namespaces in [TemplateNamespaces::V4, TemplateNamespaces::Entities] {
+            for form in [
+                literal.clone(),
+                UriForm::Whole(source("{{ uri }}")),
+                UriForm::Rendered(source("{% if a %}{{ a }}{% endif %}")),
+            ] {
+                let (_, compiled) = compile(form, namespaces);
+
+                assert_eq!(compiled.unwrap().namespaces(), namespaces);
+            }
+        }
+    }
+
+    #[test]
     fn a_rendered_template_keeps_the_namespaces_it_was_compiled_under() {
         let text = "{% if a %}{{ a }}{% endif %}";
 
@@ -292,7 +320,7 @@ mod tests {
             let (_, compiled) = compile(UriForm::Rendered(source(text)), namespaces);
 
             assert!(
-                matches!(compiled.unwrap(), CompiledUriTemplate::Rendered(registered) if registered.namespaces == namespaces),
+                matches!(compiled.unwrap().form(), CompiledUriForm::Rendered(registered) if registered.namespaces == namespaces),
                 "{namespaces:?}"
             );
         }

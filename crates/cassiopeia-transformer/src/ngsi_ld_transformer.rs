@@ -65,8 +65,7 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
     // entity with no instance list relationships pays no allocation here.
     let mut instance_relationships = instance_relationships.unwrap_or_default();
 
-    // Every carried template targets the same id, so their data models agree on the entity type (it
-    // is embedded in the URN); the first names it.
+    // Every carried template targets the same id; the first to contribute names the entity's type.
     let entity_type = templates[0].entity_type().clone();
 
     // One instant memo per entity: a mapping repeats the same `observedAt` and `expiresAt`
@@ -150,6 +149,7 @@ mod tests {
         attribute_content::AttributeContent,
         attribute_metadata::AttributeMetadata,
         attribute_owners::{AttributeOwners, CarriedDeclaration},
+        dataset_id_value::DatasetIdValue,
         entity::{AttributeValues, Entity},
         instance_index::InstanceIndex,
         mapped::{EntityTemplates, Mapped},
@@ -157,7 +157,7 @@ mod tests {
         qualifier_values::QualifierValues,
         relationships::{InstanceObjects, InstanceRelationships},
         resolved_attribute::ResolvedAttribute,
-        sub_attribute::{SubAttribute, SubAttributes},
+        sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
     };
     use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::runner::TemplateRunner};
     use cassiopeia_mapping_v4::read::compile;
@@ -168,12 +168,17 @@ mod tests {
                 NgsiLdAttribute,
                 NgsiLdAttributeKind,
                 NgsiLdAttributeWrapper,
+                language_key::LanguageKey,
                 list_relationship::NgsiLdListRelationship,
+                localized_text::LocalizedText,
                 property::NgsiLdProperty,
                 relationship::NgsiLdRelationship,
+                vocab_term::VocabTerm,
             },
             dataset_id::DatasetId,
+            entity_types::EntityTypes,
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
             scope::{NgsiLdScope, ScopeBuf},
             value_type::ValueType,
         },
@@ -186,12 +191,11 @@ mod tests {
     use cefact_units::UnitCode;
     use chrono::{DateTime, TimeZone, Utc};
     use indexmap::IndexMap;
-    use iri_rs::IriBuf;
-    use langtag::LangTagBuf;
+
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::json;
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
+    use vec1::vec1;
 
     /// The per-instance objects of one multi-attribute relationship `attribute`, by declaration index.
     fn instance_relationships(attribute: &str, instances: &[(usize, &[&str])]) -> InstanceRelationships {
@@ -204,7 +208,11 @@ mod tests {
 
     /// A per-instance metadata entry carrying only a `datasetId`.
     fn dataset_entry(dataset_id: &str) -> AttributeMetadata {
-        qualified(QualifierValues::builder().dataset_id(Some(qualifier(json!(dataset_id)))).build())
+        qualified(
+            QualifierValues::builder()
+                .dataset_id(Some(DatasetIdValue::Value(qualifier(json!(dataset_id)))))
+                .build(),
+        )
     }
 
     /// Every instance's `datasetId`, in order, for a `Multi` of relationships.
@@ -226,8 +234,8 @@ mod tests {
         Arc::clone(&compiled.entities()[0])
     }
 
-    fn urn(value: &str) -> Urn {
-        value.parse::<Urn>().unwrap()
+    fn urn(value: &str) -> NgsiLdUri {
+        value.parse::<NgsiLdUri>().unwrap()
     }
 
     fn name(value: &str) -> NameBuf {
@@ -267,7 +275,7 @@ mod tests {
             .transform(Mapped::new(entity, mapping), &QualifierLosses::new())
             .unwrap();
 
-        assert_eq!(result.entity_type.as_str(), "WeatherObserved");
+        assert_eq!(result.entity_type.to_string(), "WeatherObserved");
     }
 
     #[test]
@@ -478,8 +486,8 @@ mod tests {
         let NgsiLdAttribute::Relationship(relationship) = attr.as_ref() else {
             panic!("expected a relationship");
         };
-        assert_eq!(relationship.object, urn("urn:ngsi-ld:Building:9"));
-        assert_eq!(relationship.object_type, Some(name("Building")));
+        assert_eq!(relationship.object, vec1![urn("urn:ngsi-ld:Building:9")]);
+        assert_eq!(relationship.object_type, Some(EntityTypes::from(name("Building"))));
     }
 
     #[test]
@@ -502,7 +510,7 @@ mod tests {
             panic!("expected a list relationship");
         };
         assert_eq!(relationship.object_list.len(), 2);
-        assert_eq!(relationship.object_type, Some(name("Building")));
+        assert_eq!(relationship.object_type, Some(EntityTypes::from(name("Building"))));
     }
 
     #[test]
@@ -797,8 +805,8 @@ mod tests {
         let NgsiLdAttribute::Relationship(NgsiLdRelationship { object, object_type, .. }) = &instances[0] else {
             panic!("expected a relationship instance");
         };
-        assert_eq!(*object, urn("urn:ngsi-ld:Airport:535"));
-        assert_eq!(*object_type, Some(name("Airport")));
+        assert_eq!(*object, vec1![urn("urn:ngsi-ld:Airport:535")]);
+        assert_eq!(*object_type, Some(EntityTypes::from(name("Airport"))));
         assert_eq!(
             relationship_dataset_ids(instances),
             vec![Some("urn:ngsi-ld:dataset:role:departure"), Some("urn:ngsi-ld:dataset:role:arrival")]
@@ -908,7 +916,7 @@ mod tests {
             })
             .collect();
         assert_eq!(lists[0].object_list, vec![urn("urn:ngsi-ld:Airport:1"), urn("urn:ngsi-ld:Airport:2")]);
-        assert_eq!(lists[0].object_type, Some(name("Airport")));
+        assert_eq!(lists[0].object_type, Some(EntityTypes::from(name("Airport"))));
         assert_eq!(lists[0].dataset_id.as_ref().map(DatasetId::as_str), Some("urn:ngsi-ld:dataset:role:departure"));
         assert_eq!(lists[1].object_list, vec![urn("urn:ngsi-ld:Airport:3")]);
         assert_eq!(lists[1].dataset_id.as_ref().map(DatasetId::as_str), Some("urn:ngsi-ld:dataset:role:arrival"));
@@ -957,7 +965,7 @@ mod tests {
         let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name("servesAirports")) else {
             panic!("expected a multi-instance list relationship");
         };
-        let lists: Vec<(&[Urn], Option<&str>)> = instances
+        let lists: Vec<(&[NgsiLdUri], Option<&str>)> = instances
             .iter()
             .map(|attr| {
                 let NgsiLdAttribute::ListRelationship(list) = attr else {
@@ -1209,7 +1217,7 @@ mod tests {
         let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name("servesAirports")) else {
             panic!("expected a multi-instance list relationship");
         };
-        let lists: Vec<(&[Urn], Option<&str>)> = instances
+        let lists: Vec<(&[NgsiLdUri], Option<&str>)> = instances
             .iter()
             .map(|attr| {
                 let NgsiLdAttribute::ListRelationship(list) = attr else {
@@ -1269,7 +1277,7 @@ mod tests {
         );
         // Extraction refused the middle instance, so it arrives missing; the survivors keep their own
         // datasetIds because metadata is selected by original index (clause 4.5.5).
-        let vocab = |iri: &str| Some(AttributeContent::Vocab(IriBuf::new(iri.to_owned()).unwrap()));
+        let vocab = |iri: &str| Some(AttributeContent::Vocab(vec1::vec1![VocabTerm::new(iri).unwrap()]));
         let value_map = values(vec![(
             "category",
             ResolvedAttribute::Instances(vec![vocab("https://example.org/a"), None, vocab("https://example.org/c")]),
@@ -1317,7 +1325,7 @@ mod tests {
                         .into_iter()
                         .map(|text| {
                             Some(AttributeContent::Language(
-                                [(LangTagBuf::new("en".to_owned()).unwrap(), text.to_owned())].into_iter().collect(),
+                                [(LanguageKey::new("en").unwrap(), LocalizedText::from(text.to_owned()))].into_iter().collect(),
                             ))
                         })
                         .collect(),
@@ -1374,12 +1382,12 @@ mod tests {
             QualifierValues::default(),
             SubAttributes::from_iter([(
                 name("playsCharacter"),
-                SubAttribute::new_relationship(
+                SubAttributeInstances::Single(Box::new(SubAttribute::new_relationship(
                     NgsiLdAttributeKind::Relationship,
                     Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap(),
-                    Some(name("Character")),
+                    Some(name("Character").into()),
                     AttributeMetadata::default(),
-                ),
+                ))),
             )]),
         );
         let mut metadata = IndexMap::default();
@@ -1404,8 +1412,8 @@ mod tests {
         let NgsiLdAttribute::Relationship(nested) = nested.as_ref() else {
             panic!("expected a nested relationship");
         };
-        assert_eq!(nested.object.to_string(), "urn:ngsi-ld:Character:JackSparrow");
-        assert_eq!(nested.object_type, Some(name("Character")));
+        assert_eq!(nested.object.first().to_string(), "urn:ngsi-ld:Character:JackSparrow");
+        assert_eq!(nested.object_type, Some(EntityTypes::from(name("Character"))));
     }
 
     #[test]
@@ -1419,11 +1427,11 @@ mod tests {
             QualifierValues::default(),
             SubAttributes::from_iter([(
                 name("castSize"),
-                SubAttribute::new(
+                SubAttributeInstances::Single(Box::new(SubAttribute::new(
                     NgsiLdAttributeKind::Property,
                     AttributeContent::Value(Value::try_from(json!(2)).unwrap()),
                     AttributeMetadata::default(),
-                ),
+                ))),
             )]),
         );
         let mut metadata = IndexMap::default();

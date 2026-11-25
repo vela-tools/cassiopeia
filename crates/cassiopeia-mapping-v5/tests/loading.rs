@@ -1,0 +1,461 @@
+//! What a mapping format v5 document loads as, and what it is refused for, naming the declaration
+//! and the reason.
+
+#[cfg(test)]
+mod tests {
+    use cassiopeia_mapping::{
+        conversion::{property_conversion::PropertyConversion, reading_name::ReadingName, value_reading::ValueReading},
+        document::{attribute_declaration::AttributeDeclaration, mapping_document::MappingDocument, template_form::Written},
+        error::MappingError,
+        refusal::{json_shape::JsonShape, refusal_reason::RefusalReason, specification_table::SpecificationTable},
+        template::{compile_error::TemplateCompileError, runner::TemplateRunner},
+    };
+    use cassiopeia_mapping_v5::read::{compile, read};
+    use cassiopeia_ngsi_ld::{
+        entity::{attribute::NgsiLdAttributeKind, reserved_member::ReservedName},
+        value::types::TemporalValueType,
+    };
+    use pretty_assertions::assert_eq;
+    use std::path::Path;
+
+    /// `document` read as `m.json5`.
+    fn loaded(document: &str) -> Result<MappingDocument, MappingError> {
+        read(document, Path::new("m.json5"))
+    }
+
+    /// A document of one entity template `s` declaring `attributes`, a JSON5 object's members.
+    fn entity(attributes: &str) -> String {
+        format!(r#"{{ version: "v5", entities: {{ s: {{ id: "urn:ngsi-ld:T:1", type: "T", {attributes} }} }} }}"#)
+    }
+
+    /// The path and the reason `document` is refused for.
+    fn refusal(document: &str) -> (String, RefusalReason) {
+        match loaded(document) {
+            Err(MappingError::Refused(refusal)) => (refusal.declaration.to_string(), refusal.reason),
+            other => panic!("expected a refusal of {document}, got {other:?}"),
+        }
+    }
+
+    /// The one declaration the attribute `name` of `document` holds.
+    fn declaration(document: &str, name: &str) -> AttributeDeclaration<Written> {
+        let document = loaded(document).unwrap();
+        document.entities()[0].attributes()[name].first().clone()
+    }
+
+    #[test]
+    fn a_minimal_document_loads() {
+        let document = loaded(r#"{ version: "v5", entities: { s: { id: "urn:ngsi-ld:T:1", type: "T" } } }"#).unwrap();
+
+        assert_eq!(document.entities().len(), 1);
+        assert_eq!(document.entities()[0].entity_type().to_string(), "T");
+    }
+
+    #[test]
+    fn another_version_none_and_no_entity_template_are_refused() {
+        for document in [r#"{ version: "v6", entities: {} }"#, "{ entities: {} }"] {
+            assert!(matches!(loaded(document), Err(MappingError::UnsupportedVersion { .. })), "{document}");
+        }
+        let (path, reason) = refusal(r#"{ version: "v5", entities: {} }"#);
+        assert_eq!(path, "`entities`");
+        assert!(matches!(reason, RefusalReason::NoEntityTemplate));
+    }
+
+    #[test]
+    fn a_top_level_key_other_than_version_and_entities_is_refused() {
+        let (path, reason) =
+            refusal(r#"{ version: "v5", dataModel: "dataModel.Weather/WeatherObserved", entities: { s: { id: "urn:ngsi-ld:T:1", type: "T" } } }"#);
+
+        assert_eq!(path, "`dataModel`");
+        assert!(matches!(reason, RefusalReason::TopLevelKey));
+    }
+
+    #[test]
+    fn a_label_is_an_ascii_letter_followed_by_letters_digits_and_underscores() {
+        for label in ["aircraft-models", "9models"] {
+            let (path, reason) = refusal(&format!(
+                r#"{{ version: "v5", entities: {{ "{label}": {{ id: "urn:ngsi-ld:T:1", type: "T" }} }} }}"#
+            ));
+            assert_eq!(path, format!("`entities.{label}`"));
+            assert!(matches!(reason, RefusalReason::Label(_)), "{label}");
+        }
+        let document = loaded(r#"{ version: "v5", entities: { s: { id: "urn:ngsi-ld:T:1", type: "T" }, S: { id: "urn:ngsi-ld:T:2", type: "T" } } }"#).unwrap();
+        assert_eq!(document.entities().keys().map(ToString::to_string).collect::<Vec<_>>(), ["s", "S"]);
+    }
+
+    #[test]
+    fn an_attribute_named_after_an_entity_member_or_a_non_reified_property_is_refused_naming_clause_4_5_1() {
+        for name in ["observedAt", "datasetId", "createdAt", "unitCode", "instanceId"] {
+            let (path, reason) = refusal(&entity(&format!(r"{name}: {{ value: 1 }}")));
+            assert_eq!(path, format!("`s.{name}`"));
+            assert!(
+                matches!(
+                    reason,
+                    RefusalReason::ReservedName {
+                        reason: ReservedName::NonReifiedProperty(_)
+                    }
+                ),
+                "{name}: {reason:?}"
+            );
+            assert!(reason.to_string().contains("clause 4.5.1"), "{name}: {reason}");
+        }
+    }
+
+    #[test]
+    fn an_entity_member_holding_an_attribute_declaration_is_refused() {
+        for (document, member) in [(r#"scope: { value: "x" }"#, "scope"), (r#"expiresAt: { value: "{{ t }}" }"#, "expiresAt")] {
+            let (path, reason) = refusal(&entity(document));
+            assert_eq!(path, format!("`s.{member}`"));
+            assert!(matches!(reason, RefusalReason::EntityMemberShape), "{member}: {reason:?}");
+        }
+    }
+
+    #[test]
+    fn a_location_is_a_geo_property_and_as_and_geometry_name_attributes_of_an_entity() {
+        let (path, reason) = refusal(&entity(r#"location: { value: "{{ g }}" }"#));
+        assert_eq!(path, "`s.location`");
+        assert!(matches!(reason, RefusalReason::GeoPropertyOnly));
+
+        assert_eq!(
+            declaration(&entity(r#"location: { type: "GeoProperty", value: "{{ g }}" }"#), "location").kind(),
+            NgsiLdAttributeKind::GeoProperty
+        );
+        let document = loaded(&entity(
+            r#"as: { value: "{{ arsenic }}" }, geometry: { type: "GeoProperty", value: "{{ g }}" }"#,
+        ))
+        .unwrap();
+        assert_eq!(document.entities()[0].attributes().len(), 2);
+    }
+
+    #[test]
+    fn a_directive_of_the_entity_template_names_no_attribute() {
+        for name in ["each", "dataModel"] {
+            let (path, reason) = refusal(&entity(&format!(r"{name}: {{ value: 1 }}")));
+            assert_eq!(path, format!("`s.{name}`"));
+            assert!(matches!(reason, RefusalReason::EntityDirectiveName), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_misspelled_member_is_a_sub_attribute_that_is_no_declaration() {
+        for (attributes, key) in [
+            (r#"t: { value: "{{ t }}", obsevedAt: "{{ time }}" }"#, "obsevedAt"),
+            (r#"t: { value: "{{ t }}", ass: "number" }"#, "ass"),
+        ] {
+            let (path, reason) = refusal(&entity(attributes));
+            assert_eq!(path, format!("`s.t.{key}`"));
+            assert!(
+                matches!(reason, RefusalReason::SubAttributeShape { found: JsonShape::String }),
+                "{key}: {reason:?}"
+            );
+        }
+        let (path, reason) = refusal(&entity(r#"g: { type: "GeoProperty", value: "{{ g }}", geomtry: { convert: "largest" } }"#));
+        assert_eq!(path, "`s.g.geomtry`");
+        assert!(matches!(
+            reason,
+            RefusalReason::MissingValueMember {
+                kind: NgsiLdAttributeKind::Property,
+                member: "value",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_member_of_another_type_is_refused_naming_the_table_of_the_type() {
+        for (attributes, key, kind, table) in [
+            (
+                r#"g: { type: "GeoProperty", value: "{{ g }}", unitCode: "MTR" }"#,
+                "g.unitCode",
+                NgsiLdAttributeKind::GeoProperty,
+                SpecificationTable::GeoProperty,
+            ),
+            (
+                r#"r: { type: "Relationship", object: "urn:ngsi-ld:T:1", valueType: "x" }"#,
+                "r.valueType",
+                NgsiLdAttributeKind::Relationship,
+                SpecificationTable::Relationship,
+            ),
+            (
+                r#"p: { value: 1, objectType: "T" }"#,
+                "p.objectType",
+                NgsiLdAttributeKind::Property,
+                SpecificationTable::Property,
+            ),
+            (
+                r#"l: { type: "LanguageProperty", value: "{{ x }}" }"#,
+                "l.value",
+                NgsiLdAttributeKind::LanguageProperty,
+                SpecificationTable::LanguageProperty,
+            ),
+        ] {
+            let (path, reason) = refusal(&entity(attributes));
+            assert_eq!(path, format!("`s.{key}`"));
+            assert!(
+                matches!(&reason, RefusalReason::NotAMember { kind: refused, table: named, .. } if *refused == kind && *named == table),
+                "{key}: {reason:?}"
+            );
+        }
+        assert_eq!(
+            refusal(&entity(r#"g: { type: "GeoProperty", value: "{{ g }}", unitCode: "MTR" }"#))
+                .1
+                .to_string(),
+            "is a `GeoProperty`, which has no `unitCode` (ETSI GS CIM 009 v1.9.1 Table 5.2.7-1)"
+        );
+    }
+
+    #[test]
+    fn a_system_generated_an_output_only_and_a_prohibited_member_are_refused() {
+        let (path, reason) = refusal(&entity(r#"p: { value: 1, createdAt: "{{ c }}" }"#));
+        assert_eq!(path, "`s.p.createdAt`");
+        assert!(matches!(reason, RefusalReason::SystemGenerated));
+        for member in ["previousValue", "entity"] {
+            let (path, reason) = refusal(&entity(&format!(r"p: {{ value: 1, {member}: 0 }}")));
+            assert_eq!(path, format!("`s.p.{member}`"));
+            assert!(matches!(reason, RefusalReason::OutputOnly), "{member}");
+        }
+        assert!(matches!(refusal(&entity(r"p: { value: 1, ngsildproof: {} }")).1, RefusalReason::Proof));
+    }
+
+    #[test]
+    fn an_unknown_type_a_missing_value_and_a_wrong_value_member_are_refused() {
+        assert!(matches!(
+            refusal(&entity(r#"p: { type: "Propety", value: 1 }"#)).1,
+            RefusalReason::UnknownAttributeType { written } if written.as_ref() == "Propety"
+        ));
+        assert!(matches!(
+            refusal(&entity(r#"p: { as: "number" }"#)).1,
+            RefusalReason::MissingValueMember {
+                kind: NgsiLdAttributeKind::Property,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_geometry_without_the_geometry_reading_and_a_reading_that_is_no_name_are_refused() {
+        let (path, reason) = refusal(&entity(r#"p: { value: 1, geometry: { type: "Point" } }"#));
+        assert_eq!(path, "`s.p.geometry`");
+        assert!(matches!(reason, RefusalReason::GeometryWithoutGeometryReading));
+        let (path, reason) = refusal(&entity(r"p: { value: 1, as: { value: 2 } }"));
+        assert_eq!(path, "`s.p.as`");
+        assert!(matches!(reason, RefusalReason::ReadingNotNamed));
+    }
+
+    #[test]
+    fn sub_attributes_load_at_any_depth_and_beneath_a_relationship() {
+        let accuracy = declaration(&entity(r#"t: { value: "{{ t }}", accuracy: { value: 0.5 } }"#), "t");
+        assert_eq!(accuracy.sub_attributes().keys().map(ToString::to_string).collect::<Vec<_>>(), ["accuracy"]);
+
+        let owner = declaration(
+            &entity(r#"r: { type: "Relationship", object: "urn:ngsi-ld:T:1", since: { value: "{{ since }}" } }"#),
+            "r",
+        );
+        assert_eq!(owner.sub_attributes()["since"].first().kind(), NgsiLdAttributeKind::Property);
+
+        let deep = declaration(&entity(r"t: { value: 1, a: { value: 2, b: { value: 3, c: { value: 4 } } } }"), "t");
+        let a = deep.sub_attributes()["a"].first();
+        let b = a.sub_attributes()["b"].first();
+        assert!(b.sub_attributes().contains_key("c"));
+    }
+
+    #[test]
+    fn a_null_literal_is_refused() {
+        let (path, reason) = refusal(&entity("p: { value: null }"));
+        assert_eq!(path, "`s.p.value`");
+        assert!(matches!(reason, RefusalReason::NullLiteral));
+        let (path, reason) = refusal(&entity(r#"j: { type: "JsonProperty", json: { a: "{{ x }}", b: null } }"#));
+        assert_eq!(path, "`s.j.json.b`");
+        assert!(matches!(reason, RefusalReason::NullLiteral));
+    }
+
+    #[test]
+    fn a_reading_a_type_does_not_admit_is_refused_naming_the_readings_it_admits() {
+        for (attributes, reading, kind) in [
+            (
+                r#"l: { type: "ListProperty", valueList: "{{ l }}", as: "array" }"#,
+                ReadingName::Array,
+                NgsiLdAttributeKind::ListProperty,
+            ),
+            (
+                r#"j: { type: "JsonProperty", json: "{{ j }}", as: "integer" }"#,
+                ReadingName::Integer,
+                NgsiLdAttributeKind::JsonProperty,
+            ),
+            (
+                r#"r: { type: "Relationship", object: "urn:ngsi-ld:T:1", as: "string" }"#,
+                ReadingName::String,
+                NgsiLdAttributeKind::Relationship,
+            ),
+        ] {
+            let reason = refusal(&entity(attributes)).1;
+            assert!(
+                matches!(&reason, RefusalReason::ReadingNotAdmitted { reading: refused, kind: of, .. } if *refused == reading && *of == kind),
+                "{attributes}: {reason:?}"
+            );
+        }
+        assert_eq!(
+            refusal(&entity(r#"j: { type: "JsonProperty", json: "{{ j }}", as: "integer" }"#)).1.to_string(),
+            "is `integer`, which a `JsonProperty` does not read; it reads `json`, `object` and `array`"
+        );
+        assert_eq!(
+            refusal(&entity(r#"r: { type: "Relationship", object: "urn:ngsi-ld:T:1", as: "string" }"#))
+                .1
+                .to_string(),
+            "is `string`, which a `Relationship` does not read; it reads no reading, so it takes no `as`"
+        );
+    }
+
+    #[test]
+    fn a_reading_beside_a_time_value_type_is_refused() {
+        let (path, reason) = refusal(&entity(r#"p: { value: "{{ s }}", valueType: "DateTime", as: "string" }"#));
+        assert_eq!(path, "`s.p.as`");
+        assert!(matches!(reason, RefusalReason::ReadingWithTimeValueType));
+    }
+
+    #[test]
+    fn a_time_value_type_reads_the_value_with_its_reader() {
+        for (value_type, temporal) in [
+            ("DateTime", TemporalValueType::DateTime),
+            ("ngsi-ld:Date", TemporalValueType::Date),
+            ("https://uri.etsi.org/ngsi-ld/Time", TemporalValueType::Time),
+        ] {
+            let AttributeDeclaration::Property(property) = declaration(&entity(&format!(r#"p: {{ value: "{{{{ s }}}}", valueType: "{value_type}" }}"#)), "p")
+            else {
+                panic!("a Property");
+            };
+            assert_eq!(
+                property.value().reading(),
+                PropertyConversion::One(ValueReading::Temporal(temporal)),
+                "{value_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_keeps_its_type_unless_a_reading_is_declared() {
+        let AttributeDeclaration::Property(kept) = declaration(&entity(r#"p: { value: "{{ t }}" }"#), "p") else {
+            panic!("a Property");
+        };
+        assert_eq!(kept.value().reading(), PropertyConversion::One(ValueReading::AsRead));
+        let AttributeDeclaration::Property(number) = declaration(&entity(r#"p: { value: "{{ t }}", as: "number" }"#), "p") else {
+            panic!("a Property");
+        };
+        assert_eq!(number.value().reading(), PropertyConversion::One(ValueReading::Float));
+    }
+
+    #[test]
+    fn a_geometry_directive_whose_conversion_cannot_run_or_whose_type_is_misspelled_is_refused() {
+        let (path, reason) = refusal(&entity(
+            r#"g: { type: "GeoProperty", value: "{{ g }}", geometry: { type: "Point", convert: "largest" } }"#,
+        ));
+        assert_eq!(path, "`s.g.geometry`");
+        assert!(matches!(reason, RefusalReason::Geometry(_)));
+        let (path, reason) = refusal(&entity(r#"g: { type: "GeoProperty", value: "{{ g }}", geometry: { type: "point" } }"#));
+        assert_eq!(path, "`s.g.geometry.type`");
+        assert!(matches!(reason, RefusalReason::GeometryType { written } if written.as_ref() == "point"));
+    }
+
+    #[test]
+    fn a_language_map_key_that_is_no_language_tag_is_refused() {
+        let (path, reason) = refusal(&entity(r#"l: { type: "LanguageProperty", languageMap: { "12": "{{ a }}" } }"#));
+        assert_eq!(path, "`s.l.languageMap.12`");
+        assert!(matches!(reason, RefusalReason::LanguageKey(_)));
+    }
+
+    #[test]
+    fn instances_are_of_one_type_with_at_most_one_default_instance() {
+        let loaded = declaration(
+            &entity(r#"p: [{ value: 1, datasetId: "urn:ngsi-ld:D:a" }, { value: 2, datasetId: "urn:ngsi-ld:D:b" }]"#),
+            "p",
+        );
+        assert_eq!(loaded.kind(), NgsiLdAttributeKind::Property);
+        for attributes in [r"p: [{ value: 1 }, { value: 2 }]", r#"p: [{ value: 1 }, { value: 2, datasetId: "@none" }]"#] {
+            let (path, reason) = refusal(&entity(attributes));
+            assert_eq!(path, "`s.p`");
+            assert!(matches!(reason, RefusalReason::SeveralDefaultInstances), "{attributes}");
+        }
+        assert!(matches!(
+            refusal(&entity(
+                r#"p: [{ value: 1, datasetId: "urn:ngsi-ld:D:a" }, { value: 2, datasetId: "urn:ngsi-ld:D:a" }]"#
+            ))
+            .1,
+            RefusalReason::RepeatedDatasetId { .. }
+        ));
+        assert!(matches!(
+            refusal(&entity(
+                r#"p: [{ value: 1 }, { type: "Relationship", object: "urn:ngsi-ld:T:1", datasetId: "urn:ngsi-ld:D:a" }]"#
+            ))
+            .1,
+            RefusalReason::MixedInstanceTypes { .. }
+        ));
+    }
+
+    #[test]
+    fn a_sub_attribute_declares_instances_too() {
+        let reading = declaration(
+            &entity(r#"t: { value: 1, accuracy: [{ value: 0.5, datasetId: "urn:ngsi-ld:D:a" }, { value: 0.7, datasetId: "urn:ngsi-ld:D:b" }] }"#),
+            "t",
+        );
+        assert_eq!(reading.sub_attributes()["accuracy"].declarations().len(), 2);
+    }
+
+    #[test]
+    fn a_template_reading_a_reserved_name_or_an_item_outside_an_element_is_refused() {
+        for name in ["ids", "let", "request"] {
+            let (path, reason) = refusal(&entity(&format!(r#"p: {{ value: "{{{{ {name}.x }}}}" }}"#)));
+            assert_eq!(path, "`s.p.value`");
+            assert!(
+                matches!(reason, RefusalReason::ReservedTemplateName { name: reserved } if reserved == name),
+                "{name}"
+            );
+        }
+        let (path, reason) = refusal(&entity(r#"p: { value: "{{ item }}" }"#));
+        assert_eq!(path, "`s.p.value`");
+        assert!(matches!(reason, RefusalReason::ItemOutsideEach));
+        assert!(loaded(&entity(r#"p: { value: "{{ this['ids'] }}" }"#)).is_ok());
+        assert!(
+            loaded(&entity(
+                r#"l: { type: "ListRelationship", objectList: { each: "{{ c | tokens }}", object: "urn:ngsi-ld:L:{{ item }}" } }"#
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_json_decode_filter_is_refused_when_the_templates_compile_naming_as_json() {
+        let document = entity(r#"p: { value: "{{ raw | json_decode }}" }"#);
+        let Err(MappingError::UncompilableTemplate { source, .. }) = compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()) else {
+            panic!("expected `json_decode` to be refused");
+        };
+        assert!(matches!(*source, TemplateCompileError::V4OnlyFilter { filter: "json_decode", .. }));
+        assert!(source.to_string().contains("`as_json`"), "{source}");
+        assert!(
+            compile(
+                &entity(r#"p: { value: "{{ raw | as_json }}" }"#),
+                Path::new("m.json5"),
+                &mut TemplateRunner::new()
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_literal_uri_that_is_no_uri_and_composite_literal_text_that_is_no_uri_text_are_refused() {
+        let (path, reason) = refusal(r#"{ version: "v5", entities: { s: { id: "not a uri", type: "T" } } }"#);
+        assert_eq!(path, "`s.id`");
+        assert!(matches!(reason, RefusalReason::Uri(_)));
+        let (path, reason) = refusal(r#"{ version: "v5", entities: { s: { id: "urn:ngsi-ld:T:a b{{ x }}", type: "T" } } }"#);
+        assert_eq!(path, "`s.id`");
+        assert!(matches!(reason, RefusalReason::Uri(_)));
+    }
+
+    #[test]
+    fn a_refusal_names_the_document_the_declaration_and_the_reason() {
+        let error = loaded(&entity(r#"g: { type: "GeoProperty", value: "{{ g }}", unitCode: "MTR" }"#)).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "The mapping document at 'm.json5' cannot load: `s.g.unitCode` is a `GeoProperty`, which has no `unitCode` (ETSI GS CIM 009 v1.9.1 Table 5.2.7-1)"
+        );
+    }
+}

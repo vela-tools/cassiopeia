@@ -9,6 +9,7 @@ use cassiopeia_mapping::{
     declaration_site::Declaration,
     declaration_trail::{DeclarationTrail, Nesting},
     document::{
+        coordinate_reading::CoordinateReading,
         geo_property_declaration::GeoPropertyValue,
         json_property_declaration::JsonPropertyValue,
         language_property_declaration::{LanguageMapDeclaration, LanguageValue},
@@ -23,7 +24,10 @@ use cassiopeia_mapping::{
     error::{MappingError, Result},
     template::TemplateSource,
 };
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{
+    attribute::{NgsiLdAttributeKind, language_key::LanguageKey},
+    name::NameBuf,
+};
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 
@@ -50,13 +54,13 @@ impl DeclarationLowering<'_> {
                             Declaration::LanguageEntry {
                                 attribute: DeclarationTrail::path_of(owners, name),
                                 // The finding owns its site, since it outlives the lowering that found it.
-                                language: language.clone(),
+                                language: LanguageKey::Tag(language.clone()),
                             },
                             IneffectiveKey::ValueMemberProperties,
                         );
                     }
                     // The model owns its tags, held apart from the document they are read from.
-                    entries.insert(language.clone(), source_value(entry.source().as_ref()));
+                    entries.insert(LanguageKey::Tag(language.clone()), source_value(entry.source().as_ref()));
                 }
                 Ok(LanguageValue::Map(entries))
             }
@@ -88,14 +92,20 @@ impl DeclarationLowering<'_> {
             let input = ValueInput::Declared(member);
             let declaration = match conversion_of(key, member, shape_of(member), kind)? {
                 Conversion::Property(reading) => MemberDeclaration::Property(PropertyValue::new(self.value(Some(&frame), key, input)?, reading, geometry)),
-                Conversion::GeoProperty(target) => {
-                    MemberDeclaration::GeoProperty(GeoPropertyValue::new(self.value(Some(&frame), key, input)?, target, geometry))
-                }
+                Conversion::GeoProperty(target) => MemberDeclaration::GeoProperty(GeoPropertyValue::new(
+                    self.value(Some(&frame), key, input)?,
+                    target,
+                    geometry,
+                    CoordinateReading::V4,
+                )),
                 Conversion::ListProperty(reading) => {
                     MemberDeclaration::ListProperty(ListPropertyValue::new(self.value(Some(&frame), key, input)?, reading, geometry))
                 }
                 Conversion::JsonProperty(reading) => MemberDeclaration::JsonProperty(JsonPropertyValue::new(self.value(Some(&frame), key, input)?, reading)),
-                Conversion::VocabProperty(reading) => MemberDeclaration::VocabProperty(VocabPropertyValue::new(self.value(Some(&frame), key, input)?, reading)),
+                Conversion::VocabProperty(reading) => MemberDeclaration::VocabProperty(VocabPropertyValue::V4 {
+                    value: self.value(Some(&frame), key, input)?,
+                    reading,
+                }),
                 Conversion::LanguageProperty => MemberDeclaration::LanguageProperty(self.language_value(Some(&frame), key, input)?),
                 Conversion::Relationship => {
                     self.drop_construct(site(), IneffectiveKey::RelationshipMember);
@@ -185,6 +195,7 @@ mod tests {
             template_form::Written,
             value_declaration::ValueDeclaration,
             value_part::ValuePart,
+            vocab_property_declaration::VocabPropertyValue,
         },
         error::MappingError,
         template::TemplateSource,
@@ -350,7 +361,10 @@ mod tests {
         ));
         assert!(matches!(
             &members["kind"],
-            MemberDeclaration::VocabProperty(kind) if kind.reading() == IdentifierReading::Urn
+            MemberDeclaration::VocabProperty(VocabPropertyValue::V4 {
+                reading: IdentifierReading::Urn,
+                ..
+            })
         ));
         assert!(matches!(
             &members["label"],

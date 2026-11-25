@@ -14,7 +14,7 @@ use crate::{
 use cassiopeia_common::representation::NgsiLdRepresentation;
 use cassiopeia_ngsi_ld::{
     data_model::DataModelRepository,
-    entity::{NgsiLdEntity, name::NameBuf, representation::NgsiLdSerializable},
+    entity::{NgsiLdEntity, entity_types::EntityTypes, representation::NgsiLdSerializable},
 };
 use dashmap::DashMap;
 use foldhash::fast::RandomState;
@@ -39,15 +39,15 @@ use std::{
 #[derive(Clone)]
 pub struct SchemaValidator {
     /// Compiled validators, cached by entity type on first use.
-    validators: Arc<DashMap<NameBuf, Arc<JsonSchemaValidator>, RandomState>>,
+    validators: Arc<DashMap<EntityTypes, Arc<JsonSchemaValidator>, RandomState>>,
     /// Entity types found to have no schema file, so their absence is not re-checked on disk.
-    missing_schemas: Arc<DashMap<NameBuf, (), RandomState>>,
+    missing_schemas: Arc<DashMap<EntityTypes, (), RandomState>>,
     /// Directory holding the JSON Schema files.
     schemas_folder: PathBuf,
     /// The publishing repository for each entity type, used to resolve a repo-nested schema file.
-    repositories: HashMap<NameBuf, DataModelRepository>,
+    repositories: HashMap<EntityTypes, DataModelRepository>,
     /// The explicit schema file for each entity type that requested a custom one.
-    custom_schemas: HashMap<NameBuf, PathBuf>,
+    custom_schemas: HashMap<EntityTypes, PathBuf>,
     /// The NGSI-LD representation entities are serialized in before validation.
     representation: NgsiLdRepresentation,
 }
@@ -68,7 +68,7 @@ impl SchemaValidator {
 
     /// Where an entity type's schema is found: an explicit custom file if one was requested for it,
     /// otherwise the Smart Data Models convention path.
-    fn schema_location(&self, entity_type: &NameBuf) -> SchemaLocation {
+    fn schema_location(&self, entity_type: &EntityTypes) -> SchemaLocation {
         match self.custom_schemas.get(entity_type) {
             Some(path) => SchemaLocation::Explicit(path.clone()),
             None => SchemaLocation::Convention(self.convention_path(entity_type)),
@@ -79,11 +79,13 @@ impl SchemaValidator {
     ///
     /// A type whose mapping named a qualified data model resolves to its repository subdirectory
     /// (`<folder>/<repository>/<Type>.json`), the layout `sdm download` writes; every other type
-    /// resolves to a file at the folder root.
-    fn convention_path(&self, entity_type: &NameBuf) -> PathBuf {
+    /// resolves to a file at the folder root. The file is named after the first type the entity
+    /// declares, which is the model's name for an entity a data model types.
+    fn convention_path(&self, entity_type: &EntityTypes) -> PathBuf {
+        let file = format!("{}.json", entity_type.first());
         match self.repositories.get(entity_type) {
-            Some(repository) => self.schemas_folder.join(repository.as_str()).join(format!("{entity_type}.json")),
-            None => self.schemas_folder.join(format!("{entity_type}.json")),
+            Some(repository) => self.schemas_folder.join(repository.as_str()).join(file),
+            None => self.schemas_folder.join(file),
         }
     }
 
@@ -106,7 +108,7 @@ impl SchemaValidator {
     /// absent is a [`ValidatorError::CustomSchemaMissing`] rather than a tolerated absence. A
     /// present-but-broken schema (unreadable, unparseable, null, or uncompilable) is an error every
     /// time rather than a silent skip.
-    fn get_or_load_validator(&self, entity_type: &NameBuf) -> Result<Option<Arc<JsonSchemaValidator>>> {
+    fn get_or_load_validator(&self, entity_type: &EntityTypes) -> Result<Option<Arc<JsonSchemaValidator>>> {
         if let Some(validator) = self.validators.get(entity_type) {
             return Ok(Some(Arc::clone(&validator)));
         }
@@ -213,13 +215,13 @@ impl SchemaValidator {
     /// A type whose resolution errors is omitted: [`ValidatorError`] is not `Clone`, so the failure
     /// cannot be fanned out from the table and those entities fall back to the per-entity path, which
     /// produces the same error for each of them.
-    fn schemas_for_batch(&self, entities: &[NgsiLdEntity]) -> Vec<(NameBuf, Option<Arc<JsonSchemaValidator>>)> {
-        let mut resolved: Vec<(NameBuf, Option<Arc<JsonSchemaValidator>>)> = Vec::new();
+    fn schemas_for_batch(&self, entities: &[NgsiLdEntity]) -> Vec<(EntityTypes, Option<Arc<JsonSchemaValidator>>)> {
+        let mut resolved: Vec<(EntityTypes, Option<Arc<JsonSchemaValidator>>)> = Vec::new();
         for entity in entities {
             if resolved.iter().any(|(known, _)| *known == entity.entity_type) {
                 continue;
             }
-            // The type name must be owned: the table outlives the borrow of the entity it came from.
+            // The types must be owned: the table outlives the borrow of the entity it came from.
             if let Ok(schema) = self.get_or_load_validator(&entity.entity_type) {
                 resolved.push((entity.entity_type.clone(), schema));
             }
@@ -320,7 +322,9 @@ mod tests {
         entity::{
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, property::NgsiLdProperty},
+            entity_types::EntityTypes,
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
         },
         value::types::Value,
     };
@@ -328,13 +332,12 @@ mod tests {
     use serde_json::json;
     use std::{collections::HashMap, fs, path::PathBuf};
     use tempfile::TempDir;
-    use urn_rs::Urn;
 
     fn validator(folder: PathBuf) -> SchemaValidator {
         validator_with_repositories(folder, HashMap::new())
     }
 
-    fn validator_with_repositories(folder: PathBuf, repositories: HashMap<NameBuf, DataModelRepository>) -> SchemaValidator {
+    fn validator_with_repositories(folder: PathBuf, repositories: HashMap<EntityTypes, DataModelRepository>) -> SchemaValidator {
         SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: folder,
             repositories,
@@ -343,7 +346,7 @@ mod tests {
         })
     }
 
-    fn validator_with_custom_schemas(folder: PathBuf, custom_schemas: HashMap<NameBuf, PathBuf>) -> SchemaValidator {
+    fn validator_with_custom_schemas(folder: PathBuf, custom_schemas: HashMap<EntityTypes, PathBuf>) -> SchemaValidator {
         SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: folder,
             repositories: HashMap::new(),
@@ -353,7 +356,7 @@ mod tests {
     }
 
     fn entity(entity_type: &str, id: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new(entity_type).unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new(entity_type).unwrap().into())
     }
 
     /// A `Sensor` entity whose `pm10` property holds `pm10`.
@@ -425,7 +428,7 @@ mod tests {
         )
         .unwrap();
         let repositories = HashMap::from([(
-            NameBuf::new("BikeHireDockingStation").unwrap(),
+            EntityTypes::from(NameBuf::new("BikeHireDockingStation").unwrap()),
             DataModelRepository::new("dataModel.Transportation").unwrap(),
         )]);
         let validator = validator_with_repositories(directory.path().to_path_buf(), repositories);
@@ -497,7 +500,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let schema_path = directory.path().join("exoplanet.schema.json");
         fs::write(&schema_path, r#"{"type": "object", "required": ["mass"]}"#).unwrap();
-        let custom = HashMap::from([(NameBuf::new("ExoPlanet").unwrap(), schema_path)]);
+        let custom = HashMap::from([(EntityTypes::from(NameBuf::new("ExoPlanet").unwrap()), schema_path)]);
         let validator = validator_with_custom_schemas(directory.path().to_path_buf(), custom);
 
         let outcome = validator
@@ -515,7 +518,7 @@ mod tests {
     fn a_missing_explicit_schema_is_an_error() {
         // A convention-absent schema is `Absent`; an explicitly requested one that is absent aborts.
         let directory = TempDir::new().unwrap();
-        let custom = HashMap::from([(NameBuf::new("ExoPlanet").unwrap(), directory.path().join("nonexistent.json"))]);
+        let custom = HashMap::from([(EntityTypes::from(NameBuf::new("ExoPlanet").unwrap()), directory.path().join("nonexistent.json"))]);
         let validator = validator_with_custom_schemas(directory.path().to_path_buf(), custom);
 
         let result = validator.check(
@@ -535,7 +538,7 @@ mod tests {
         fs::write(directory.path().join("ExoPlanet.json"), r#"{"type": "object"}"#).unwrap();
         let strict = directory.path().join("strict.schema.json");
         fs::write(&strict, r#"{"type": "object", "required": ["mass"]}"#).unwrap();
-        let custom = HashMap::from([(NameBuf::new("ExoPlanet").unwrap(), strict)]);
+        let custom = HashMap::from([(EntityTypes::from(NameBuf::new("ExoPlanet").unwrap()), strict)]);
         let validator = validator_with_custom_schemas(directory.path().to_path_buf(), custom);
 
         let outcome = validator
@@ -561,7 +564,10 @@ mod tests {
         )
         .unwrap();
         fs::write(schema_dir.path().join("defs.json"), r#"{"type": "number"}"#).unwrap();
-        let custom = HashMap::from([(NameBuf::new("ExoPlanet").unwrap(), schema_dir.path().join("exoplanet.schema.json"))]);
+        let custom = HashMap::from([(
+            EntityTypes::from(NameBuf::new("ExoPlanet").unwrap()),
+            schema_dir.path().join("exoplanet.schema.json"),
+        )]);
         let validator = validator_with_custom_schemas(schemas_folder.path().to_path_buf(), custom);
 
         // The schema compiled (the sibling `$ref` resolved) and its `mass` requirement was applied.
@@ -645,7 +651,7 @@ mod tests {
         // The type resolves to an error, so it is absent from the batch's schema table and each of its
         // entities must still report the failure through the per-entity path.
         let directory = TempDir::new().unwrap();
-        let custom = HashMap::from([(NameBuf::new("Sensor").unwrap(), directory.path().join("absent.schema.json"))]);
+        let custom = HashMap::from([(EntityTypes::from(NameBuf::new("Sensor").unwrap()), directory.path().join("absent.schema.json"))]);
         let validator = validator_with_custom_schemas(directory.path().to_path_buf(), custom);
         let entities = vec![entity("Sensor", "urn:ngsi-ld:Sensor:1"), entity("Sensor", "urn:ngsi-ld:Sensor:2")];
 

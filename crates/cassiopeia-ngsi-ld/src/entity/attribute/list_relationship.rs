@@ -1,7 +1,8 @@
 use crate::entity::{
     attribute::NestedAttributes,
     dataset_id::DatasetId,
-    name::NameBuf,
+    entity_types::EntityTypes,
+    ngsi_ld_uri::NgsiLdUri,
     representation::{SerializeRepr, concise, normalized, simplified},
 };
 use cassiopeia_common::representation::NgsiLdRepresentation;
@@ -9,7 +10,6 @@ use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize, Serializer};
 use typed_builder::TypedBuilder;
-use urn_rs::Urn;
 
 /// An NGSI-LD `ListRelationship` attribute (ETSI GS CIM 009 v1.9.1, clause 4.5.22).
 ///
@@ -19,13 +19,13 @@ use urn_rs::Urn;
 /// `Eq` derive is dropped because a sub-attribute's value is not `Eq`; `PartialEq` is kept.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, TypedBuilder)]
 pub struct NgsiLdListRelationship {
-    /// The URNs of the target entities.
+    /// The URIs of the target entities.
     #[serde(rename = "objectList")]
-    pub object_list: Vec<Urn>,
-    /// The type name of the target entities.
+    pub object_list: Vec<NgsiLdUri>,
+    /// The type or types of the target entities.
     #[serde(rename = "objectType", skip_serializing_if = "Option::is_none")]
     #[builder(default)]
-    pub object_type: Option<NameBuf>,
+    pub object_type: Option<EntityTypes>,
     /// When it was observed.
     #[serde(rename = "observedAt", skip_serializing_if = "Option::is_none")]
     #[builder(default)]
@@ -49,7 +49,7 @@ pub struct NgsiLdListRelationship {
 impl NgsiLdListRelationship {
     /// Builds the attribute from its required value, with no qualifiers.
     #[must_use]
-    pub fn new(object_list: Vec<Urn>) -> NgsiLdListRelationship {
+    pub fn new(object_list: Vec<NgsiLdUri>) -> NgsiLdListRelationship {
         NgsiLdListRelationship::builder().object_list(object_list).build()
     }
 }
@@ -66,13 +66,12 @@ impl SerializeRepr for NgsiLdListRelationship {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::{attribute::list_relationship::NgsiLdListRelationship, dataset_id::DatasetId};
+    use crate::entity::{attribute::list_relationship::NgsiLdListRelationship, dataset_id::DatasetId, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     #[test]
     fn a_new_list_relationship_holds_its_objects() {
-        let rel = NgsiLdListRelationship::new(vec!["urn:ngsi-ld:A:1".parse::<Urn>().unwrap()]);
+        let rel = NgsiLdListRelationship::new(vec!["urn:ngsi-ld:A:1".parse::<NgsiLdUri>().unwrap()]);
         assert_eq!(rel.object_list.len(), 1);
         assert_eq!(rel.object_type, None);
         assert_eq!(rel.dataset_id, None);
@@ -80,7 +79,7 @@ mod tests {
 
     #[test]
     fn a_dataset_id_is_set_by_direct_field_assignment() {
-        let mut rel = NgsiLdListRelationship::new(vec!["urn:ngsi-ld:A:1".parse::<Urn>().unwrap()]);
+        let mut rel = NgsiLdListRelationship::new(vec!["urn:ngsi-ld:A:1".parse::<NgsiLdUri>().unwrap()]);
         rel.dataset_id = Some(DatasetId::new("urn:ngsi-ld:dataset:role:departure").unwrap());
 
         let value = serde_json::to_value(&rel).unwrap();

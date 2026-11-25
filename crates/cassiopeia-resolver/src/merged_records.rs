@@ -1,6 +1,6 @@
 use crate::record_merge::RecordMerge;
 use ahash::AHashMap;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 use std::num::NonZeroU64;
 
 /// What the record merges of one entity type amount to across a scan.
@@ -36,7 +36,7 @@ impl MergedType {
 /// what is reported.
 #[derive(Debug, Default)]
 pub struct MergedRecords {
-    by_type: AHashMap<NameBuf, MergedType>,
+    by_type: AHashMap<EntityTypes, MergedType>,
 }
 
 impl MergedRecords {
@@ -70,11 +70,12 @@ impl MergedRecords {
         self.by_type.is_empty()
     }
 
-    /// Every type's merges, ordered by type name so a report lists them the same way every run.
+    /// Every type's merges, ordered by the types' names so a report lists them the same way every
+    /// run.
     #[must_use]
     pub fn into_entries(self) -> Vec<MergedType> {
         let mut entries: Vec<MergedType> = self.by_type.into_values().collect();
-        entries.sort_by(|left, right| left.exemplar.entity_type.as_str().cmp(right.exemplar.entity_type.as_str()));
+        entries.sort_by_cached_key(|entry| entry.exemplar.entity_type.to_string());
         entries
     }
 }
@@ -89,7 +90,7 @@ mod tests {
     fn merge(entity_type: &str, id: &str, records: u64) -> RecordMerge {
         RecordMerge {
             id: format!("urn:ngsi-ld:{entity_type}:{id}").parse().unwrap(),
-            entity_type: NameBuf::new(entity_type).unwrap(),
+            entity_type: NameBuf::new(entity_type).unwrap().into(),
             records: NonZeroU64::new(records).unwrap(),
             field: FieldPath::new(&["temperature"]),
         }

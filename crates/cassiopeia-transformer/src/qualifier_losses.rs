@@ -1,4 +1,4 @@
-use crate::{unknown_unit_codes::UnknownUnitCodes, unusable_dataset_ids::UnusableDatasetIds};
+use crate::{duplicate_dataset_ids::DuplicateDatasetIds, unknown_unit_codes::UnknownUnitCodes, unusable_dataset_ids::UnusableDatasetIds};
 use cassiopeia_unreadable_timestamps::unreadable_timestamps::UnreadableTimestamps;
 
 /// The qualifiers one batch's transformation could not use, one sink per reason.
@@ -17,6 +17,9 @@ pub struct QualifierLosses {
     pub unit_codes: UnknownUnitCodes,
     /// `datasetId` texts that are neither a URI nor `@none` (clause 4.5.5.1).
     pub dataset_ids: UnusableDatasetIds,
+    /// Instances dropped because an earlier instance of their attribute resolved to the same
+    /// `datasetId`, or both to the default instance (clause 4.5.5).
+    pub duplicate_dataset_ids: DuplicateDatasetIds,
 }
 
 impl QualifierLosses {
@@ -38,5 +41,6 @@ mod tests {
         assert!(losses.timestamps.is_empty());
         assert!(losses.unit_codes.is_empty());
         assert!(losses.dataset_ids.is_empty());
+        assert!(losses.duplicate_dataset_ids.is_empty());
     }
 }

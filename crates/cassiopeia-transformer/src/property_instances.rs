@@ -1,5 +1,6 @@
 use crate::{
     attribute_builder::build_sub_attribute,
+    distinct_instances::{distinct_instances, renders_datasets},
     metadata::{MetadataSummary, transform_metadata},
     qualifier_cache::QualifierCache,
     qualifier_losses::QualifierLosses,
@@ -48,6 +49,11 @@ pub(crate) fn build_multi_instance_attribute(
         })
         .collect::<Vec<NgsiLdAttribute>>();
 
+    let built = if renders_datasets(declared) {
+        distinct_instances(name, built, losses)
+    } else {
+        built
+    };
     if built.is_empty() { None } else { Some(NgsiLdAttributeWrapper::Multi(built)) }
 }
 

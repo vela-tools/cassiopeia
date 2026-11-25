@@ -23,7 +23,9 @@ impl From<ValueReading> for PartMerge {
     fn from(reading: ValueReading) -> PartMerge {
         match reading {
             ValueReading::Boolean | ValueReading::Integer | ValueReading::Float => PartMerge::First,
-            ValueReading::Text | ValueReading::Temporal(_) | ValueReading::Identifier(_) | ValueReading::Object | ValueReading::Json => PartMerge::Text,
+            ValueReading::Text | ValueReading::AsRead | ValueReading::Temporal(_) | ValueReading::Identifier(_) | ValueReading::Object | ValueReading::Json => {
+                PartMerge::Text
+            }
             ValueReading::Geometry(_) => PartMerge::Structured,
         }
     }

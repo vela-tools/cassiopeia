@@ -15,11 +15,11 @@ use crate::{
 use ahash::RandomState;
 use cassiopeia_ir::source_position::SourcePosition;
 use cassiopeia_mapping::source_reads::SourceReads;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use dashmap::DashMap;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use smallvec::SmallVec;
 use std::sync::Arc;
-use urn_rs::Urn;
 
 /// One base id's slots, one per mapping that contributed to it.
 ///
@@ -40,12 +40,12 @@ struct EntitySlots {
 
 /// In-memory current-state entity store using [`DashMap`] for lock-free concurrent access.
 ///
-/// Each base [`Urn`] maps to one [`LatestSlot`] per mapping: a temporal mapping keeps, attribute by
+/// Each base [`NgsiLdUri`] maps to one [`LatestSlot`] per mapping: a temporal mapping keeps, attribute by
 /// attribute, the record observed last, a static mapping merges each input's records in the order of
 /// the input and joins the inputs in the order of the manifest at assembly. This
 /// is O(mappings) per id, so a temporal id's many observations never grow the stored footprint. Each
 /// slot carries the expiry its records contribute, and the entity's own is joined from them at
-/// assembly. The ids are handed on in the order of their first records. Keys compare by `Urn`
+/// assembly. The ids are handed on in the order of their first records. Keys compare by `NgsiLdUri`
 /// equivalence, RFC 8141 section 3, the scheme-based rung of the RFC 3986 section 6 comparison
 /// NGSI-LD clause 5.5.1 adopts, so ids differing only in case of the scheme or NID, in
 /// percent-encoding hex case, or in r-, q- or f-components name one entity.
@@ -56,7 +56,7 @@ pub struct DashMapLatestEntityStore {
     /// visits the ids in the order of their first records, which is no order of the table, and a
     /// table of small entries keeps those visits in cache, while the boxes were allocated as the ids'
     /// first records arrived, close to the order assembly visits them in.
-    data: Arc<DashMap<Urn, Box<EntitySlots>, RandomState>>,
+    data: Arc<DashMap<NgsiLdUri, Box<EntitySlots>, RandomState>>,
 }
 
 impl DashMapLatestEntityStore {
@@ -90,7 +90,7 @@ impl EntityStore for DashMapLatestEntityStore {
         } = write;
 
         // A repeated id is the common case: every later record of a mapping lands on a key that is
-        // already present, so `get_mut` serves it without cloning a URN the map would discard, and
+        // already present, so `get_mut` serves it without cloning an id the map would discard, and
         // only the first record of an id pays for an owned key.
         let incoming = IncomingRecord {
             data: source_data,
@@ -123,13 +123,13 @@ impl EntityStore for DashMapLatestEntityStore {
         Ok(())
     }
 
-    fn get_entity_ids(&self) -> Result<Vec<Urn>> {
+    fn get_entity_ids(&self) -> Result<Vec<NgsiLdUri>> {
         // Each shard is gathered on a thread of its own, so copying every id out costs a fraction of
         // a pass over the map, and the sort is parallel too.
         Ok(in_source_order(self.data.par_iter().map(|entry| (entry.first, entry.key().clone())).collect()))
     }
 
-    fn assemble_entity(&self, base_id: &Urn, mappings: &dyn MappingReads) -> Result<AssembledFragments> {
+    fn assemble_entity(&self, base_id: &NgsiLdUri, mappings: &dyn MappingReads) -> Result<AssembledFragments> {
         // Draining rather than reading: the scan visits each id once and the store is destroyed
         // straight after, so the retained records are moved into the emit-unit instead of copied.
         let (expires_at, units) = match self.data.remove(base_id).map(|(_id, entity)| entity.slots) {
@@ -220,11 +220,11 @@ mod tests {
         mapping_id::MappingId,
         test_order::{ReadsEverything, next_batch, next_position},
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -268,7 +268,7 @@ mod tests {
         assert_hands_ids_on_in_order_of_their_first_records(&DashMapLatestEntityStore::new());
     }
 
-    fn write(base_id: &Urn, data: serde_json::Value, mapping: u32, observed_at: Option<&str>) -> FragmentWrite<'static> {
+    fn write(base_id: &NgsiLdUri, data: serde_json::Value, mapping: u32, observed_at: Option<&str>) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
             source_data: data,

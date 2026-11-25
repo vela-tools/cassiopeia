@@ -28,18 +28,17 @@ mod tests {
     use crate::{error::Error, failure_code::failure_code};
     use cassiopeia_cli::error::CliError;
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, run_code::RunCode, schema_code::SchemaCode};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_pipeline::{error::PipelineError, pipeline_stage::PipelineStage};
     use cassiopeia_sensorthings::cursor_name::CursorName;
     use cassiopeia_sensorthings_cursor::cursor_store_error::CursorStoreError;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     #[test]
     fn a_pipeline_failure_keeps_its_own_subsystem_code() {
         let error = Error::Pipeline(PipelineError::ValidationSchemaMissing {
-            entity_id: "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Sensor").unwrap(),
+            entity_id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Sensor").unwrap().into(),
         });
 
         assert_eq!(failure_code(&error), DiagnosticCode::Schema(SchemaCode::Absent));

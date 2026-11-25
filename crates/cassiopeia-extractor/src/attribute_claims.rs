@@ -138,11 +138,10 @@ mod tests {
     };
     use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
     use cassiopeia_mapping_v4::read::compile;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     /// A station labelled by its record, with a reading in degrees Celsius.
     const CELSIUS: &str = r#"{
@@ -210,8 +209,8 @@ mod tests {
         NameBuf::new(value).unwrap()
     }
 
-    fn urn(value: &str) -> Urn {
-        value.parse::<Urn>().unwrap()
+    fn urn(value: &str) -> NgsiLdUri {
+        value.parse::<NgsiLdUri>().unwrap()
     }
 
     /// Relationship objects that name the operator `O1` under `operatedBy`.

@@ -57,8 +57,9 @@ impl ValueRefusal {
     /// The refusal of a value that is there but that `reading` could not read, quoting the text it
     /// was met with, under what the reading requires.
     ///
-    /// A temporal reading names an unreadable timestamp. The text reading reads every value, so a
-    /// value it found nothing in can only have held nothing but null.
+    /// A temporal reading names an unreadable timestamp. The text reading, and the reading of the
+    /// value as it is, read every value, so a value they found nothing in can only have held nothing
+    /// but null.
     #[must_use]
     pub fn unreadable(reading: ValueReading, text: &str) -> ValueRefusal {
         let required = match reading {
@@ -71,7 +72,7 @@ impl ValueRefusal {
             ValueReading::Geometry(_) => RequiredValue::Geometry,
             ValueReading::Identifier(IdentifierReading::Iri) => RequiredValue::Iri,
             ValueReading::Identifier(IdentifierReading::Urn) => RequiredValue::Urn,
-            ValueReading::Text => RequiredValue::NonNull,
+            ValueReading::Text | ValueReading::AsRead => RequiredValue::NonNull,
         };
 
         ValueRefusal::unusable(required, text)

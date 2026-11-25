@@ -1,6 +1,6 @@
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, resolver_code::ResolverCode},
-    context_field::{ContextField, minted_id},
+    context_field::{ContextField, entity_iri},
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
@@ -49,7 +49,7 @@ pub(crate) fn report_merged_records(sink: &dyn DiagnosticSink, merged: MergedRec
             exemplar: RecordMerge { id, entity_type, .. },
             ids,
         } = entry;
-        let entities = minted_id(&id).map(|first| ContextField::Entities {
+        let entities = entity_iri(&id).map(|first| ContextField::Entities {
             first,
             additional: ids.get() - 1,
         });
@@ -79,7 +79,7 @@ mod tests {
     fn merge(entity_type: &str, id: &str, records: u64) -> RecordMerge {
         RecordMerge {
             id: format!("urn:ngsi-ld:{entity_type}:{id}").parse().unwrap(),
-            entity_type: NameBuf::new(entity_type).unwrap(),
+            entity_type: NameBuf::new(entity_type).unwrap().into(),
             records: NonZeroU64::new(records).unwrap(),
             field: FieldPath::new(&["temperature"]),
         }

@@ -1,4 +1,4 @@
-use crate::entity::{context_document_error::ContextDocumentError, name::NameBuf};
+use crate::entity::{context_document_error::ContextDocumentError, entity_types::EntityTypes};
 use jsonld_syntax::{Context, ContextEntry, TryFromJson, Value as JsonLdValue, context::Definition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -104,14 +104,14 @@ pub enum ContextSource {
     None,
     /// A single context applied to every entity.
     Static(NgsiLdContext),
-    /// A per-entity-type context, keyed by entity type name.
-    PerEntityType(HashMap<NameBuf, NgsiLdContext>),
+    /// A context per entity type, keyed by the types an entity carries.
+    PerEntityType(HashMap<EntityTypes, NgsiLdContext>),
 }
 
 impl ContextSource {
     /// Looks up the context for a given entity type.
     #[must_use]
-    pub fn resolve(&self, entity_type: &NameBuf) -> Option<&NgsiLdContext> {
+    pub fn resolve(&self, entity_type: &EntityTypes) -> Option<&NgsiLdContext> {
         match self {
             ContextSource::None => None,
             ContextSource::Static(context) => Some(context),

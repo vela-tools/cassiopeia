@@ -11,7 +11,8 @@ use crate::template::{
         uri_template_error::UriTemplateError,
     },
 };
-use cassiopeia_uri_template::{rendered_uri::RenderedUri, uri_text::UriText};
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+use cassiopeia_uri_template::uri_text::UriText;
 use vec1::{Vec1, vec1};
 
 /// The statement that opens a filter section.
@@ -65,7 +66,7 @@ impl UriForm {
         };
 
         match segments.as_slice() {
-            [] | [Segment::Literal(_)] => RenderedUri::parse(text.to_owned())
+            [] | [Segment::Literal(_)] => NgsiLdUri::parse(text.to_owned())
                 .map(UriForm::Literal)
                 .map_err(|source| UriTemplateError::LiteralNotUri {
                     template: Box::from(text),
@@ -239,7 +240,8 @@ mod tests {
             uri_template_error::UriTemplateError,
         },
     };
-    use cassiopeia_uri_template::{literal_error::LiteralError, rendered_uri::RenderedUri, uri_text::UriText};
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+    use cassiopeia_uri_template::{literal_error::LiteralError, uri_text::UriText};
     use pretty_assertions::assert_eq;
     use vec1::vec1;
 
@@ -251,7 +253,7 @@ mod tests {
     fn text_without_template_syntax_is_a_literal_uri() {
         assert_eq!(
             classify("urn:ngsi-ld:Device:gateway"),
-            Ok(UriForm::Literal(RenderedUri::parse("urn:ngsi-ld:Device:gateway".to_owned()).unwrap()))
+            Ok(UriForm::Literal(NgsiLdUri::parse("urn:ngsi-ld:Device:gateway".to_owned()).unwrap()))
         );
     }
 

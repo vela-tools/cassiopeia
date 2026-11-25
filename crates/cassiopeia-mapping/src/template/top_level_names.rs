@@ -1,0 +1,107 @@
+use crate::template::lexer::{Lexeme, LexemeKind, Lexer};
+
+/// The words of Tera's own syntax, which read no name: statement tags, operators, the test keyword,
+/// and the literals.
+const KEYWORDS: [&str; 30] = [
+    "if",
+    "elif",
+    "else",
+    "endif",
+    "for",
+    "in",
+    "endfor",
+    "set",
+    "set_global",
+    "filter",
+    "endfilter",
+    "macro",
+    "endmacro",
+    "block",
+    "endblock",
+    "raw",
+    "endraw",
+    "include",
+    "import",
+    "extends",
+    "break",
+    "continue",
+    "is",
+    "and",
+    "or",
+    "not",
+    "true",
+    "false",
+    "True",
+    "False",
+];
+
+/// The names `source` reads at its top level, each once, in the order they first appear: the first
+/// segment of every reference, such as `ids` in `{{ ids.owner }}` and `item` in
+/// `{{ item | upper }}`.
+///
+/// A name read beneath another, such as `ids` in `{{ this.ids }}`, a key in brackets, such as
+/// `{{ this['ids'] }}`, a filter or test, a function called, a keyword argument, and a word of Tera's
+/// own syntax, such as `if` or `in`, read none. Only
+/// expressions and statements are read, never literal text or comments, and a template that does
+/// not lex reads what its lexed part reads, since compiling it reports the rest.
+#[must_use]
+pub fn top_level_names(source: &str) -> Vec<&str> {
+    let lexemes = Lexer::new(source).map_while(Result::ok).collect::<Vec<Lexeme<'_>>>();
+    let mut names: Vec<&str> = Vec::new();
+    let mut in_body = false;
+    for (index, lexeme) in lexemes.iter().enumerate() {
+        match lexeme.kind {
+            LexemeKind::Open(_) => in_body = true,
+            LexemeKind::Close => in_body = false,
+            LexemeKind::Identifier if in_body && reads_name(&lexemes, index) => {
+                if !names.contains(&lexeme.text) {
+                    names.push(lexeme.text);
+                }
+            }
+            LexemeKind::Identifier | LexemeKind::Number | LexemeKind::StringLiteral | LexemeKind::Symbol => {}
+        }
+    }
+    names
+}
+
+/// Whether the identifier at `index` is a name read at the top level rather than a segment beneath
+/// another name, a filter, a test, a function called, or a keyword argument.
+fn reads_name(lexemes: &[Lexeme<'_>], index: usize) -> bool {
+    let previous = index.checked_sub(1).and_then(|previous| lexemes.get(previous));
+    let next = lexemes.get(index + 1);
+    let after_next = lexemes.get(index + 2);
+    let beneath = previous.is_some_and(|previous| previous.is_symbol(".") && previous.touches(&lexemes[index]));
+    let filter_or_test = previous.is_some_and(|previous| previous.is_symbol("|") || (previous.kind == LexemeKind::Identifier && previous.text == "is"));
+    let called = next.is_some_and(|next| next.is_symbol("("));
+    let keyword = next.is_some_and(|next| next.is_symbol("=")) && !after_next.is_some_and(|after| after.is_symbol("="));
+    !(KEYWORDS.contains(&lexemes[index].text) || beneath || filter_or_test || called || keyword)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::template::top_level_names::top_level_names;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn the_first_segment_of_every_reference_is_read() {
+        assert_eq!(top_level_names("{{ ids.owner }}"), ["ids"]);
+        assert_eq!(top_level_names("urn:x:{{ item | upper }}-{{ code }}"), ["item", "code"]);
+        assert_eq!(top_level_names("{% if let %}{{ request.path }}{% endif %}"), ["let", "request"]);
+    }
+
+    #[test]
+    fn a_key_beneath_another_a_bracketed_key_a_filter_a_function_and_a_keyword_argument_read_no_name() {
+        assert_eq!(top_level_names("{{ this.ids }}"), ["this"]);
+        assert_eq!(top_level_names("{{ this['ids'] }}"), ["this"]);
+        assert_eq!(top_level_names("{{ x | tokens }}"), ["x"]);
+        assert_eq!(top_level_names("{{ x | split(pat=' ') }}"), ["x"]);
+        assert_eq!(top_level_names("{{ now() }}"), Vec::<&str>::new());
+        assert_eq!(top_level_names("{{ x is defined }}"), ["x"]);
+        assert_eq!(top_level_names("{{ a == b }}"), ["a", "b"]);
+    }
+
+    #[test]
+    fn literal_text_reads_no_name() {
+        assert_eq!(top_level_names("urn:ngsi-ld:ids:item"), Vec::<&str>::new());
+    }
+}

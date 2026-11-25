@@ -1,4 +1,5 @@
-use cassiopeia_uri_template::{invalid_uri::InvalidUri, literal_error::LiteralError};
+use cassiopeia_ngsi_ld::entity::invalid_uri::InvalidUri;
+use cassiopeia_uri_template::literal_error::LiteralError;
 use thiserror::Error;
 
 /// Why the text of a URI template can never render a URI, found when the mapping is loaded.

@@ -21,11 +21,10 @@ use cassiopeia_ir::{
     resolved_attribute::ResolvedAttribute,
 };
 use cassiopeia_mapping::template::{resolver::TemplateResolver, template_input::TemplateInput};
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use rayon::prelude::*;
 use serde_json::Value as JsonValue;
 use std::sync::Arc;
-use urn_rs::Urn;
 
 /// The standard [`Extractor`]: resolves each mapping attribute against the source record.
 ///
@@ -156,7 +155,7 @@ impl Extractor for EntityExtractor {
 fn file<'m>(
     resolved: ResolutionResult<Option<ResolvedAttribute>>,
     name: &'m NameBuf,
-    id: &Urn,
+    id: &NgsiLdUri,
     values: &mut AttributeValues,
     dropped: &DroppedAttributes,
     unresolved: &mut Vec<&'m NameBuf>,
@@ -191,6 +190,7 @@ mod tests {
     use cassiopeia_ir::{
         assembled_entity::{AssembledEntity, AssembledFragment},
         attribute_content::AttributeContent,
+        dataset_id_value::DatasetIdValue,
         entity::Entity,
         entity_relationships::EntityRelationships,
         instance_index::InstanceIndex,
@@ -213,19 +213,31 @@ mod tests {
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::{
-        entity::{attribute::NgsiLdAttributeKind, attribute_path::AttributePath, name::NameBuf},
+        entity::{
+            attribute::{NgsiLdAttributeKind, vocab_term::VocabTerm},
+            attribute_path::AttributePath,
+            name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
+        },
         value::{
             json_payload_error::{JsonPayloadError, JsonShape},
             types::{Number, Value},
         },
     };
     use cassiopeia_unreadable_timestamps::{attribute_loss::AttributeLoss, timestamp_loss::TimestampLoss};
-    use iri_rs::IriBuf;
+
+    /// The value a resolved `datasetId` carries, when it carries one.
+    fn dataset_value(dataset_id: &DatasetIdValue) -> Option<&Value> {
+        match dataset_id {
+            DatasetIdValue::Value(value) => Some(value),
+            DatasetIdValue::Lost => None,
+        }
+    }
+
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value as JsonValue, json};
     use smallvec::smallvec;
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     /// Reads and compiles a mapping format v4 document, returning both the shared resolver and the
     /// template of the mapping's own entity: the same preparation the pipeline performs before
@@ -254,8 +266,8 @@ mod tests {
         }
     }
 
-    fn urn(value: &str) -> Urn {
-        value.parse::<Urn>().unwrap()
+    fn urn(value: &str) -> NgsiLdUri {
+        value.parse::<NgsiLdUri>().unwrap()
     }
 
     fn name(value: &str) -> NameBuf {
@@ -299,7 +311,13 @@ mod tests {
             .as_per_item()
             .unwrap()
             .iter()
-            .map(|item| item.qualifiers().dataset_id().as_ref().map(|value| serde_json::to_value(value).unwrap()))
+            .map(|item| {
+                item.qualifiers()
+                    .dataset_id()
+                    .as_ref()
+                    .and_then(dataset_value)
+                    .map(|value| serde_json::to_value(value).unwrap())
+            })
             .collect()
     }
 
@@ -684,10 +702,10 @@ mod tests {
         let shared = metadata.get(&name("sugars")).expect("sugars metadata").as_shared().expect("shared metadata");
         let level = shared.sub_attributes().get(&name("level")).expect("level sub-attribute");
 
-        assert_eq!(*level.kind(), NgsiLdAttributeKind::VocabProperty);
+        assert_eq!(*level.instances()[0].kind(), NgsiLdAttributeKind::VocabProperty);
         assert_eq!(
-            level.value(),
-            &AttributeContent::Vocab(IriBuf::new("https://example.org/level/high".to_owned()).unwrap())
+            level.instances()[0].value(),
+            &AttributeContent::Vocab(vec1::vec1![VocabTerm::new("https://example.org/level/high").unwrap()])
         );
     }
 
@@ -767,7 +785,7 @@ mod tests {
             category,
             &ResolvedAttribute::Instances(vec![
                 None,
-                Some(AttributeContent::Vocab(IriBuf::new("https://example.org/b".to_owned()).unwrap()))
+                Some(AttributeContent::Vocab(vec1::vec1![VocabTerm::new("https://example.org/b").unwrap()]))
             ])
         );
         assert_eq!(BatchSink::from(dropped.unusable_values).into_entries().count(), 1);
@@ -835,7 +853,9 @@ mod tests {
             panic!("expected a language map");
         };
         assert_eq!(
-            map.iter().map(|(tag, text)| (tag.as_str(), text.as_str())).collect::<Vec<_>>(),
+            map.iter()
+                .map(|(tag, text)| (tag.as_str(), text.strings().first().as_str()))
+                .collect::<Vec<_>>(),
             [("fr", "Musée"), ("nl", "Museum")]
         );
         assert!(dropped.unusable_values.is_empty());
@@ -940,10 +960,17 @@ mod tests {
         let metadata = result.metadata().as_ref().expect("metadata set");
         let shared = metadata.get(&name("sugars")).expect("sugars metadata").as_shared().expect("shared metadata");
         let level = shared.sub_attributes().get(&name("level")).expect("level sub-attribute");
-        let inner = level.metadata().sub_attributes().get(&name("source")).expect("nested sub-attribute");
+        let inner = level.instances()[0]
+            .metadata()
+            .sub_attributes()
+            .get(&name("source"))
+            .expect("nested sub-attribute");
 
-        assert_eq!(*level.kind(), NgsiLdAttributeKind::VocabProperty);
-        assert_eq!(inner.value(), &AttributeContent::Value(Value::try_from(json!("measured")).unwrap()));
+        assert_eq!(*level.instances()[0].kind(), NgsiLdAttributeKind::VocabProperty);
+        assert_eq!(
+            inner.instances()[0].value(),
+            &AttributeContent::Value(Value::try_from(json!("measured")).unwrap())
+        );
     }
 
     #[test]
@@ -991,11 +1018,11 @@ mod tests {
         assert_eq!(per_item[0].qualifiers().unit_code().as_ref(), Some(&Value::try_from(json!("CEL")).unwrap()));
         assert_eq!(
             per_item[0].qualifiers().dataset_id().as_ref(),
-            Some(&Value::try_from(json!("urn:ngsi-ld:dataset:model:a")).unwrap())
+            Some(&DatasetIdValue::Value(Value::try_from(json!("urn:ngsi-ld:dataset:model:a")).unwrap()))
         );
         assert_eq!(
             per_item[1].qualifiers().dataset_id().as_ref(),
-            Some(&Value::try_from(json!("urn:ngsi-ld:dataset:model:b")).unwrap())
+            Some(&DatasetIdValue::Value(Value::try_from(json!("urn:ngsi-ld:dataset:model:b")).unwrap()))
         );
     }
 
@@ -1245,7 +1272,7 @@ mod tests {
 
         assert_eq!(result.instance_relationships(), &None);
         assert_eq!(
-            BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>()[0].0.declaration,
+            BatchSink::from(dropped.templates).into_entries().next().unwrap().0.declaration,
             name("servesAirports")
         );
     }
@@ -1348,12 +1375,15 @@ mod tests {
 
         let shared = result.metadata().as_ref().unwrap().get(&name("hasLeadActor")).unwrap().as_shared().unwrap();
         let plays = shared.sub_attributes().get(&name("playsCharacter")).expect("nested relationship sub-attribute");
-        assert_eq!(*plays.kind(), NgsiLdAttributeKind::Relationship);
+        assert_eq!(*plays.instances()[0].kind(), NgsiLdAttributeKind::Relationship);
         assert_eq!(
-            plays.value(),
+            plays.instances()[0].value(),
             &AttributeContent::Value(Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap())
         );
-        assert_eq!(plays.object_type().as_ref().map(NameBuf::as_str), Some("Character"));
+        assert_eq!(
+            plays.instances()[0].object_type().as_ref().map(ToString::to_string).as_deref(),
+            Some("Character")
+        );
         // The sibling Property sub-attribute is resolved as before.
         assert!(shared.sub_attributes().contains_key(&name("billingOrder")));
     }
@@ -1406,13 +1436,17 @@ mod tests {
 
         let shared = result.metadata().as_ref().unwrap().get(&name("hasLeadActor")).unwrap().as_shared().unwrap();
         let plays = shared.sub_attributes().get(&name("playsCharacter")).expect("nested relationship");
-        let located = plays.metadata().sub_attributes().get(&name("locatedIn")).expect("doubly nested relationship");
-        assert_eq!(*located.kind(), NgsiLdAttributeKind::Relationship);
+        let located = plays.instances()[0]
+            .metadata()
+            .sub_attributes()
+            .get(&name("locatedIn"))
+            .expect("doubly nested relationship");
+        assert_eq!(*located.instances()[0].kind(), NgsiLdAttributeKind::Relationship);
         assert_eq!(
-            located.value(),
+            located.instances()[0].value(),
             &AttributeContent::Value(Value::try_from(json!("urn:ngsi-ld:Place:Y")).unwrap())
         );
-        assert_eq!(located.object_type().as_ref().map(NameBuf::as_str), Some("Place"));
+        assert_eq!(located.instances()[0].object_type().as_ref().map(ToString::to_string).as_deref(), Some("Place"));
     }
 
     #[test]
@@ -1458,9 +1492,9 @@ mod tests {
 
         let shared = result.metadata().as_ref().unwrap().get(&name("directedBy")).unwrap().as_shared().unwrap();
         let known = shared.sub_attributes().get(&name("knownFor")).expect("nested list relationship");
-        assert_eq!(*known.kind(), NgsiLdAttributeKind::ListRelationship);
+        assert_eq!(*known.instances()[0].kind(), NgsiLdAttributeKind::ListRelationship);
         assert_eq!(
-            known.value(),
+            known.instances()[0].value(),
             &AttributeContent::Value(Value::try_from(json!(["urn:ngsi-ld:Movie:10", "urn:ngsi-ld:Movie:20"])).unwrap())
         );
     }
@@ -1795,10 +1829,7 @@ mod tests {
 
         assert!(!result.relationships().contains_key(&name("owner")));
         assert!(result.values().as_ref().expect("values set").contains_key(&name("reference")));
-        assert_eq!(
-            BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>()[0].0.declaration,
-            name("owner")
-        );
+        assert_eq!(BatchSink::from(dropped.templates).into_entries().next().unwrap().0.declaration, name("owner"));
     }
 
     #[test]
@@ -2120,7 +2151,7 @@ mod tests {
             .and_then(|metadata| metadata.get(&name("name")))
             .and_then(MetadataStorage::as_shared)
             .and_then(|shared| shared.sub_attributes().get(&name("footprint")))
-            .cloned()
+            .map(|instances| instances.instances()[0].clone())
     }
 
     #[test]
@@ -2311,8 +2342,11 @@ mod tests {
         let shared = metadata.get(&name("sugars")).expect("sugars metadata").as_shared().expect("shared metadata");
         let codes = shared.sub_attributes().get(&name("codes")).expect("codes sub-attribute");
 
-        assert_eq!(*codes.kind(), NgsiLdAttributeKind::ListProperty);
-        assert_eq!(codes.value(), &AttributeContent::Value(Value::try_from(json!(["BS", "IN"])).unwrap()));
+        assert_eq!(*codes.instances()[0].kind(), NgsiLdAttributeKind::ListProperty);
+        assert_eq!(
+            codes.instances()[0].value(),
+            &AttributeContent::Value(Value::try_from(json!(["BS", "IN"])).unwrap())
+        );
     }
 
     #[test]

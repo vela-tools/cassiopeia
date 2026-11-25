@@ -9,6 +9,7 @@ pub mod assembled_entity;
 pub mod attribute_content;
 pub mod attribute_metadata;
 pub mod attribute_owners;
+pub mod dataset_id_value;
 pub mod entity;
 pub mod entity_relationships;
 pub mod error;

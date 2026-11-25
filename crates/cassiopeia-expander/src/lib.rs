@@ -12,7 +12,9 @@
 //! written. A relationship whose object template fails to render costs the entity that link, not
 //! the entity itself: the loss is recorded in
 //! [`ExpansionLosses`](crate::expansion_losses::ExpansionLosses), beside an entity `expiresAt` that
-//! reads as no instant, and the entity is still expanded.
+//! reads as no instant, and the entity is still expanded. An object that renders as no URI, or
+//! into which a value that is no text is inserted, costs only that object, and is recorded there
+//! too.
 
 mod entity_head;
 pub mod error;
@@ -25,6 +27,8 @@ pub mod generic;
 pub mod id_error;
 mod identifier;
 mod item_tokens;
+pub mod lost_object;
+pub mod lost_objects;
 mod record_expansion;
 mod relationship_objects;
 pub mod router;

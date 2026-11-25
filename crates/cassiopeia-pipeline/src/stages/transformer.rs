@@ -3,6 +3,7 @@ use crate::{
     pipeline_stage::PipelineStage,
     stages::{
         batch_sink_report::report_sink,
+        duplicate_dataset_id_report::duplicate_dataset_id_diagnostic,
         pump::{BatchSender, PumpConfig, PumpProcessor, run_pump_stage},
         skipped_records::SkippedRecords,
         stage_env::StageEnv,
@@ -76,11 +77,13 @@ impl PumpProcessor for TransformerProcessor {
             timestamps,
             unit_codes,
             dataset_ids,
+            duplicate_dataset_ids,
         } = losses;
         let warnings = failed
             + report_sink(self.reporter, timestamps, unreadable_timestamp_diagnostic)
             + report_sink(self.reporter, unit_codes, unknown_unit_code_diagnostic)
-            + report_sink(self.reporter, dataset_ids, unusable_dataset_id_diagnostic);
+            + report_sink(self.reporter, dataset_ids, unusable_dataset_id_diagnostic)
+            + report_sink(self.reporter, duplicate_dataset_ids, duplicate_dataset_id_diagnostic);
         if warnings > 0 {
             stage.warn_inc_by(warnings);
             self.telemetry.add_warnings(warnings);
@@ -165,13 +168,15 @@ mod tests {
     };
     use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::runner::TemplateRunner};
     use cassiopeia_mapping_v4::read::compile;
-    use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value};
+    use cassiopeia_ngsi_ld::{
+        entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri},
+        value::types::Value,
+    };
     use cassiopeia_reporter::reporter::Reporter;
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     /// A controller that never cancels, so the transformer runs to completion.
     struct NeverCancel;
@@ -203,7 +208,7 @@ mod tests {
 
     /// One extracted entity whose `temperature` carries `observed_at` as its `observedAt` text.
     fn entity(id: &str, observed_at: &str, mapping: &Arc<CompiledEntityTemplate>) -> Mapped<Entity> {
-        let urn: Urn = format!("urn:ngsi-ld:Sensor:{id}").parse().unwrap();
+        let urn: NgsiLdUri = format!("urn:ngsi-ld:Sensor:{id}").parse().unwrap();
         let values = IndexMap::from_iter([(
             name("temperature"),
             ResolvedAttribute::Single(AttributeContent::Value(Value::try_from(20.0).unwrap())),

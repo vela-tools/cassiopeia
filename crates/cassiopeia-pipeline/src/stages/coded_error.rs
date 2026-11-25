@@ -9,6 +9,7 @@ use cassiopeia_diagnostic::code::{
 use cassiopeia_expander::{error::ExpanderError, id_error::IdError, scope_error::ScopeError};
 use cassiopeia_extractor::error::ExtractionError;
 use cassiopeia_geometry::error::GeometryError;
+use cassiopeia_mapping::template::uri::uri_failure::UriFailure;
 use cassiopeia_transformer::error::TransformationError;
 
 /// A stage failure that names the diagnostic code it is published under.
@@ -35,7 +36,11 @@ impl CodedError for ExpanderError {
         let (template, place) = match self {
             ExpanderError::Id(IdError::Absent { .. }) => (None, ExpanderCode::IdAbsent),
             ExpanderError::Id(IdError::Template(template)) => (Some(template), ExpanderCode::IdUnresolvable),
-            ExpanderError::Id(IdError::Uri(_) | IdError::NotUrn { .. }) => (None, ExpanderCode::IdUnresolvable),
+            ExpanderError::Id(IdError::Uri(UriFailure::Invalid(_))) => (None, ExpanderCode::IdNotAUri),
+            ExpanderError::Id(IdError::Uri(UriFailure::NotText { .. })) => (None, ExpanderCode::UriValueNotText),
+            ExpanderError::Id(IdError::Uri(UriFailure::Template(_) | UriFailure::SectionRefused { .. }) | IdError::Unminted(_)) => {
+                (None, ExpanderCode::IdUnresolvable)
+            }
             ExpanderError::Scope(ScopeError::Template(template)) => (Some(template), ExpanderCode::ScopeUnresolvable),
             ExpanderError::Scope(
                 ScopeError::Invalid { .. } | ScopeError::FieldNotText { .. } | ScopeError::ValueNotText { .. } | ScopeError::ItemNotText { .. },

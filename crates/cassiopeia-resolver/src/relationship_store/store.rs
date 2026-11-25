@@ -2,10 +2,10 @@ use crate::{
     relationship_store::{error::Result, relationship_edge::FragmentEdges},
     store_write_strategy::StoreWriteStrategy,
 };
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use foldhash::fast::RandomState;
 use indexmap::{IndexMap, IndexSet};
 use std::fmt::Debug;
-use urn_rs::Urn;
 
 /// One parent's relationships, grouped by the relationship key they were stored under.
 ///
@@ -19,13 +19,13 @@ use urn_rs::Urn;
 ///
 /// Each key's targets are a set in the order of the source: when several records resolve to one
 /// entity, each repeats the edges it shares with the others, and the entity links each target once,
-/// at the place of the earliest record that names it. The targets are URNs read from source data, so
+/// at the place of the earliest record that names it. The targets are URIs read from source data, so
 /// the set keeps the standard library's seeded hasher.
-pub type StoredRelationships = IndexMap<String, IndexSet<Urn>, RandomState>;
+pub type StoredRelationships = IndexMap<String, IndexSet<NgsiLdUri>, RandomState>;
 
 /// Adds `target`, stored under the relationship key `key`, to `relationships` after every target
 /// before it in the order of the source: a target already there keeps its earlier place.
-pub(crate) fn join(relationships: &mut StoredRelationships, key: &str, target: Urn) {
+pub(crate) fn join(relationships: &mut StoredRelationships, key: &str, target: NgsiLdUri) {
     // A key already met takes the target without allocating its text again.
     match relationships.get_mut(key) {
         Some(known) => {
@@ -78,9 +78,9 @@ pub trait RelationshipStore: Debug + Send + Sync + 'static {
         Ok(())
     }
 
-    /// Assembles the relationships stored for the parent `parent_urn`.
+    /// Assembles the relationships stored for the parent `parent_id`.
     ///
-    /// Returns a [`StoredRelationships`] map from relationship key to the distinct child URNs in the
+    /// Returns a [`StoredRelationships`] map from relationship key to the distinct child URIs in the
     /// order of the source: by the positions their edges were recorded at, the edges of one fragment
     /// in the order it gave them, each child once at its earliest place. The map is empty when the
     /// parent has none.
@@ -98,7 +98,7 @@ pub trait RelationshipStore: Debug + Send + Sync + 'static {
     ///
     /// Returns [`RelationshipStoreError`](crate::relationship_store::error::RelationshipStoreError)
     /// when the store cannot be read.
-    fn assemble_relationships(&self, parent_urn: &Urn) -> Result<StoredRelationships>;
+    fn assemble_relationships(&self, parent_id: &NgsiLdUri) -> Result<StoredRelationships>;
 
     /// Releases all stored relationships.
     ///
@@ -125,8 +125,8 @@ pub(crate) mod tests {
         store::{RelationshipStore, StoredRelationships, join},
     };
     use cassiopeia_ir::source_position::SourcePosition;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     /// The parent every contract edge is recorded on.
     const PARENT: &str = "urn:ngsi-ld:Stop:S1";
@@ -134,7 +134,7 @@ pub(crate) mod tests {
     /// The children stored under `property`, in the order the set holds them: an `IndexSet`
     /// compares equal to any set of the same members, so order is asserted on the sequence.
     pub(crate) fn in_order<'a>(relationships: &'a StoredRelationships, property: &str) -> Vec<&'a str> {
-        relationships.get(property).into_iter().flatten().map(|target| target.as_str()).collect()
+        relationships.get(property).into_iter().flatten().map(NgsiLdUri::as_str).collect()
     }
 
     /// The position of the record `record` records into the first input.
@@ -164,7 +164,7 @@ pub(crate) mod tests {
     /// Asserts that the relationships assembled for [`PARENT`] hold `expected`, each key's children in
     /// order, the keys in order too.
     fn assert_reads_back(store: &dyn RelationshipStore, expected: &[(&str, &[&str])]) {
-        let parent: Urn = PARENT.parse().unwrap();
+        let parent: NgsiLdUri = PARENT.parse().unwrap();
         let relationships = store.assemble_relationships(&parent).unwrap();
         let found: Vec<(&str, Vec<&str>)> = relationships.keys().map(|key| (key.as_str(), in_order(&relationships, key))).collect();
         let expected: Vec<(&str, Vec<&str>)> = expected.iter().map(|(key, children)| (*key, children.to_vec())).collect();
@@ -296,7 +296,7 @@ pub(crate) mod tests {
             ])
             .unwrap();
 
-        let other: Urn = other.parse().unwrap();
+        let other: NgsiLdUri = other.parse().unwrap();
         assert_eq!(
             in_order(&store.assemble_relationships(&other).unwrap(), "servedBy"),
             ["urn:ngsi-ld:Line:U7", "urn:ngsi-ld:Line:U9", "urn:ngsi-ld:Line:U8"]

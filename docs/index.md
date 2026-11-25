@@ -11,8 +11,8 @@ The guides below form a suggested path. Each one builds on the last: install the
 1. [Getting started](getting-started.md): install Cassiopeia from a prebuilt release binary or from source, including the build tools a source build with GRIB1 needs.
 2. [Concepts](concepts.md): learn what Cassiopeia produces, how a mapping differs from a manifest, and how a record moves through the pipeline. Read this before the how-to guides.
 3. [Source formats](source-formats.md): learn the record shape Cassiopeia produces for CSV, JSON, GeoJSON, KML/KMZ, XML, Shapefiles, GeoPackages, GRIB, NetCDF, and OGC SensorThings API servers, along with its format detection. This comes before mapping because mappings use the record, not the raw file.
-4. [Write a mapping](mapping.md): turn a record into an entity by defining its identity, scope, attributes, templates, transformations, nested values, relationships, metadata, and synthetic entities.
-5. [Templates](templates.md): learn the Tera syntax and the Cassiopeia filters and functions available to a mapping's `source` expressions.
+4. [Write a mapping](mapping.md): turn a record into entities in mapping format v5 by declaring each entity's identifier, type, scope, and attributes, with their values, readings, relationships, sub-attributes, and instances. [Write a mapping in format v4](mapping-v4.md) describes format v4, which still loads beside v5.
+5. [Templates](templates.md): learn the Tera syntax, the Cassiopeia filters and functions, the names a template reads, and how a template renders a URI.
 6. [Choosing a data model](data-models.md): learn what a data model is, when a published Smart Data Model fits, when a custom model is the better choice, and the tradeoffs of each.
 7. [Output](output.md): learn about file framing, NGSI-LD representations, JSON-LD contexts, null handling, temporal output (current-state and series), and delivery to a context broker.
 8. [Representations](representation.md): learn how Cassiopeia chooses the representation it writes and the separate representation it uses for validation.

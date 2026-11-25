@@ -13,8 +13,9 @@ use cassiopeia_mapping::reading::required_value::RequiredValue;
 ///
 /// A value that spells no boolean, one that spells no number, one that is no IRI, one that is no
 /// URN, a value that is no language map, text that is not JSON, a value that is no JSON object, a
-/// value that spells no geometry, and a value holding nothing but nulls are different mistakes with
-/// different fixes, so each publishes its own code. An integer and a float share one, since both
+/// value that spells no geometry, a value holding nothing but nulls, text that is no vocab value, and
+/// a value that is no text inserted into a URI are different mistakes with different fixes, so each
+/// publishes its own code. An integer and a float share one, since both
 /// read a number and differ only in its kind.
 pub(crate) const fn code(required: RequiredValue) -> DiagnosticCode {
     match required {
@@ -27,6 +28,8 @@ pub(crate) const fn code(required: RequiredValue) -> DiagnosticCode {
         RequiredValue::JsonObject => DiagnosticCode::Extractor(ExtractorCode::ObjectMisshapen),
         RequiredValue::Geometry => DiagnosticCode::Extractor(ExtractorCode::GeometryUnreadable),
         RequiredValue::NonNull => DiagnosticCode::Extractor(ExtractorCode::ValueOnlyNull),
+        RequiredValue::Vocab => DiagnosticCode::Extractor(ExtractorCode::VocabUnreadable),
+        RequiredValue::UriText => DiagnosticCode::Extractor(ExtractorCode::UriValueNotText),
     }
 }
 

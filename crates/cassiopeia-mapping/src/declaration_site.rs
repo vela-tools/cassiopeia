@@ -1,6 +1,5 @@
-use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{attribute::language_key::LanguageKey, attribute_path::AttributePath, name::NameBuf};
 use derive_more::Display;
-use langtag::LangTagBuf;
 use std::num::NonZeroUsize;
 
 /// Where one entry stands among an attribute's `instances`, counted from 1 as a reader counts them.
@@ -54,7 +53,7 @@ pub enum Declaration {
         /// The attribute declaring the `languageMap`.
         attribute: AttributePath,
         /// The language tag the entry is declared under.
-        language: LangTagBuf,
+        language: LanguageKey,
     },
     /// The `target` of the relationship at the path.
     #[display("The target of `{_0}`")]
@@ -109,8 +108,7 @@ impl DeclarationSite {
 #[cfg(test)]
 mod tests {
     use crate::declaration_site::{Declaration, DeclarationSite, DeclaringEntity, InstancePosition};
-    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
-    use langtag::LangTagBuf;
+    use cassiopeia_ngsi_ld::entity::{attribute::language_key::LanguageKey, attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
     fn name(value: &str) -> NameBuf {
@@ -155,7 +153,7 @@ mod tests {
         assert_eq!(
             main(Declaration::LanguageEntry {
                 attribute: AttributePath::top_level(name("label")),
-                language: LangTagBuf::new("pt-BR".to_owned()).unwrap(),
+                language: LanguageKey::new("pt-BR").unwrap(),
             })
             .to_string(),
             "The languageMap entry `pt-BR` of `label`"

@@ -1,5 +1,5 @@
 use cassiopeia_ir::source_position::SourcePosition;
-use urn_rs::Urn;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 
 /// One parent-child link a fragment records: the parent links to the child under the relationship
 /// key `property`.
@@ -10,11 +10,11 @@ use urn_rs::Urn;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RelationshipEdge {
     /// The entity that holds the relationship.
-    pub parent: Urn,
+    pub parent: NgsiLdUri,
     /// The relationship key the parent records the child under.
     pub property: String,
     /// The entity the relationship targets.
-    pub child: Urn,
+    pub child: NgsiLdUri,
 }
 
 /// The edges one fragment records, together with where the fragment stands in the run's sources.

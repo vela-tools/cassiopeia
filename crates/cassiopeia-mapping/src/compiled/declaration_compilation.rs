@@ -3,6 +3,7 @@ use crate::{
     document::{
         attribute_declaration::{AttributeDeclaration, SubAttributes},
         attribute_instances::AttributeInstances,
+        dataset_id_declaration::DatasetIdDeclaration,
         geo_property_declaration::{GeoPropertyDeclaration, GeoPropertyValue},
         item_source::ItemSource,
         json_property_declaration::{JsonPropertyDeclaration, JsonPropertyValue},
@@ -10,14 +11,17 @@ use crate::{
         list_property_declaration::{ListPropertyDeclaration, ListPropertyValue},
         list_relationship_declaration::ListRelationshipDeclaration,
         member_declaration::MemberDeclaration,
+        member_name::MemberName,
         object_list_declaration::ObjectListDeclaration,
         property_declaration::{PropertyDeclaration, PropertyValue},
         qualifiers::{QualifierDeclaration, Qualifiers},
         relationship_declaration::RelationshipDeclaration,
+        relationship_objects::RelationshipObjects,
         template_form::{Compiled, Written},
         value_declaration::ValueDeclaration,
         value_part::ValuePart,
         vocab_property_declaration::{VocabPropertyDeclaration, VocabPropertyValue},
+        vocab_template::VocabTemplate,
     },
     error::{MappingError, Result},
     source_reads::SourceReads,
@@ -105,6 +109,8 @@ impl<'r> DeclarationCompiler<'r> {
     /// compiled.
     pub(crate) fn item_source(&mut self, items: &ItemSource<Written>, site: &TemplateSite) -> Result<ItemSource<Compiled>> {
         match items {
+            // The site names the template compiled here, so the compilation takes its own copy.
+            ItemSource::Template(template) => Ok(ItemSource::Template(self.template(template, site.clone())?)),
             ItemSource::V4Tokens(templates) => Ok(ItemSource::V4Tokens(
                 // The site names every template compiled here, so each compilation takes its own copy.
                 templates.try_mapped_ref(|template| self.template(template, site.clone()))?,
@@ -123,17 +129,25 @@ impl<'r> DeclarationCompiler<'r> {
     ) -> Result<IndexMap<NameBuf, AttributeInstances<Compiled>>> {
         attributes
             .iter()
-            .map(|(name, instances)| {
-                let compiled = match instances {
-                    AttributeInstances::Single(declaration) => AttributeInstances::Single(Box::new(self.declaration(None, name, declaration)?)),
-                    AttributeInstances::Multiple(instances) => {
-                        AttributeInstances::Multiple(instances.try_mapped_ref(|declaration| self.declaration(None, name, declaration))?)
-                    }
-                };
-                // The compiled model owns its names, held apart from the document it was compiled from.
-                Ok((name.clone(), compiled))
-            })
+            // The compiled model owns its names, held apart from the document it was compiled from.
+            .map(|(name, instances)| Ok((name.clone(), self.instances(None, name, instances)?)))
             .collect()
+    }
+
+    /// Compiles the declaration `name`, or each of its instances, held beneath the declarations
+    /// `owners` frames.
+    fn instances(
+        &mut self,
+        owners: Option<&DeclarationTrail<'_>>,
+        name: &NameBuf,
+        instances: &AttributeInstances<Written>,
+    ) -> Result<AttributeInstances<Compiled>> {
+        Ok(match instances {
+            AttributeInstances::Single(declaration) => AttributeInstances::Single(Box::new(self.declaration(owners, name, declaration)?)),
+            AttributeInstances::Multiple(instances) => {
+                AttributeInstances::Multiple(instances.try_mapped_ref(|declaration| self.declaration(owners, name, declaration))?)
+            }
+        })
     }
 
     /// Compiles the declaration `name`, held beneath the declarations `owners` frames, and
@@ -168,6 +182,7 @@ impl<'r> DeclarationCompiler<'r> {
             AttributeDeclaration::LanguageProperty(declared) => AttributeDeclaration::LanguageProperty(
                 LanguagePropertyDeclaration::builder()
                     .value(self.language_value(owners, name, declared.value())?)
+                    .reading(*declared.reading())
                     .qualifiers(self.qualifiers(owners, name, declared.qualifiers())?)
                     // The compiled model owns its names and datatypes, held apart from the document it is compiled from.
                     .value_type(declared.value_type().clone())
@@ -203,7 +218,10 @@ impl<'r> DeclarationCompiler<'r> {
             ),
             AttributeDeclaration::Relationship(declared) => AttributeDeclaration::Relationship(
                 RelationshipDeclaration::builder()
-                    .object(self.uri(declared.object(), site())?)
+                    .object(match declared.object() {
+                        RelationshipObjects::One(template) => RelationshipObjects::One(self.uri(template, site())?),
+                        RelationshipObjects::List(templates) => RelationshipObjects::List(templates.try_mapped_ref(|template| self.uri(template, site()))?),
+                    })
                     // The compiled model owns its names and datatypes, held apart from the document it is compiled from.
                     .object_type(declared.object_type().clone())
                     .qualifiers(self.qualifiers(owners, name, declared.qualifiers())?)
@@ -214,6 +232,9 @@ impl<'r> DeclarationCompiler<'r> {
                 ListRelationshipDeclaration::builder()
                     .object_list(match declared.object_list() {
                         ObjectListDeclaration::Template(template) => ObjectListDeclaration::Template(self.uri(template, site())?),
+                        ObjectListDeclaration::Elements(templates) => {
+                            ObjectListDeclaration::Elements(templates.try_mapped_ref(|template| self.uri(template, site()))?)
+                        }
                         ObjectListDeclaration::Each { items, object } => ObjectListDeclaration::Each {
                             items: self.item_source(items, &site())?,
                             object: self.uri(object, site())?,
@@ -239,17 +260,42 @@ impl<'r> DeclarationCompiler<'r> {
         sub_attributes
             .iter()
             // The compiled model owns its names, held apart from the document it was compiled from.
-            .map(|(sub, declaration)| Ok((sub.clone(), self.declaration(Some(&frame), sub, declaration)?)))
+            .map(|(sub, instances)| Ok((sub.clone(), self.instances(Some(&frame), sub, instances)?)))
             .collect()
     }
 
     /// Compiles the `datasetId`, `observedAt` and `expiresAt` of the declaration `name`.
     fn qualifiers(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, qualifiers: &Qualifiers<Written>) -> Result<Qualifiers<Compiled>> {
         Ok(Qualifiers::new(
-            self.qualifier(owners, name, AttributeQualifier::DatasetId, qualifiers.dataset_id().as_ref())?,
+            self.dataset_id(owners, name, qualifiers.dataset_id().as_ref())?,
             self.qualifier(owners, name, AttributeQualifier::ObservedAt, qualifiers.observed_at().as_ref())?,
             self.qualifier(owners, name, AttributeQualifier::ExpiresAt, qualifiers.expires_at().as_ref())?,
         ))
+    }
+
+    /// Compiles the `datasetId` of the declaration `name`, declared as a sub-attribute named after
+    /// it.
+    fn dataset_id(
+        &mut self,
+        owners: Option<&DeclarationTrail<'_>>,
+        name: &NameBuf,
+        declared: Option<&DatasetIdDeclaration<Written>>,
+    ) -> Result<Option<DatasetIdDeclaration<Compiled>>> {
+        let Some(declared) = declared else {
+            return Ok(None);
+        };
+        Ok(Some(match declared {
+            DatasetIdDeclaration::Uri(template) => {
+                let frame = DeclarationTrail::below(name, Nesting::SubAttribute, owners);
+                let site = TemplateSite::Attribute(DeclarationTrail::path_of(Some(&frame), &NameBuf::from(AttributeQualifier::DatasetId)));
+                DatasetIdDeclaration::Uri(self.uri(template, site)?)
+            }
+            DatasetIdDeclaration::DefaultInstance => DatasetIdDeclaration::DefaultInstance,
+            DatasetIdDeclaration::V4(qualifier) => match self.qualifier(owners, name, AttributeQualifier::DatasetId, Some(qualifier))? {
+                Some(compiled) => DatasetIdDeclaration::V4(compiled),
+                None => return Ok(None),
+            },
+        }))
     }
 
     /// Compiles one qualifier of the declaration `name`, declared as a sub-attribute named after the
@@ -276,6 +322,19 @@ impl<'r> DeclarationCompiler<'r> {
             ValueDeclaration::Template(template) => ValueDeclaration::Template(self.template(template, site())?),
             // The compiled model owns its literal, held apart from the document it was compiled from.
             ValueDeclaration::Literal(literal) => ValueDeclaration::Literal(literal.clone()),
+            ValueDeclaration::Object(members) => ValueDeclaration::Object(
+                members
+                    .iter()
+                    // The compiled model owns its member names, held apart from the document it was compiled from.
+                    .map(|(member, value)| Ok((member.clone(), self.value(owners, name, value)?)))
+                    .collect::<Result<IndexMap<MemberName, ValueDeclaration<Compiled>>>>()?,
+            ),
+            ValueDeclaration::Array(items) => ValueDeclaration::Array(
+                items
+                    .iter()
+                    .map(|item| self.value(owners, name, item))
+                    .collect::<Result<Vec<ValueDeclaration<Compiled>>>>()?,
+            ),
             ValueDeclaration::Parts(parts) => ValueDeclaration::Parts(
                 parts
                     .iter()
@@ -327,6 +386,7 @@ impl<'r> DeclarationCompiler<'r> {
             self.value(owners, name, value.value())?,
             value.target(),
             value.geometry(),
+            value.coordinates(),
         ))
     }
 
@@ -337,7 +397,23 @@ impl<'r> DeclarationCompiler<'r> {
         name: &NameBuf,
         value: &VocabPropertyValue<Written>,
     ) -> Result<VocabPropertyValue<Compiled>> {
-        Ok(VocabPropertyValue::new(self.value(owners, name, value.value())?, value.reading()))
+        let site = || TemplateSite::Attribute(DeclarationTrail::path_of(owners, name));
+        Ok(match value {
+            VocabPropertyValue::Terms { terms, reading } => VocabPropertyValue::Terms {
+                terms: terms.try_mapped_ref(|term| -> Result<VocabTemplate<Compiled>> {
+                    Ok(match term {
+                        // The compiled model owns its values, held apart from the document it was compiled from.
+                        VocabTemplate::Literal(literal) => VocabTemplate::Literal(literal.clone()),
+                        VocabTemplate::Template(template) => VocabTemplate::Template(self.uri(template, site())?),
+                    })
+                })?,
+                reading: *reading,
+            },
+            VocabPropertyValue::V4 { value, reading } => VocabPropertyValue::V4 {
+                value: self.value(owners, name, value)?,
+                reading: *reading,
+            },
+        })
     }
 
     /// Compiles a `ListProperty`'s `valueList`.
@@ -394,9 +470,12 @@ mod tests {
         document::{
             attribute_declaration::{AttributeDeclaration, SubAttributes},
             attribute_instances::AttributeInstances,
+            coordinate_reading::CoordinateReading,
+            dataset_id_declaration::DatasetIdDeclaration,
             geo_property_declaration::{GeoPropertyDeclaration, GeoPropertyValue},
             item_source::ItemSource,
             json_property_declaration::{JsonPropertyDeclaration, JsonPropertyValue},
+            language_map_reading::LanguageMapReading,
             language_property_declaration::{LanguagePropertyDeclaration, LanguageValue},
             list_property_declaration::{ListPropertyDeclaration, ListPropertyValue},
             list_relationship_declaration::ListRelationshipDeclaration,
@@ -405,6 +484,7 @@ mod tests {
             property_declaration::{PropertyDeclaration, PropertyValue},
             qualifiers::{QualifierDeclaration, Qualifiers},
             relationship_declaration::RelationshipDeclaration,
+            relationship_objects::RelationshipObjects,
             template_form::{Compiled, Written},
             value_declaration::ValueDeclaration,
             value_part::ValuePart,
@@ -418,11 +498,10 @@ mod tests {
     };
     use cassiopeia_geometry::{geometry::GeometryKind, policy::GeometryPolicy, strategy::Altitude, target::GeometryTarget};
     use cassiopeia_ngsi_ld::{
-        entity::{attribute_path::AttributePath, name::NameBuf, value_type::ValueType},
+        entity::{attribute::language_key::LanguageKey, attribute_path::AttributePath, name::NameBuf, value_type::ValueType},
         value::types::TemporalValueType,
     };
     use indexmap::IndexMap;
-    use langtag::LangTagBuf;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -533,7 +612,7 @@ mod tests {
                 .value_type(Some(datatype.clone()))
                 .unit_code(Some(qualifier("CEL")))
                 .qualifiers(Qualifiers::new(
-                    Some(qualifier("{{ id }}")),
+                    Some(DatasetIdDeclaration::V4(qualifier("{{ id }}"))),
                     Some(QualifierDeclaration::new(
                         written("{{ at }}"),
                         PropertyConversion::One(ValueReading::Temporal(TemporalValueType::DateTime)),
@@ -553,7 +632,10 @@ mod tests {
                 .value_type(Some(datatype))
                 .unit_code(Some(compiled_qualifier("CEL", site("temperature", &["unitCode"], &[]))))
                 .qualifiers(Qualifiers::new(
-                    Some(compiled_qualifier("{{ id }}", site("temperature", &["datasetId"], &[]))),
+                    Some(DatasetIdDeclaration::V4(compiled_qualifier(
+                        "{{ id }}",
+                        site("temperature", &["datasetId"], &[]),
+                    ))),
                     Some(QualifierDeclaration::new(
                         compiled_value("{{ at }}", site("temperature", &["observedAt"], &[])),
                         PropertyConversion::One(ValueReading::Temporal(TemporalValueType::DateTime)),
@@ -581,18 +663,26 @@ mod tests {
         let target = GeometryTarget::Coerce(GeometryKind::Point);
         let declared = AttributeDeclaration::GeoProperty(
             GeoPropertyDeclaration::builder()
-                .value(GeoPropertyValue::new(written("{{ geom }}"), target, policy()))
+                .value(GeoPropertyValue::new(written("{{ geom }}"), target, policy(), CoordinateReading::V4))
                 .value_type(Some(datatype.clone()))
-                .qualifiers(Qualifiers::new(Some(qualifier("{{ id }}")), None, None))
+                .qualifiers(Qualifiers::new(Some(DatasetIdDeclaration::V4(qualifier("{{ id }}"))), None, None))
                 .build(),
         );
 
         let expected = AttributeDeclaration::GeoProperty(
             GeoPropertyDeclaration::builder()
-                .value(GeoPropertyValue::new(compiled_value("{{ geom }}", temperature()), target, policy()))
+                .value(GeoPropertyValue::new(
+                    compiled_value("{{ geom }}", temperature()),
+                    target,
+                    policy(),
+                    CoordinateReading::V4,
+                ))
                 .value_type(Some(datatype))
                 .qualifiers(Qualifiers::new(
-                    Some(compiled_qualifier("{{ id }}", site("temperature", &["datasetId"], &[]))),
+                    Some(DatasetIdDeclaration::V4(compiled_qualifier(
+                        "{{ id }}",
+                        site("temperature", &["datasetId"], &[]),
+                    ))),
                     None,
                     None,
                 ))
@@ -603,9 +693,10 @@ mod tests {
 
     #[test]
     fn a_language_property_compiles_every_entry_of_its_map_in_order_under_the_attribute() {
-        let (english, slovene) = (LangTagBuf::new("en".to_owned()).unwrap(), LangTagBuf::new("sl".to_owned()).unwrap());
+        let (english, slovene) = (LanguageKey::new("en").unwrap(), LanguageKey::new("sl").unwrap());
         let declared = AttributeDeclaration::LanguageProperty(
             LanguagePropertyDeclaration::builder()
+                .reading(LanguageMapReading::V4)
                 .value(LanguageValue::Map(IndexMap::from_iter([
                     (slovene.clone(), written("{{ sl }}")),
                     (english.clone(), written("{{ en }}")),
@@ -618,6 +709,7 @@ mod tests {
 
         let expected = AttributeDeclaration::LanguageProperty(
             LanguagePropertyDeclaration::builder()
+                .reading(LanguageMapReading::V4)
                 .value(LanguageValue::Map(IndexMap::from_iter([
                     (slovene.clone(), compiled_value("{{ sl }}", temperature())),
                     (english.clone(), compiled_value("{{ en }}", temperature())),
@@ -639,12 +731,14 @@ mod tests {
     fn a_language_property_read_whole_compiles_the_one_value_that_is_its_map() {
         let declared = AttributeDeclaration::LanguageProperty(
             LanguagePropertyDeclaration::builder()
+                .reading(LanguageMapReading::V4)
                 .value(LanguageValue::Whole(written("{{ labels }}")))
                 .build(),
         );
 
         let expected = AttributeDeclaration::LanguageProperty(
             LanguagePropertyDeclaration::builder()
+                .reading(LanguageMapReading::V4)
                 .value(LanguageValue::Whole(compiled_value("{{ labels }}", temperature())))
                 .build(),
         );
@@ -655,14 +749,20 @@ mod tests {
     fn a_vocab_property_keeps_the_identifier_it_is_read_as() {
         let declared = AttributeDeclaration::VocabProperty(
             VocabPropertyDeclaration::builder()
-                .value(VocabPropertyValue::new(written("{{ kind }}"), IdentifierReading::Urn))
+                .value(VocabPropertyValue::V4 {
+                    value: written("{{ kind }}"),
+                    reading: IdentifierReading::Urn,
+                })
                 .value_type(Some(ValueType::new("xsd:anyURI").unwrap()))
                 .build(),
         );
 
         let expected = AttributeDeclaration::VocabProperty(
             VocabPropertyDeclaration::builder()
-                .value(VocabPropertyValue::new(compiled_value("{{ kind }}", temperature()), IdentifierReading::Urn))
+                .value(VocabPropertyValue::V4 {
+                    value: compiled_value("{{ kind }}", temperature()),
+                    reading: IdentifierReading::Urn,
+                })
                 .value_type(Some(ValueType::new("xsd:anyURI").unwrap()))
                 .build(),
         );
@@ -708,18 +808,21 @@ mod tests {
     fn a_relationship_keeps_its_object_type_and_compiles_its_object_and_qualifiers() {
         let declared = AttributeDeclaration::Relationship(
             RelationshipDeclaration::builder()
-                .object(uri_template("urn:ngsi-ld:Owner:{{ owner }}"))
-                .object_type(Some(name("Owner")))
-                .qualifiers(Qualifiers::new(Some(qualifier("{{ id }}")), None, None))
+                .object(RelationshipObjects::One(uri_template("urn:ngsi-ld:Owner:{{ owner }}")))
+                .object_type(Some(name("Owner").into()))
+                .qualifiers(Qualifiers::new(Some(DatasetIdDeclaration::V4(qualifier("{{ id }}"))), None, None))
                 .build(),
         );
 
         let expected = AttributeDeclaration::Relationship(
             RelationshipDeclaration::builder()
-                .object(compiled_uri("urn:ngsi-ld:Owner:{{ owner }}", temperature()))
-                .object_type(Some(name("Owner")))
+                .object(RelationshipObjects::One(compiled_uri("urn:ngsi-ld:Owner:{{ owner }}", temperature())))
+                .object_type(Some(name("Owner").into()))
                 .qualifiers(Qualifiers::new(
-                    Some(compiled_qualifier("{{ id }}", site("temperature", &["datasetId"], &[]))),
+                    Some(DatasetIdDeclaration::V4(compiled_qualifier(
+                        "{{ id }}",
+                        site("temperature", &["datasetId"], &[]),
+                    ))),
                     None,
                     None,
                 ))
@@ -733,14 +836,14 @@ mod tests {
         let declared = AttributeDeclaration::ListRelationship(
             ListRelationshipDeclaration::builder()
                 .object_list(ObjectListDeclaration::Template(uri_template("{{ owners }}")))
-                .object_type(Some(name("Owner")))
+                .object_type(Some(name("Owner").into()))
                 .build(),
         );
 
         let expected = AttributeDeclaration::ListRelationship(
             ListRelationshipDeclaration::builder()
                 .object_list(ObjectListDeclaration::Template(compiled_uri("{{ owners }}", temperature())))
-                .object_type(Some(name("Owner")))
+                .object_type(Some(name("Owner").into()))
                 .build(),
         );
         assert_eq!(compile(declared), expected);
@@ -775,13 +878,20 @@ mod tests {
             PropertyDeclaration::builder()
                 .value(property_value(written("{{ acc }}")))
                 .qualifiers(Qualifiers::new(None, Some(qualifier("{{ acc_at }}")), None))
-                .sub_attributes(SubAttributes::from_iter([(name("level"), level)]))
+                .sub_attributes(SubAttributes::from_iter([(name("level"), AttributeInstances::Single(Box::new(level)))]))
                 .build(),
         );
-        let source_link = AttributeDeclaration::Relationship(RelationshipDeclaration::builder().object(uri_template("urn:ngsi-ld:S:{{ s }}")).build());
+        let source_link = AttributeDeclaration::Relationship(
+            RelationshipDeclaration::builder()
+                .object(RelationshipObjects::One(uri_template("urn:ngsi-ld:S:{{ s }}")))
+                .build(),
+        );
         let declared = property_holding(
             written("{{ t }}"),
-            SubAttributes::from_iter([(name("source"), source_link), (name("accuracy"), accuracy)]),
+            SubAttributes::from_iter([
+                (name("source"), AttributeInstances::Single(Box::new(source_link))),
+                (name("accuracy"), AttributeInstances::Single(Box::new(accuracy))),
+            ]),
         );
 
         let compiled = compile(declared);
@@ -799,20 +909,29 @@ mod tests {
                     Some(compiled_qualifier("{{ acc_at }}", site("temperature", &["accuracy", "observedAt"], &[]))),
                     None,
                 ))
-                .sub_attributes(SubAttributes::from_iter([(name("level"), expected_level)]))
+                .sub_attributes(SubAttributes::from_iter([(
+                    name("level"),
+                    AttributeInstances::Single(Box::new(expected_level)),
+                )]))
                 .build(),
         );
         let expected_source = AttributeDeclaration::Relationship(
             RelationshipDeclaration::builder()
-                .object(compiled_uri("urn:ngsi-ld:S:{{ s }}", site("temperature", &["source"], &[])))
+                .object(RelationshipObjects::One(compiled_uri(
+                    "urn:ngsi-ld:S:{{ s }}",
+                    site("temperature", &["source"], &[]),
+                )))
                 .build(),
         );
         assert_eq!(
             compiled.sub_attributes().keys().map(NameBuf::to_string).collect::<Vec<_>>(),
             vec!["source".to_owned(), "accuracy".to_owned()]
         );
-        assert_eq!(compiled.sub_attributes().get("source"), Some(&expected_source));
-        assert_eq!(compiled.sub_attributes().get("accuracy"), Some(&expected_accuracy));
+        assert_eq!(compiled.sub_attributes().get("source").map(AttributeInstances::first), Some(&expected_source));
+        assert_eq!(
+            compiled.sub_attributes().get("accuracy").map(AttributeInstances::first),
+            Some(&expected_accuracy)
+        );
     }
 
     #[test]
@@ -890,7 +1009,12 @@ mod tests {
                 (name("street"), MemberDeclaration::Property(property_value(written("{{ street }}")))),
                 (
                     name("area"),
-                    MemberDeclaration::GeoProperty(GeoPropertyValue::new(written("{{ area }}"), GeometryTarget::Preserve, policy())),
+                    MemberDeclaration::GeoProperty(GeoPropertyValue::new(
+                        written("{{ area }}"),
+                        GeometryTarget::Preserve,
+                        policy(),
+                        CoordinateReading::V4,
+                    )),
                 ),
                 (name("geo"), geo),
             ])),
@@ -929,6 +1053,7 @@ mod tests {
                                 compiled_value("{{ area }}", site("temperature", &[], &["area"])),
                                 GeometryTarget::Preserve,
                                 policy(),
+                                CoordinateReading::V4,
                             )),
                         ),
                         (name("geo"), expected_geo),
@@ -981,18 +1106,23 @@ mod tests {
                         .value(property_value(written("{{ a }}")))
                         .unit_code(Some(qualifier("{{ b }}")))
                         .qualifiers(Qualifiers::new(
-                            Some(qualifier("{{ c }}")),
+                            Some(DatasetIdDeclaration::V4(qualifier("{{ c }}"))),
                             Some(qualifier("{{ d }}")),
                             Some(qualifier("{{ e }}")),
                         ))
-                        .sub_attributes(SubAttributes::from_iter([(name("accuracy"), property("{{ f }}"))]))
+                        .sub_attributes(SubAttributes::from_iter([(
+                            name("accuracy"),
+                            AttributeInstances::Single(Box::new(property("{{ f }}"))),
+                        )]))
                         .build(),
                 )),
             ),
             (
                 "owner",
                 single(AttributeDeclaration::Relationship(
-                    RelationshipDeclaration::builder().object(uri_template("urn:ngsi-ld:O:{{ g }}")).build(),
+                    RelationshipDeclaration::builder()
+                        .object(RelationshipObjects::One(uri_template("urn:ngsi-ld:O:{{ g }}")))
+                        .build(),
                 )),
             ),
             (
@@ -1047,7 +1177,7 @@ mod tests {
     #[test]
     fn a_qualifier_that_cannot_be_compiled_is_refused_naming_the_sub_attribute_it_is_declared_as() {
         for (qualifiers, qualifier_name) in [
-            (Qualifiers::new(Some(qualifier(BROKEN)), None, None), "datasetId"),
+            (Qualifiers::new(Some(DatasetIdDeclaration::V4(qualifier(BROKEN))), None, None), "datasetId"),
             (Qualifiers::new(None, Some(qualifier(BROKEN)), None), "observedAt"),
             (Qualifiers::new(None, None, Some(qualifier(BROKEN))), "expiresAt"),
         ] {
@@ -1077,8 +1207,14 @@ mod tests {
     #[test]
     fn a_nested_template_that_cannot_be_compiled_is_refused_naming_its_whole_path() {
         let level = property(BROKEN);
-        let accuracy = property_holding(written("{{ acc }}"), SubAttributes::from_iter([(name("level"), level)]));
-        let declared = property_holding(written("{{ t }}"), SubAttributes::from_iter([(name("accuracy"), accuracy)]));
+        let accuracy = property_holding(
+            written("{{ acc }}"),
+            SubAttributes::from_iter([(name("level"), AttributeInstances::Single(Box::new(level)))]),
+        );
+        let declared = property_holding(
+            written("{{ t }}"),
+            SubAttributes::from_iter([(name("accuracy"), AttributeInstances::Single(Box::new(accuracy)))]),
+        );
 
         assert_refused_at(refusal(declared), site("temperature", &["accuracy", "level"], &[]));
     }
@@ -1105,13 +1241,19 @@ mod tests {
 
     #[test]
     fn a_language_entry_that_cannot_be_compiled_is_refused_naming_the_attribute_declaring_it() {
-        let english = LangTagBuf::new("en".to_owned()).unwrap();
+        let english = LanguageKey::new("en").unwrap();
         let map = AttributeDeclaration::LanguageProperty(
             LanguagePropertyDeclaration::builder()
+                .reading(LanguageMapReading::V4)
                 .value(LanguageValue::Map(IndexMap::from_iter([(english, written(BROKEN))])))
                 .build(),
         );
-        let whole = AttributeDeclaration::LanguageProperty(LanguagePropertyDeclaration::builder().value(LanguageValue::Whole(written(BROKEN))).build());
+        let whole = AttributeDeclaration::LanguageProperty(
+            LanguagePropertyDeclaration::builder()
+                .reading(LanguageMapReading::V4)
+                .value(LanguageValue::Whole(written(BROKEN)))
+                .build(),
+        );
 
         assert_refused_at(refusal(map), temperature());
         assert_refused_at(refusal(whole), temperature());
@@ -1121,12 +1263,20 @@ mod tests {
     fn the_value_of_every_other_attribute_type_that_cannot_be_compiled_is_refused_naming_the_attribute() {
         let geo = AttributeDeclaration::GeoProperty(
             GeoPropertyDeclaration::builder()
-                .value(GeoPropertyValue::new(written(BROKEN), GeometryTarget::Preserve, GeometryPolicy::default()))
+                .value(GeoPropertyValue::new(
+                    written(BROKEN),
+                    GeometryTarget::Preserve,
+                    GeometryPolicy::default(),
+                    CoordinateReading::V4,
+                ))
                 .build(),
         );
         let vocab = AttributeDeclaration::VocabProperty(
             VocabPropertyDeclaration::builder()
-                .value(VocabPropertyValue::new(written(BROKEN), IdentifierReading::Iri))
+                .value(VocabPropertyValue::V4 {
+                    value: written(BROKEN),
+                    reading: IdentifierReading::Iri,
+                })
                 .build(),
         );
         let list = AttributeDeclaration::ListProperty(
@@ -1147,7 +1297,7 @@ mod tests {
 
     #[test]
     fn a_relationship_object_that_cannot_be_compiled_is_refused_naming_the_attribute() {
-        let relationship = AttributeDeclaration::Relationship(RelationshipDeclaration::builder().object(broken_uri()).build());
+        let relationship = AttributeDeclaration::Relationship(RelationshipDeclaration::builder().object(RelationshipObjects::One(broken_uri())).build());
         let list_template = AttributeDeclaration::ListRelationship(
             ListRelationshipDeclaration::builder()
                 .object_list(ObjectListDeclaration::Template(broken_uri()))
@@ -1182,7 +1332,10 @@ mod tests {
             PropertyDeclaration::builder()
                 .value(property_value(written("{{ t }}")))
                 .qualifiers(broken_qualifier)
-                .sub_attributes(SubAttributes::from_iter([(name("accuracy"), property(BROKEN))]))
+                .sub_attributes(SubAttributes::from_iter([(
+                    name("accuracy"),
+                    AttributeInstances::Single(Box::new(property(BROKEN))),
+                )]))
                 .build(),
         );
         let two_attributes = attributes(vec![("humidity", single(property(BROKEN))), ("temperature", single(property(BROKEN)))]);

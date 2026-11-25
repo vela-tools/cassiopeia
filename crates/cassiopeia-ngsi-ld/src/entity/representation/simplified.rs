@@ -9,7 +9,8 @@ use crate::entity::{
         relationship::NgsiLdRelationship,
         vocab_property::NgsiLdVocabProperty,
     },
-    representation::{DisplaySeq, DisplayStr},
+    one_or_more::OneOrMore,
+    representation::DisplaySeq,
 };
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
@@ -26,7 +27,7 @@ pub fn serialize_property<S: Serializer>(prop: &NgsiLdProperty, serializer: S) -
 /// # Errors
 /// Returns the serializer's error if serialization fails.
 pub fn serialize_relationship<S: Serializer>(rel: &NgsiLdRelationship, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_str(&rel.object)
+    OneOrMore(&rel.object).serialize(serializer)
 }
 
 /// Serializes the attribute in the simplified representation (bare value).
@@ -68,7 +69,7 @@ pub fn serialize_language_property<S: Serializer>(prop: &NgsiLdLanguageProperty,
 /// Returns the serializer's error if serialization fails.
 pub fn serialize_vocab_property<S: Serializer>(prop: &NgsiLdVocabProperty, serializer: S) -> Result<S::Ok, S::Error> {
     let mut map = serializer.serialize_map(Some(1))?;
-    map.serialize_entry("vocab", &DisplayStr(&prop.has_vocab))?;
+    map.serialize_entry("vocab", &OneOrMore(&prop.vocab))?;
     map.end()
 }
 

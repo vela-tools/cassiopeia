@@ -1,12 +1,12 @@
 use cassiopeia_batch_sink::recurring::Recurring;
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
-    context_field::{ContextField, minted_id},
+    context_field::{ContextField, entity_iri},
     diagnostic::Diagnostic,
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 use cassiopeia_unreadable_timestamps::unreadable_expiry::UnreadableExpiry;
 
 /// The one-line summary, naming the entity type, how many records lost their expiry, the first
@@ -15,7 +15,7 @@ use cassiopeia_unreadable_timestamps::unreadable_expiry::UnreadableExpiry;
 /// The headline carries all of them because the concise form shows nothing else: the type and the
 /// entity travel as context fields, but those are only rendered under `-v`, and a reader who cannot
 /// see which mapping, which record, and which spelling has nothing to go and fix.
-fn headline(entity_type: &NameBuf, record: &UnreadableExpiry) -> String {
+fn headline(entity_type: &EntityTypes, record: &UnreadableExpiry) -> String {
     format!(
         "{} `{entity_type}` records publish without `expiresAt` (first: `{}`): `{}` is not a date-time in any spelling Cassiopeia reads",
         record.occurrences(),
@@ -32,9 +32,9 @@ fn headline(entity_type: &NameBuf, record: &UnreadableExpiry) -> String {
 /// on the headline, which stays outside the diagnostic's identity so it cannot split one group into
 /// a line per batch. The member an entity loses is the one its records declared at the top level
 /// (ETSI GS CIM 009 v1.9.1 clause 4.5.1), so the code is the expander's, the stage that resolves it.
-pub(crate) fn unreadable_expiry_diagnostic(entity_type: NameBuf, record: &UnreadableExpiry) -> Diagnostic {
+pub(crate) fn unreadable_expiry_diagnostic(entity_type: EntityTypes, record: &UnreadableExpiry) -> Diagnostic {
     let occurrences = record.occurrences();
-    let entities = minted_id(&record.exemplar).map(|first| ContextField::Entities {
+    let entities = entity_iri(&record.exemplar).map(|first| ContextField::Entities {
         first,
         additional: occurrences.get() - 1,
     });
@@ -60,16 +60,15 @@ mod tests {
         code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
         context_field::ContextField,
     };
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_unreadable_timestamps::unreadable_expiries::UnreadableExpiries;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().expect("valid urn")
     }
 
@@ -77,9 +76,9 @@ mod tests {
     fn every_entity_of_one_type_is_named_by_one_diagnostic_with_the_first_as_exemplar() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableExpiries::new();
-        unreadable.record(&name("Sensor"), &urn("urn:ngsi-ld:Sensor:1"), "the day after tomorrow");
-        unreadable.record(&name("Sensor"), &urn("urn:ngsi-ld:Sensor:2"), "sometime next week");
-        unreadable.record(&name("Sensor"), &urn("urn:ngsi-ld:Sensor:3"), "never");
+        unreadable.record(&EntityTypes::from(name("Sensor")), &urn("urn:ngsi-ld:Sensor:1"), "the day after tomorrow");
+        unreadable.record(&EntityTypes::from(name("Sensor")), &urn("urn:ngsi-ld:Sensor:2"), "sometime next week");
+        unreadable.record(&EntityTypes::from(name("Sensor")), &urn("urn:ngsi-ld:Sensor:3"), "never");
 
         let total = report_sink(&sink, unreadable, unreadable_expiry_diagnostic);
 
@@ -88,7 +87,7 @@ mod tests {
         assert_eq!(reported.len(), 1);
         assert_eq!(reported[0].occurrences, 3);
         assert_eq!(reported[0].code, DiagnosticCode::Expander(ExpanderCode::ExpiresAtUnreadable));
-        assert_eq!(reported[0].defining, [ContextField::EntityType(name("Sensor"))]);
+        assert_eq!(reported[0].defining, [ContextField::EntityType(name("Sensor").into())]);
         assert!(
             matches!(
                 reported[0].incidental.as_slice(),
@@ -106,15 +105,15 @@ mod tests {
     fn two_types_are_two_diagnostics_in_the_order_they_failed() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableExpiries::new();
-        unreadable.record(&name("Station"), &urn("urn:ngsi-ld:Station:1"), "later");
-        unreadable.record(&name("Sensor"), &urn("urn:ngsi-ld:Sensor:1"), "earlier");
+        unreadable.record(&EntityTypes::from(name("Station")), &urn("urn:ngsi-ld:Station:1"), "later");
+        unreadable.record(&EntityTypes::from(name("Sensor")), &urn("urn:ngsi-ld:Sensor:1"), "earlier");
 
         let total = report_sink(&sink, unreadable, unreadable_expiry_diagnostic);
 
         let reported = sink.diagnostics();
         assert_eq!(total, 2);
         assert_eq!(reported.len(), 2);
-        assert_eq!(reported[0].defining, [ContextField::EntityType(name("Station"))]);
-        assert_eq!(reported[1].defining, [ContextField::EntityType(name("Sensor"))]);
+        assert_eq!(reported[0].defining, [ContextField::EntityType(name("Station").into())]);
+        assert_eq!(reported[1].defining, [ContextField::EntityType(name("Sensor").into())]);
     }
 }

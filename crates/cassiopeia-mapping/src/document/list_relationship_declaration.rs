@@ -4,7 +4,7 @@ use crate::document::{
     qualifiers::Qualifiers,
     template_form::TemplateForm,
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 use derive_where::derive_where;
 use getset::Getters;
 use typed_builder::TypedBuilder;
@@ -16,9 +16,9 @@ use typed_builder::TypedBuilder;
 pub struct ListRelationshipDeclaration<F: TemplateForm> {
     /// What the objects are rendered from; a record for which none renders has no link.
     object_list: ObjectListDeclaration<F>,
-    /// The type of the entities the objects name, written as `objectType` when declared.
+    /// The type or types of the entities the objects name, written as `objectType` when declared.
     #[builder(default)]
-    object_type: Option<NameBuf>,
+    object_type: Option<EntityTypes>,
     /// The `datasetId`, `observedAt` and `expiresAt` of the link.
     #[builder(default)]
     qualifiers: Qualifiers<F>,

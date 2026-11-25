@@ -7,16 +7,20 @@ use crate::{
             NgsiLdAttributeWrapper,
             geo_property::NgsiLdGeoProperty,
             json_property::NgsiLdJsonProperty,
+            language_key::LanguageKey,
             language_property::NgsiLdLanguageProperty,
             list_property::NgsiLdListProperty,
             list_relationship::NgsiLdListRelationship,
+            localized_text::LocalizedText,
             property::NgsiLdProperty,
             relationship::NgsiLdRelationship,
             vocab_property::NgsiLdVocabProperty,
+            vocab_term::VocabTerm,
         },
         context::{NgsiLdContext, NgsiLdContextEntry},
         dataset_id::DatasetId,
         name::NameBuf,
+        ngsi_ld_uri::NgsiLdUri,
         representation::{JsonLayout, NgsiLdSerializable},
         scope::{NgsiLdScope, ScopeBuf},
         value_type::ValueType,
@@ -32,12 +36,10 @@ use cassiopeia_geometry::geometry::NgsiLdGeometry;
 use chrono::{Duration, TimeZone, Utc};
 use compact_str::CompactString;
 use indexmap::IndexMap;
-use iri_rs::IriBuf;
-use langtag::LangTagBuf;
 use pretty_assertions::assert_eq;
 use serde_json::{Value as JsonValue, json};
 use url::Url;
-use urn_rs::Urn;
+use vec1::vec1;
 
 /// A single-remote-URL `@context` built from a string literal.
 fn url_ctx(s: &str) -> NgsiLdContext {
@@ -49,8 +51,8 @@ fn create_test_entity(id: &str, entity_type: &str, key: &str, attr: NgsiLdAttrib
     attributes.insert(NameBuf::new(key).unwrap(), NgsiLdAttributeWrapper::single(attr));
 
     NgsiLdEntity {
-        id: format!("urn:ngsi-ld:{entity_type}:{id}").parse::<Urn>().unwrap(),
-        entity_type: NameBuf::new(entity_type).unwrap(),
+        id: format!("urn:ngsi-ld:{entity_type}:{id}").parse::<NgsiLdUri>().unwrap(),
+        entity_type: NameBuf::new(entity_type).unwrap().into(),
         context: Some(url_ctx("https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld")),
         scope: None,
         expires_at: None,
@@ -295,12 +297,12 @@ mod property_tests {
 
     #[test]
     fn a_vocab_json_and_language_property_carry_a_declared_value_type_except_when_simplified() {
-        let mut vocab = NgsiLdVocabProperty::new(IriBuf::new("https://example.org/level/high".to_owned()).unwrap());
+        let mut vocab = NgsiLdVocabProperty::new(vec1![VocabTerm::new("https://example.org/level/high").unwrap()]);
         vocab.value_type = Some(value_type("Level"));
         let mut payload = NgsiLdJsonProperty::new(JsonPayload::try_from(json!({"a": 1})).unwrap());
         payload.value_type = Some(value_type("Report"));
         let mut language_map = IndexMap::default();
-        language_map.insert(LangTagBuf::new("en".to_owned()).unwrap(), "Main square".to_owned());
+        language_map.insert(LanguageKey::new("en").unwrap(), LocalizedText::from("Main square".to_owned()));
         let mut name = NgsiLdLanguageProperty::new(language_map);
         name.value_type = Some(value_type("langString"));
 
@@ -429,7 +431,7 @@ mod relationship_tests {
     #[test]
     fn test_simple_relationship_all_modes() {
         let rel = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Vehicle:car123".parse::<Urn>().unwrap(),
+            object: vec1::Vec1::new("urn:ngsi-ld:Vehicle:car123".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: None,
@@ -454,7 +456,7 @@ mod relationship_tests {
     fn a_relationship_serializes_its_expires_at_next_to_its_object() {
         let dt = Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap();
         let rel = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Vehicle:car123".parse::<Urn>().unwrap(),
+            object: vec1::Vec1::new("urn:ngsi-ld:Vehicle:car123".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: Some(dt),
@@ -496,7 +498,7 @@ mod relationship_tests {
         rel_props.insert(NameBuf::new("count").unwrap(), Box::new(NgsiLdAttributeWrapper::single(count_prop)));
 
         let rel = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Organization:Beatles".parse::<Urn>().unwrap(),
+            object: vec1::Vec1::new("urn:ngsi-ld:Organization:Beatles".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: Some(dt),
             expires_at: None,
@@ -605,9 +607,9 @@ mod list_relationship_tests {
     fn test_simple_list_relationship_all_modes() {
         let list_rel = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship {
             object_list: vec![
-                "urn:ngsi-ld:Person:John".parse::<Urn>().unwrap(),
-                "urn:ngsi-ld:Person:Paul".parse::<Urn>().unwrap(),
-                "urn:ngsi-ld:Person:George".parse::<Urn>().unwrap(),
+                "urn:ngsi-ld:Person:John".parse::<NgsiLdUri>().unwrap(),
+                "urn:ngsi-ld:Person:Paul".parse::<NgsiLdUri>().unwrap(),
+                "urn:ngsi-ld:Person:George".parse::<NgsiLdUri>().unwrap(),
             ],
             object_type: None,
             observed_at: None,
@@ -642,7 +644,7 @@ mod list_relationship_tests {
     #[test]
     fn test_list_relationship_with_single_item() {
         let list_rel = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship {
-            object_list: vec!["urn:ngsi-ld:Organization:ComuneDiMilano".parse::<Urn>().unwrap()],
+            object_list: vec!["urn:ngsi-ld:Organization:ComuneDiMilano".parse::<NgsiLdUri>().unwrap()],
             object_type: None,
             observed_at: None,
             expires_at: None,
@@ -671,8 +673,8 @@ mod list_relationship_tests {
             Box::new(NgsiLdAttributeWrapper::single(NgsiLdAttribute::Property(NgsiLdProperty::new(2)))),
         );
         let list_rel = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship {
-            object_list: vec!["urn:ngsi-ld:Person:1".parse::<Urn>().unwrap()],
-            object_type: Some(NameBuf::new("Person").unwrap()),
+            object_list: vec!["urn:ngsi-ld:Person:1".parse::<NgsiLdUri>().unwrap()],
+            object_type: Some(NameBuf::new("Person").unwrap().into()),
             observed_at: None,
             expires_at: None,
             dataset_id: None,
@@ -697,7 +699,7 @@ mod list_relationship_tests {
 
     #[test]
     fn a_list_relationship_without_sub_attributes_carries_no_extra_keys() {
-        let list_rel = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship::new(vec!["urn:ngsi-ld:Person:1".parse::<Urn>().unwrap()]));
+        let list_rel = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship::new(vec!["urn:ngsi-ld:Person:1".parse::<NgsiLdUri>().unwrap()]));
         let entity = create_test_entity("001", "Movie", "hasCast", list_rel);
 
         let normalized = serialize_entity(&entity, NgsiLdRepresentation::Normalized);
@@ -712,8 +714,8 @@ mod list_relationship_tests {
         attributes.insert(
             NameBuf::new("playsCharacter").unwrap(),
             Box::new(NgsiLdAttributeWrapper::single(NgsiLdAttribute::Relationship(NgsiLdRelationship {
-                object: "urn:ngsi-ld:Character:JackSparrow".parse::<Urn>().unwrap(),
-                object_type: Some(NameBuf::new("Character").unwrap()),
+                object: vec1::Vec1::new("urn:ngsi-ld:Character:JackSparrow".parse::<NgsiLdUri>().unwrap()),
+                object_type: Some(NameBuf::new("Character").unwrap().into()),
                 observed_at: None,
                 expires_at: None,
                 dataset_id: None,
@@ -722,8 +724,8 @@ mod list_relationship_tests {
             }))),
         );
         let relationship = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Person:31".parse::<Urn>().unwrap(),
-            object_type: Some(NameBuf::new("Person").unwrap()),
+            object: vec1::Vec1::new("urn:ngsi-ld:Person:31".parse::<NgsiLdUri>().unwrap()),
+            object_type: Some(NameBuf::new("Person").unwrap().into()),
             observed_at: None,
             expires_at: None,
             dataset_id: None,
@@ -744,10 +746,10 @@ mod list_relationship_tests {
         let dt = Utc.with_ymd_and_hms(2023, 12, 25, 10, 30, 0).unwrap();
         let list_rel = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship {
             object_list: vec![
-                "urn:ngsi-ld:Person:John".parse::<Urn>().unwrap(),
-                "urn:ngsi-ld:Person:Paul".parse::<Urn>().unwrap(),
+                "urn:ngsi-ld:Person:John".parse::<NgsiLdUri>().unwrap(),
+                "urn:ngsi-ld:Person:Paul".parse::<NgsiLdUri>().unwrap(),
             ],
-            object_type: Some(NameBuf::new("Person").unwrap()),
+            object_type: Some(NameBuf::new("Person").unwrap().into()),
             observed_at: Some(dt),
             expires_at: None,
             dataset_id: None,
@@ -787,7 +789,7 @@ mod list_relationship_tests {
     const QUALIFIERS: [Qualifier; 3] = [
         Qualifier {
             member: "objectType",
-            set: |list| list.object_type = Some(NameBuf::new("Line").unwrap()),
+            set: |list| list.object_type = Some(NameBuf::new("Line").unwrap().into()),
             written: "Line",
         },
         Qualifier {
@@ -811,7 +813,7 @@ mod list_relationship_tests {
 
     /// A list relationship over `targets` with no qualifier.
     fn bare_list(targets: &[&str]) -> NgsiLdListRelationship {
-        NgsiLdListRelationship::new(targets.iter().map(|target| target.parse::<Urn>().unwrap()).collect())
+        NgsiLdListRelationship::new(targets.iter().map(|target| target.parse::<NgsiLdUri>().unwrap()).collect())
     }
 
     /// A list relationship over `targets` carrying every qualifier of [`QUALIFIERS`].
@@ -926,8 +928,8 @@ mod multi_attribute_tests {
         multi_attrs.insert(NameBuf::new("temperature").unwrap(), NgsiLdAttributeWrapper::Multi(vec![prop1, prop2]));
 
         let multi_entity = NgsiLdEntity {
-            id: "urn:ngsi-ld:Sensor:001".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Sensor").unwrap(),
+            id: "urn:ngsi-ld:Sensor:001".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Sensor").unwrap().into(),
             context: Some(url_ctx("https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld")),
             scope: None,
             expires_at: None,
@@ -956,7 +958,7 @@ mod multi_attribute_tests {
     #[test]
     fn test_multi_relationship() {
         let rel1 = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Person:John".parse::<Urn>().unwrap(),
+            object: vec1::Vec1::new("urn:ngsi-ld:Person:John".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: None,
@@ -965,7 +967,7 @@ mod multi_attribute_tests {
             attributes: IndexMap::default(),
         });
         let rel2 = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Person:Paul".parse::<Urn>().unwrap(),
+            object: vec1::Vec1::new("urn:ngsi-ld:Person:Paul".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: None,
@@ -978,8 +980,8 @@ mod multi_attribute_tests {
         multi_attrs.insert(NameBuf::new("knows").unwrap(), NgsiLdAttributeWrapper::Multi(vec![rel1, rel2]));
 
         let multi_entity = NgsiLdEntity {
-            id: "urn:ngsi-ld:Person:Ringo".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Person").unwrap(),
+            id: "urn:ngsi-ld:Person:Ringo".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Person").unwrap().into(),
             context: Some(url_ctx("https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld")),
             scope: None,
             expires_at: None,
@@ -1003,8 +1005,8 @@ mod multi_attribute_tests {
     #[test]
     fn test_multi_relationship_carries_object_type_and_dataset_id_per_instance() {
         let departure = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Airport:535".parse::<Urn>().unwrap(),
-            object_type: Some(NameBuf::new("Airport").unwrap()),
+            object: vec1::Vec1::new("urn:ngsi-ld:Airport:535".parse::<NgsiLdUri>().unwrap()),
+            object_type: Some(NameBuf::new("Airport").unwrap().into()),
             observed_at: None,
             expires_at: None,
             dataset_id: Some(DatasetId::new("urn:ngsi-ld:dataset:role:departure").unwrap()),
@@ -1012,8 +1014,8 @@ mod multi_attribute_tests {
             attributes: IndexMap::default(),
         });
         let arrival = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: "urn:ngsi-ld:Airport:340".parse::<Urn>().unwrap(),
-            object_type: Some(NameBuf::new("Airport").unwrap()),
+            object: vec1::Vec1::new("urn:ngsi-ld:Airport:340".parse::<NgsiLdUri>().unwrap()),
+            object_type: Some(NameBuf::new("Airport").unwrap().into()),
             observed_at: None,
             expires_at: None,
             dataset_id: Some(DatasetId::new("urn:ngsi-ld:dataset:role:arrival").unwrap()),
@@ -1024,8 +1026,8 @@ mod multi_attribute_tests {
         let mut multi_attrs = IndexMap::default();
         multi_attrs.insert(NameBuf::new("servesAirport").unwrap(), NgsiLdAttributeWrapper::Multi(vec![departure, arrival]));
         let entity = NgsiLdEntity {
-            id: "urn:ngsi-ld:Flight:LH-EDI-FRA".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Flight").unwrap(),
+            id: "urn:ngsi-ld:Flight:LH-EDI-FRA".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Flight").unwrap().into(),
             context: Some(url_ctx("https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld")),
             scope: None,
             expires_at: None,
@@ -1054,16 +1056,19 @@ mod multi_attribute_tests {
     #[test]
     fn test_multi_list_relationship_carries_object_list_and_dataset_id_per_instance() {
         let departure = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship {
-            object_list: vec!["urn:ngsi-ld:Airport:1".parse::<Urn>().unwrap(), "urn:ngsi-ld:Airport:2".parse::<Urn>().unwrap()],
-            object_type: Some(NameBuf::new("Airport").unwrap()),
+            object_list: vec![
+                "urn:ngsi-ld:Airport:1".parse::<NgsiLdUri>().unwrap(),
+                "urn:ngsi-ld:Airport:2".parse::<NgsiLdUri>().unwrap(),
+            ],
+            object_type: Some(NameBuf::new("Airport").unwrap().into()),
             observed_at: None,
             expires_at: None,
             dataset_id: Some(DatasetId::new("urn:ngsi-ld:dataset:role:departure").unwrap()),
             attributes: IndexMap::default(),
         });
         let arrival = NgsiLdAttribute::ListRelationship(NgsiLdListRelationship {
-            object_list: vec!["urn:ngsi-ld:Airport:3".parse::<Urn>().unwrap()],
-            object_type: Some(NameBuf::new("Airport").unwrap()),
+            object_list: vec!["urn:ngsi-ld:Airport:3".parse::<NgsiLdUri>().unwrap()],
+            object_type: Some(NameBuf::new("Airport").unwrap().into()),
             observed_at: None,
             expires_at: None,
             dataset_id: Some(DatasetId::new("urn:ngsi-ld:dataset:role:arrival").unwrap()),
@@ -1073,8 +1078,8 @@ mod multi_attribute_tests {
         let mut multi_attrs = IndexMap::default();
         multi_attrs.insert(NameBuf::new("servesAirports").unwrap(), NgsiLdAttributeWrapper::Multi(vec![departure, arrival]));
         let entity = NgsiLdEntity {
-            id: "urn:ngsi-ld:Route:1".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Route").unwrap(),
+            id: "urn:ngsi-ld:Route:1".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Route").unwrap().into(),
             context: Some(url_ctx("https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld")),
             scope: None,
             expires_at: None,
@@ -1212,8 +1217,8 @@ mod edge_case_tests {
     #[test]
     fn test_empty_properties() {
         let entity = NgsiLdEntity {
-            id: "urn:ngsi-ld:Empty:001".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Empty").unwrap(),
+            id: "urn:ngsi-ld:Empty:001".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Empty").unwrap().into(),
             context: None,
             scope: None,
             expires_at: None,
@@ -1248,7 +1253,7 @@ mod edge_case_tests {
         attributes.insert(
             NameBuf::new("knows").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::Relationship(NgsiLdRelationship {
-                object: "urn:ngsi-ld:Person:Other".parse::<Urn>().unwrap(),
+                object: vec1::Vec1::new("urn:ngsi-ld:Person:Other".parse::<NgsiLdUri>().unwrap()),
                 object_type: None,
                 observed_at: None,
                 expires_at: None,
@@ -1275,7 +1280,10 @@ mod edge_case_tests {
         attributes.insert(
             NameBuf::new("friends").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::ListRelationship(NgsiLdListRelationship {
-                object_list: vec!["urn:ngsi-ld:Person:A".parse::<Urn>().unwrap(), "urn:ngsi-ld:Person:B".parse::<Urn>().unwrap()],
+                object_list: vec![
+                    "urn:ngsi-ld:Person:A".parse::<NgsiLdUri>().unwrap(),
+                    "urn:ngsi-ld:Person:B".parse::<NgsiLdUri>().unwrap(),
+                ],
                 object_type: None,
                 observed_at: None,
                 expires_at: None,
@@ -1285,8 +1293,8 @@ mod edge_case_tests {
         );
 
         let entity = NgsiLdEntity {
-            id: "urn:ngsi-ld:AllTypes:001".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("AllTypes").unwrap(),
+            id: "urn:ngsi-ld:AllTypes:001".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("AllTypes").unwrap().into(),
             context: Some(url_ctx("https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld")),
             scope: None,
             expires_at: None,
@@ -1542,8 +1550,8 @@ mod edge_case_tests {
         attrs.insert(NameBuf::new("forcedArray").unwrap(), NgsiLdAttributeWrapper::Multi(vec![prop]));
 
         let entity = NgsiLdEntity {
-            id: "urn:ngsi-ld:Test:001".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Test").unwrap(),
+            id: "urn:ngsi-ld:Test:001".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Test").unwrap().into(),
             context: None,
             scope: None,
             expires_at: None,
@@ -1584,8 +1592,8 @@ mod edge_case_tests {
             let map_context: NgsiLdContext = serde_json::from_value(json!({"iot": "https://uri.etsi.org/ngsi-ld/v1/iot-context.jsonld"})).unwrap();
 
             let entity_with_string = NgsiLdEntity {
-                id: "urn:ngsi-ld:Test:001".parse::<Urn>().unwrap(),
-                entity_type: NameBuf::new("Test").unwrap(),
+                id: "urn:ngsi-ld:Test:001".parse::<NgsiLdUri>().unwrap(),
+                entity_type: NameBuf::new("Test").unwrap().into(),
                 context: Some(string_context),
                 scope: None,
                 expires_at: None,
@@ -1593,8 +1601,8 @@ mod edge_case_tests {
             };
 
             let entity_with_list = NgsiLdEntity {
-                id: "urn:ngsi-ld:Test:002".parse::<Urn>().unwrap(),
-                entity_type: NameBuf::new("Test").unwrap(),
+                id: "urn:ngsi-ld:Test:002".parse::<NgsiLdUri>().unwrap(),
+                entity_type: NameBuf::new("Test").unwrap().into(),
                 context: Some(list_context),
                 scope: None,
                 expires_at: None,
@@ -1602,8 +1610,8 @@ mod edge_case_tests {
             };
 
             let entity_with_map = NgsiLdEntity {
-                id: "urn:ngsi-ld:Test:003".parse::<Urn>().unwrap(),
-                entity_type: NameBuf::new("Test").unwrap(),
+                id: "urn:ngsi-ld:Test:003".parse::<NgsiLdUri>().unwrap(),
+                entity_type: NameBuf::new("Test").unwrap().into(),
                 context: Some(map_context),
                 scope: None,
                 expires_at: None,
@@ -1611,8 +1619,8 @@ mod edge_case_tests {
             };
 
             let entity_no_context = NgsiLdEntity {
-                id: "urn:ngsi-ld:Test:004".parse::<Urn>().unwrap(),
-                entity_type: NameBuf::new("Test").unwrap(),
+                id: "urn:ngsi-ld:Test:004".parse::<NgsiLdUri>().unwrap(),
+                entity_type: NameBuf::new("Test").unwrap().into(),
                 context: None,
                 scope: None,
                 expires_at: None,
@@ -1729,7 +1737,7 @@ mod edge_case_tests {
 
             let entity = NgsiLdEntity {
                 id: "urn:ngsi-ld:Test:ordering".parse().unwrap(),
-                entity_type: NameBuf::new("TestEntity").unwrap(),
+                entity_type: NameBuf::new("TestEntity").unwrap().into(),
                 context: Some(url_ctx("https://schema.org")),
                 scope: None,
                 expires_at: None,
@@ -1771,7 +1779,7 @@ mod edge_case_tests {
         fn test_vocab_property_all_modes() {
             let vocab = NgsiLdAttribute::VocabProperty(NgsiLdVocabProperty {
                 value_type: None,
-                has_vocab: IriBuf::new("urn:ngsi-ld:vocab:electricMicrobus").unwrap(),
+                vocab: vec1![VocabTerm::new("urn:ngsi-ld:vocab:electricMicrobus").unwrap()],
                 observed_at: None,
                 expires_at: None,
                 dataset_id: None,
@@ -1797,7 +1805,7 @@ mod edge_case_tests {
             let dt = Utc.with_ymd_and_hms(2023, 12, 25, 10, 30, 0).unwrap();
             let vocab = NgsiLdAttribute::VocabProperty(NgsiLdVocabProperty {
                 value_type: None,
-                has_vocab: IriBuf::new("urn:ngsi-ld:vocab:electricMicrobus").unwrap(),
+                vocab: vec1![VocabTerm::new("urn:ngsi-ld:vocab:electricMicrobus").unwrap()],
                 observed_at: Some(dt),
                 expires_at: None,
                 dataset_id: Some(DatasetId::new("urn:dataset:vocab").unwrap()),
@@ -1817,8 +1825,8 @@ mod edge_case_tests {
 
         fn street() -> NgsiLdLanguageProperty {
             let mut language_map = IndexMap::default();
-            language_map.insert(LangTagBuf::new("fr".to_string()).unwrap(), "Grand Place".to_string());
-            language_map.insert(LangTagBuf::new("nl".to_string()).unwrap(), "Grote Markt".to_string());
+            language_map.insert(LanguageKey::new("fr").unwrap(), LocalizedText::from("Grand Place".to_owned()));
+            language_map.insert(LanguageKey::new("nl").unwrap(), LocalizedText::from("Grote Markt".to_owned()));
             NgsiLdLanguageProperty::new(language_map)
         }
 
@@ -1930,8 +1938,8 @@ fn an_entity_round_trips_through_serde_keeping_its_attributes_in_declaration_ord
     }
     let entity = NgsiLdEntity {
         context: None,
-        id: "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-        entity_type: NameBuf::new("Sensor").unwrap(),
+        id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+        entity_type: NameBuf::new("Sensor").unwrap().into(),
         scope: None,
         expires_at: None,
         attributes,
@@ -1967,11 +1975,11 @@ fn attributes_are_reachable_and_removable_by_a_plain_string_key() {
 #[test]
 fn an_entity_built_from_its_id_and_type_alone_has_no_optional_member_and_no_attribute() {
     let entity = NgsiLdEntity::builder()
-        .id("urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap())
-        .entity_type(NameBuf::new("Sensor").unwrap())
+        .id("urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap())
+        .entity_type(NameBuf::new("Sensor").unwrap().into())
         .build();
 
-    assert_eq!(entity.entity_type.as_str(), "Sensor");
+    assert_eq!(entity.entity_type.to_string(), "Sensor");
     assert!(entity.context.is_none());
     assert!(entity.scope.is_none());
     assert_eq!(entity.expires_at, None);
@@ -1983,8 +1991,8 @@ fn the_entity_builder_carries_a_set_expiry() {
     let expires_at = Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap();
 
     let entity = NgsiLdEntity::builder()
-        .id("urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap())
-        .entity_type(NameBuf::new("Sensor").unwrap())
+        .id("urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap())
+        .entity_type(NameBuf::new("Sensor").unwrap().into())
         .expires_at(Some(expires_at))
         .build();
 
@@ -2000,8 +2008,8 @@ fn scoped_expiring_entity() -> NgsiLdEntity {
     );
     NgsiLdEntity {
         context: None,
-        id: "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-        entity_type: NameBuf::new("Sensor").unwrap(),
+        id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+        entity_type: NameBuf::new("Sensor").unwrap().into(),
         scope: NgsiLdScope::from_scopes(vec![ScopeBuf::new("/Ljubljana").unwrap()]),
         expires_at: Some(Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap()),
         attributes,
@@ -2036,7 +2044,7 @@ fn a_simplified_entity_omits_its_scope_and_expires_at() {
 
 #[test]
 fn an_entity_without_a_scope_or_an_expiry_emits_neither_member() {
-    let entity = NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(), NameBuf::new("Sensor").unwrap());
+    let entity = NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Sensor").unwrap().into());
 
     for representation in [
         NgsiLdRepresentation::Normalized,

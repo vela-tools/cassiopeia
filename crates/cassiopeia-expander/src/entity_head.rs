@@ -3,23 +3,22 @@ use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
     template::{resolver::TemplateResolver, template_input::TemplateInput},
 };
-use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
+use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
-use urn_rs::Urn;
 
 /// What one entity of a record is written under: its id, and the scope and `expiresAt` the record
 /// resolves for it. An entity without all three is not written.
 #[derive(Debug)]
 pub(crate) struct EntityHead {
     /// The entity's id.
-    pub(crate) urn: Urn,
+    pub(crate) id: NgsiLdUri,
     /// The entity's scope, or `None` when no scope resolves for the record.
     pub(crate) scope: Option<NgsiLdScope>,
     /// The entity's `expiresAt`, or `None` when the record declares none or it reads as no instant.
     pub(crate) expires_at: Option<DateTime<Utc>>,
 }
 
-/// What the entity `template` produces as `urn` is written under for the record `input` reads, or
+/// What the entity `template` produces as `id` is written under for the record `input` reads, or
 /// why it cannot be written: a scope, then an `expiresAt`, that fails to resolve.
 ///
 /// # Errors
@@ -27,13 +26,13 @@ pub(crate) struct EntityHead {
 pub(crate) fn entity_head(
     resolver: &TemplateResolver,
     template: &CompiledEntityTemplate,
-    urn: Urn,
+    id: NgsiLdUri,
     input: TemplateInput<'_>,
     losses: &ExpansionLosses,
 ) -> Result<EntityHead, ExpanderError> {
     let scope = resolve_scope(resolver, template.scope().as_ref(), input)?;
-    let expires_at = resolve_expiry(resolver, template, &urn, input, &losses.expiries)?;
-    Ok(EntityHead { urn, scope, expires_at })
+    let expires_at = resolve_expiry(resolver, template, &id, input, &losses.expiries)?;
+    Ok(EntityHead { id, scope, expires_at })
 }
 
 #[cfg(test)]
@@ -46,10 +45,10 @@ mod tests {
     };
     use cassiopeia_batch_sink::batch_sink::BatchSink;
     use cassiopeia_mapping::template::{run_variables::RunVariables, template_input::TemplateInput};
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use urn_rs::Urn;
 
     /// A `Sensor` mapping document with `head`, the `scope` and `expiresAt` members it declares,
     /// spliced in beside its identity.
@@ -65,8 +64,8 @@ mod tests {
         )
     }
 
-    /// The urn every test entity is written under.
-    fn sensor_urn() -> Urn {
+    /// The id every test entity is written under.
+    fn sensor_id() -> NgsiLdUri {
         "urn:ngsi-ld:Sensor:S-1".parse().unwrap()
     }
 
@@ -79,7 +78,7 @@ mod tests {
         let head = entity_head(
             &resolver,
             &mapping.entities()[0],
-            sensor_urn(),
+            sensor_id(),
             TemplateInput::new(data, &RunVariables::none()),
             &losses,
         );
@@ -94,7 +93,7 @@ mod tests {
         );
 
         let head = head.unwrap();
-        assert_eq!(head.urn, sensor_urn());
+        assert_eq!(head.id, sensor_id());
         assert_eq!(serde_json::to_value(head.scope.unwrap()).unwrap(), json!("/Slovenia"));
         assert_eq!(head.expires_at, Some(Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap()));
         assert!(losses.expiries.is_empty());
@@ -105,7 +104,7 @@ mod tests {
         let (head, losses) = head_of(&sensor(""), &json!({"id": 1}));
 
         let head = head.unwrap();
-        assert_eq!(head.urn, sensor_urn());
+        assert_eq!(head.id, sensor_id());
         assert!(head.scope.is_none());
         assert_eq!(head.expires_at, None);
         assert!(losses.expiries.is_empty());
@@ -152,8 +151,8 @@ mod tests {
         assert_eq!(head.expires_at, None);
         let entries = BatchSink::from(losses.expiries).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.as_str(), "Sensor");
-        assert_eq!(entries[0].1.exemplar, sensor_urn());
+        assert_eq!(entries[0].0.to_string(), "Sensor");
+        assert_eq!(entries[0].1.exemplar, sensor_id());
         assert_eq!(entries[0].1.unreadable.example.as_ref(), "the day after tomorrow");
     }
 }

@@ -1,11 +1,10 @@
 use crate::{relationship_object::RelationshipObject, source_position::SourcePosition};
 use cassiopeia_mapping::template::run_variables::RunVariables;
-use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
+use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use getset::Getters;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
-use urn_rs::Urn;
 
 /// A partial intermediate representation of an entity, produced during early transformation.
 #[derive(Debug, Clone, Getters, TypedBuilder)]
@@ -13,8 +12,8 @@ use urn_rs::Urn;
 pub struct Fragment {
     /// The source data used to derive this fragment.
     source_data: Value,
-    /// The pre-calculated target URN.
-    target_urn: Urn,
+    /// The pre-calculated identifier of the target entity.
+    target_id: NgsiLdUri,
     /// Where the record the fragment was expanded from stands in the run's sources; every fragment
     /// of one record shares it.
     position: SourcePosition,
@@ -41,8 +40,8 @@ pub struct Fragment {
 pub struct FragmentParts {
     /// The source data used to derive the fragment.
     pub source_data: Value,
-    /// The pre-calculated target URN.
-    pub target_urn: Urn,
+    /// The pre-calculated identifier of the target entity.
+    pub target_id: NgsiLdUri,
     /// Where the fragment's record stands in the run's sources.
     pub position: SourcePosition,
     /// The resolved scope of the entity.
@@ -65,7 +64,7 @@ impl Fragment {
     pub fn into_parts(self) -> FragmentParts {
         FragmentParts {
             source_data: self.source_data,
-            target_urn: self.target_urn,
+            target_id: self.target_id,
             position: self.position,
             scope: self.scope,
             expires_at: self.expires_at,
@@ -85,14 +84,13 @@ mod tests {
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::template::run_variables::RunVariables;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Map, json};
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
-        value.parse::<Urn>().expect("valid urn")
+    fn urn(value: &str) -> NgsiLdUri {
+        value.parse::<NgsiLdUri>().expect("valid urn")
     }
 
     #[test]
@@ -104,13 +102,13 @@ mod tests {
         let expires_at = Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap();
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
-            .target_urn(urn("urn:ngsi-ld:Station:1"))
+            .target_id(urn("urn:ngsi-ld:Station:1"))
             .position(SourcePosition::first_of(1).advanced(7))
             .expires_at(Some(expires_at))
             .objects(vec![object.clone()])
             .build();
         assert_eq!(fragment.source_data(), &json!({"t": 1}));
-        assert_eq!(fragment.target_urn(), &urn("urn:ngsi-ld:Station:1"));
+        assert_eq!(fragment.target_id(), &urn("urn:ngsi-ld:Station:1"));
         assert_eq!(fragment.position(), &SourcePosition::first_of(1).advanced(7));
         assert_eq!(fragment.scope(), &None);
         assert_eq!(fragment.expires_at(), &Some(expires_at));
@@ -126,7 +124,7 @@ mod tests {
 
         let parts = Fragment::builder()
             .source_data(json!({"id": 1}))
-            .target_urn(urn("urn:ngsi-ld:Station:bikes-1"))
+            .target_id(urn("urn:ngsi-ld:Station:bikes-1"))
             .position(SourcePosition::first_of(0).advanced(4))
             // The fragment takes its own handle on the shared map, while the test keeps one to compare.
             .variables(variables.clone())

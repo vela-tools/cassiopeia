@@ -173,11 +173,11 @@ mod tests {
         template::{resolver::TemplateResolver, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use cassiopeia_reporter::reporter::Reporter;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     /// A controller that never cancels, so the extractor runs to completion.
     struct NeverCancel;
@@ -334,7 +334,7 @@ mod tests {
         let entities: Vec<AssembledEntity> = records
             .into_iter()
             .map(|(id, record)| {
-                let urn: Urn = id.parse().unwrap();
+                let urn: NgsiLdUri = id.parse().unwrap();
                 let entity = Entity::new(urn, record, None, None, Relationships::default(), None);
                 AssembledEntity::from_single(entity, Arc::clone(mapping))
             })

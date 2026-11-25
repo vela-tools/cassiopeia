@@ -13,12 +13,11 @@ use crate::{
 };
 use cassiopeia_ir::{observed_records::ObservedRecords, source_position::SourcePosition};
 use cassiopeia_mapping::source_reads::SourceReads;
-use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
+use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::{fmt::Debug, num::NonZeroU64};
-use urn_rs::Urn;
 
 /// The inputs for storing one fragment under its base entity id.
 ///
@@ -33,7 +32,7 @@ use urn_rs::Urn;
 /// set is only borrowed: the mapping outlives the write.
 pub struct FragmentWrite<'a> {
     /// The entity id this fragment contributes to, with no temporal qualifier.
-    pub base_id: Urn,
+    pub base_id: NgsiLdUri,
     /// The source record the fragment was expanded from.
     pub source_data: Value,
     /// Where that record stands in the run's sources. Writes reach a store in whatever order the
@@ -150,15 +149,15 @@ pub trait EntityStore: Debug + Send + Sync + 'static {
         Ok(())
     }
 
-    /// Returns the base URNs of all stored entities, one per id.
+    /// Returns the base identifiers of all stored entities, one per id.
     ///
     /// # Errors
     ///
     /// Returns [`EntityStoreError`](crate::entity_store::error::EntityStoreError) when the store
     /// cannot be read.
-    fn get_entity_ids(&self) -> Result<Vec<Urn>>;
+    fn get_entity_ids(&self) -> Result<Vec<NgsiLdUri>>;
 
-    /// Iterates over all stored base URNs, calling `callback` with each chunk of ids.
+    /// Iterates over all stored base identifiers, calling `callback` with each chunk of ids.
     ///
     /// The default implementation materializes every id first, in the order
     /// [`get_entity_ids`](Self::get_entity_ids) lists them, and moves them into the chunks. A store
@@ -169,10 +168,10 @@ pub trait EntityStore: Debug + Send + Sync + 'static {
     ///
     /// Returns [`EntityStoreError`](crate::entity_store::error::EntityStoreError) when the store
     /// cannot be read, or propagates any error the callback returns.
-    fn for_each_entity_id_chunk(&self, chunk_size: usize, callback: &mut dyn FnMut(Vec<Urn>) -> Result<()>) -> Result<()> {
+    fn for_each_entity_id_chunk(&self, chunk_size: usize, callback: &mut dyn FnMut(Vec<NgsiLdUri>) -> Result<()>) -> Result<()> {
         let mut ids = self.get_entity_ids()?.into_iter();
         loop {
-            let chunk: Vec<Urn> = ids.by_ref().take(chunk_size).collect();
+            let chunk: Vec<NgsiLdUri> = ids.by_ref().take(chunk_size).collect();
             if chunk.is_empty() {
                 return Ok(());
             }
@@ -197,7 +196,7 @@ pub trait EntityStore: Debug + Send + Sync + 'static {
     /// Returns [`EntityStoreError`](crate::entity_store::error::EntityStoreError) when the store
     /// cannot be read, a stored fragment cannot be decoded, or a merge to finish names a mapping
     /// `mappings` has no read set for.
-    fn assemble_entity(&self, base_id: &Urn, mappings: &dyn MappingReads) -> Result<AssembledFragments>;
+    fn assemble_entity(&self, base_id: &NgsiLdUri, mappings: &dyn MappingReads) -> Result<AssembledFragments>;
 
     /// Returns the number of distinct base entity ids currently stored.
     fn count(&self) -> usize;
@@ -251,11 +250,13 @@ pub(crate) mod tests {
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::{observed_template::ObservedTemplateIndex, source_reads::SourceReads};
-    use cassiopeia_ngsi_ld::entity::scope::{NgsiLdScope, ScopeBuf};
+    use cassiopeia_ngsi_ld::entity::{
+        ngsi_ld_uri::NgsiLdUri,
+        scope::{NgsiLdScope, ScopeBuf},
+    };
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use urn_rs::Urn;
 
     /// The read set of a mapping that reads every key, so every disagreement a store test merges
     /// counts.
@@ -275,7 +276,7 @@ pub(crate) mod tests {
         ))
     }
 
-    fn write(base_id: &Urn, mapping: u32, scopes: &[&str]) -> FragmentWrite<'static> {
+    fn write(base_id: &NgsiLdUri, mapping: u32, scopes: &[&str]) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
             source_data: json!({ "mapping": mapping }),
@@ -291,7 +292,7 @@ pub(crate) mod tests {
 
     /// A write like [`write`], carrying one entity `expiresAt` at `epoch_seconds`, or none when
     /// `epoch_seconds` is `None`.
-    fn write_expiring(base_id: &Urn, mapping: u32, epoch_seconds: Option<i64>) -> FragmentWrite<'static> {
+    fn write_expiring(base_id: &NgsiLdUri, mapping: u32, epoch_seconds: Option<i64>) -> FragmentWrite<'static> {
         FragmentWrite {
             expires_at: epoch_seconds.map(instant),
             ..write(base_id, mapping, &[])
@@ -299,7 +300,7 @@ pub(crate) mod tests {
     }
 
     /// A write like [`write_expiring`] from a temporal mapping, observed at `observed_at`.
-    fn write_observed(base_id: &Urn, mapping: u32, observed_at: &str, epoch_seconds: Option<i64>) -> FragmentWrite<'static> {
+    fn write_observed(base_id: &NgsiLdUri, mapping: u32, observed_at: &str, epoch_seconds: Option<i64>) -> FragmentWrite<'static> {
         FragmentWrite {
             ranking: ranked(observed_at),
             ..write_expiring(base_id, mapping, epoch_seconds)
@@ -307,7 +308,7 @@ pub(crate) mod tests {
     }
 
     /// A write like [`write_observed`] of the record at `position`, carrying `record`.
-    fn write_at(base_id: &Urn, position: SourcePosition, record: Value) -> FragmentWrite<'static> {
+    fn write_at(base_id: &NgsiLdUri, position: SourcePosition, record: Value) -> FragmentWrite<'static> {
         FragmentWrite {
             source_data: record,
             position,
@@ -331,8 +332,8 @@ pub(crate) mod tests {
     /// id whose fragments declare no scope assembles without one. Every backend calls this so all of
     /// them are held to identical behaviour.
     pub(crate) fn assert_merges_scopes_per_id(store: &dyn EntityStore) {
-        let scoped: Urn = "urn:ngsi-ld:Camera:1".parse().unwrap();
-        let unscoped: Urn = "urn:ngsi-ld:Camera:2".parse().unwrap();
+        let scoped: NgsiLdUri = "urn:ngsi-ld:Camera:1".parse().unwrap();
+        let unscoped: NgsiLdUri = "urn:ngsi-ld:Camera:2".parse().unwrap();
 
         store.store_fragment(write(&scoped, 1, &["/d", "/b"])).unwrap();
         store
@@ -358,9 +359,9 @@ pub(crate) mod tests {
     /// no expiry assembles without one. Every backend calls this so all of them are held to
     /// identical behaviour.
     pub(crate) fn assert_joins_expiries_across_mappings(store: &dyn EntityStore) {
-        let every_mapping: Urn = "urn:ngsi-ld:Camera:1".parse().unwrap();
-        let one_mapping: Urn = "urn:ngsi-ld:Camera:2".parse().unwrap();
-        let no_mapping: Urn = "urn:ngsi-ld:Camera:3".parse().unwrap();
+        let every_mapping: NgsiLdUri = "urn:ngsi-ld:Camera:1".parse().unwrap();
+        let one_mapping: NgsiLdUri = "urn:ngsi-ld:Camera:2".parse().unwrap();
+        let no_mapping: NgsiLdUri = "urn:ngsi-ld:Camera:3".parse().unwrap();
 
         store.store_fragment(write_expiring(&every_mapping, 1, Some(100))).unwrap();
         store.store_fragment(write_expiring(&one_mapping, 1, None)).unwrap();
@@ -385,9 +386,9 @@ pub(crate) mod tests {
     /// nothing; a static record merged into the retained one overrides its expiry only when it
     /// declares one. Both hold across separate writes as well as within one batch.
     pub(crate) fn assert_expiry_follows_the_retained_record(store: &dyn EntityStore) {
-        let shortened: Urn = "urn:ngsi-ld:Camera:1".parse().unwrap();
-        let cleared: Urn = "urn:ngsi-ld:Camera:2".parse().unwrap();
-        let refined: Urn = "urn:ngsi-ld:Camera:3".parse().unwrap();
+        let shortened: NgsiLdUri = "urn:ngsi-ld:Camera:1".parse().unwrap();
+        let cleared: NgsiLdUri = "urn:ngsi-ld:Camera:2".parse().unwrap();
+        let refined: NgsiLdUri = "urn:ngsi-ld:Camera:3".parse().unwrap();
 
         store.store_fragment(write_observed(&shortened, 1, "2026-04-03T22:00:00Z", Some(300))).unwrap();
         store
@@ -421,13 +422,13 @@ pub(crate) mod tests {
             ("S3", [("2026-03-01T11:00:00Z", 30.0), ("soon", 31.0)], 30.0),
             ("S4", [("02/03/2026", 40.0), ("01/04/2026", 41.0)], 41.0),
         ];
-        let observation = |id: &Urn, record: usize, (time, t): (&str, f64)| FragmentWrite {
+        let observation = |id: &NgsiLdUri, record: usize, (time, t): (&str, f64)| FragmentWrite {
             ranking: ranked(time),
             ..write_at(id, at(record), json!({ "t": t }))
         };
         for (station, [first, second], kept) in stations {
-            let in_order: Urn = format!("urn:ngsi-ld:WeatherObserved:{station}-in-order").parse().unwrap();
-            let reversed: Urn = format!("urn:ngsi-ld:WeatherObserved:{station}-reversed").parse().unwrap();
+            let in_order: NgsiLdUri = format!("urn:ngsi-ld:WeatherObserved:{station}-in-order").parse().unwrap();
+            let reversed: NgsiLdUri = format!("urn:ngsi-ld:WeatherObserved:{station}-reversed").parse().unwrap();
 
             store.store_fragment(observation(&in_order, 0, first)).unwrap();
             store.store_fragment(observation(&in_order, 1, second)).unwrap();
@@ -449,13 +450,13 @@ pub(crate) mod tests {
     /// record observed last and the first beside it for the first slot, whether the records arrive in
     /// source order across separate writes or in reverse within one batch.
     pub(crate) fn assert_ranks_each_slot_on_its_own(store: &dyn EntityStore) {
-        let written: Urn = "urn:ngsi-ld:Sensor:written".parse().unwrap();
-        let batched: Urn = "urn:ngsi-ld:Sensor:batched".parse().unwrap();
-        let first = |id: &Urn| FragmentWrite {
+        let written: NgsiLdUri = "urn:ngsi-ld:Sensor:written".parse().unwrap();
+        let batched: NgsiLdUri = "urn:ngsi-ld:Sensor:batched".parse().unwrap();
+        let first = |id: &NgsiLdUri| FragmentWrite {
             ranking: ranked_in_two_slots("2026-03-01T11:00:00Z", "2026-03-01T09:00:00Z"),
             ..write_at(id, at(0), json!({ "record": 1 }))
         };
-        let second = |id: &Urn| FragmentWrite {
+        let second = |id: &NgsiLdUri| FragmentWrite {
             ranking: ranked_in_two_slots("2026-03-01T10:00:00Z", "2026-03-01T12:00:00Z"),
             ..write_at(id, at(1), json!({ "record": 2 }))
         };
@@ -489,7 +490,7 @@ pub(crate) mod tests {
             ("2026-03-01T11:00:00Z", json!({ "status": "warm" })),
             ("2026-03-01T10:30:00Z", json!({ "t": 21, "status": "cold" })),
         ];
-        let observation = |id: &Urn, record: usize| {
+        let observation = |id: &NgsiLdUri, record: usize| {
             let (time, data) = &records[record];
             FragmentWrite {
                 ranking: ranked(time),
@@ -498,8 +499,8 @@ pub(crate) mod tests {
         };
         for order in EVERY_ORDER_OF_THREE {
             let name = order.map(|record| record.to_string()).join("-");
-            let written: Urn = format!("urn:ngsi-ld:Sensor:written-{name}").parse().unwrap();
-            let batched: Urn = format!("urn:ngsi-ld:Sensor:batched-{name}").parse().unwrap();
+            let written: NgsiLdUri = format!("urn:ngsi-ld:Sensor:written-{name}").parse().unwrap();
+            let batched: NgsiLdUri = format!("urn:ngsi-ld:Sensor:batched-{name}").parse().unwrap();
 
             for record in order {
                 store.store_fragment(observation(&written, record)).unwrap();
@@ -521,8 +522,8 @@ pub(crate) mod tests {
     /// disagreement is the fragment's conflict, and the fragment counts the records of every input.
     /// This holds across separate writes as well as within one batch.
     pub(crate) fn assert_joins_inputs_in_the_order_of_the_manifest(store: &dyn EntityStore) {
-        let written: Urn = "urn:ngsi-ld:Station:written".parse().unwrap();
-        let batched: Urn = "urn:ngsi-ld:Station:batched".parse().unwrap();
+        let written: NgsiLdUri = "urn:ngsi-ld:Station:written".parse().unwrap();
+        let batched: NgsiLdUri = "urn:ngsi-ld:Station:batched".parse().unwrap();
         // Each `(input, record)` in the order the records arrive, the second record of input 1 after
         // every other input's.
         let arrivals = [
@@ -531,7 +532,7 @@ pub(crate) mod tests {
             (0, json!({"name": "Main", "capacity": 40})),
             (1, json!({"capacity": 43, "level": 1})),
         ];
-        let record = |id: &Urn, arrival: usize| {
+        let record = |id: &NgsiLdUri, arrival: usize| {
             let (input, data) = &arrivals[arrival];
             FragmentWrite {
                 source_data: data.clone(),
@@ -575,7 +576,7 @@ pub(crate) mod tests {
     /// stored series is due for deletion only once its last observation is (ETSI GS CIM 009 v1.9.1
     /// clause 4.22). This holds across separate writes as well as within one batch.
     pub(crate) fn assert_series_keeps_the_furthest_expiry_per_mapping(store: &dyn EntityStore) {
-        let id: Urn = "urn:ngsi-ld:Camera:1".parse().unwrap();
+        let id: NgsiLdUri = "urn:ngsi-ld:Camera:1".parse().unwrap();
 
         store.store_fragment(write_observed(&id, 1, "2026-04-03T22:00:00Z", Some(100))).unwrap();
         store
@@ -594,7 +595,7 @@ pub(crate) mod tests {
     /// separate writes as well as within one batch, and the records of a later input after every
     /// record of an earlier one.
     pub(crate) fn assert_series_hands_observations_on_in_source_order(store: &dyn EntityStore) {
-        let id: Urn = "urn:ngsi-ld:Camera:1".parse().unwrap();
+        let id: NgsiLdUri = "urn:ngsi-ld:Camera:1".parse().unwrap();
 
         store.store_fragment(write_at(&id, at(3), json!(3))).unwrap();
         store.store_fragment(write_at(&id, SourcePosition::first_of(1), json!("second input"))).unwrap();
@@ -625,7 +626,7 @@ pub(crate) mod tests {
     /// count is of distinct ids.
     pub(crate) fn assert_hands_ids_on_in_order_of_their_first_records(store: &dyn EntityStore) {
         let [late, early, moved, shared_b, shared_a, joined] =
-            ["Late", "Early", "Moved", "Shared-B", "Shared-A", "Joined"].map(|name| format!("urn:ngsi-ld:Camera:{name}").parse::<Urn>().unwrap());
+            ["Late", "Early", "Moved", "Shared-B", "Shared-A", "Joined"].map(|name| format!("urn:ngsi-ld:Camera:{name}").parse::<NgsiLdUri>().unwrap());
 
         store.store_fragment(write_at(&late, at(9), json!(9))).unwrap();
         store

@@ -85,7 +85,7 @@ mod tests {
     use crate::stages::validation_decision::{Decision, Reporting, WarnReason, decide, diagnostics_level};
     use cassiopeia_common::representation::NgsiLdRepresentation;
     use cassiopeia_manifest::output::validation_mode::ValidationMode;
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_validator::{
         error::{Result as ValidatorResult, ValidatorError},
         required_members::RequiredMembers,
@@ -100,7 +100,6 @@ mod tests {
     use serde_json::json;
     use std::{collections::HashMap, fs};
     use tempfile::TempDir;
-    use urn_rs::Urn;
 
     /// A nonconformant verdict carrying a stub failure.
     fn nonconformant() -> ValidationOutcome {
@@ -108,7 +107,7 @@ mod tests {
         ValidationOutcome::nonconformant(ValidationDiagnostics::Errors {
             error: Box::new(ValidatorError::ValidationFailed {
                 entity_id: "urn:ngsi-ld:Sensor:1".parse().unwrap(),
-                entity_type: NameBuf::new("Sensor").unwrap(),
+                entity_type: NameBuf::new("Sensor").unwrap().into(),
                 violations: SchemaViolations::collect(&schema, &json!({})),
             }),
         })
@@ -151,7 +150,7 @@ mod tests {
         // An explicitly requested schema that is absent surfaces as a `CustomSchemaMissing` `Err`, so
         // it routes through the same fatal path as any other schema failure without a matrix change.
         let verdict: ValidatorResult<ValidationOutcome> = Err(ValidatorError::CustomSchemaMissing {
-            entity_type: NameBuf::new("ExoPlanet").unwrap(),
+            entity_type: NameBuf::new("ExoPlanet").unwrap().into(),
             path: "/schemas/ExoPlanet.json".into(),
         });
 
@@ -191,7 +190,7 @@ mod tests {
             custom_schemas: HashMap::new(),
             representation: NgsiLdRepresentation::Normalized,
         });
-        let entity = NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(), NameBuf::new("Sensor").unwrap());
+        let entity = NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Sensor").unwrap().into());
 
         for level in [DiagnosticsLevel::None, DiagnosticsLevel::Errors, DiagnosticsLevel::Report] {
             let outcome = validator.check(&entity, level, RequiredMembers::Decided).unwrap();

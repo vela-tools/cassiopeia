@@ -1,8 +1,7 @@
 use crate::field_path::FieldPath;
 use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use std::num::NonZeroU64;
-use urn_rs::Urn;
 
 /// One entity id that several records of the same mapping resolved to and disagreed on, so that
 /// merging them into a single entity discarded a value.
@@ -15,9 +14,9 @@ use urn_rs::Urn;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordMerge {
     /// The entity id the records resolved to.
-    pub id: Urn,
+    pub id: NgsiLdUri,
     /// The type of the entity the records were merged into.
-    pub entity_type: NameBuf,
+    pub entity_type: EntityTypes,
     /// How many records the disagreeing mappings resolved to the id.
     pub records: NonZeroU64,
     /// The earliest source field the records disagreed on, the same whichever order they arrived in.
@@ -34,7 +33,10 @@ impl RecordMerge {
     /// stands for every record of the disagreeing templates, under the entity type of the first of
     /// them, and names the earliest field any of them disagreed on.
     #[must_use]
-    pub fn among<'a>(id: &Urn, contributions: impl IntoIterator<Item = (&'a CompiledEntityTemplate, NonZeroU64, Option<FieldPath>)>) -> Option<RecordMerge> {
+    pub fn among<'a>(
+        id: &NgsiLdUri,
+        contributions: impl IntoIterator<Item = (&'a CompiledEntityTemplate, NonZeroU64, Option<FieldPath>)>,
+    ) -> Option<RecordMerge> {
         let mut merge: Option<RecordMerge> = None;
         for (template, records, conflict) in contributions {
             let Some(field) = conflict.filter(|_| RecordMerge::counts_records_of(template)) else {
@@ -84,9 +86,9 @@ mod tests {
         template::runner::TemplateRunner,
     };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use std::{num::NonZeroU64, path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     const STATIC: &str = r#"{
         version: "v4",
@@ -133,7 +135,7 @@ mod tests {
         FieldPath::new(&[name])
     }
 
-    fn station() -> Urn {
+    fn station() -> NgsiLdUri {
         "urn:ngsi-ld:Station:a".parse().unwrap()
     }
 
@@ -144,7 +146,7 @@ mod tests {
         let merge = RecordMerge::among(&station(), [(&*static_mapping, records(2), Some(field("temperature")))]).unwrap();
 
         assert_eq!(merge.id, station());
-        assert_eq!(merge.entity_type.as_str(), "Station");
+        assert_eq!(merge.entity_type.to_string(), "Station");
         assert_eq!(merge.records.get(), 2);
         assert_eq!(merge.field.to_string(), "temperature");
     }
@@ -192,7 +194,7 @@ mod tests {
     fn a_synthetic_entity_named_by_many_records_is_no_merge() {
         let mountain = compiled(WITH_SYNTHETIC);
         let country = mountain.entities().iter().find(|template| template.declarer().is_some()).unwrap();
-        let nepal: Urn = "urn:ngsi-ld:Country:Nepal".parse().unwrap();
+        let nepal: NgsiLdUri = "urn:ngsi-ld:Country:Nepal".parse().unwrap();
 
         assert_eq!(RecordMerge::among(&nepal, [(&**country, records(14), Some(field("name")))]), None);
     }
@@ -200,11 +202,11 @@ mod tests {
     #[test]
     fn the_entity_declaring_a_synthetic_entity_still_counts_its_disagreeing_records() {
         let mountain = main_template(WITH_SYNTHETIC);
-        let everest: Urn = "urn:ngsi-ld:Mountain:Everest".parse().unwrap();
+        let everest: NgsiLdUri = "urn:ngsi-ld:Mountain:Everest".parse().unwrap();
 
         let merge = RecordMerge::among(&everest, [(&*mountain, records(2), Some(field("country")))]).unwrap();
 
-        assert_eq!(merge.entity_type.as_str(), "Mountain");
+        assert_eq!(merge.entity_type.to_string(), "Mountain");
         assert_eq!(merge.records.get(), 2);
     }
 }

@@ -153,7 +153,7 @@ mod tests {
         run_outcome::RunOutcome,
         writer::{Writer, WriterStats},
     };
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use std::{
         error::Error,
@@ -162,7 +162,6 @@ mod tests {
         sync::{Arc, Mutex, PoisonError},
         time::Duration,
     };
-    use urn_rs::Urn;
 
     /// An inner writer that records every entity written to it and each finalize outcome, so a test
     /// can assert exactly what the atomic writer forwarded and when.
@@ -194,7 +193,7 @@ mod tests {
     }
 
     fn entity(id: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new("Sensor").unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new("Sensor").unwrap().into())
     }
 
     #[test]

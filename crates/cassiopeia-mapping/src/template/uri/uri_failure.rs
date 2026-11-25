@@ -2,7 +2,8 @@ use crate::{
     reading::value_refusal::ValueRefusal,
     template::{TemplateSource, error::TemplateError, filter::direct_filter::DirectFilter},
 };
-use cassiopeia_uri_template::{invalid_uri::InvalidUri, non_text_shape::NonTextShape};
+use cassiopeia_ngsi_ld::entity::invalid_uri::InvalidUri;
+use cassiopeia_uri_template::non_text_shape::NonTextShape;
 use thiserror::Error;
 
 /// Why a URI template gives no URI for one record, beyond resolving to nothing.

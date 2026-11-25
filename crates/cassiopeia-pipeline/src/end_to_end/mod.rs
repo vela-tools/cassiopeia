@@ -14,6 +14,7 @@ mod json_collections;
 mod local_contexts;
 mod locations;
 mod mapping_keys;
+mod mapping_v5;
 mod multi_datastreams;
 mod observation_ranking;
 mod reading_filters;

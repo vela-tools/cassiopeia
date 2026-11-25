@@ -1,14 +1,14 @@
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use serde_json::Value as JsonValue;
-use urn_rs::Urn;
 
 /// The identifiers one entity template produced for a record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProducedIdentifiers<'a> {
     /// The identifier of the one entity a template without `each` produced.
-    One(&'a Urn),
+    One(&'a NgsiLdUri),
     /// The identifiers of the entities a template with `each` produced, one per item in the order of
     /// the items.
-    Each(Vec<&'a Urn>),
+    Each(Vec<&'a NgsiLdUri>),
 }
 
 impl ProducedIdentifiers<'_> {

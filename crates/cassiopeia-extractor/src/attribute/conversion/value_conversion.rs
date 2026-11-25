@@ -1,11 +1,13 @@
 use crate::attribute::conversion::{
     attribute_conversion::ConversionOutput,
+    geo_property::TextCoordinates,
     language_property::{LanguageMapConversion, LanguageTextConversion},
     source_parts::SourceParts,
 };
 use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
 use cassiopeia_mapping::{
     conversion::{json_conversion::JsonConversion, list_conversion::ListConversion, property_conversion::PropertyConversion, value_reading::IdentifierReading},
+    document::{coordinate_reading::CoordinateReading, language_map_reading::LanguageMapReading},
     reading::{read_context::ReadContext, value_refusal::ValueRefusal},
 };
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
@@ -16,14 +18,15 @@ use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 pub(crate) enum ValueConversion {
     /// A `Property`'s value (ETSI GS CIM 009 v1.9.1 clause 4.5.2).
     Property(PropertyConversion, GeometryPolicy),
-    /// A `GeoProperty`'s geometry (clause 4.7.1).
-    GeoProperty(GeometryTarget, GeometryPolicy),
+    /// A `GeoProperty`'s geometry (clause 4.7.1), its coordinates read as the reading says.
+    GeoProperty(GeometryTarget, GeometryPolicy, CoordinateReading),
     /// A `ListProperty`'s list (clause 4.5.23).
     ListProperty(ListConversion, GeometryPolicy),
     /// A `JsonProperty`'s raw JSON (clause 4.5.24).
     JsonProperty(JsonConversion),
-    /// A `LanguageProperty`'s `languageMap`, read from one source (clause 4.5.18).
-    LanguageMap,
+    /// A `LanguageProperty`'s `languageMap`, read from one source as the reading says (clause
+    /// 4.5.18).
+    LanguageMap(LanguageMapReading),
     /// One entry of a `languageMap` declared entry by entry (clause 4.5.18).
     LanguageText,
     /// A `VocabProperty`'s vocabulary IRI (clause 4.5.20).
@@ -53,10 +56,11 @@ impl ValueConversion {
         };
         match self {
             ValueConversion::Property(conversion, _) => O::convert(conversion, parts, &mut ctx),
-            ValueConversion::GeoProperty(target, _) => O::convert(target, parts, &mut ctx),
+            ValueConversion::GeoProperty(target, _, CoordinateReading::V4) => O::convert(target, parts, &mut ctx),
+            ValueConversion::GeoProperty(target, _, CoordinateReading::FromText) => O::convert(TextCoordinates(target), parts, &mut ctx),
             ValueConversion::ListProperty(conversion, _) => O::convert(conversion, parts, &mut ctx),
             ValueConversion::JsonProperty(conversion) => O::convert(conversion, parts, &mut ctx),
-            ValueConversion::LanguageMap => O::convert(LanguageMapConversion, parts, &mut ctx),
+            ValueConversion::LanguageMap(reading) => O::convert(LanguageMapConversion(reading), parts, &mut ctx),
             ValueConversion::LanguageText => O::convert(LanguageTextConversion, parts, &mut ctx),
             ValueConversion::VocabProperty(reading) => O::convert(reading, parts, &mut ctx),
         }
@@ -66,8 +70,8 @@ impl ValueConversion {
     /// the declaration states, or lossless-only for a type that reads no geometry.
     fn policy(self) -> GeometryPolicy {
         match self {
-            ValueConversion::Property(_, policy) | ValueConversion::GeoProperty(_, policy) | ValueConversion::ListProperty(_, policy) => policy,
-            ValueConversion::JsonProperty(_) | ValueConversion::LanguageMap | ValueConversion::LanguageText | ValueConversion::VocabProperty(_) => {
+            ValueConversion::Property(_, policy) | ValueConversion::GeoProperty(_, policy, _) | ValueConversion::ListProperty(_, policy) => policy,
+            ValueConversion::JsonProperty(_) | ValueConversion::LanguageMap(_) | ValueConversion::LanguageText | ValueConversion::VocabProperty(_) => {
                 GeometryPolicy::default()
             }
         }
@@ -93,13 +97,17 @@ mod tests {
             property_conversion::PropertyConversion,
             value_reading::{IdentifierReading, ValueReading},
         },
+        document::{coordinate_reading::CoordinateReading, language_map_reading::LanguageMapReading},
         reading::value_refusal::ValueRefusal,
     };
-    use cassiopeia_ngsi_ld::value::{
-        omitted_nulls::OmittedNulls,
-        types::{Number, Value},
+    use cassiopeia_ngsi_ld::{
+        entity::attribute::vocab_term::VocabTerm,
+        value::{
+            omitted_nulls::OmittedNulls,
+            types::{Number, Value},
+        },
     };
-    use iri_rs::IriBuf;
+
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use smallvec::smallvec;
@@ -144,7 +152,11 @@ mod tests {
                 ValueConversion::Property(PropertyConversion::One(ValueReading::Geometry(polygon)), policy),
                 smallvec![two_squares()],
             ),
-            ("GeoProperty", ValueConversion::GeoProperty(polygon, policy), smallvec![two_squares()]),
+            (
+                "GeoProperty",
+                ValueConversion::GeoProperty(polygon, policy, CoordinateReading::V4),
+                smallvec![two_squares()],
+            ),
             (
                 "ListProperty",
                 ValueConversion::ListProperty(ListConversion::Each(ValueReading::Geometry(polygon)), policy),
@@ -165,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_geo_property_conversion_reads_its_geometry_through_the_geo_property_type() {
-        let conversion = ValueConversion::GeoProperty(GeometryTarget::Preserve, GeometryPolicy::default());
+        let conversion = ValueConversion::GeoProperty(GeometryTarget::Preserve, GeometryPolicy::default(), CoordinateReading::V4);
 
         assert_eq!(
             convert(conversion, smallvec![json!({"type": "Point", "coordinates": [14.5, 46.05]})]),
@@ -196,15 +208,20 @@ mod tests {
 
     #[test]
     fn a_language_map_conversion_reads_its_map_through_the_language_property_type() {
-        let content = convert(ValueConversion::LanguageMap, smallvec![json!({"en": "Hello", "sl": "Zdravo"})])
-            .unwrap()
-            .unwrap();
+        let content = convert(
+            ValueConversion::LanguageMap(LanguageMapReading::V4),
+            smallvec![json!({"en": "Hello", "sl": "Zdravo"})],
+        )
+        .unwrap()
+        .unwrap();
 
         let AttributeContent::Language(map) = content else {
             panic!("expected a language map, got {content:?}");
         };
         assert_eq!(
-            map.iter().map(|(tag, text)| (tag.as_str(), text.as_str())).collect::<Vec<_>>(),
+            map.iter()
+                .map(|(tag, text)| (tag.as_str(), text.strings().first().as_str()))
+                .collect::<Vec<_>>(),
             [("en", "Hello"), ("sl", "Zdravo")]
         );
     }
@@ -224,7 +241,9 @@ mod tests {
                 ValueConversion::VocabProperty(IdentifierReading::Iri),
                 smallvec![json!("https://example.org/level/high")]
             ),
-            Ok(Some(AttributeContent::Vocab(IriBuf::new("https://example.org/level/high".to_owned()).unwrap())))
+            Ok(Some(AttributeContent::Vocab(vec1::vec1![
+                VocabTerm::new("https://example.org/level/high").unwrap()
+            ])))
         );
     }
 
@@ -265,7 +284,7 @@ mod tests {
     fn a_conversion_that_reads_no_geometry_applies_the_default_policy() {
         for conversion in [
             ValueConversion::JsonProperty(JsonConversion::Json),
-            ValueConversion::LanguageMap,
+            ValueConversion::LanguageMap(LanguageMapReading::V4),
             ValueConversion::LanguageText,
             ValueConversion::VocabProperty(IdentifierReading::Urn),
         ] {

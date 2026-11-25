@@ -92,9 +92,9 @@ fn degraded(sink: &dyn DiagnosticSink, code: ContextCode, headline: String, erro
 }
 
 /// Looks up the context URL an entity template's data model publishes in the Smart Data Models
-/// catalog.
+/// catalog. A template of a custom type follows no data model and has no catalog context.
 fn resolve_from_catalog(template: &CompiledEntityTemplate, schemas_folder: &Path, sink: &dyn DiagnosticSink) -> Option<NgsiLdContext> {
-    let data_model = template.data_model();
+    let data_model = template.data_model().as_ref()?;
     let id = match SchemaId::try_from(data_model) {
         Ok(id) => id,
         Err(error) => {

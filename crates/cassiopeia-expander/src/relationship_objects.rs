@@ -1,10 +1,4 @@
-use crate::{
-    error::ExpanderError,
-    expansion_losses::ExpansionLosses,
-    id_error::IdError,
-    identifier::{render_urn, render_urns},
-    item_tokens::item_tokens,
-};
+use crate::{error::ExpanderError, expansion_losses::ExpansionLosses, id_error::IdError, item_tokens::item_tokens, lost_object::ObjectLoss};
 use cassiopeia_ir::{
     instance_index::InstanceIndex,
     relationship_key::RelationshipKey,
@@ -17,13 +11,17 @@ use cassiopeia_mapping::{
         attribute_declaration::{AttributeDeclaration, SubAttributes},
         attribute_instances::AttributeInstances,
         object_list_declaration::ObjectListDeclaration,
+        relationship_objects::RelationshipObjects,
         template_form::Compiled,
     },
-    template::{resolver::TemplateResolver, template_input::TemplateInput},
+    template::{
+        resolver::TemplateResolver,
+        template_input::TemplateInput,
+        template_namespaces::TemplateNamespaces,
+        uri::{compiled_uri_template::CompiledUriTemplate, uri_failure::UriFailure},
+    },
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
-use serde_json::Value as JsonValue;
-use urn_rs::Urn;
+use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 
 /// The rendering of the relationship objects one entity holds, against the record that produced it.
 pub(crate) struct ObjectRendering<'a> {
@@ -32,7 +30,7 @@ pub(crate) struct ObjectRendering<'a> {
     /// The record, its run variables and the identifiers of the record's entities.
     pub(crate) input: TemplateInput<'a>,
     /// The entity holding the relationships, which a lost object is recorded against.
-    pub(crate) holder: &'a Urn,
+    pub(crate) holder: &'a NgsiLdUri,
     /// Where a lost object is recorded.
     pub(crate) losses: &'a ExpansionLosses,
 }
@@ -46,7 +44,7 @@ impl ObjectRendering<'_> {
     /// failure fails the entity.
     ///
     /// # Errors
-    /// Returns [`ExpanderError::Id`] when an object is no URN the pipeline can carry.
+    /// Returns [`ExpanderError::Id`] when an object is no URI the pipeline can carry.
     pub(crate) fn objects(&self, template: &CompiledEntityTemplate) -> Result<Vec<RelationshipObject>, ExpanderError> {
         let mut objects = Vec::new();
         for (name, instances) in template.attributes() {
@@ -92,15 +90,12 @@ impl ObjectRendering<'_> {
         key: &dyn Fn() -> RelationshipKey,
         objects: &mut Vec<RelationshipObject>,
     ) -> Result<(), ExpanderError> {
-        // Built only for a lost link, which keeps its path past the mapping the name is borrowed from.
+        // Built only for a lost link or object, which keeps its path past the mapping the name is
+        // borrowed from.
         let path = || RelationshipPath::flat(name.clone());
-        let rendered: Vec<Urn> = match declaration {
-            AttributeDeclaration::Relationship(relationship) => self
-                .keep(render_urn(self.resolver, relationship.object(), self.input), path)?
-                .flatten()
-                .into_iter()
-                .collect(),
-            AttributeDeclaration::ListRelationship(relationship) => self.keep(self.list(relationship.object_list()), path)?.unwrap_or_default(),
+        let rendered: Vec<NgsiLdUri> = match declaration {
+            AttributeDeclaration::Relationship(relationship) => self.keep(self.objects_of(relationship.object(), &path), path)?.unwrap_or_default(),
+            AttributeDeclaration::ListRelationship(relationship) => self.keep(self.list(relationship.object_list(), &path), path)?.unwrap_or_default(),
             AttributeDeclaration::Property(_)
             | AttributeDeclaration::GeoProperty(_)
             | AttributeDeclaration::LanguageProperty(_)
@@ -118,18 +113,21 @@ impl ObjectRendering<'_> {
     /// The walk descends every sub-attribute, since a Property sub-attribute may itself carry a
     /// nested relationship, and a nested relationship a further one.
     fn nested(&self, path: &RelationshipPath, sub_attributes: &SubAttributes<Compiled>, objects: &mut Vec<RelationshipObject>) -> Result<(), ExpanderError> {
-        for (name, sub) in sub_attributes {
+        for (name, sub) in sub_attributes
+            .iter()
+            .flat_map(|(name, instances)| instances.declarations().iter().map(move |sub| (name, sub)))
+        {
             // The child path owns its segments, since every object beneath it is keyed by it.
             let child = path.push(name.clone());
+            // A lost link or object keeps its own copy of the path, which the objects are keyed by too.
+            let child_path = || child.clone();
             let rendered = match sub {
-                AttributeDeclaration::Relationship(relationship) => self
-                    // A lost link keeps its own copy of the path, which the objects are keyed by too.
-                    .keep(render_urn(self.resolver, relationship.object(), self.input), || child.clone())?
-                    .flatten()
-                    .into_iter()
-                    .collect(),
-                // A lost link keeps its own copy of the path, which the objects are keyed by too.
-                AttributeDeclaration::ListRelationship(relationship) => self.keep(self.list(relationship.object_list()), || child.clone())?.unwrap_or_default(),
+                AttributeDeclaration::Relationship(relationship) => {
+                    self.keep(self.objects_of(relationship.object(), &child_path), child_path)?.unwrap_or_default()
+                }
+                AttributeDeclaration::ListRelationship(relationship) => {
+                    self.keep(self.list(relationship.object_list(), &child_path), child_path)?.unwrap_or_default()
+                }
                 AttributeDeclaration::Property(_)
                 | AttributeDeclaration::GeoProperty(_)
                 | AttributeDeclaration::LanguageProperty(_)
@@ -148,19 +146,92 @@ impl ObjectRendering<'_> {
         Ok(())
     }
 
-    /// The objects an `objectList` renders: the URIs of one template, or one per item of a list,
-    /// each item bound as `item`.
-    fn list(&self, object_list: &ObjectListDeclaration<Compiled>) -> Result<Vec<Urn>, IdError> {
+    /// The objects a `Relationship`'s `object` renders, in order: the one template's, or each of
+    /// several templates', an object that renders nothing, or is left out, omitted.
+    fn objects_of(&self, objects: &RelationshipObjects<Compiled>, path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
+        objects
+            .templates()
+            .iter()
+            .filter_map(|template| self.object(template, self.input, path).transpose())
+            .collect()
+    }
+
+    /// The objects an `objectList` renders: the URIs of one template, one per element, or one per
+    /// item of a list, each item bound as `item`.
+    fn list(&self, object_list: &ObjectListDeclaration<Compiled>, path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
         match object_list {
-            ObjectListDeclaration::Template(template) => render_urns(self.resolver, template, self.input),
+            ObjectListDeclaration::Template(template) => self.objects_in_list(template, path),
+            ObjectListDeclaration::Elements(templates) => templates
+                .iter()
+                .filter_map(|template| self.object(template, self.input, path).transpose())
+                .collect(),
             ObjectListDeclaration::Each { items, object } => {
                 let mut objects = Vec::new();
-                for token in item_tokens(self.resolver, items, self.input)? {
-                    let item = JsonValue::String(token);
-                    objects.extend(render_urn(self.resolver, object, self.input.with_item(&item))?);
+                for item in item_tokens(self.resolver, items, self.input)? {
+                    objects.extend(self.object(object, self.input.with_item(&item), path)?);
                 }
                 Ok(objects)
             }
+        }
+    }
+
+    /// The object `template` renders for `input`, or `None` when it renders nothing or is left out
+    /// (see [`lose`](Self::lose)).
+    ///
+    /// # Errors
+    /// Returns the errors of [`lose`](Self::lose).
+    fn object(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>, path: &dyn Fn() -> RelationshipPath) -> Result<Option<NgsiLdUri>, IdError> {
+        match self.resolver.resolve_uri(template, input) {
+            Ok(object) => Ok(object),
+            Err(failure) => self.lose(failure, template.namespaces(), path).map(|()| None),
+        }
+    }
+
+    /// The objects a template in a list position renders, in order: every one that is a URI, the
+    /// others left out (see [`lose`](Self::lose)), or none when the template gives a value that is
+    /// no text.
+    ///
+    /// # Errors
+    /// Returns the errors of [`lose`](Self::lose).
+    fn objects_in_list(&self, template: &CompiledUriTemplate, path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
+        let texts = match self.resolver.resolve_uri_text_list(template, self.input) {
+            Ok(texts) => texts,
+            Err(failure) => return self.lose(failure, template.namespaces(), path).map(|()| Vec::new()),
+        };
+        texts
+            .into_iter()
+            .filter_map(|text| match NgsiLdUri::parse(text) {
+                Ok(object) => Some(Ok(object)),
+                Err(invalid) => self.lose(UriFailure::Invalid(invalid), template.namespaces(), path).err().map(Err),
+            })
+            .collect()
+    }
+
+    /// Records `failure`, of an object rendered from a template reading `namespaces`, as a lost
+    /// object of the relationship at `path` when it costs only that object.
+    ///
+    /// A mapping format v5 object that is no URI, or into which a value that is no text is inserted,
+    /// costs only itself. A mapping format v4 target's identity is minted, so its failure costs the
+    /// entity, as every template's failure and every refused section does.
+    ///
+    /// # Errors
+    /// Returns the [`IdError`] `failure` is under `namespaces` when it costs more than the object
+    /// (see [`IdError::rendering`]).
+    fn lose(&self, failure: UriFailure, namespaces: TemplateNamespaces, path: &dyn Fn() -> RelationshipPath) -> Result<(), IdError> {
+        match (failure, namespaces) {
+            (UriFailure::Invalid(invalid), TemplateNamespaces::Entities) => {
+                self.losses.objects.record(&path(), ObjectLoss::NotAUri, self.holder, invalid.text());
+                Ok(())
+            }
+            (UriFailure::NotText { shape, .. }, TemplateNamespaces::Entities) => {
+                self.losses.objects.record(&path(), ObjectLoss::NotText, self.holder, &shape.to_string());
+                Ok(())
+            }
+            (other @ (UriFailure::Template(_) | UriFailure::SectionRefused { .. }), TemplateNamespaces::Entities)
+            | (
+                other @ (UriFailure::Template(_) | UriFailure::SectionRefused { .. } | UriFailure::Invalid(_) | UriFailure::NotText { .. }),
+                TemplateNamespaces::V4,
+            ) => Err(IdError::rendering(other, namespaces)),
         }
     }
 
@@ -173,7 +244,7 @@ impl ObjectRendering<'_> {
                 self.losses.links.record(&path(), self.holder, error);
                 Ok(None)
             }
-            Err(other @ (IdError::Absent { .. } | IdError::Uri(_) | IdError::NotUrn { .. })) => Err(other.into()),
+            Err(other @ (IdError::Absent { .. } | IdError::Uri(_) | IdError::Unminted(_))) => Err(other.into()),
         }
     }
 }
@@ -196,15 +267,15 @@ mod tests {
             run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
+            uri::uri_failure::UriFailure,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, invalid_uri::InvalidUri, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).unwrap()
@@ -230,7 +301,7 @@ mod tests {
             fragments[0].inner().objects(),
             &[RelationshipObject::new(
                 RelationshipKey::Path(RelationshipPath::flat(name("refRoad"))),
-                "urn:ngsi-ld:Road:99".parse::<Urn>().unwrap()
+                "urn:ngsi-ld:Road:99".parse::<NgsiLdUri>().unwrap()
             )]
         );
     }
@@ -840,7 +911,7 @@ mod tests {
         let record = json!({});
         let variables = RunVariables::none();
         let losses = ExpansionLosses::new();
-        let holder: Urn = "urn:ngsi-ld:Building:A".parse().unwrap();
+        let holder: NgsiLdUri = "urn:ngsi-ld:Building:A".parse().unwrap();
         let rendering = ObjectRendering {
             resolver: &resolver,
             input: TemplateInput::new(&record, &variables),
@@ -876,18 +947,18 @@ mod tests {
     }
 
     #[test]
-    fn a_link_that_is_no_urn_fails_the_entity_being_built_without_a_lost_link() {
-        let Kept { kept, lost } = keep(Err(IdError::NotUrn {
-            uri: "https://example.com/owner".into(),
-        }));
+    fn a_link_that_is_no_uri_fails_the_entity_being_built_without_a_lost_link() {
+        let Kept { kept, lost } = keep(Err(IdError::Uri(UriFailure::Invalid(InvalidUri::NotAbsolute { text: Box::from("owner 1") }))));
 
-        assert!(matches!(kept, Err(ExpanderError::Id(IdError::NotUrn { .. }))), "{kept:?}");
+        assert!(matches!(kept, Err(ExpanderError::Id(IdError::Uri(_)))), "{kept:?}");
         assert_eq!(lost, NO_LOSS);
     }
 
     #[test]
     fn a_link_with_an_absent_identifier_fails_the_entity_being_built_without_a_lost_link() {
-        let Kept { kept, lost } = keep(Err(IdError::Absent { entity_type: name("Owner") }));
+        let Kept { kept, lost } = keep(Err(IdError::Absent {
+            entity_type: name("Owner").into(),
+        }));
 
         assert!(matches!(kept, Err(ExpanderError::Id(IdError::Absent { .. }))), "{kept:?}");
         assert_eq!(lost, NO_LOSS);

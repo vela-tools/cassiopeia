@@ -4,14 +4,13 @@ use crate::{
     relationships::{InstanceRelationships, NestedRelationships, Relationships},
     resolved_attribute::ResolvedAttribute,
 };
-use cassiopeia_ngsi_ld::entity::{name::NameBuf, scope::NgsiLdScope};
+use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
 use getset::{Getters, Setters};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use urn_rs::Urn;
 
 /// An entity's resolved attribute values, keyed by attribute name in declaration order.
 ///
@@ -27,8 +26,8 @@ pub type AttributeValues = IndexMap<NameBuf, ResolvedAttribute, RandomState>;
 /// Each field is the [`Entity`] field of the same name.
 #[derive(Debug)]
 pub struct EntityParts {
-    /// The unique URN of the entity.
-    pub id: Urn,
+    /// The unique identifier of the entity.
+    pub id: NgsiLdUri,
     /// The data payload.
     pub data: JsonValue,
     /// The scope of the entity.
@@ -54,8 +53,8 @@ pub struct EntityParts {
 #[derive(Debug, Clone, Serialize, Deserialize, Getters, Setters)]
 #[getset(get = "pub", set = "pub")]
 pub struct Entity {
-    /// The unique URN of the entity.
-    id: Urn,
+    /// The unique identifier of the entity.
+    id: NgsiLdUri,
     /// The data payload.
     data: JsonValue,
     /// The scope of the entity.
@@ -100,7 +99,7 @@ impl Entity {
     /// Metadata and the attribute owners start empty and are attached later by the extractor stage.
     #[must_use]
     pub const fn new(
-        id: Urn,
+        id: NgsiLdUri,
         data: JsonValue,
         scope: Option<NgsiLdScope>,
         expires_at: Option<DateTime<Utc>>,
@@ -147,14 +146,16 @@ mod tests {
         relationship_path::RelationshipPath,
         resolved_attribute::ResolvedAttribute,
     };
-    use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value as NgsiValue};
+    use cassiopeia_ngsi_ld::{
+        entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri},
+        value::types::Value as NgsiValue,
+    };
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
-    fn urn() -> Urn {
-        "urn:ngsi-ld:Device:1".parse::<Urn>().expect("valid urn")
+    fn urn() -> NgsiLdUri {
+        "urn:ngsi-ld:Device:1".parse::<NgsiLdUri>().expect("valid urn")
     }
 
     #[test]

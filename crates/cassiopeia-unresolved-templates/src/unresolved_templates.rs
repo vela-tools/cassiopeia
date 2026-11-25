@@ -1,10 +1,10 @@
 use crate::{unresolved_declaration::UnresolvedDeclaration, unresolved_template::UnresolvedTemplate};
 use cassiopeia_batch_sink::batch_sink::BatchSink;
 use cassiopeia_mapping::template::{error::TemplateError, failure_kind::FailureKind};
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use derive_more::{Deref, Into};
 use derive_where::derive_where;
 use std::hash::Hash;
-use urn_rs::Urn;
 
 /// What one batch lost because a template could not be resolved, one record per declaration of
 /// type `K` that lost something and way its template failed (see [`UnresolvedDeclaration`]).
@@ -31,7 +31,7 @@ impl<K: Clone + Hash + Eq> UnresolvedTemplates<K> {
     ///
     /// The first failure of each kind a declaration meets is kept as its example; every later one
     /// of that kind is counted against that same record.
-    pub fn record(&self, declaration: &K, entity: &Urn, error: TemplateError) {
+    pub fn record(&self, declaration: &K, entity: &NgsiLdUri, error: TemplateError) {
         let key = UnresolvedDeclaration {
             // The key owns the declaration, which the caller only lends; this runs on the failure
             // path only.
@@ -56,16 +56,15 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 

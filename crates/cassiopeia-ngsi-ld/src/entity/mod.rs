@@ -4,22 +4,28 @@ pub mod attribute_qualifier;
 pub mod context;
 pub mod context_document_error;
 pub mod dataset_id;
+pub mod entity_types;
 pub mod error;
+pub mod invalid_uri;
 pub mod name;
+pub mod ngsi_ld_uri;
+pub(crate) mod one_or_more;
 pub mod representation;
 pub mod reserved_member;
 pub mod scope;
 pub mod temporal_aggregate;
 #[cfg(test)]
 mod tests;
+pub mod type_name;
 pub mod validation;
 pub mod value_type;
 
 use crate::entity::{
     attribute::Attributes,
     context::NgsiLdContext,
+    entity_types::EntityTypes,
     error::Result as NgsiLdResult,
-    name::NameBuf,
+    ngsi_ld_uri::NgsiLdUri,
     representation::{DisplayStr, JsonLayout, NgsiLdSerializable, ReprAdapter, SerializeRepr, qualifiers::serialize_expires_at},
     scope::NgsiLdScope,
 };
@@ -28,11 +34,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_json::Value as JsonValue;
 use typed_builder::TypedBuilder;
-use urn_rs::Urn;
 
 /// A single NGSI-LD entity (ETSI GS CIM 009 v1.9.1, clause 4.5.1).
 ///
-/// Construction is infallible: the id ([`Urn`]) and type ([`NameBuf`]) are validated by their own
+/// Construction is infallible: the id ([`NgsiLdUri`]) and type ([`EntityTypes`]) are validated by their own
 /// types, and entity-wide structural validation is provided separately by the validation module.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TypedBuilder)]
 pub struct NgsiLdEntity {
@@ -40,11 +45,11 @@ pub struct NgsiLdEntity {
     #[serde(rename = "@context", skip_serializing_if = "Option::is_none")]
     #[builder(default)]
     pub context: Option<NgsiLdContext>,
-    /// The entity identifier (a URN).
-    pub id: Urn,
-    /// The entity type name.
+    /// The entity identifier (a URI).
+    pub id: NgsiLdUri,
+    /// The entity's type or types.
     #[serde(rename = "type")]
-    pub entity_type: NameBuf,
+    pub entity_type: EntityTypes,
     /// The scopes the entity belongs to (ETSI GS CIM 009 v1.9.1 clause 4.18), absent when it has none.
     ///
     /// Written by [`SerializeRepr`] rather than the derived serializer, which skips it, and only in
@@ -67,9 +72,9 @@ pub struct NgsiLdEntity {
 }
 
 impl NgsiLdEntity {
-    /// Builds an entity with the given id and type and no attributes.
+    /// Builds an entity with the given id and type or types and no attributes.
     #[must_use]
-    pub fn new(id: Urn, entity_type: NameBuf) -> NgsiLdEntity {
+    pub fn new(id: NgsiLdUri, entity_type: EntityTypes) -> NgsiLdEntity {
         NgsiLdEntity::builder().id(id).entity_type(entity_type).build()
     }
 }
@@ -82,7 +87,7 @@ impl SerializeRepr for NgsiLdEntity {
             map.serialize_entry("@context", context)?;
         }
         map.serialize_entry("id", &DisplayStr(&self.id))?;
-        map.serialize_entry("type", &DisplayStr(&self.entity_type))?;
+        map.serialize_entry("type", &self.entity_type)?;
         // Clause 4.5.1 lists `scope` and `expiresAt` among an entity's optional members, but the
         // simplified representation of clause 4.5.4 admits only `@context`, `id`, `type`, and the
         // attributes, so neither member survives there.

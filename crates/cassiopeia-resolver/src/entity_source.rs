@@ -1,7 +1,7 @@
 use crate::{assembly_losses::AssemblyLosses, entity_assembly::AssemblyTiming, error::Result, id_assembly::IdAssembly};
 use cassiopeia_ir::assembled_entity::AssembledEntity;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use std::ops::ControlFlow;
-use urn_rs::Urn;
 
 /// Assembles stored fragments into complete entities and streams them out.
 ///
@@ -20,14 +20,14 @@ pub trait EntitySource: Send + Sync {
     ///
     /// Returns [`ResolverError`](crate::error::ResolverError) when the store lookup fails, the id has
     /// no recorded mapping, or a stored relationship key is not a legal NGSI-LD name.
-    fn assemble(&self, base_id: &Urn) -> Result<IdAssembly>;
+    fn assemble(&self, base_id: &NgsiLdUri) -> Result<IdAssembly>;
 
-    /// Returns the base URNs of all stored entities.
+    /// Returns the base identifiers of all stored entities.
     ///
     /// # Errors
     ///
     /// Returns [`ResolverError`](crate::error::ResolverError) when the entity store cannot be read.
-    fn get_entity_ids(&self) -> Result<Vec<Urn>>;
+    fn get_entity_ids(&self) -> Result<Vec<NgsiLdUri>>;
 
     /// Returns the number of unique entity ids currently stored.
     ///

@@ -1,4 +1,10 @@
-use crate::document::{attribute_declaration::SubAttributes, qualifiers::Qualifiers, template_form::TemplateForm, value_declaration::ValueDeclaration};
+use crate::document::{
+    attribute_declaration::SubAttributes,
+    coordinate_reading::CoordinateReading,
+    qualifiers::Qualifiers,
+    template_form::TemplateForm,
+    value_declaration::ValueDeclaration,
+};
 use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
 use cassiopeia_ngsi_ld::entity::value_type::ValueType;
 use derive_where::derive_where;
@@ -18,13 +24,22 @@ pub struct GeoPropertyValue<F: TemplateForm> {
     /// What may be lost bringing the geometry to that type; lossless-only unless declared.
     #[getset(get_copy = "pub")]
     geometry: GeometryPolicy,
+    /// How the coordinates of a geometry read from a `GeoJSON` object are read.
+    #[getset(get_copy = "pub")]
+    coordinates: CoordinateReading,
 }
 
 impl<F: TemplateForm> GeoPropertyValue<F> {
-    /// The geometry read from `value` as `target`, under `geometry`.
+    /// The geometry read from `value` as `target`, under `geometry`, its coordinates read as
+    /// `coordinates` says.
     #[must_use]
-    pub const fn new(value: ValueDeclaration<F>, target: GeometryTarget, geometry: GeometryPolicy) -> GeoPropertyValue<F> {
-        GeoPropertyValue { value, target, geometry }
+    pub const fn new(value: ValueDeclaration<F>, target: GeometryTarget, geometry: GeometryPolicy, coordinates: CoordinateReading) -> GeoPropertyValue<F> {
+        GeoPropertyValue {
+            value,
+            target,
+            geometry,
+            coordinates,
+        }
     }
 }
 

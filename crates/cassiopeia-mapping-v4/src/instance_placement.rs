@@ -3,7 +3,7 @@ use cassiopeia_mapping::{
     declaration_trail::{DeclarationTrail, Nesting},
     error::{MappingError, Result},
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{attribute::language_key::LanguageKey, name::NameBuf};
 
 /// Refuses `instances` declared anywhere but on a top-level attribute of `attributes`.
 ///
@@ -27,7 +27,7 @@ fn check_beneath(owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, attribut
     if let Some((language, _)) = attribute.language_map().iter().find(|(_, entry)| entry.instances().is_some()) {
         return Err(MappingError::InstancesInLanguageEntry {
             attribute: DeclarationTrail::path_of(owners, name),
-            language: language.clone(),
+            language: LanguageKey::Tag(language.clone()),
         });
     }
 

@@ -1,12 +1,11 @@
 use crate::schema_violations::SchemaViolations;
 use cassiopeia_common::error::io::IoError;
-use cassiopeia_ngsi_ld::entity::{error::NgsiLdError, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, error::NgsiLdError, ngsi_ld_uri::NgsiLdUri};
 use jsonschema::ValidationError;
 use serde_json::Error as JsonError;
 use simd_json::Error as SimdJsonError;
 use std::{path::PathBuf, result};
 use thiserror::Error;
-use urn_rs::Urn;
 
 /// Failures raised while validating an entity against its JSON Schema.
 #[derive(Debug, Error)]
@@ -40,7 +39,7 @@ pub enum ValidatorError {
         #[source]
         source: Box<ValidationError<'static>>,
         /// The entity type whose schema failed to compile.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
     },
 
     /// The entity failed schema validation.
@@ -50,9 +49,9 @@ pub enum ValidatorError {
     #[error("Entity {entity_id} of type '{entity_type}' does not conform to its schema: {violations}")]
     ValidationFailed {
         /// The entity that failed validation.
-        entity_id: Urn,
+        entity_id: NgsiLdUri,
         /// Its type.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
         /// How it broke the schema.
         violations: SchemaViolations,
     },
@@ -64,7 +63,7 @@ pub enum ValidatorError {
         #[source]
         source: NgsiLdError,
         /// The entity type that could not be serialized.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
     },
 
     /// Structured JSON Schema output could not be converted into the report value.
@@ -74,16 +73,16 @@ pub enum ValidatorError {
         #[source]
         source: JsonError,
         /// The entity type whose evaluation output could not be serialized.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
     },
 
     /// A caller required validation errors but requested a verdict-only check.
     #[error("Validation diagnostics were not requested for nonconformant entity {entity_id} of type '{entity_type}'")]
     MissingDiagnostics {
         /// The nonconformant entity whose diagnostics were unavailable.
-        entity_id: Urn,
+        entity_id: NgsiLdUri,
         /// Its type.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
     },
 
     /// An explicitly requested custom schema file was absent. Unlike the opt-in convention, whose
@@ -91,7 +90,7 @@ pub enum ValidatorError {
     #[error("Custom schema for entity type '{entity_type}' was not found at {}", path.display())]
     CustomSchemaMissing {
         /// The entity type whose explicit schema was requested.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
         /// The path the schema was expected at.
         path: PathBuf,
     },
@@ -126,7 +125,7 @@ mod tests {
         let validator = Validator::new(&json!({"type": "object", "required": ["temperature", "id"]})).unwrap();
         let error = ValidatorError::ValidationFailed {
             entity_id: "urn:ngsi-ld:Sensor:1".parse().unwrap(),
-            entity_type: NameBuf::new("Sensor").unwrap(),
+            entity_type: NameBuf::new("Sensor").unwrap().into(),
             violations: SchemaViolations::collect(&validator, &json!({})),
         };
         let message = error.to_string();

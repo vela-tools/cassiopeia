@@ -120,7 +120,7 @@ pub(crate) fn record_in(collection: Option<CollectionName>, data: Value) -> Reco
 
 /// The id of the entity `fragment` is written for.
 pub(crate) fn urn(fragment: &Mapped<Fragment>) -> String {
-    fragment.inner().target_urn().to_string()
+    fragment.inner().target_id().to_string()
 }
 
 /// Every relationship object of a fragment as a `(key, object-urn)` pair, in the order the fragment

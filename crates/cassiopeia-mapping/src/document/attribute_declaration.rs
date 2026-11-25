@@ -1,6 +1,7 @@
 use crate::{
     conversion::{list_conversion::ListConversion, property_conversion::PropertyConversion},
     document::{
+        attribute_instances::AttributeInstances,
         geo_property_declaration::GeoPropertyDeclaration,
         json_property_declaration::JsonPropertyDeclaration,
         language_property_declaration::LanguagePropertyDeclaration,
@@ -21,8 +22,9 @@ use derive_where::derive_where;
 use indexmap::IndexMap;
 
 /// The sub-attributes of an attribute, keyed by name in declaration order, each an attribute of its
-/// own (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3).
-pub type SubAttributes<F> = IndexMap<NameBuf, AttributeDeclaration<F>>;
+/// own, or the instances of one (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3, and Table
+/// 5.2.5-1 note 1).
+pub type SubAttributes<F> = IndexMap<NameBuf, AttributeInstances<F>>;
 
 /// An attribute declaration of one NGSI-LD attribute type, holding only the members that type's
 /// table lists.
@@ -153,6 +155,7 @@ impl<F: TemplateForm> AttributeDeclaration<F> {
     pub fn declares_nested_relationship(&self) -> bool {
         self.sub_attributes()
             .values()
+            .flat_map(AttributeInstances::declarations)
             .any(|sub| matches!(sub, AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_)) || sub.declares_nested_relationship())
     }
 }
@@ -169,8 +172,12 @@ mod tests {
         },
         document::{
             attribute_declaration::{AttributeDeclaration, SubAttributes},
+            attribute_instances::AttributeInstances,
+            coordinate_reading::CoordinateReading,
+            dataset_id_declaration::DatasetIdDeclaration,
             geo_property_declaration::{GeoPropertyDeclaration, GeoPropertyValue},
             json_property_declaration::{JsonPropertyDeclaration, JsonPropertyValue},
+            language_map_reading::LanguageMapReading,
             language_property_declaration::{LanguagePropertyDeclaration, LanguageValue},
             list_property_declaration::{ListPropertyDeclaration, ListPropertyValue},
             list_relationship_declaration::ListRelationshipDeclaration,
@@ -178,6 +185,7 @@ mod tests {
             property_declaration::{PropertyDeclaration, PropertyValue},
             qualifiers::{QualifierDeclaration, Qualifiers},
             relationship_declaration::RelationshipDeclaration,
+            relationship_objects::RelationshipObjects,
             template_form::Written,
             value_declaration::ValueDeclaration,
             vocab_property_declaration::{VocabPropertyDeclaration, VocabPropertyValue},
@@ -238,7 +246,12 @@ mod tests {
             ),
             NgsiLdAttributeKind::GeoProperty => AttributeDeclaration::GeoProperty(
                 GeoPropertyDeclaration::builder()
-                    .value(GeoPropertyValue::new(value(), GeometryTarget::Preserve, GeometryPolicy::default()))
+                    .value(GeoPropertyValue::new(
+                        value(),
+                        GeometryTarget::Preserve,
+                        GeometryPolicy::default(),
+                        CoordinateReading::V4,
+                    ))
                     .value_type(value_type)
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
@@ -246,6 +259,7 @@ mod tests {
             ),
             NgsiLdAttributeKind::LanguageProperty => AttributeDeclaration::LanguageProperty(
                 LanguagePropertyDeclaration::builder()
+                    .reading(LanguageMapReading::V4)
                     .value(LanguageValue::Whole(value()))
                     .value_type(value_type)
                     .qualifiers(qualifiers)
@@ -254,7 +268,10 @@ mod tests {
             ),
             NgsiLdAttributeKind::VocabProperty => AttributeDeclaration::VocabProperty(
                 VocabPropertyDeclaration::builder()
-                    .value(VocabPropertyValue::new(value(), IdentifierReading::Iri))
+                    .value(VocabPropertyValue::V4 {
+                        value: value(),
+                        reading: IdentifierReading::Iri,
+                    })
                     .value_type(value_type)
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
@@ -278,7 +295,7 @@ mod tests {
             ),
             NgsiLdAttributeKind::Relationship => AttributeDeclaration::Relationship(
                 RelationshipDeclaration::builder()
-                    .object(object())
+                    .object(RelationshipObjects::One(object()))
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
                     .build(),
@@ -300,7 +317,12 @@ mod tests {
 
     /// A declaration of `kind` whose only sub-attribute is `sub`.
     fn holding(kind: NgsiLdAttributeKind, sub: AttributeDeclaration<Written>) -> AttributeDeclaration<Written> {
-        of_kind(kind, Qualifiers::default(), SubAttributes::from_iter([(name("nested"), sub)]), None)
+        of_kind(
+            kind,
+            Qualifiers::default(),
+            SubAttributes::from_iter([(name("nested"), AttributeInstances::Single(Box::new(sub)))]),
+            None,
+        )
     }
 
     fn property_reading(reading: PropertyConversion) -> AttributeDeclaration<Written> {
@@ -371,7 +393,7 @@ mod tests {
 
     #[test]
     fn every_attribute_type_reports_the_qualifiers_it_declares() {
-        let qualifiers = Qualifiers::new(Some(unit()), None, Some(unit()));
+        let qualifiers = Qualifiers::new(Some(DatasetIdDeclaration::V4(unit())), None, Some(unit()));
 
         for kind in NgsiLdAttributeKind::iter() {
             let declaration = of_kind(kind, qualifiers.clone(), SubAttributes::default(), None);
@@ -384,8 +406,8 @@ mod tests {
     fn every_attribute_type_reports_the_sub_attributes_it_declares_in_order() {
         for kind in NgsiLdAttributeKind::iter() {
             let sub_attributes = SubAttributes::from_iter([
-                (name("accuracy"), plain(NgsiLdAttributeKind::Property)),
-                (name("source"), plain(NgsiLdAttributeKind::Relationship)),
+                (name("accuracy"), AttributeInstances::Single(Box::new(plain(NgsiLdAttributeKind::Property)))),
+                (name("source"), AttributeInstances::Single(Box::new(plain(NgsiLdAttributeKind::Relationship)))),
             ]);
             let declaration = of_kind(kind, Qualifiers::default(), sub_attributes, None);
 
@@ -497,8 +519,11 @@ mod tests {
     #[test]
     fn a_relationship_among_several_sub_attributes_is_found() {
         let sub_attributes = SubAttributes::from_iter([
-            (name("accuracy"), plain(NgsiLdAttributeKind::Property)),
-            (name("source"), plain(NgsiLdAttributeKind::ListRelationship)),
+            (name("accuracy"), AttributeInstances::Single(Box::new(plain(NgsiLdAttributeKind::Property)))),
+            (
+                name("source"),
+                AttributeInstances::Single(Box::new(plain(NgsiLdAttributeKind::ListRelationship))),
+            ),
         ]);
 
         assert!(of_kind(NgsiLdAttributeKind::Property, Qualifiers::default(), sub_attributes, None).declares_nested_relationship());

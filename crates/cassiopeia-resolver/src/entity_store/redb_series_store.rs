@@ -17,10 +17,10 @@ use crate::{
     store_write_strategy::StoreWriteStrategy,
 };
 use cassiopeia_ir::source_position::{SOURCE_POSITION_BYTES, SourcePosition};
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use redb::{Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use smallvec::smallvec;
 use std::num::NonZeroU64;
-use urn_rs::Urn;
 
 const DATA_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("data");
 
@@ -52,7 +52,7 @@ impl RedbSeriesEntityStore {
         Ok(RedbSeriesEntityStore { db })
     }
 
-    fn make_key(base_id: &Urn, position: SourcePosition) -> Vec<u8> {
+    fn make_key(base_id: &NgsiLdUri, position: SourcePosition) -> Vec<u8> {
         let mut key = make_prefix(base_id);
         key.extend_from_slice(&position.to_be_bytes());
         key
@@ -132,18 +132,18 @@ impl EntityStore for RedbSeriesEntityStore {
         Ok(())
     }
 
-    fn get_entity_ids(&self) -> Result<Vec<Urn>> {
+    fn get_entity_ids(&self) -> Result<Vec<NgsiLdUri>> {
         ids_in_source_order(&self.db, DATA_TABLE, |key, _value| key_position(key))
     }
 
-    fn for_each_entity_id_chunk(&self, chunk_size: usize, callback: &mut dyn FnMut(Vec<Urn>) -> Result<()>) -> Result<()> {
+    fn for_each_entity_id_chunk(&self, chunk_size: usize, callback: &mut dyn FnMut(Vec<NgsiLdUri>) -> Result<()>) -> Result<()> {
         // The keys of one id hold the positions of its records, so one scan over the keys gathers every
         // id with the position of its first record, and a sort puts them in that order. Listing the
         // ids takes this scan whatever their order, so ordering them costs the sort alone.
         for_each_id_chunk_in_source_order(&self.db, DATA_TABLE, |key, _value| key_position(key), chunk_size, callback)
     }
 
-    fn assemble_entity(&self, base_id: &Urn, _mappings: &dyn MappingReads) -> Result<AssembledFragments> {
+    fn assemble_entity(&self, base_id: &NgsiLdUri, _mappings: &dyn MappingReads) -> Result<AssembledFragments> {
         let prefix = make_prefix(base_id);
         let end = prefix_end(&prefix);
 
@@ -259,11 +259,11 @@ mod tests {
         mapping_id::MappingId,
         test_order::{ReadsEverything, next_batch, next_position},
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -292,7 +292,7 @@ mod tests {
         assert_series_keeps_the_furthest_expiry_per_mapping(&RedbSeriesEntityStore::new().unwrap());
     }
 
-    fn write(base_id: &Urn, data: serde_json::Value, observed_at: &str) -> FragmentWrite<'static> {
+    fn write(base_id: &NgsiLdUri, data: serde_json::Value, observed_at: &str) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
             source_data: data,

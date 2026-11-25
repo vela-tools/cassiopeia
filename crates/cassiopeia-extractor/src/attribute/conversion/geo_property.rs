@@ -5,7 +5,7 @@ use cassiopeia_mapping::{
     reading::{read_context::ReadContext, value_refusal::ValueRefusal},
 };
 use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
-use serde_json::Value as JsonValue;
+use serde_json::{Number, Value as JsonValue};
 
 /// A `GeoProperty`'s value, a `GeoJSON` geometry of one of the six types ETSI GS CIM 009 v1.9.1
 /// clause 4.7.1 admits, built as the target names under the declaration's policy.
@@ -33,6 +33,63 @@ impl AttributeConversion for GeometryTarget {
 
     fn into_json(reading: Value) -> JsonValue {
         JsonValue::from(reading)
+    }
+}
+
+/// A `GeoProperty`'s value read from a `GeoJSON` object whose coordinates are text, as a
+/// coordinate rendered from a template is, built as the target names under the declaration's policy.
+///
+/// Each coordinate that is text is read as the number it spells, trimmed, before the geometry is
+/// read as [`GeometryTarget`] reads it, so text that spells no number leaves the geometry unreadable
+/// and a number outside WGS 84 is refused as any other coordinate is (RFC 7946 clause 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TextCoordinates(pub(crate) GeometryTarget);
+
+impl AttributeConversion for TextCoordinates {
+    type Content = Value;
+    type Reading = Value;
+
+    fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Value>, ValueRefusal> {
+        self.0.read(parts.into_iter().map(numbered).collect(), ctx)
+    }
+
+    fn admit(self, reading: Value, omitted: &mut OmittedNulls) -> Result<Option<Value>, ValueRefusal> {
+        self.0.admit(reading, omitted)
+    }
+
+    fn into_json(reading: Value) -> JsonValue {
+        GeometryTarget::into_json(reading)
+    }
+}
+
+/// `value`, a `GeoJSON` object, with every coordinate written as text read as the number it spells,
+/// in its own `coordinates` and in those of the geometries a collection holds.
+fn numbered(value: JsonValue) -> JsonValue {
+    let JsonValue::Object(mut object) = value else {
+        return value;
+    };
+    if let Some(coordinates) = object.get_mut("coordinates") {
+        numbered_coordinates(coordinates);
+    }
+    if let Some(JsonValue::Array(geometries)) = object.get_mut("geometries") {
+        for geometry in geometries.iter_mut() {
+            *geometry = numbered(geometry.take());
+        }
+    }
+    JsonValue::Object(object)
+}
+
+/// Reads every coordinate of `coordinates` that is text as the number it spells, leaving text that
+/// spells none as it is, for the geometry reading to refuse.
+fn numbered_coordinates(coordinates: &mut JsonValue) {
+    match coordinates {
+        JsonValue::Array(items) => items.iter_mut().for_each(numbered_coordinates),
+        JsonValue::String(text) => {
+            if let Some(number) = text.trim().parse::<f64>().ok().and_then(Number::from_f64) {
+                *coordinates = JsonValue::Number(number);
+            }
+        }
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_) => {}
     }
 }
 

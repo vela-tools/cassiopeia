@@ -85,11 +85,11 @@ mod tests {
         NgsiLdEntity,
         attribute::{Attributes, NgsiLdAttribute, NgsiLdAttributeWrapper, list_relationship::NgsiLdListRelationship},
         name::NameBuf,
+        ngsi_ld_uri::NgsiLdUri,
         representation::NgsiLdSerializable,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
     #[test]
     fn an_array_shape_serializes_a_json_array() {
@@ -117,10 +117,10 @@ mod tests {
     #[test]
     fn a_normalized_list_relationship_reaches_the_broker_as_the_object_list_a_file_holds() {
         let ctx = context(RequestShape::PerEntity);
-        let targets = ["urn:ngsi-ld:Line:U1", "urn:ngsi-ld:Line:U4"].map(|target| target.parse::<Urn>().unwrap());
+        let targets = ["urn:ngsi-ld:Line:U1", "urn:ngsi-ld:Line:U4"].map(|target| target.parse::<NgsiLdUri>().unwrap());
         let entities = [NgsiLdEntity::builder()
-            .id("urn:ngsi-ld:Stop:S1".parse::<Urn>().unwrap())
-            .entity_type(NameBuf::new("Stop").unwrap())
+            .id("urn:ngsi-ld:Stop:S1".parse::<NgsiLdUri>().unwrap())
+            .entity_type(NameBuf::new("Stop").unwrap().into())
             .attributes(Attributes::from_iter([(
                 NameBuf::new("servedBy").unwrap(),
                 NgsiLdAttributeWrapper::single(NgsiLdAttribute::ListRelationship(NgsiLdListRelationship::new(targets.into()))),

@@ -2,10 +2,12 @@ use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
     template::{error::TemplateError, resolver::TemplateResolver, template_input::TemplateInput},
 };
-use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value as NgsiValue};
+use cassiopeia_ngsi_ld::{
+    entity::ngsi_ld_uri::NgsiLdUri,
+    value::{omitted_nulls::OmittedNulls, types::Value as NgsiValue},
+};
 use cassiopeia_unreadable_timestamps::unreadable_expiries::UnreadableExpiries;
 use chrono::{DateTime, Utc};
-use urn_rs::Urn;
 
 /// Resolves the entity `expiresAt` for one record from its entity template's `expiresAt`
 /// declaration.
@@ -24,7 +26,7 @@ use urn_rs::Urn;
 pub(crate) fn resolve_expiry(
     resolver: &TemplateResolver,
     declared: &CompiledEntityTemplate,
-    entity: &Urn,
+    entity: &NgsiLdUri,
     input: TemplateInput<'_>,
     unreadable: &UnreadableExpiries,
 ) -> Result<Option<DateTime<Utc>>, TemplateError> {
@@ -55,18 +57,18 @@ mod tests {
     use crate::{expander_fixture::compiled_with_resolver, expiry_resolution::resolve_expiry};
     use cassiopeia_batch_sink::batch_sink::BatchSink;
     use cassiopeia_mapping::template::{error::TemplateError, run_variables::RunVariables, template_input::TemplateInput};
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use cassiopeia_unreadable_timestamps::unreadable_expiries::UnreadableExpiries;
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use urn_rs::Urn;
 
     /// What the `expiresAt` of the mapping format v4 `document`'s entity resolves to for one record,
     /// and the expiries it could not read, as the entity type and the text of each.
     fn resolved_expiry(document: &str, data: &Value) -> (Result<Option<DateTime<Utc>>, TemplateError>, UnreadableExpiries) {
         let (mapping, resolver) = compiled_with_resolver(document);
         let unreadable = UnreadableExpiries::new();
-        let entity: Urn = "urn:ngsi-ld:Sensor:S-1".parse().unwrap();
+        let entity: NgsiLdUri = "urn:ngsi-ld:Sensor:S-1".parse().unwrap();
 
         let expiry = resolve_expiry(
             &resolver,
@@ -128,7 +130,7 @@ mod tests {
         assert_eq!(expiry.unwrap(), None);
         let entries = BatchSink::from(unreadable).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.as_str(), "Sensor");
+        assert_eq!(entries[0].0.to_string(), "Sensor");
         assert_eq!(entries[0].1.exemplar.to_string(), "urn:ngsi-ld:Sensor:S-1");
         assert_eq!(entries[0].1.unreadable.example.as_ref(), "the day after tomorrow");
         assert_eq!(entries[0].1.unreadable.occurrences.get(), 1);

@@ -75,7 +75,7 @@ mod tests {
         attribute_metadata::AttributeMetadata,
         metadata::MetadataStorage,
         qualifier_values::QualifierValues,
-        sub_attribute::{SubAttribute, SubAttributes},
+        sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
     };
     use cassiopeia_ngsi_ld::{
         entity::{attribute::NgsiLdAttributeKind, name::NameBuf},
@@ -88,11 +88,11 @@ mod tests {
         let mut map = SubAttributes::default();
         map.insert(
             NameBuf::new(key).expect("valid name"),
-            SubAttribute::new(
+            SubAttributeInstances::Single(Box::new(SubAttribute::new(
                 NgsiLdAttributeKind::Property,
                 AttributeContent::Value(Value::try_from(value).unwrap()),
                 AttributeMetadata::default(),
-            ),
+            ))),
         );
         AttributeMetadata::new(QualifierValues::default(), map)
     }

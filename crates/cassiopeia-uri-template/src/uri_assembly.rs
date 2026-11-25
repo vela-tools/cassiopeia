@@ -1,11 +1,10 @@
-use crate::{encoding::encode_text, invalid_uri::InvalidUri, rendered_uri::RenderedUri};
+use crate::encoding::encode_text;
 
 /// A URI being assembled from the parts of a composite URI template: literal text kept verbatim,
 /// inserted values encoded by the encoding rule, and values the template inserts raw.
 ///
-/// Assembly only concatenates; what each part is, and whether a part that renders nothing makes the
-/// whole URI absent, is decided by the template. [`finish`](UriAssembly::finish) validates the
-/// result.
+/// Assembly only concatenates; what each part is, whether a part that renders nothing makes the
+/// whole URI absent, and how the assembled text is validated, is decided by the template.
 #[derive(Debug, Default)]
 pub struct UriAssembly {
     /// The text assembled so far.
@@ -36,20 +35,18 @@ impl UriAssembly {
         self.text.push_str(text);
     }
 
-    /// Validates the assembled text as the URI it names (see [`RenderedUri::parse`]).
-    ///
-    /// # Errors
-    /// Returns the [`InvalidUri`] the text is refused with.
-    pub fn finish(self) -> Result<RenderedUri, InvalidUri> {
-        RenderedUri::parse(self.text)
+    /// The text assembled.
+    #[must_use]
+    pub fn into_text(self) -> String {
+        self.text
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{rendered_uri::RenderedUri, uri_assembly::UriAssembly};
+    use crate::uri_assembly::UriAssembly;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     #[test]
     fn literal_text_and_an_encoded_value_assemble_into_a_urn() {
@@ -57,7 +54,10 @@ mod tests {
         assembly.push_literal("urn:ngsi-ld:T:");
         assembly.push_encoded("A 17/B");
 
-        assert_eq!(assembly.finish(), Ok(RenderedUri::Urn("urn:ngsi-ld:T:A%2017%2FB".parse::<Urn>().unwrap())));
+        assert_eq!(
+            NgsiLdUri::parse(assembly.into_text()),
+            Ok("urn:ngsi-ld:T:A%2017%2FB".parse::<NgsiLdUri>().unwrap())
+        );
     }
 
     #[test]
@@ -66,10 +66,7 @@ mod tests {
         assembly.push_literal("https://data.example.org/");
         assembly.push_raw("a/b");
 
-        let Ok(RenderedUri::Other(uri)) = assembly.finish() else {
-            panic!("an https URI renders as one");
-        };
-        assert_eq!(uri.as_str(), "https://data.example.org/a/b");
+        assert_eq!(assembly.into_text(), "https://data.example.org/a/b");
     }
 
     #[test]
@@ -79,8 +76,8 @@ mod tests {
         assembly.push_encoded("E7W");
 
         assert_eq!(
-            assembly.finish(),
-            Ok(RenderedUri::Urn(urn_rs::UrnBuilder::new("ngsi-ld", "WeatherObserved:E7W").build().unwrap()))
+            NgsiLdUri::parse(assembly.into_text()),
+            Ok(NgsiLdUri::parse(urn_rs::UrnBuilder::new("ngsi-ld", "WeatherObserved:E7W").build().unwrap().into_string()).unwrap())
         );
     }
 }

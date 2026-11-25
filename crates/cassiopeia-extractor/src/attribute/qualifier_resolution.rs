@@ -4,24 +4,57 @@ use crate::attribute::{
     resolution_context::ResolutionContext,
     resolution_error::{ResolutionError, Result},
     timestamp_filing::TimestampFiling,
-    value_resolution::{convert, read_value},
+    value_resolution::{bind_refusal, convert, read_value},
 };
 use cassiopeia_geometry::policy::GeometryPolicy;
-use cassiopeia_ir::{attribute_content::AttributeContent, qualifier_values::QualifierValues};
-use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, qualifiers::QualifierDeclaration, template_form::Compiled};
+use cassiopeia_ir::{attribute_content::AttributeContent, dataset_id_value::DatasetIdValue, qualifier_values::QualifierValues};
+use cassiopeia_mapping::{
+    document::{
+        attribute_declaration::AttributeDeclaration,
+        dataset_id_declaration::DatasetIdDeclaration,
+        qualifiers::QualifierDeclaration,
+        template_form::Compiled,
+    },
+    reading::required_value::RequiredValue,
+    template::uri::uri_failure::UriFailure,
+};
 use cassiopeia_ngsi_ld::{
     entity::{attribute_qualifier::AttributeQualifier, name::NameBuf},
     value::types::Value,
 };
+use compact_str::CompactString;
+
+/// A qualifier whose value is read from the record as a `Property` value: every qualifier but
+/// `datasetId`, which is rendered as a URI template or read as a mapping format v4 one is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadQualifier {
+    /// The `observedAt`.
+    ObservedAt,
+    /// The `expiresAt`.
+    ExpiresAt,
+    /// A `Property`'s `unitCode`.
+    UnitCode,
+}
+
+// Manual because each read qualifier is the qualifier of the same name, which no derive maps.
+impl From<ReadQualifier> for AttributeQualifier {
+    fn from(qualifier: ReadQualifier) -> AttributeQualifier {
+        match qualifier {
+            ReadQualifier::ObservedAt => AttributeQualifier::ObservedAt,
+            ReadQualifier::ExpiresAt => AttributeQualifier::ExpiresAt,
+            ReadQualifier::UnitCode => AttributeQualifier::UnitCode,
+        }
+    }
+}
 
 /// Resolves the qualifiers `declaration` declares against the record, each by what it is.
 ///
 /// `ctx` is the context the declaration's sub-attributes resolve in, beneath the declaration, so a
-/// loss among the qualifiers is named by its path. A qualifier one of the `earlier` instances of the
-/// same attribute declares alike takes what it resolved to (see [`EarlierInstance`]). Each qualifier is read as a `Property` value
-/// through its own reading, in a fixed order: `datasetId`, `observedAt`, `expiresAt`, then a
-/// `Property`'s `unitCode`. A qualifier that resolves to nothing, or to anything but an NGSI-LD
-/// Value, carries nothing.
+/// loss among the qualifiers is named by its path. A read qualifier one of the `earlier` instances of
+/// the same attribute declares alike takes what it resolved to (see [`EarlierInstance`]). The
+/// `datasetId` is resolved first, then each read qualifier as a `Property` value through its own
+/// reading, in a fixed order: `observedAt`, `expiresAt`, then a `Property`'s `unitCode`. A qualifier
+/// that resolves to nothing, or to anything but an NGSI-LD Value, carries nothing.
 ///
 /// # Errors
 /// Returns [`ResolutionError::Template`] when a qualifier's template fails to render, and
@@ -42,36 +75,70 @@ pub(crate) fn resolve_qualifiers(
             // Each instance owns its metadata, so the value an identical declaration resolved is
             // copied into it rather than resolved again.
             Some(instance) => Ok(resolved_qualifier(instance.metadata.qualifiers(), qualifier).cloned()),
-            None => resolve_qualifier(ctx, qualifier, declared),
+            None => resolve_qualifier(ctx, AttributeQualifier::from(qualifier), declared),
         }
     };
     Ok(QualifierValues::builder()
-        .dataset_id(value(AttributeQualifier::DatasetId)?)
-        .observed_at(value(AttributeQualifier::ObservedAt)?)
-        .expires_at(value(AttributeQualifier::ExpiresAt)?)
-        .unit_code(value(AttributeQualifier::UnitCode)?)
+        .dataset_id(resolve_dataset_id(ctx, declaration.qualifiers().dataset_id().as_ref())?)
+        .observed_at(value(ReadQualifier::ObservedAt)?)
+        .expires_at(value(ReadQualifier::ExpiresAt)?)
+        .unit_code(value(ReadQualifier::UnitCode)?)
         .build())
 }
 
-/// How `declaration` declares the qualifier `qualifier`, if it does.
-fn declared_qualifier(declaration: &AttributeDeclaration<Compiled>, qualifier: AttributeQualifier) -> Option<&QualifierDeclaration<Compiled>> {
+/// How `declaration` declares the read qualifier `qualifier`, if it does.
+fn declared_qualifier(declaration: &AttributeDeclaration<Compiled>, qualifier: ReadQualifier) -> Option<&QualifierDeclaration<Compiled>> {
     let qualifiers = declaration.qualifiers();
     match qualifier {
-        AttributeQualifier::DatasetId => qualifiers.dataset_id().as_ref(),
-        AttributeQualifier::ObservedAt => qualifiers.observed_at().as_ref(),
-        AttributeQualifier::ExpiresAt => qualifiers.expires_at().as_ref(),
-        AttributeQualifier::UnitCode => declaration.unit_code(),
+        ReadQualifier::ObservedAt => qualifiers.observed_at().as_ref(),
+        ReadQualifier::ExpiresAt => qualifiers.expires_at().as_ref(),
+        ReadQualifier::UnitCode => declaration.unit_code(),
     }
 }
 
-/// What the qualifier `qualifier` resolved to among `values`.
-fn resolved_qualifier(values: &QualifierValues, qualifier: AttributeQualifier) -> Option<&Value> {
+/// What the read qualifier `qualifier` resolved to among `values`.
+fn resolved_qualifier(values: &QualifierValues, qualifier: ReadQualifier) -> Option<&Value> {
     match qualifier {
-        AttributeQualifier::DatasetId => values.dataset_id().as_ref(),
-        AttributeQualifier::ObservedAt => values.observed_at().as_ref(),
-        AttributeQualifier::ExpiresAt => values.expires_at().as_ref(),
-        AttributeQualifier::UnitCode => values.unit_code().as_ref(),
+        ReadQualifier::ObservedAt => values.observed_at().as_ref(),
+        ReadQualifier::ExpiresAt => values.expires_at().as_ref(),
+        ReadQualifier::UnitCode => values.unit_code().as_ref(),
     }
+}
+
+/// Resolves the `datasetId` `declared`, or `None` when it names the default instance.
+///
+/// A URI template that renders nothing names the default instance; its rendered text, `@none`
+/// included, is the value, which the stage writing the instance judges as it judges a mapping format
+/// v4 `datasetId`. A value that is no text inserted into the template, and text a section's filter
+/// refuses, are recorded, and the instance is lost with its `datasetId`.
+///
+/// # Errors
+/// Returns [`ResolutionError::Template`] when the template fails to render, and
+/// [`ResolutionError::RecursionLimitExceeded`] past the guard depth.
+fn resolve_dataset_id(ctx: &ResolutionContext, declared: Option<&DatasetIdDeclaration<Compiled>>) -> Result<Option<DatasetIdValue>> {
+    let template = match declared {
+        None | Some(DatasetIdDeclaration::DefaultInstance) => return Ok(None),
+        Some(DatasetIdDeclaration::V4(declared)) => return Ok(resolve_qualifier(ctx, AttributeQualifier::DatasetId, declared)?.map(DatasetIdValue::Value)),
+        Some(DatasetIdDeclaration::Uri(template)) => template,
+    };
+    let name = NameBuf::from(AttributeQualifier::DatasetId);
+    let text = match ctx.resolver.resolve_uri_text(template, ctx.input) {
+        Ok(None) => return Ok(None),
+        Ok(Some(text)) => text,
+        Err(UriFailure::Template(error)) => return Err(error.into()),
+        Err(UriFailure::NotText { shape, .. }) => {
+            ctx.dropped
+                .unusable_values
+                .record(ctx.path_of(&name), RequiredValue::UriText, &shape.to_string());
+            return Ok(Some(DatasetIdValue::Lost));
+        }
+        Err(UriFailure::SectionRefused { refusal, .. }) => {
+            bind_refusal::<()>(ctx, &name, Err(refusal), TimestampFiling::Value);
+            return Ok(Some(DatasetIdValue::Lost));
+        }
+        Err(UriFailure::Invalid(invalid)) => invalid.text().to_owned(),
+    };
+    Ok(Some(DatasetIdValue::Value(Value::String(CompactString::from(text)))))
 }
 
 /// Resolves the qualifier `qualifier` as `declared`, or `None` when it carries nothing.
@@ -106,12 +173,25 @@ mod tests {
         resolution_error::{ResolutionError, Result},
         resolution_fixture::{Resolution, name},
     };
-    use cassiopeia_ir::{attribute_metadata::AttributeMetadata, qualifier_values::QualifierValues, sub_attribute::SubAttributes};
+    use cassiopeia_ir::{
+        attribute_metadata::AttributeMetadata,
+        dataset_id_value::DatasetIdValue,
+        qualifier_values::QualifierValues,
+        sub_attribute::SubAttributes,
+    };
     use cassiopeia_mapping::declaration_trail::{DeclarationTrail, Nesting};
     use cassiopeia_ngsi_ld::value::types::Value;
     use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
+
+    /// The value a resolved `datasetId` carries, when it carries one.
+    fn dataset_value(dataset_id: &DatasetIdValue) -> Option<&Value> {
+        match dataset_id {
+            DatasetIdValue::Value(value) => Some(value),
+            DatasetIdValue::Lost => None,
+        }
+    }
 
     /// An attribute whose four qualifiers each read a field of its own.
     const QUALIFIED: &str = r#"{
@@ -164,7 +244,10 @@ mod tests {
 
         let qualifiers = resolved(&resolution);
 
-        assert_eq!(carried(qualifiers.dataset_id().as_ref()), json!("urn:ngsi-ld:Dataset:a"));
+        assert_eq!(
+            carried(qualifiers.dataset_id().as_ref().and_then(dataset_value)),
+            json!("urn:ngsi-ld:Dataset:a")
+        );
         assert_eq!(carried(qualifiers.observed_at().as_ref()), json!("2026-03-01T10:00:00Z"));
         assert!(matches!(qualifiers.observed_at(), Some(Value::Temporal(_))));
         assert_eq!(carried(qualifiers.expires_at().as_ref()), json!("2026-03-02T10:00:00Z"));
@@ -319,7 +402,10 @@ mod tests {
 
         let qualifiers = resolved_beneath_value(&resolution, 1, &earlier).unwrap();
 
-        assert_eq!(carried(qualifiers.dataset_id().as_ref()), json!("urn:ngsi-ld:Dataset:b"));
+        assert_eq!(
+            carried(qualifiers.dataset_id().as_ref().and_then(dataset_value)),
+            json!("urn:ngsi-ld:Dataset:b")
+        );
         assert_eq!(carried(qualifiers.observed_at().as_ref()), json!("2026-03-01T12:00:00Z"));
     }
 
@@ -337,7 +423,7 @@ mod tests {
         let second = resolved_beneath_value(&resolution, 1, &earlier).unwrap();
 
         assert_eq!(second.observed_at(), &None);
-        assert_eq!(carried(second.dataset_id().as_ref()), json!("urn:ngsi-ld:Dataset:b"));
+        assert_eq!(carried(second.dataset_id().as_ref().and_then(dataset_value)), json!("urn:ngsi-ld:Dataset:b"));
         assert_eq!(
             resolution.timestamp_losses(),
             [(TimestampLoss::ObservedAt, "value".to_owned(), "soon".to_owned(), 1)]

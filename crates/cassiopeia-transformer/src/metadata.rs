@@ -1,13 +1,24 @@
 use crate::{
     attribute_builder::build_sub_attribute,
+    distinct_instances::distinct_instances,
     qualifier_cache::QualifierCache,
     qualifier_losses::QualifierLosses,
     unknown_unit_codes::UnknownUnitCodes,
     unusable_dataset_ids::UnusableDatasetIds,
 };
-use cassiopeia_ir::{attribute_metadata::AttributeMetadata, metadata::EntityMetadata};
+use cassiopeia_ir::{
+    attribute_metadata::AttributeMetadata,
+    dataset_id_value::DatasetIdValue,
+    metadata::EntityMetadata,
+    sub_attribute::{SubAttribute, SubAttributeInstances},
+};
 use cassiopeia_ngsi_ld::{
-    entity::{attribute::NestedAttributes, dataset_id::DatasetId, name::NameBuf, value_type::ValueType},
+    entity::{
+        attribute::{NestedAttributes, NgsiLdAttribute, NgsiLdAttributeWrapper},
+        dataset_id::DatasetId,
+        name::NameBuf,
+        value_type::ValueType,
+    },
     value::types::Value,
 };
 use cassiopeia_unreadable_timestamps::{timestamp_loss::TimestampLoss, unreadable_timestamps::UnreadableTimestamps};
@@ -178,12 +189,15 @@ fn summary_from(metadata: &AttributeMetadata, attribute: &NameBuf, cache: &mut Q
     let mut summary = empty_summary();
     let qualifiers = metadata.qualifiers();
 
-    if let Some(declared) = qualifiers.dataset_id() {
-        match dataset_id(declared, attribute, &losses.dataset_ids) {
+    match qualifiers.dataset_id() {
+        None => {}
+        // The loss was recorded where the `datasetId` was rendered.
+        Some(DatasetIdValue::Lost) => return None,
+        Some(DatasetIdValue::Value(declared)) => match dataset_id(declared, attribute, &losses.dataset_ids) {
             DatasetIdQualifier::Default => {}
             DatasetIdQualifier::Named(dataset_id) => summary.dataset_id = Some(dataset_id),
             DatasetIdQualifier::Refused => return None,
-        }
+        },
     }
     if let Some(observed_at) = qualifiers.observed_at() {
         match cache.instant(observed_at) {
@@ -201,21 +215,42 @@ fn summary_from(metadata: &AttributeMetadata, attribute: &NameBuf, cache: &mut Q
         summary.unit_code = unit_code(declared, attribute, cache, &losses.unit_codes);
     }
 
-    for (name, sub) in metadata.sub_attributes() {
-        let Some(sub_meta) = summary_from(sub.metadata(), attribute, cache, losses) else {
-            continue;
+    for (name, instances) in metadata.sub_attributes() {
+        let built = instances.instances().iter().filter_map(|sub| sub_attribute(sub, attribute, cache, losses));
+        let wrapper = match instances {
+            SubAttributeInstances::Single(_) => built.into_iter().next(),
+            SubAttributeInstances::Multiple(_) => {
+                let built = built
+                    .flat_map(|wrapper| match wrapper {
+                        NgsiLdAttributeWrapper::Single(instance) => vec![*instance],
+                        NgsiLdAttributeWrapper::Multi(instances) => instances,
+                    })
+                    .collect::<Vec<NgsiLdAttribute>>();
+                // Only a mapping format v5 declaration gives a sub-attribute instances, and only by
+                // its own `datasetId`s, which may resolve to one dataset in one record.
+                let built = distinct_instances(name, built, losses);
+                (!built.is_empty()).then_some(NgsiLdAttributeWrapper::Multi(built))
+            }
         };
-        // Shared metadata answers for every instance, so each sub-attribute takes its own copy of the
-        // datatype its declaration named.
-        let sub_meta = sub_meta.with_value_type(sub.value_type().clone());
-        // The metadata is borrowed rather than consumed because shared metadata answers for every
-        // instance of a multi-instance attribute, so each sub-attribute built from it takes a copy.
-        if let Some(wrapper) = build_sub_attribute(*sub.kind(), sub.value().clone(), sub.object_type().clone(), sub_meta) {
+        if let Some(wrapper) = wrapper {
+            // The summary owns the name, which is only borrowed from the resolved metadata.
             summary.custom_attributes.insert(name.clone(), Box::new(wrapper));
         }
     }
 
     Some(summary)
+}
+
+/// Builds one sub-attribute, or one instance of a multi-attribute declared as a sub-attribute, from
+/// what extraction resolved for it, or `None` when it is lost to its own qualifiers or its content.
+fn sub_attribute(sub: &SubAttribute, attribute: &NameBuf, cache: &mut QualifierCache<'_>, losses: &QualifierLosses) -> Option<NgsiLdAttributeWrapper> {
+    let sub_meta = summary_from(sub.metadata(), attribute, cache, losses)?;
+    // Shared metadata answers for every instance, so each sub-attribute takes its own copy of the
+    // datatype its declaration named.
+    let sub_meta = sub_meta.with_value_type(sub.value_type().clone());
+    // The metadata is borrowed rather than consumed because shared metadata answers for every
+    // instance of a multi-instance attribute, so each sub-attribute built from it takes a copy.
+    build_sub_attribute(*sub.kind(), sub.value().clone(), sub.object_type().clone(), sub_meta)
 }
 
 #[cfg(test)]
@@ -232,14 +267,23 @@ mod tests {
     use cassiopeia_ir::{
         attribute_content::AttributeContent,
         attribute_metadata::AttributeMetadata,
+        dataset_id_value::DatasetIdValue,
         metadata::{EntityMetadata, MetadataStorage},
         qualifier_values::QualifierValues,
-        sub_attribute::{SubAttribute, SubAttributes},
+        sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
     };
     use cassiopeia_ngsi_ld::{
         entity::{
-            attribute::{NgsiLdAttribute, NgsiLdAttributeKind, NgsiLdAttributeWrapper},
+            attribute::{
+                NgsiLdAttribute,
+                NgsiLdAttributeKind,
+                NgsiLdAttributeWrapper,
+                language_key::LanguageKey,
+                localized_text::LocalizedText,
+                vocab_term::VocabTerm,
+            },
             dataset_id::DatasetId,
+            entity_types::EntityTypes,
             name::NameBuf,
             value_type::ValueType,
         },
@@ -248,8 +292,7 @@ mod tests {
     use cassiopeia_unreadable_timestamps::{attribute_loss::AttributeLoss, timestamp_loss::TimestampLoss};
     use cefact_units::UnitCode;
     use chrono::{TimeZone, Utc};
-    use iri_rs::IriBuf;
-    use langtag::LangTagBuf;
+
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Value as JsonValue, json};
 
@@ -273,7 +316,13 @@ mod tests {
 
     /// Metadata carrying only the given sub-attributes.
     fn with_sub_attributes(sub_attributes: impl IntoIterator<Item = (NameBuf, SubAttribute)>) -> AttributeMetadata {
-        AttributeMetadata::new(QualifierValues::default(), sub_attributes.into_iter().collect())
+        AttributeMetadata::new(
+            QualifierValues::default(),
+            sub_attributes
+                .into_iter()
+                .map(|(name, sub)| (name, SubAttributeInstances::Single(Box::new(sub))))
+                .collect(),
+        )
     }
 
     /// The entity metadata holding `metadata` as the shared metadata of `attribute`.
@@ -283,7 +332,7 @@ mod tests {
 
     /// The vocabulary IRI content a `VocabProperty` sub-attribute resolves to.
     fn vocab(iri: &str) -> AttributeContent {
-        AttributeContent::Vocab(IriBuf::new(iri.to_owned()).unwrap())
+        AttributeContent::Vocab(vec1::vec1![VocabTerm::new(iri).unwrap()])
     }
 
     fn attribute(summary: &MetadataSummary, key: &str) -> NgsiLdAttribute {
@@ -346,7 +395,10 @@ mod tests {
                     .observed_at(Some(qualifier(json!("2026-04-03T22:00:20Z"))))
                     .unit_code(Some(qualifier(json!("CEL"))))
                     .build(),
-                SubAttributes::from_iter([(name("accuracy"), sub(NgsiLdAttributeKind::Property, json!(0.5)))]),
+                SubAttributes::from_iter([(
+                    name("accuracy"),
+                    SubAttributeInstances::Single(Box::new(sub(NgsiLdAttributeKind::Property, json!(0.5)))),
+                )]),
             ),
         );
 
@@ -667,7 +719,10 @@ mod tests {
 
     /// The summary for a `temperature` whose only qualifier is the `datasetId` `value`.
     fn summary_with_dataset_id(value: JsonValue, losses: &QualifierLosses) -> Option<MetadataSummary> {
-        summary_with(qualified(QualifierValues::builder().dataset_id(Some(qualifier(value))).build()), losses)
+        summary_with(
+            qualified(QualifierValues::builder().dataset_id(Some(DatasetIdValue::Value(qualifier(value)))).build()),
+            losses,
+        )
     }
 
     /// Every unusable `datasetId` `losses` recorded, as its attribute, its first text, and how often
@@ -750,7 +805,7 @@ mod tests {
         let losses = QualifierLosses::new();
         let declared = qualified(
             QualifierValues::builder()
-                .dataset_id(Some(qualifier(json!("gfs model"))))
+                .dataset_id(Some(DatasetIdValue::Value(qualifier(json!("gfs model")))))
                 .unit_code(Some(qualifier(json!("bogus"))))
                 .build(),
         );
@@ -766,7 +821,11 @@ mod tests {
         let accuracy = SubAttribute::new(
             NgsiLdAttributeKind::Property,
             AttributeContent::Value(Value::try_from(json!(0.5)).unwrap()),
-            qualified(QualifierValues::builder().dataset_id(Some(qualifier(json!("x y")))).build()),
+            qualified(
+                QualifierValues::builder()
+                    .dataset_id(Some(DatasetIdValue::Value(qualifier(json!("x y")))))
+                    .build(),
+            ),
         );
 
         let summary = summary_with(with_sub_attributes([(name("accuracy"), accuracy)]), &losses).expect("the attribute is kept");
@@ -875,7 +934,7 @@ mod tests {
         let NgsiLdAttribute::VocabProperty(property) = attribute(&summary, "level") else {
             panic!("expected a vocab property sub-attribute");
         };
-        assert_eq!(property.has_vocab.to_string(), "https://example.org/level/high");
+        assert_eq!(property.vocab.first().to_string(), "https://example.org/level/high");
     }
 
     #[test]
@@ -891,7 +950,7 @@ mod tests {
                         AttributeContent::Language(
                             [("en", "high"), ("fr", "eleve")]
                                 .into_iter()
-                                .map(|(tag, text)| (LangTagBuf::new(tag.to_owned()).unwrap(), text.to_owned()))
+                                .map(|(tag, text)| (LanguageKey::new(tag).unwrap(), LocalizedText::from(text.to_owned())))
                                 .collect(),
                         ),
                         AttributeMetadata::default(),
@@ -978,7 +1037,7 @@ mod tests {
         let relationship = SubAttribute::new_relationship(
             NgsiLdAttributeKind::Relationship,
             Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap(),
-            Some(name("Character")),
+            Some(name("Character").into()),
             inner,
         );
         let metadata = entity_metadata("hasLeadActor", with_sub_attributes([(name("playsCharacter"), relationship)]));
@@ -995,8 +1054,8 @@ mod tests {
         let NgsiLdAttribute::Relationship(relationship) = attribute(&summary, "playsCharacter") else {
             panic!("expected a relationship sub-attribute");
         };
-        assert_eq!(relationship.object.to_string(), "urn:ngsi-ld:Character:JackSparrow");
-        assert_eq!(relationship.object_type, Some(name("Character")));
+        assert_eq!(relationship.object.first().to_string(), "urn:ngsi-ld:Character:JackSparrow");
+        assert_eq!(relationship.object_type, Some(EntityTypes::from(name("Character"))));
         assert!(relationship.attributes.contains_key(&name("billingOrder")));
     }
 

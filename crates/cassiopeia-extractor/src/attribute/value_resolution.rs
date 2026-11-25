@@ -2,25 +2,32 @@ use crate::attribute::{
     conversion::{attribute_conversion::ConversionOutput, source_parts::SourceParts, value_conversion::ValueConversion},
     declaration_output::DeclarationOutput,
     declared_value::DeclaredValue,
+    localized_text::LocalizedEntry,
     resolution_context::ResolutionContext,
     resolution_error::{ResolutionError, Result},
+    structured_value::structured,
     timestamp_filing::TimestampFiling,
+    vocab_resolution::read_vocab,
 };
 use cassiopeia_geometry::refusal::GeometryRefusal;
 use cassiopeia_ir::attribute_content::AttributeContent;
 use cassiopeia_mapping::{
     declaration_trail::{DeclarationTrail, Nesting},
     document::{
+        language_map_reading::LanguageMapReading,
         language_property_declaration::LanguageMapDeclaration,
         member_declaration::MemberDeclaration,
         template_form::Compiled,
         value_declaration::ValueDeclaration,
     },
-    reading::value_refusal::ValueRefusal,
+    reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
     template::CompiledTemplate,
 };
 use cassiopeia_ngsi_ld::{
-    entity::{attribute::language_property::LanguageMap, name::NameBuf},
+    entity::{
+        attribute::{language_property::LanguageMap, localized_text::LocalizedText, vocab_term::VocabTerm},
+        name::NameBuf,
+    },
     value::{json_payload::JsonObject, omitted_nulls::OmittedNulls, types::Value},
 };
 use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
@@ -28,6 +35,7 @@ use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use smallvec::smallvec;
 use std::result;
+use vec1::Vec1;
 
 /// What one declaration's value read from the record, before it converts.
 pub(crate) struct ReadValue {
@@ -37,13 +45,15 @@ pub(crate) struct ReadValue {
     omitted: OmittedNulls,
 }
 
-/// What reading one declared value gave: source values still to convert, or a `languageMap` its
-/// entries built.
+/// What reading one declared value gave: source values still to convert, a `languageMap` its
+/// entries built, or the values a `vocab` declared one by one gave.
 pub(crate) enum ReadDeclared {
     /// Source values to convert through `conversion`.
     Parts(ReadValue, ValueConversion),
     /// The `languageMap` the entries built, or `None` when none gave text.
     Language(Option<LanguageMap>),
+    /// The `vocab` values, or `None` when none was given or one was unusable.
+    Vocab(Option<Vec1<VocabTerm>>),
 }
 
 /// Reads the value `declared` states for the declaration `name` from the record, without converting
@@ -56,7 +66,8 @@ pub(crate) enum ReadDeclared {
 pub(crate) fn read_declared(ctx: &ResolutionContext, name: &NameBuf, declared: DeclaredValue<'_>) -> Result<ReadDeclared> {
     match declared {
         DeclaredValue::Read { value, conversion } => Ok(ReadDeclared::Parts(read_value(ctx, name, value)?, conversion)),
-        DeclaredValue::LanguageMap(entries) => Ok(ReadDeclared::Language(read_language_map(ctx, name, entries)?)),
+        DeclaredValue::LanguageMap(entries, reading) => Ok(ReadDeclared::Language(read_language_map(ctx, name, entries, reading)?)),
+        DeclaredValue::Vocab { terms, reading } => Ok(ReadDeclared::Vocab(read_vocab(ctx, name, terms, reading)?)),
     }
 }
 
@@ -66,6 +77,7 @@ pub(crate) fn convert_declared<O: DeclarationOutput>(ctx: &ResolutionContext, na
     match read {
         ReadDeclared::Parts(read, conversion) => convert(ctx, name, conversion, read, TimestampFiling::Value).map(O::single),
         ReadDeclared::Language(map) => map.map(|map| O::single(AttributeContent::Language(map).into())),
+        ReadDeclared::Vocab(terms) => terms.map(|terms| O::single(AttributeContent::Vocab(terms).into())),
     }
 }
 
@@ -97,6 +109,9 @@ pub(crate) fn read_value(ctx: &ResolutionContext, name: &NameBuf, value: &ValueD
             .resolver
             .resolve_parts(templates, ctx.input, &mut omitted)?
             .map_or_else(SourceParts::new, SourceParts::from_vec),
+        ValueDeclaration::Object(_) | ValueDeclaration::Array(_) => {
+            structured(ctx, value, &mut omitted)?.map_or_else(SourceParts::new, |built| smallvec![built])
+        }
         ValueDeclaration::Members(members) => assemble(ctx, name, members)?.map_or_else(SourceParts::new, |object| smallvec![JsonValue::Object(object)]),
     };
     Ok(ReadValue { parts, omitted })
@@ -126,27 +141,53 @@ fn assemble(ctx: &ResolutionContext, name: &NameBuf, members: &IndexMap<NameBuf,
     Ok(if object.is_empty() { None } else { Some(object) })
 }
 
-/// Builds a `languageMap` from its entries, each read and converted as the localized string it
-/// holds.
+/// Builds a `languageMap` from its entries, each read and converted as the localized text it holds.
 ///
-/// A `languageMap` is keyed by BCP-47 language tag, not attribute name (ETSI GS CIM 009 v1.9.1
-/// clause 4.5.18), and each entry is a single localized string, so every entry is read against the
-/// same record, as text: a value that is not text reads as its compact JSON text. An entry that
-/// resolved to nothing, or to empty text, has no text to localize and is left out; when none is
-/// left, the map is `None`.
-fn read_language_map(ctx: &ResolutionContext, name: &NameBuf, entries: &LanguageMapDeclaration<Compiled>) -> Result<Option<LanguageMap>> {
+/// A `languageMap` is keyed by language, not attribute name (ETSI GS CIM 009 v1.9.1 clause
+/// 4.5.18), so every entry is read against the same record. Under the localized reading an entry is
+/// a string or an array of strings (Table 5.2.32-1), and one of another shape is left out and
+/// recorded. Under the mapping format v4 reading an entry is one string, and a value that is not text
+/// reads as its compact JSON text. An entry that resolved to nothing, or to empty text, has no text
+/// to localize and is left out; when none is left, the map is `None`.
+fn read_language_map(
+    ctx: &ResolutionContext,
+    name: &NameBuf,
+    entries: &LanguageMapDeclaration<Compiled>,
+    reading: LanguageMapReading,
+) -> Result<Option<LanguageMap>> {
     let mut language_map = LanguageMap::default();
     for (language, entry) in entries {
         let read = read_value(ctx, name, entry)?;
-        if let Some(AttributeContent::Value(Value::String(text))) = convert(ctx, name, ValueConversion::LanguageText, read, TimestampFiling::Value)
-            && !text.is_empty()
-        {
-            // The map owns its tags, which are only borrowed from the mapping's declaration.
-            language_map.insert(language.clone(), String::from(text));
+        let text = match reading {
+            LanguageMapReading::Localized => localized(ctx, name, read),
+            LanguageMapReading::V4 => match convert(ctx, name, ValueConversion::LanguageText, read, TimestampFiling::Value) {
+                Some(AttributeContent::Value(Value::String(text))) if !text.is_empty() => Some(LocalizedText::from(String::from(text))),
+                Some(_) | None => None,
+            },
+        };
+        if let Some(text) = text {
+            // The map owns its keys, which are only borrowed from the mapping's declaration.
+            language_map.insert(language.clone(), text);
         }
     }
 
     Ok(if language_map.is_empty() { None } else { Some(language_map) })
+}
+
+/// The localized text one entry's value holds, or `None` when it holds none, recording a value of
+/// another shape against the declaration `name`.
+fn localized(ctx: &ResolutionContext, name: &NameBuf, read: ReadValue) -> Option<LocalizedText> {
+    let value = read.parts.into_iter().next()?;
+    match LocalizedEntry::of(&value) {
+        LocalizedEntry::Text(text) => Some(text),
+        LocalizedEntry::Absent => None,
+        LocalizedEntry::Misshapen => {
+            ctx.dropped
+                .unusable_values
+                .record(ctx.path_of(name), RequiredValue::LanguageMap, &value.to_string());
+            None
+        }
+    }
 }
 
 /// Converts one declaration's source values into what they produce where the declaration sits,
@@ -175,7 +216,12 @@ pub(crate) fn convert<C: ConversionOutput>(
 /// A refusal is not a record failure: the declaration drops, the entity is still emitted, and the
 /// run reports what was lost and why. Every conversion the resolver runs binds its outcome here, so
 /// none of them can forget to.
-fn bind_refusal<T>(ctx: &ResolutionContext, name: &NameBuf, outcome: result::Result<Option<T>, ValueRefusal>, timestamps: TimestampFiling<'_>) -> Option<T> {
+pub(crate) fn bind_refusal<T>(
+    ctx: &ResolutionContext,
+    name: &NameBuf,
+    outcome: result::Result<Option<T>, ValueRefusal>,
+    timestamps: TimestampFiling<'_>,
+) -> Option<T> {
     match outcome {
         Ok(value) => value,
         Err(ValueRefusal::Geometry(GeometryRefusal::Inadmissible(refusal))) => {
@@ -276,7 +322,11 @@ mod tests {
             panic!("expected a language map built entry by entry");
         };
 
-        map.map(|map| map.iter().map(|(tag, text)| (tag.as_str().to_owned(), text.clone())).collect())
+        map.map(|map| {
+            map.iter()
+                .map(|(tag, text)| (tag.as_str().to_owned(), text.strings().first().clone()))
+                .collect()
+        })
     }
 
     /// Every null the sink recorded, with how many values lost one there.
@@ -428,7 +478,9 @@ mod tests {
             panic!("expected a language map, got {content:?}");
         };
         assert_eq!(
-            map.iter().map(|(tag, text)| (tag.as_str(), text.as_str())).collect::<Vec<_>>(),
+            map.iter()
+                .map(|(tag, text)| (tag.as_str(), text.strings().first().as_str()))
+                .collect::<Vec<_>>(),
             [("en", "Hello")]
         );
     }

@@ -13,11 +13,11 @@ use crate::{
 };
 use ahash::RandomState;
 use cassiopeia_ir::source_position::SourcePosition;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use dashmap::DashMap;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use smallvec::smallvec;
 use std::{num::NonZeroU64, sync::Arc};
-use urn_rs::Urn;
 
 /// One stored observation, where its record stands in the source, and the entity `expiresAt` the
 /// record declares.
@@ -43,7 +43,7 @@ struct SeriesEntry {
 
 /// In-memory series entity store using [`DashMap`] for lock-free concurrent access.
 ///
-/// Each base [`Urn`] maps to an append-only list of every fragment stored for it. The resolver writes
+/// Each base [`NgsiLdUri`] maps to an append-only list of every fragment stored for it. The resolver writes
 /// a batch from many threads, so the list fills in whatever order they finish; each observation keeps
 /// the position of its record, and assembly returns one emit-unit per observation in source order,
 /// so a temporal id's observations each become a single-instance entity the fold stage later folds
@@ -53,7 +53,7 @@ struct SeriesEntry {
 #[derive(Clone, Debug, Default)]
 pub struct DashMapSeriesEntityStore {
     scopes: ConcurrentScopes,
-    data: Arc<DashMap<Urn, SeriesEntry, RandomState>>,
+    data: Arc<DashMap<NgsiLdUri, SeriesEntry, RandomState>>,
 }
 
 impl DashMapSeriesEntityStore {
@@ -98,7 +98,7 @@ impl EntityStore for DashMapSeriesEntityStore {
         };
 
         // Every observation after an id's first finds the key already present, which is the whole
-        // shape of a series run. `get_mut` serves that case without cloning a URN the map would only
+        // shape of a series run. `get_mut` serves that case without cloning an id the map would only
         // discard, leaving the clone to the one insert per id that actually needs an owned key.
         let unplaced = match self.data.get_mut(&base_id) {
             Some(mut existing) => {
@@ -125,13 +125,13 @@ impl EntityStore for DashMapSeriesEntityStore {
         Ok(())
     }
 
-    fn get_entity_ids(&self) -> Result<Vec<Urn>> {
+    fn get_entity_ids(&self) -> Result<Vec<NgsiLdUri>> {
         // Each shard is gathered on a thread of its own, so copying every id out costs a fraction of
         // a pass over the map, and the sort is parallel too.
         Ok(in_source_order(self.data.par_iter().map(|entry| (entry.first, entry.key().clone())).collect()))
     }
 
-    fn assemble_entity(&self, base_id: &Urn, _mappings: &dyn MappingReads) -> Result<AssembledFragments> {
+    fn assemble_entity(&self, base_id: &NgsiLdUri, _mappings: &dyn MappingReads) -> Result<AssembledFragments> {
         // Draining rather than reading: the scan visits each id once and the store is destroyed
         // straight after, so every stored record is moved into its emit-unit. Copying them here
         // instead would deep-clone the entire dataset a second time, on top of the copy the store
@@ -193,11 +193,11 @@ mod tests {
         mapping_id::MappingId,
         test_order::{ReadsEverything, next_batch, next_position},
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -226,7 +226,7 @@ mod tests {
         assert_series_keeps_the_furthest_expiry_per_mapping(&DashMapSeriesEntityStore::new());
     }
 
-    fn write(base_id: &Urn, data: serde_json::Value, observed_at: &str) -> FragmentWrite<'static> {
+    fn write(base_id: &NgsiLdUri, data: serde_json::Value, observed_at: &str) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
             source_data: data,

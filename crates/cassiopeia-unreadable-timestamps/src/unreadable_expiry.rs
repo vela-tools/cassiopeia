@@ -1,6 +1,6 @@
 use cassiopeia_batch_sink::{counted_example::CountedExample, recurring::Recurring};
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use std::num::NonZeroU64;
-use urn_rs::Urn;
 
 /// What one entity type lost to entity `expiresAt` text that is not a timestamp, over one batch.
 ///
@@ -12,7 +12,7 @@ use urn_rs::Urn;
 pub struct UnreadableExpiry {
     /// The first entity of this type whose expiry would not read. It illustrates the failure, it
     /// does not identify every record that shared it.
-    pub exemplar: Urn,
+    pub exemplar: NgsiLdUri,
     /// The first text that would not read, and how many records of this type carried one.
     pub unreadable: CountedExample,
 }
@@ -20,7 +20,7 @@ pub struct UnreadableExpiry {
 impl UnreadableExpiry {
     /// Opens a record for one entity type, holding `exemplar` and `example` as its first failure.
     #[must_use]
-    pub fn first(exemplar: &Urn, example: &str) -> UnreadableExpiry {
+    pub fn first(exemplar: &NgsiLdUri, example: &str) -> UnreadableExpiry {
         UnreadableExpiry {
             // The sink outlives the borrowed entity id, so the exemplar must own it; only the first
             // failure of a type pays for this.
@@ -44,10 +44,10 @@ impl Recurring for UnreadableExpiry {
 mod tests {
     use crate::unreadable_expiry::UnreadableExpiry;
     use cassiopeia_batch_sink::recurring::Recurring;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().expect("valid urn")
     }
 

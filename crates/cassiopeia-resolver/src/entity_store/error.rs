@@ -1,8 +1,8 @@
 use crate::{mapping_id::MappingId, store_action::StoreAction};
+use cassiopeia_ngsi_ld::entity::{invalid_uri::InvalidUri, ngsi_ld_uri::NgsiLdUri};
 use rmp_serde::{decode, encode};
 use std::{io, path::PathBuf, result};
 use thiserror::Error;
-use urn_rs::{Error as UrnError, Urn};
 
 /// Errors raised by entity store operations.
 #[derive(Debug, Error)]
@@ -45,7 +45,7 @@ pub enum EntityStoreError {
     #[error("Two fragments of {entity} were written at the same place in the source")]
     RepeatedPosition {
         /// The entity both fragments contribute to.
-        entity: Urn,
+        entity: NgsiLdUri,
     },
 
     /// A key or value read back from a disk-backed store is too short to hold the source position it
@@ -65,21 +65,21 @@ pub enum EntityStoreError {
         source: io::Error,
     },
 
-    /// An entity id read back from the disk-backed store is not a URN.
-    #[error("The entity id '{id}' read back from the entity store is not a URN")]
+    /// An entity id read back from the disk-backed store is not a URI.
+    #[error("The entity id '{id}' read back from the entity store is not a URI")]
     StoredId {
         /// The text read back.
         id: String,
-        /// Why it is not a URN.
+        /// Why it is not a URI.
         #[source]
-        source: UrnError,
+        source: InvalidUri,
     },
 
     /// A merge of an entity's records names a mapping no read set was registered for.
     #[error("The records of {entity} came from mapping {}, which no read set was registered for", mapping_id.as_u32())]
     UnregisteredMapping {
         /// The entity whose records were being merged.
-        entity: Urn,
+        entity: NgsiLdUri,
         /// The mapping the records came from.
         mapping_id: MappingId,
     },

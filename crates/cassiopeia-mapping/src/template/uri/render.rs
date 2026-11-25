@@ -4,13 +4,13 @@ use crate::template::{
     resolver::{TemplateResolver, is_absent, printed_text},
     template_input::TemplateInput,
     uri::{
-        compiled_uri_template::{CompiledUriPart, CompiledUriTemplate},
+        compiled_uri_template::{CompiledUriForm, CompiledUriPart, CompiledUriTemplate},
         insertion::Insertion,
         uri_failure::UriFailure,
     },
 };
-use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
-use cassiopeia_uri_template::{encoding::inserted_text, non_text_shape::NonTextShape, not_text::NotText, rendered_uri::RenderedUri, uri_assembly::UriAssembly};
+use cassiopeia_ngsi_ld::{entity::ngsi_ld_uri::NgsiLdUri, value::omitted_nulls::OmittedNulls};
+use cassiopeia_uri_template::{encoding::inserted_text, non_text_shape::NonTextShape, not_text::NotText, uri_assembly::UriAssembly};
 use serde_json::Value as JsonValue;
 use std::borrow::Cow;
 use vec1::Vec1;
@@ -22,7 +22,7 @@ impl TemplateResolver {
     /// null or empty value names none. A composite inserts each expression's value, encoded or raw,
     /// and each section's filtered text, between its literal text, and names none as soon as one of
     /// them renders nothing. A template the engine renders whole names none when its output is
-    /// empty. The URI is validated before it is returned (see [`RenderedUri::parse`]).
+    /// empty. The URI is validated before it is returned (see [`NgsiLdUri::parse`]).
     ///
     /// The value is an identifier, never an attribute's, so the nulls a reading filter leaves out of
     /// it are not counted.
@@ -32,15 +32,25 @@ impl TemplateResolver {
     /// when a value that is no text is inserted or is the whole URI, [`UriFailure::SectionRefused`]
     /// when a section's filter refuses its text, and [`UriFailure::Invalid`] when the rendered text
     /// is no URI.
-    pub fn resolve_uri(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Option<RenderedUri>, UriFailure> {
-        match template {
-            // The URI is handed out once per record, while the template keeps its own.
-            CompiledUriTemplate::Literal(uri) => Ok(Some(uri.clone())),
-            CompiledUriTemplate::Whole(compiled) => whole_uri(compiled, self.resolve(compiled, input, &mut OmittedNulls::default())?),
-            CompiledUriTemplate::Composite(parts) => self.assemble(parts, input),
-            CompiledUriTemplate::Rendered(registered) => {
+    pub fn resolve_uri(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Option<NgsiLdUri>, UriFailure> {
+        self.resolve_uri_text(template, input)?.map(|text| Ok(NgsiLdUri::parse(text)?)).transpose()
+    }
+
+    /// Renders a URI template for one record into the text it assembles, as
+    /// [`resolve_uri`](Self::resolve_uri) does, without validating it as a URI, for a member that
+    /// validates the text by a rule of its own, such as a `VocabProperty`'s `vocab` (ETSI GS CIM 009
+    /// v1.9.1 clause 4.5.20.2).
+    ///
+    /// # Errors
+    /// Returns the errors of [`resolve_uri`](Self::resolve_uri) but [`UriFailure::Invalid`].
+    pub fn resolve_uri_text(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Option<String>, UriFailure> {
+        match template.form() {
+            CompiledUriForm::Literal(uri) => Ok(Some(uri.as_str().to_owned())),
+            CompiledUriForm::Whole(compiled) => whole_text(compiled, self.resolve(compiled, input, &mut OmittedNulls::default())?),
+            CompiledUriForm::Composite(parts) => self.assemble(parts, input),
+            CompiledUriForm::Rendered(registered) => {
                 let text = self.render(registered, input, &mut OmittedNulls::default())?;
-                if text.is_empty() { Ok(None) } else { Ok(Some(RenderedUri::parse(text)?)) }
+                Ok(if text.is_empty() { None } else { Some(text) })
             }
         }
     }
@@ -51,23 +61,37 @@ impl TemplateResolver {
     ///
     /// # Errors
     /// Returns the errors of [`resolve_uri`](Self::resolve_uri), for the first item that fails.
-    pub fn resolve_uri_list(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Vec<RenderedUri>, UriFailure> {
-        match template {
-            CompiledUriTemplate::Whole(compiled) => match self.resolve(compiled, input, &mut OmittedNulls::default())? {
-                JsonValue::Array(items) => items.into_iter().filter_map(|item| whole_uri(compiled, item).transpose()).collect(),
+    pub fn resolve_uri_list(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Vec<NgsiLdUri>, UriFailure> {
+        self.resolve_uri_text_list(template, input)?
+            .into_iter()
+            .map(|text| Ok(NgsiLdUri::parse(text)?))
+            .collect()
+    }
+
+    /// Renders a URI template in a list position into the texts it assembles, as
+    /// [`resolve_uri_list`](Self::resolve_uri_list) does, without validating them as URIs (see
+    /// [`resolve_uri_text`](Self::resolve_uri_text)).
+    ///
+    /// # Errors
+    /// Returns the errors of [`resolve_uri_text`](Self::resolve_uri_text), for the first item that
+    /// fails.
+    pub fn resolve_uri_text_list(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Vec<String>, UriFailure> {
+        match template.form() {
+            CompiledUriForm::Whole(compiled) => match self.resolve(compiled, input, &mut OmittedNulls::default())? {
+                JsonValue::Array(items) => items.into_iter().filter_map(|item| whole_text(compiled, item).transpose()).collect(),
                 value @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Object(_)) => {
-                    Ok(whole_uri(compiled, value)?.into_iter().collect())
+                    Ok(whole_text(compiled, value)?.into_iter().collect())
                 }
             },
-            CompiledUriTemplate::Literal(_) | CompiledUriTemplate::Composite(_) | CompiledUriTemplate::Rendered(_) => {
-                Ok(self.resolve_uri(template, input)?.into_iter().collect())
+            CompiledUriForm::Literal(_) | CompiledUriForm::Composite(_) | CompiledUriForm::Rendered(_) => {
+                Ok(self.resolve_uri_text(template, input)?.into_iter().collect())
             }
         }
     }
 
-    /// Assembles the URI the parts of a composite name, or `None` as soon as one part renders
-    /// nothing.
-    fn assemble(&self, parts: &Vec1<CompiledUriPart>, input: TemplateInput<'_>) -> Result<Option<RenderedUri>, UriFailure> {
+    /// Assembles the text of the URI the parts of a composite name, or `None` as soon as one part
+    /// renders nothing.
+    fn assemble(&self, parts: &Vec1<CompiledUriPart>, input: TemplateInput<'_>) -> Result<Option<String>, UriFailure> {
         let mut assembly = UriAssembly::new();
         for part in parts {
             match part {
@@ -96,17 +120,17 @@ impl TemplateResolver {
                 }
             }
         }
-        Ok(Some(assembly.finish()?))
+        Ok(Some(assembly.into_text()))
     }
 }
 
-/// The URI a whole expression's value names: none for null or empty text, text parsed as a URI, and
-/// anything else refused.
-fn whole_uri(compiled: &CompiledTemplate, value: JsonValue) -> Result<Option<RenderedUri>, UriFailure> {
+/// The text of the URI a whole expression's value names: none for null or empty text, text as it
+/// is, and anything else refused.
+fn whole_text(compiled: &CompiledTemplate, value: JsonValue) -> Result<Option<String>, UriFailure> {
     let shape = match value {
         JsonValue::Null => return Ok(None),
         JsonValue::String(text) if text.is_empty() => return Ok(None),
-        JsonValue::String(text) => return Ok(Some(RenderedUri::parse(text)?)),
+        JsonValue::String(text) => return Ok(Some(text)),
         JsonValue::Bool(_) => NonTextShape::Boolean,
         JsonValue::Number(_) => NonTextShape::Number,
         JsonValue::Array(_) => NonTextShape::Array,
@@ -152,11 +176,11 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_uri_template::{invalid_uri::InvalidUri, non_text_shape::NonTextShape, rendered_uri::RenderedUri};
+    use cassiopeia_ngsi_ld::entity::{invalid_uri::InvalidUri, ngsi_ld_uri::NgsiLdUri};
+    use cassiopeia_uri_template::non_text_shape::NonTextShape;
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Value as JsonValue, json};
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     /// The values of the encoding table, each of which renders a URI of its own.
     fn table() -> Vec<JsonValue> {
@@ -186,7 +210,7 @@ mod tests {
         namespaces: TemplateNamespaces,
         record: &JsonValue,
         (ids, item): (Option<&EntityIds>, Option<&JsonValue>),
-    ) -> Result<Option<RenderedUri>, UriFailure> {
+    ) -> Result<Option<NgsiLdUri>, UriFailure> {
         let mut runner = TemplateRunner::new();
         let classified = UriTemplate::classify(&TemplateSource::new(template), namespaces).unwrap();
         let compiled = runner.compile_uri(&classified, &location()).unwrap();
@@ -202,16 +226,13 @@ mod tests {
     }
 
     /// What `template`, a v4 template, renders for `record`.
-    fn render(template: &str, record: &JsonValue) -> Result<Option<RenderedUri>, UriFailure> {
+    fn render(template: &str, record: &JsonValue) -> Result<Option<NgsiLdUri>, UriFailure> {
         render_with(template, TemplateNamespaces::V4, record, (None, None))
     }
 
     /// The text of the URI `template` renders for a record holding `value` as `x`.
     fn rendered_text(template: &str, value: &JsonValue) -> Option<String> {
-        render(template, &json!({ "x": value })).unwrap().map(|uri| match uri {
-            RenderedUri::Urn(urn) => urn.to_string(),
-            RenderedUri::Other(uri) => uri.into_inner(),
-        })
+        render(template, &json!({ "x": value })).unwrap().map(String::from)
     }
 
     #[test]
@@ -288,7 +309,7 @@ mod tests {
     fn a_whole_expression_is_the_uri_as_written() {
         assert_eq!(
             render("{{ uri }}", &json!({"uri": "urn:ngsi-ld:Building:B-12"})).unwrap(),
-            Some(RenderedUri::Urn("urn:ngsi-ld:Building:B-12".parse::<Urn>().unwrap()))
+            Some("urn:ngsi-ld:Building:B-12".parse::<NgsiLdUri>().unwrap())
         );
         assert!(matches!(
             render("{{ uri }}", &json!({"uri": "B 12"})),
@@ -325,14 +346,14 @@ mod tests {
     #[test]
     fn ids_and_item_read_their_namespaces_under_the_entities_namespaces() {
         let owner = EntityLabel::new("owner").unwrap();
-        let id: Urn = "urn:ngsi-ld:Organization:O1".parse().unwrap();
+        let id: NgsiLdUri = "urn:ngsi-ld:Organization:O1".parse().unwrap();
         let ids = EntityIds::new([(&owner, ProducedIdentifiers::One(&id))]);
         let record = json!({"ids": "a field", "item": "another field"});
         let item = json!("SI");
 
         assert_eq!(
             render_with("{{ ids.owner }}", TemplateNamespaces::Entities, &record, (Some(&ids), None)).unwrap(),
-            Some(RenderedUri::Urn(id))
+            Some(id)
         );
         assert_eq!(
             render_with(
@@ -342,7 +363,7 @@ mod tests {
                 (None, Some(&item))
             )
             .unwrap(),
-            Some(RenderedUri::Urn("urn:ngsi-ld:Country:SI".parse::<Urn>().unwrap()))
+            Some("urn:ngsi-ld:Country:SI".parse::<NgsiLdUri>().unwrap())
         );
     }
 
@@ -352,11 +373,11 @@ mod tests {
 
         assert_eq!(
             render("{{ ids }}", &record).unwrap(),
-            Some(RenderedUri::Urn("urn:ngsi-ld:T:fromIds".parse::<Urn>().unwrap()))
+            Some("urn:ngsi-ld:T:fromIds".parse::<NgsiLdUri>().unwrap())
         );
         assert_eq!(
             render("urn:ngsi-ld:T:{{ item }}", &record).unwrap(),
-            Some(RenderedUri::Urn("urn:ngsi-ld:T:fromItem".parse::<Urn>().unwrap()))
+            Some("urn:ngsi-ld:T:fromItem".parse::<NgsiLdUri>().unwrap())
         );
     }
 

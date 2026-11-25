@@ -3,7 +3,7 @@ use crate::{
     error::ExpanderError,
     expansion_losses::ExpansionLosses,
     id_error::IdError,
-    identifier::render_urn,
+    identifier::render_uri,
     item_tokens::item_tokens,
     relationship_objects::ObjectRendering,
 };
@@ -26,10 +26,9 @@ use cassiopeia_mapping::{
         template_input::TemplateInput,
     },
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use serde_json::{Map, Value as JsonValue};
 use std::{mem, sync::Arc};
-use urn_rs::Urn;
 
 /// One entity an entity template identifies for a record.
 struct Identified<'m> {
@@ -128,7 +127,7 @@ impl RecordExpansion<'_> {
                 });
                 let fragment = Fragment::builder()
                     .source_data(source_data)
-                    .target_urn(written.head.urn)
+                    .target_id(written.head.id)
                     .position(self.position.nth_fragment(ordinal))
                     .scope(written.head.scope)
                     .expires_at(written.head.expires_at)
@@ -147,7 +146,7 @@ impl RecordExpansion<'_> {
     /// with `each` identifies one entity per item.
     fn identify<'m>(&self, template: &'m Arc<CompiledEntityTemplate>, input: TemplateInput<'_>) -> Vec<Outcome<'m>> {
         if let Some(gate) = template.declarer().as_ref().and_then(|declarer| declarer.gate().as_ref()) {
-            match render_urn(self.resolver, gate, input) {
+            match render_uri(self.resolver, gate, input) {
                 Ok(Some(_)) => {}
                 Ok(None) => return Vec::new(),
                 Err(error) => return vec![Self::failed(template, error)],
@@ -164,7 +163,7 @@ impl RecordExpansion<'_> {
             .into_iter()
             .filter_map(|token| match each.binding() {
                 ItemBinding::PositionalRecord => {
-                    let record = JsonValue::Object(Map::from_iter([("0".to_owned(), JsonValue::String(token))]));
+                    let record = JsonValue::Object(Map::from_iter([("0".to_owned(), token)]));
                     self.entity(template, input, Some(record))
                 }
             })
@@ -177,7 +176,7 @@ impl RecordExpansion<'_> {
     fn entity<'m>(&self, template: &'m Arc<CompiledEntityTemplate>, input: TemplateInput<'_>, record: Option<JsonValue>) -> Option<Outcome<'m>> {
         let own_input = record.as_ref().map_or(input, |record| input.with_record(record));
         let rendered =
-            render_urn(self.resolver, template.id(), own_input).map(|urn| urn.map(|urn| entity_head(self.resolver, template, urn, own_input, self.losses)));
+            render_uri(self.resolver, template.id(), own_input).map(|id| id.map(|id| entity_head(self.resolver, template, id, own_input, self.losses)));
         match rendered {
             Ok(Some(head)) => Some(Outcome::Entity(Identified { template, record, head })),
             Ok(None) if template.declarer().is_some() => None,
@@ -202,7 +201,7 @@ impl RecordExpansion<'_> {
                 entity: declarer.entity(),
                 error,
             },
-            (None, error) | (Some(_), error @ (IdError::Absent { .. } | IdError::Uri(_) | IdError::NotUrn { .. })) => Outcome::Failed(error.into()),
+            (None, error) | (Some(_), error @ (IdError::Absent { .. } | IdError::Uri(_) | IdError::Unminted(_))) => Outcome::Failed(error.into()),
         }
     }
 
@@ -221,7 +220,7 @@ impl RecordExpansion<'_> {
         let objects = ObjectRendering {
             resolver: self.resolver,
             input,
-            holder: &head.urn,
+            holder: &head.id,
             losses: self.losses,
         }
         .objects(template)?;
@@ -244,13 +243,13 @@ fn produced_ids(outcomes: &[Outcome<'_>]) -> EntityIds {
         };
         let label = template.label();
         if template.each().is_none() {
-            produced.push((label, ProducedIdentifiers::One(&head.urn)));
+            produced.push((label, ProducedIdentifiers::One(&head.id)));
         } else if let Some((known, ProducedIdentifiers::Each(ids))) = produced.last_mut()
             && *known == label
         {
-            ids.push(&head.urn);
+            ids.push(&head.id);
         } else {
-            produced.push((label, ProducedIdentifiers::Each(vec![&head.urn])));
+            produced.push((label, ProducedIdentifiers::Each(vec![&head.id])));
         }
     }
     EntityIds::new(produced)
@@ -258,7 +257,7 @@ fn produced_ids(outcomes: &[Outcome<'_>]) -> EntityIds {
 
 /// The identifier of each written entity whose template a failed mapping format v4 synthetic
 /// entity names as its declaring entity, keyed by that template's label.
-fn declaring_holders(outcomes: &[Outcome<'_>]) -> Vec<(EntityLabel, Urn)> {
+fn declaring_holders(outcomes: &[Outcome<'_>]) -> Vec<(EntityLabel, NgsiLdUri)> {
     outcomes
         .iter()
         .filter_map(|outcome| match outcome {
@@ -269,7 +268,7 @@ fn declaring_holders(outcomes: &[Outcome<'_>]) -> Vec<(EntityLabel, Urn)> {
             outcomes.iter().find_map(|outcome| match outcome {
                 Outcome::Entity(Identified { template, head: Ok(head), .. }) if template.label() == declaring && template.each().is_none() => {
                     // The holder is kept past the outcomes it is found among, which become fragments.
-                    Some((declaring.clone(), head.urn.clone()))
+                    Some((declaring.clone(), head.id.clone()))
                 }
                 Outcome::Entity(_) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
             })
@@ -350,7 +349,7 @@ mod tests {
         let main = entities.entity("urn:ngsi-ld:Station:S3");
         let owner = entities.entity("urn:ngsi-ld:Organization:Org-O2");
         assert_eq!(main.inner().objects().len(), 1);
-        assert_eq!(main.inner().objects()[0].object(), owner.inner().target_urn());
+        assert_eq!(main.inner().objects()[0].object(), owner.inner().target_id());
     }
 
     #[test]

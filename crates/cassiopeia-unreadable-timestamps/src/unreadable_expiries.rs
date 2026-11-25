@@ -1,18 +1,17 @@
 use crate::unreadable_expiry::UnreadableExpiry;
 use cassiopeia_batch_sink::batch_sink::BatchSink;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use derive_more::{Deref, Into};
-use urn_rs::Urn;
 
 /// The entity `expiresAt` values one batch could not read, one record per entity type that lost
 /// one.
 ///
-/// The key is the entity type, which is the mapping's data model: an entity expiry has no
+/// The key is the entity's types, which its entity template declares: an entity expiry has no
 /// attribute name to pair the loss with, and keying it on the entity would open a record for every
 /// entity a broken mapping produces. The type keeps the sink bounded by the mappings in the run,
 /// as the attribute sink is bounded by their attributes.
 #[derive(Default, Deref, Into)]
-pub struct UnreadableExpiries(BatchSink<NameBuf, UnreadableExpiry>);
+pub struct UnreadableExpiries(BatchSink<EntityTypes, UnreadableExpiry>);
 
 impl UnreadableExpiries {
     /// Opens an empty sink.
@@ -26,9 +25,9 @@ impl UnreadableExpiries {
     ///
     /// The first entity and text a type fails on are kept as its exemplar and example; every later
     /// one is counted against that same record.
-    pub fn record(&self, entity_type: &NameBuf, entity: &Urn, text: &str) {
+    pub fn record(&self, entity_type: &EntityTypes, entity: &NgsiLdUri, text: &str) {
         // A type seen for the first time is the only case that owns anything: the map key must own
-        // the type name, which is only borrowed from the mapping.
+        // the types, which are only borrowed from the mapping.
         self.0.tally(entity_type, || (entity_type.clone(), UnreadableExpiry::first(entity, text)));
     }
 }
@@ -37,19 +36,18 @@ impl UnreadableExpiries {
 mod tests {
     use crate::{unreadable_expiries::UnreadableExpiries, unreadable_expiry::UnreadableExpiry};
     use cassiopeia_batch_sink::{batch_sink::BatchSink, recurring::Recurring};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
-    fn name(value: &str) -> NameBuf {
-        NameBuf::new(value).expect("valid name")
+    fn name(value: &str) -> EntityTypes {
+        EntityTypes::from(NameBuf::new(value).expect("valid name"))
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().expect("valid urn")
     }
 
-    fn entries(sink: UnreadableExpiries) -> Vec<(NameBuf, UnreadableExpiry)> {
+    fn entries(sink: UnreadableExpiries) -> Vec<(EntityTypes, UnreadableExpiry)> {
         BatchSink::from(sink).into_entries().collect()
     }
 

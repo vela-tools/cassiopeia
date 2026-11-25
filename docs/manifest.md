@@ -429,7 +429,7 @@ When the same name is set in more than one place, the value is taken from the fi
 
 So `--var` overrides a top-level variable for the whole run, but never a variable an input sets for itself.
 
-A mapping reads the variables beside each record, never as part of it, in the main mapping and in a [`syntheticEntity`](mapping.md#emit-a-related-entity) alike. `{{ context }}` and `this` hold only the fields the source gave, so a variable reaches an entity only through an attribute that reads it. A bare `vars` always names the variables, so a source field called `vars` is read as `{{ this['vars'] }}`, or as `this.vars.NAME` inside an expression.
+A mapping reads the variables beside each record, never as part of it, in the main mapping and in a [`syntheticEntity`](mapping-v4.md#emit-a-related-entity) alike. `{{ context }}` and `this` hold only the fields the source gave, so a variable reaches an entity only through an attribute that reads it. A bare `vars` always names the variables, so a source field called `vars` is read as `{{ this['vars'] }}`, or as `this.vars.NAME` inside an expression.
 
 `${NAME}` is ordinary text in `vars` at either level, so a variable never carries an environment value into an entity. A credential belongs in a field that reads the environment, as [Environment variables](#environment-variables) describes.
 

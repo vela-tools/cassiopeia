@@ -22,7 +22,6 @@ serde_json = { version = "1.0.154", features = ["preserve_order"] }
 strum = { version = "0.28.0", features = ["derive"] }
 simd-json = { version = "0.19.0", features = ["beef"] }
 thiserror = "2.0.21"
-urn-rs = { version = "1.0.0", features = ["serde"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

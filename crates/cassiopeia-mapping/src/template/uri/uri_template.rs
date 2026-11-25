@@ -1,5 +1,5 @@
 use crate::template::{TemplateSource, template_namespaces::TemplateNamespaces, uri::uri_part::UriPart};
-use cassiopeia_uri_template::rendered_uri::RenderedUri;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use getset::{CopyGetters, Getters};
 use vec1::Vec1;
 
@@ -32,7 +32,7 @@ impl UriTemplate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UriForm {
     /// Text with no template syntax, naming one URI for every record.
-    Literal(RenderedUri),
+    Literal(NgsiLdUri),
     /// A template whose whole output is one expression, with nothing around it: its value is the
     /// URI, used as written. In a list position, an array gives one URI per item. A missing, null
     /// or empty value gives no URI.

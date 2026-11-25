@@ -27,7 +27,6 @@ geojson = "1.0.0"
 getset = "0.1.7"
 indexmap = { version = "2.14.2", features = ["serde"] }
 iri-rs = "4.1.1"
-langtag = { version = "1.1.0", features = ["serde"] }
 lazy-regex = "3.6.2"
 md5 = "0.8.1"
 serde = { version = "1.0.229", features = ["derive", "rc"] }
