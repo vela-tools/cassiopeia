@@ -12,6 +12,7 @@ pub mod observation_slot;
 pub mod observed_at;
 pub mod observed_template;
 pub mod reading;
+pub mod refusal;
 pub mod source_reads;
 pub mod template;
 pub mod template_location;

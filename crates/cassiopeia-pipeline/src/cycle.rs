@@ -29,7 +29,7 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_ngsi_ld::{
     data_model::DataModelRepository,
-    entity::{context::ContextSource, name::NameBuf},
+    entity::{context::ContextSource, entity_types::EntityTypes},
 };
 use cassiopeia_value_type_expansion::value_type_expander::ValueTypeExpander;
 use indexmap::IndexMap;
@@ -83,12 +83,12 @@ impl Pipeline {
         // Each qualified data model tells the validator which repository subdirectory holds its
         // schema, so a catalog schema at `<folder>/<repository>/<Type>.json` is found rather than
         // only a flat file at the folder root.
-        let repositories: HashMap<NameBuf, DataModelRepository> = compiled
+        let repositories: HashMap<EntityTypes, DataModelRepository> = compiled
             .values()
             .flat_map(|loaded| loaded.mapping.own_entities())
             .filter_map(|template| {
-                let data_model = template.data_model();
-                data_model.repository().map(|repository| (data_model.entity_type().clone(), repository.clone()))
+                let repository = template.data_model().as_ref()?.repository()?;
+                Some((template.entity_type().clone(), repository.clone()))
             })
             .collect();
 

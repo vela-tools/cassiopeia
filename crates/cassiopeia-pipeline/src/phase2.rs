@@ -109,6 +109,7 @@ mod tests {
         attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper},
         dataset_id::DatasetId,
         name::NameBuf,
+        ngsi_ld_uri::NgsiLdUri,
         representation::NgsiLdSerializable,
     };
     use cassiopeia_resolver::{
@@ -124,7 +125,6 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use std::{ops::ControlFlow, path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     #[test]
     fn phase1_sink_feeds_phase2_source_across_the_split_traits() {
@@ -141,7 +141,7 @@ mod tests {
         for id in ["urn:ngsi-ld:Station:1", "urn:ngsi-ld:Station:2"] {
             let fragment = Fragment::builder()
                 .source_data(json!({"temperature": 20}))
-                .target_urn(id.parse().unwrap())
+                .target_id(id.parse().unwrap())
                 .position(SourcePosition::first_of(0))
                 .build();
             sink.resolve(Mapped::new(fragment, Arc::clone(&mapping))).unwrap();
@@ -204,7 +204,7 @@ mod tests {
             Box::new(DashMapRelationshipStore::new()),
             resolver.clone(),
         );
-        let id = fragments[0].inner().target_urn().clone();
+        let id = fragments[0].inner().target_id().clone();
         for fragment in fragments {
             fragment_resolver.resolve(fragment).unwrap();
         }
@@ -227,7 +227,7 @@ mod tests {
                     panic!("expected a list relationship instance, got {instance:?}");
                 };
                 (
-                    list.object_list.iter().map(Urn::to_string).collect(),
+                    list.object_list.iter().map(NgsiLdUri::to_string).collect(),
                     list.dataset_id.as_ref().map(DatasetId::to_string),
                 )
             })
@@ -265,7 +265,10 @@ mod tests {
                 let NgsiLdAttribute::Relationship(relationship) = instance else {
                     panic!("expected a relationship instance, got {instance:?}");
                 };
-                (relationship.object.to_string(), relationship.dataset_id.as_ref().map(DatasetId::to_string))
+                (
+                    relationship.object.first().to_string(),
+                    relationship.dataset_id.as_ref().map(DatasetId::to_string),
+                )
             })
             .collect();
         assert_eq!(

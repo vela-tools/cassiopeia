@@ -169,11 +169,10 @@ pub(crate) mod test_support {
         test_reporter::{static_shutdown, static_test_reporter},
     };
     use cassiopeia_common::{masked_url::MaskedUrl, representation::NgsiLdRepresentation};
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use reqwest::{blocking::Client, header::HeaderValue};
     use std::sync::{Arc, atomic::AtomicUsize};
     use url::Url;
-    use urn_rs::Urn;
 
     /// Builds a sender context wired to a throwaway client and the static test reporter.
     pub(crate) fn context(shape: RequestShape) -> SenderContext {
@@ -208,6 +207,6 @@ pub(crate) mod test_support {
 
     /// Builds a minimal entity with the given id and a fixed type.
     pub(crate) fn thing(id: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new("Thing").unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new("Thing").unwrap().into())
     }
 }

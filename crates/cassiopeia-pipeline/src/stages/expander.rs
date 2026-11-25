@@ -4,6 +4,7 @@ use crate::{
     pipeline_stage::PipelineStage,
     stages::{
         batch_sink_report::report_sink,
+        lost_object_report::lost_object_diagnostic,
         skipped_records::SkippedRecords,
         stage_env::StageEnv,
         unreadable_expiry_report::unreadable_expiry_diagnostic,
@@ -169,6 +170,7 @@ pub(crate) fn spawn_expander_thread(
                     }
                     warnings += report_sink(reporter, losses.expiries, unreadable_expiry_diagnostic);
                     warnings += report_sink(reporter, losses.links, unresolved_link_diagnostic);
+                    warnings += report_sink(reporter, losses.objects, lost_object_diagnostic);
                     if warnings > 0 {
                         expander_stage.warn_inc_by(warnings);
                         telemetry.add_warnings(warnings);

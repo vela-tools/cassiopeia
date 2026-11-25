@@ -8,7 +8,10 @@ use crate::{
     },
     template::{TemplateSource, uri::uri_template::UriTemplate},
 };
-use cassiopeia_ngsi_ld::{data_model::DataModel, entity::name::NameBuf};
+use cassiopeia_ngsi_ld::{
+    data_model::DataModel,
+    entity::{entity_types::EntityTypes, name::NameBuf},
+};
 use getset::Getters;
 use indexmap::IndexMap;
 use typed_builder::TypedBuilder;
@@ -21,9 +24,12 @@ pub struct EntityTemplate {
     /// The URI template the entity's `id` is rendered from; a record for which it renders nothing
     /// produces no entity of this template.
     id: UriTemplate,
-    /// The Smart Data Model the entity follows, which names its type and selects its schema and
-    /// `@context`.
-    data_model: DataModel,
+    /// The entity's type or types, written exactly as declared (clauses 4.5.1 and 4.16).
+    entity_type: EntityTypes,
+    /// The Smart Data Model the entity follows, which selects its schema and `@context`; a custom
+    /// type follows none.
+    #[builder(default)]
+    data_model: Option<DataModel>,
     /// The `scope` (clause 4.18).
     #[builder(default)]
     scope: Option<ScopeDeclaration>,

@@ -8,7 +8,10 @@ use cassiopeia_mapping::{
     declaration_site::{Declaration, DeclarationSite, DeclaringEntity, InstancePosition},
     declaration_trail::{DeclarationTrail, Nesting},
 };
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{
+    attribute::{NgsiLdAttributeKind, language_key::LanguageKey},
+    name::NameBuf,
+};
 
 /// The keys a `target` is given that nothing reads: a relationship's object is the entity its
 /// `source` names, with the data model `target.entity` names.
@@ -97,7 +100,7 @@ impl KeyGathering<'_> {
         for (language, entry) in attribute.language_map_mut() {
             self.unknown(entry.unread_keys_mut(), || Declaration::LanguageEntry {
                 attribute: path(),
-                language: language.clone(),
+                language: LanguageKey::Tag(language.clone()),
             });
             self.beneath(owners, name, entry, Level::Nested);
         }

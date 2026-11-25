@@ -36,6 +36,40 @@ pub enum NgsiLdError {
         rejected: Box<str>,
     },
 
+    /// A value was neither a legal NGSI-LD type name nor an absolute IRI.
+    ///
+    /// The rejected text is kept as-is, for the reason [`NgsiLdError::InvalidAttributeName`] keeps
+    /// its own.
+    #[error(
+        "'{rejected}' is not an entity type: a type is a name, which a term or a compact IRI is (ETSI GS CIM 009 v1.9.1 clause 4.6.2), or an absolute IRI (clause 4.5.1)"
+    )]
+    InvalidTypeName {
+        /// The value that was rejected.
+        rejected: Box<str>,
+    },
+
+    /// A value could not be a `VocabProperty`'s `vocab`.
+    ///
+    /// The rejected text is kept as-is, for the reason [`NgsiLdError::InvalidAttributeName`] keeps
+    /// its own.
+    #[error(
+        "'{rejected}' is not a vocab value: a vocab value is a term, a compact IRI or an absolute IRI, which holds no whitespace and does not start with '@' (ETSI GS CIM 009 v1.9.1 clause 4.5.20.2)"
+    )]
+    InvalidVocabTerm {
+        /// The value that was rejected.
+        rejected: Box<str>,
+    },
+
+    /// A value could not key a `languageMap` entry.
+    ///
+    /// The rejected text is kept as-is, for the reason [`NgsiLdError::InvalidAttributeName`] keeps
+    /// its own.
+    #[error("'{rejected}' is not a languageMap key: a key is a BCP 47 language tag (RFC 5646) or '@none' (ETSI GS CIM 009 v1.9.1 clause 4.5.18.2)")]
+    InvalidLanguageKey {
+        /// The value that was rejected.
+        rejected: Box<str>,
+    },
+
     /// A `valueType` could never expand to a datatype IRI.
     ///
     /// The rejected text is kept as-is, for the reason [`NgsiLdError::InvalidAttributeName`] keeps

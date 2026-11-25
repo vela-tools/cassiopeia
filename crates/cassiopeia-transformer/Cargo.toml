@@ -22,7 +22,7 @@ indexmap = { version = "2.14.2", features = ["serde"] }
 iri-rs = "4.1.1"
 rayon = "1.12.0"
 thiserror = "2.0.21"
-urn-rs = "1.0.0"
+vec1 = "1.12.1"
 
 [dev-dependencies]
 cassiopeia-mapping-v4.workspace = true

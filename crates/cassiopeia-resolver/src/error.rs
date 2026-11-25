@@ -1,20 +1,20 @@
 use crate::{entity_store::error::EntityStoreError, relationship_store::error::RelationshipStoreError, store_batch_failure::StoreBatchFailure};
 use cassiopeia_ir::relationship_key_error::RelationshipKeyError;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use std::{result, sync::Arc};
 use thiserror::Error;
-use urn_rs::Urn;
 
 /// Errors raised during fragment resolution or entity assembly.
 #[derive(Debug, Error)]
 pub enum ResolverError {
-    /// No mapping configuration was recorded for an assembled entity URN.
+    /// No mapping configuration was recorded for an assembled entity identifier.
     ///
     /// The entity was stored but its mapping id could not be resolved during assembly, which should
     /// not happen in normal operation.
     #[error("Missing mapping configuration for entity '{entity}'")]
     MissingConfigForEntity {
-        /// The URN whose mapping could not be found.
-        entity: Urn,
+        /// The identifier whose mapping could not be found.
+        entity: NgsiLdUri,
     },
 
     /// An entity store operation failed.

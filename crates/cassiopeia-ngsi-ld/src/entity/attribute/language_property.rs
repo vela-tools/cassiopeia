@@ -1,5 +1,5 @@
 use crate::entity::{
-    attribute::NestedAttributes,
+    attribute::{NestedAttributes, language_key::LanguageKey, localized_text::LocalizedText},
     dataset_id::DatasetId,
     representation::{SerializeRepr, concise, normalized, simplified},
     value_type::ValueType,
@@ -8,21 +8,20 @@ use cassiopeia_common::representation::NgsiLdRepresentation;
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
 use indexmap::IndexMap;
-use langtag::LangTagBuf;
 use serde::{Deserialize, Serialize, Serializer};
 use typed_builder::TypedBuilder;
 
-/// A `languageMap`: localized text keyed by BCP-47 language tag (ETSI GS CIM 009 v1.9.1 clause
-/// 4.5.18).
+/// A `languageMap`: localized text keyed by BCP-47 language tag, or by `@none` for text in no
+/// language (ETSI GS CIM 009 v1.9.1 clause 4.5.18 and Table 5.2.32-1).
 ///
 /// The tags come from the mapping's own `languageMap` declaration, so the map hashes with `foldhash`
 /// rather than the standard library's `SipHash`.
-pub type LanguageMap = IndexMap<LangTagBuf, String, RandomState>;
+pub type LanguageMap = IndexMap<LanguageKey, LocalizedText, RandomState>;
 
 /// An NGSI-LD `LanguageProperty` attribute (ETSI GS CIM 009 v1.9.1, clause 4.5.18).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TypedBuilder)]
 pub struct NgsiLdLanguageProperty {
-    /// A map of BCP-47 language tag to localized text.
+    /// The localized text, keyed by language.
     #[serde(rename = "languageMap")]
     pub language_map: LanguageMap,
     /// The datatype of the `languageMap`, which can only be `langString` (ETSI GS CIM 009 v1.9.1
@@ -49,7 +48,7 @@ pub struct NgsiLdLanguageProperty {
 }
 
 impl NgsiLdLanguageProperty {
-    /// Builds a language property from a map of BCP-47 language tags to text.
+    /// Builds a language property from its map of localized text.
     #[must_use]
     pub fn new(language_map: LanguageMap) -> NgsiLdLanguageProperty {
         NgsiLdLanguageProperty::builder().language_map(language_map).build()
@@ -68,15 +67,14 @@ impl SerializeRepr for NgsiLdLanguageProperty {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::attribute::language_property::NgsiLdLanguageProperty;
+    use crate::entity::attribute::{language_key::LanguageKey, language_property::NgsiLdLanguageProperty, localized_text::LocalizedText};
     use indexmap::IndexMap;
-    use langtag::LangTagBuf;
     use pretty_assertions::assert_eq;
 
     #[test]
     fn a_new_language_property_holds_its_map() {
         let mut map = IndexMap::default();
-        map.insert(LangTagBuf::new("en".to_string()).unwrap(), "Hello".to_string());
+        map.insert(LanguageKey::new("en").unwrap(), LocalizedText::from("Hello".to_owned()));
         let property = NgsiLdLanguageProperty::new(map);
         assert_eq!(property.language_map.len(), 1);
     }

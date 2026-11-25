@@ -22,6 +22,8 @@ pub enum ValueReading {
     Float,
     /// Text: text as it is, and any other value as its compact JSON text.
     Text,
+    /// The value as it is, keeping its JSON type: a number stays a number and text stays text.
+    AsRead,
     /// A time value of the data type it names (ETSI GS CIM 009 v1.9.1 clause 4.6.3).
     Temporal(TemporalValueType),
     /// An identifier, parsed from text and written in its normal form.
@@ -46,7 +48,7 @@ impl ValueReading {
     #[must_use]
     pub const fn applies_to_object(self) -> bool {
         match self {
-            ValueReading::Text | ValueReading::Object | ValueReading::Json | ValueReading::Geometry(_) => true,
+            ValueReading::Text | ValueReading::AsRead | ValueReading::Object | ValueReading::Json | ValueReading::Geometry(_) => true,
             ValueReading::Boolean | ValueReading::Integer | ValueReading::Float | ValueReading::Temporal(_) | ValueReading::Identifier(_) => false,
         }
     }
@@ -60,6 +62,7 @@ impl ValueReading {
             | ValueReading::Integer
             | ValueReading::Float
             | ValueReading::Text
+            | ValueReading::AsRead
             | ValueReading::Identifier(_)
             | ValueReading::Object
             | ValueReading::Json
@@ -76,6 +79,7 @@ impl ValueReading {
             | ValueReading::Integer
             | ValueReading::Float
             | ValueReading::Text
+            | ValueReading::AsRead
             | ValueReading::Temporal(_)
             | ValueReading::Identifier(_)
             | ValueReading::Object
@@ -95,6 +99,7 @@ mod tests {
     fn only_the_text_container_and_geometry_readings_apply_to_an_object() {
         for (reading, applies) in [
             (ValueReading::Text, true),
+            (ValueReading::AsRead, true),
             (ValueReading::Object, true),
             (ValueReading::Json, true),
             (ValueReading::Geometry(GeometryTarget::Coerce(GeometryKind::Point)), true),

@@ -66,6 +66,7 @@ mod tests {
             NgsiLdEntity,
             attribute::{Attributes, NgsiLdAttribute, NgsiLdAttributeWrapper, json_property::NgsiLdJsonProperty},
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
             representation::NgsiLdSerializable,
         },
         value::json_payload::JsonPayload,
@@ -73,14 +74,13 @@ mod tests {
     use cassiopeia_common::representation::NgsiLdRepresentation;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
     fn entity_carrying(payload: serde_json::Value) -> NgsiLdEntity {
-        let id: Urn = "urn:ngsi-ld:Sensor:1".parse().expect("valid urn");
+        let id: NgsiLdUri = "urn:ngsi-ld:Sensor:1".parse().expect("valid urn");
         let property = NgsiLdJsonProperty::new(JsonPayload::try_from(payload).expect("an object"));
         NgsiLdEntity::builder()
             .id(id)
-            .entity_type(NameBuf::new("Sensor").expect("valid name"))
+            .entity_type(NameBuf::new("Sensor").expect("valid name").into())
             .attributes(Attributes::from_iter([(
                 NameBuf::new("payload").expect("valid name"),
                 NgsiLdAttributeWrapper::single(NgsiLdAttribute::JsonProperty(property)),

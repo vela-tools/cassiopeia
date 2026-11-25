@@ -9,6 +9,8 @@ use crate::entity::{
         relationship::NgsiLdRelationship,
         vocab_property::NgsiLdVocabProperty,
     },
+    ngsi_ld_uri::NgsiLdUri,
+    one_or_more::OneOrMore,
     representation::{
         DisplayStr,
         qualifiers::{
@@ -25,7 +27,6 @@ use crate::entity::{
 };
 use cassiopeia_common::representation::NgsiLdRepresentation;
 use serde::{Serialize, Serializer, ser::SerializeMap};
-use urn_rs::Urn;
 
 /// The representation these serializers emit; every nested attribute is emitted the same way.
 const MODE: NgsiLdRepresentation = NgsiLdRepresentation::Normalized;
@@ -34,7 +35,7 @@ const MODE: NgsiLdRepresentation = NgsiLdRepresentation::Normalized;
 /// target URI (ETSI GS CIM 009 v1.9.1 clause 4.5.22.2, table 5.2.37-1).
 #[derive(Serialize)]
 struct ListedObject<'a> {
-    object: DisplayStr<&'a Urn>,
+    object: DisplayStr<&'a NgsiLdUri>,
 }
 
 /// A normalized `objectList`: every target wrapped in a [`ListedObject`].
@@ -42,7 +43,7 @@ struct ListedObject<'a> {
 /// Clause 4.5.22.2 of ETSI GS CIM 009 v1.9.1 requires the object form here. A bare URI string is the
 /// concise shape (clause 4.5.22.3). The NGSI-LD core `@context` declares `"@type": "@id"` on the
 /// `object` term but not on `objectList`, so a bare string would expand to text rather than to a link.
-struct ObjectList<'a>(&'a [Urn]);
+struct ObjectList<'a>(&'a [NgsiLdUri]);
 
 // No derive maps each element into a `ListedObject`; streaming them through `collect_seq` avoids
 // collecting an intermediate `Vec`.
@@ -77,7 +78,7 @@ pub fn serialize_property<S: Serializer>(prop: &NgsiLdProperty, serializer: S) -
 pub fn serialize_relationship<S: Serializer>(rel: &NgsiLdRelationship, serializer: S) -> Result<S::Ok, S::Error> {
     let mut map = serializer.serialize_map(None)?;
     map.serialize_entry("type", "Relationship")?;
-    map.serialize_entry("object", &DisplayStr(&rel.object))?;
+    map.serialize_entry("object", &OneOrMore(&rel.object))?;
     serialize_object_type(&mut map, rel.object_type.as_ref())?;
     serialize_observed_at(&mut map, rel.observed_at.as_ref())?;
     serialize_expires_at(&mut map, rel.expires_at.as_ref())?;
@@ -143,7 +144,7 @@ pub fn serialize_language_property<S: Serializer>(prop: &NgsiLdLanguageProperty,
 pub fn serialize_vocab_property<S: Serializer>(prop: &NgsiLdVocabProperty, serializer: S) -> Result<S::Ok, S::Error> {
     let mut map = serializer.serialize_map(None)?;
     map.serialize_entry("type", "VocabProperty")?;
-    map.serialize_entry("vocab", &DisplayStr(&prop.has_vocab))?;
+    map.serialize_entry("vocab", &OneOrMore(&prop.vocab))?;
     serialize_value_type(&mut map, prop.value_type.as_ref(), None)?;
     serialize_observed_at(&mut map, prop.observed_at.as_ref())?;
     serialize_expires_at(&mut map, prop.expires_at.as_ref())?;

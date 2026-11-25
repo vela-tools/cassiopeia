@@ -162,11 +162,10 @@ mod tests {
     };
     use cassiopeia_expander::error::ExpanderError;
     use cassiopeia_ir::payload_origin::PayloadOrigin;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_profiler::error::ProfilerError;
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
-    use urn_rs::Urn;
 
     #[test]
     fn a_stage_panic_is_a_run_failure() {
@@ -206,8 +205,8 @@ mod tests {
     #[test]
     fn a_missing_schema_under_strict_validation_is_an_absent_schema() {
         let error = PipelineError::ValidationSchemaMissing {
-            entity_id: "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Sensor").unwrap(),
+            entity_id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Sensor").unwrap().into(),
         };
 
         assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Schema(SchemaCode::Absent));

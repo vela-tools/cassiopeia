@@ -3,7 +3,7 @@ use cassiopeia_common::masked_url::MaskedUrl;
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{broker_code::BrokerCode, diagnostic_code::DiagnosticCode},
-    context_field::{ContextField, minted_id},
+    context_field::{ContextField, entity_iri},
     detail::Detail,
     diagnostic::Diagnostic,
     diagnostic_builder::DiagnosticBuilder,
@@ -62,7 +62,7 @@ pub fn writer_diagnostic(severity: Severity, code: BrokerCode, headline: String,
 pub fn entities_field(entities: &[NgsiLdEntity]) -> Option<ContextField> {
     let first = entities.first()?;
     Some(ContextField::Entities {
-        first: minted_id(&first.id)?,
+        first: entity_iri(&first.id)?,
         additional: u64::try_from(entities.len().saturating_sub(1)).unwrap_or(u64::MAX),
     })
 }
@@ -93,18 +93,17 @@ mod tests {
         context_field::{ContextField, ContextFieldKind},
         severity::Severity,
     };
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use url::Url;
-    use urn_rs::Urn;
 
     fn entities(count: usize) -> Vec<NgsiLdEntity> {
         (0..count)
             .map(|index| {
                 NgsiLdEntity::new(
-                    format!("urn:ngsi-ld:AirQualityObserved:LJ-{index:03}").parse::<Urn>().unwrap(),
-                    NameBuf::new("AirQualityObserved").unwrap(),
+                    format!("urn:ngsi-ld:AirQualityObserved:LJ-{index:03}").parse::<NgsiLdUri>().unwrap(),
+                    NameBuf::new("AirQualityObserved").unwrap().into(),
                 )
             })
             .collect()

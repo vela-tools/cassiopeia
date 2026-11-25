@@ -29,6 +29,7 @@ pub mod template_input;
 pub mod template_name;
 pub mod template_namespaces;
 pub mod template_origin;
+pub mod top_level_names;
 pub mod uri;
 pub mod value_expression;
 pub mod vocabulary;

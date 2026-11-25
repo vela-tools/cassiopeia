@@ -144,7 +144,7 @@ mod tests {
     fn entry(id: &str) -> ValidationReportEntry {
         ValidationReportEntry {
             entity_id: id.parse().unwrap(),
-            entity_type: NameBuf::new("Sensor").unwrap(),
+            entity_type: NameBuf::new("Sensor").unwrap().into(),
             evaluation: json!({ "valid": false }),
         }
     }

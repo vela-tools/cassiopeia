@@ -71,7 +71,7 @@ mod tests {
             ContextField::HttpStatus(StatusCode::BAD_REQUEST),
             ContextField::Endpoint(MaskedUrl::plain(Url::parse("https://broker/ngsi-ld/v1/entityOperations/upsert").unwrap())),
             ContextField::ProblemType("about:blank".parse().unwrap()),
-            ContextField::EntityType(NameBuf::new("AirQualityObserved").unwrap()),
+            ContextField::EntityType(NameBuf::new("AirQualityObserved").unwrap().into()),
             ContextField::Attribute(AttributePath::top_level(NameBuf::new("dateObserved").unwrap())),
             ContextField::InstancePath(JsonPointer::new("/dateObserved")),
             ContextField::SchemaPath(JsonPointer::new("/properties/dateObserved/format")),

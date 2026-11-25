@@ -31,11 +31,10 @@ mod tests {
         validator::Validator,
     };
     use cassiopeia_common::representation::NgsiLdRepresentation;
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use std::collections::HashMap;
     use tempfile::TempDir;
-    use urn_rs::Urn;
 
     #[test]
     fn the_public_surface_checks_an_entity_end_to_end() {
@@ -46,7 +45,7 @@ mod tests {
             custom_schemas: HashMap::new(),
             representation: NgsiLdRepresentation::Normalized,
         });
-        let entity = NgsiLdEntity::new("urn:ngsi-ld:Unknown:1".parse::<Urn>().unwrap(), NameBuf::new("Unknown").unwrap());
+        let entity = NgsiLdEntity::new("urn:ngsi-ld:Unknown:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Unknown").unwrap().into());
 
         let outcome = validator.check(&entity, DiagnosticsLevel::None, RequiredMembers::Decided).unwrap();
         assert_eq!(outcome.verdict(), SchemaVerdict::Absent);

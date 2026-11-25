@@ -41,6 +41,14 @@ pub enum RequiredValue {
     /// clause 4.5.0), so an object or an array holding nothing but nulls leaves nothing to write.
     #[strum(to_string = "a value holding something other than null")]
     NonNull,
+    /// A `VocabProperty`'s `vocab` holds terms, compact IRIs or IRIs (ETSI GS CIM 009 v1.9.1 clause
+    /// 4.5.20.2): text that holds no whitespace and does not start with `@`.
+    #[strum(to_string = "a vocab value")]
+    Vocab,
+    /// A value inserted into the literal text of a URI template is text, or a number written as its
+    /// text: a boolean, an array or an object would make a URI the source never named.
+    #[strum(to_string = "text to insert into a URI")]
+    UriText,
 }
 
 #[cfg(test)]
@@ -60,5 +68,7 @@ mod tests {
         assert_eq!(RequiredValue::JsonObject.to_string(), "a JSON object");
         assert_eq!(RequiredValue::Geometry.to_string(), "a GeoJSON geometry");
         assert_eq!(RequiredValue::NonNull.to_string(), "a value holding something other than null");
+        assert_eq!(RequiredValue::Vocab.to_string(), "a vocab value");
+        assert_eq!(RequiredValue::UriText.to_string(), "text to insert into a URI");
     }
 }

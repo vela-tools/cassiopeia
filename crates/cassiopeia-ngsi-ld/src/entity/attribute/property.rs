@@ -2,6 +2,7 @@ use crate::{
     entity::{
         attribute::NestedAttributes,
         dataset_id::DatasetId,
+        ngsi_ld_uri::NgsiLdUri,
         representation::{SerializeRepr, concise, normalized, simplified},
         value_type::ValueType,
     },
@@ -13,7 +14,6 @@ use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize, Serializer};
 use typed_builder::TypedBuilder;
-use urn_rs::Urn;
 
 /// An NGSI-LD `Property` attribute (ETSI GS CIM 009 v1.9.1, clause 4.5.2).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, TypedBuilder)]
@@ -45,7 +45,7 @@ pub struct NgsiLdProperty {
     /// The broker-assigned instance identifier (NGSI-LD 5.2.5: a URI).
     #[serde(rename = "instanceId", skip_serializing_if = "Option::is_none")]
     #[builder(default)]
-    pub instance_id: Option<Urn>,
+    pub instance_id: Option<NgsiLdUri>,
     /// Nested sub-attributes.
     #[serde(flatten, skip_serializing_if = "IndexMap::is_empty")]
     #[builder(default)]

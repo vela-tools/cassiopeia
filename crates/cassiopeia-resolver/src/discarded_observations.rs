@@ -1,8 +1,8 @@
 use crate::{mapping_id::MappingId, observed_at_failures::ObservedAtFailures};
 use ahash::AHashMap;
 use cassiopeia_mapping::template::error::TemplateError;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use std::num::NonZeroU64;
-use urn_rs::Urn;
 
 /// What one mapping's failing `observedAt` template cost across a scan: the records a current-state
 /// store discarded because they ranked below another record of the same id.
@@ -14,7 +14,7 @@ pub struct DiscardedObservation {
     /// The template's first failure, kept whole so a report can walk its cause chain.
     pub error: TemplateError,
     /// The first entity id a discarded record resolved to.
-    pub entity: Urn,
+    pub entity: NgsiLdUri,
     /// How many ids lost records this way.
     pub entities: NonZeroU64,
     /// How many records were discarded, across every id.
@@ -40,7 +40,7 @@ impl DiscardedObservations {
     ///
     /// A store counts a discard only for a record it was told the template failed on, and the
     /// failure is recorded in the same step, so a mapping with discards always has a failure to take.
-    pub fn record(&mut self, mapping_id: MappingId, entity: &Urn, records: NonZeroU64, failures: &ObservedAtFailures) {
+    pub fn record(&mut self, mapping_id: MappingId, entity: &NgsiLdUri, records: NonZeroU64, failures: &ObservedAtFailures) {
         if let Some(discarded) = self.by_mapping.get_mut(&mapping_id) {
             discarded.entities = discarded.entities.saturating_add(1);
             discarded.records = discarded.records.saturating_add(records.get());
@@ -82,11 +82,11 @@ mod tests {
         mapping_id::MappingId,
         observed_at_failures::{ObservedAtFailures, tests::failure},
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use std::num::NonZeroU64;
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -126,7 +126,7 @@ mod tests {
         tally.record(MappingId::new(2), &urn("urn:ngsi-ld:Thing:B"), count(1), &failures);
         tally.record(MappingId::new(1), &urn("urn:ngsi-ld:Thing:A"), count(1), &failures);
 
-        let entities: Vec<Urn> = tally.into_entries().into_iter().map(|discarded| discarded.entity).collect();
+        let entities: Vec<NgsiLdUri> = tally.into_entries().into_iter().map(|discarded| discarded.entity).collect();
         assert_eq!(entities, [urn("urn:ngsi-ld:Thing:A"), urn("urn:ngsi-ld:Thing:B")]);
     }
 }

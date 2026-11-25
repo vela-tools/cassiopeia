@@ -8,10 +8,10 @@ use crate::{
     store_write_strategy::StoreWriteStrategy,
 };
 use cassiopeia_ir::source_position::{SOURCE_POSITION_BYTES, SourcePosition};
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, Table, TableDefinition};
 use std::{fs, path::PathBuf, str::from_utf8, sync::Arc};
 use tracing::info;
-use urn_rs::Urn;
 
 /// Unit separator delimiting components in composite keys and values.
 const KEY_SEPARATOR: u8 = 0x1F;
@@ -92,9 +92,9 @@ impl RedbRelationshipStore {
         })
     }
 
-    /// The key of the target at `ordinal` among those the fragment at `position` gave `parent_urn`.
-    fn make_key(parent_urn: &Urn, position: SourcePosition, ordinal: u32) -> Vec<u8> {
-        let parent = parent_urn.as_str();
+    /// The key of the target at `ordinal` among those the fragment at `position` gave `parent_id`.
+    fn make_key(parent_id: &NgsiLdUri, position: SourcePosition, ordinal: u32) -> Vec<u8> {
+        let parent = parent_id.as_str();
         let mut key = Vec::with_capacity(parent.len() + 1 + SOURCE_POSITION_BYTES + ORDINAL_BYTES);
         key.extend_from_slice(parent.as_bytes());
         key.push(KEY_SEPARATOR);
@@ -103,9 +103,9 @@ impl RedbRelationshipStore {
         key
     }
 
-    /// The value of a target `child_urn` given under the relationship key `property`.
-    fn make_value(property: &str, child_urn: &Urn) -> Vec<u8> {
-        let child = child_urn.as_str();
+    /// The value of a target `child_id` given under the relationship key `property`.
+    fn make_value(property: &str, child_id: &NgsiLdUri) -> Vec<u8> {
+        let child = child_id.as_str();
         let mut value = Vec::with_capacity(property.len() + 1 + child.len());
         value.extend_from_slice(property.as_bytes());
         value.push(KEY_SEPARATOR);
@@ -113,8 +113,8 @@ impl RedbRelationshipStore {
         value
     }
 
-    fn make_parent_prefix(parent_urn: &Urn) -> Vec<u8> {
-        let parent = parent_urn.as_str();
+    fn make_parent_prefix(parent_id: &NgsiLdUri) -> Vec<u8> {
+        let parent = parent_id.as_str();
         let mut prefix = Vec::with_capacity(parent.len() + 1);
         prefix.extend_from_slice(parent.as_bytes());
         prefix.push(KEY_SEPARATOR);
@@ -132,9 +132,9 @@ impl RedbRelationshipStore {
     }
 
     /// Reads a stored value of the form `{property}\x1F{child}` back into the relationship key and
-    /// the child URN. Neither an NGSI-LD relationship key nor a URN holds the separator, so the first
+    /// the child URI. Neither an NGSI-LD relationship key nor a URI holds the separator, so the first
     /// one splits them.
-    fn parse_value(value: &[u8]) -> Result<(&str, Urn)> {
+    fn parse_value(value: &[u8]) -> Result<(&str, NgsiLdUri)> {
         let invalid = || RelationshipStoreError::InvalidKey {
             key: String::from_utf8_lossy(value).to_string(),
         };
@@ -143,7 +143,7 @@ impl RedbRelationshipStore {
             return Err(invalid());
         };
         let property = from_utf8(property).map_err(|_| invalid())?;
-        let child = from_utf8(child).map_err(|_| invalid())?.parse::<Urn>().map_err(|_| invalid())?;
+        let child = from_utf8(child).map_err(|_| invalid())?.parse::<NgsiLdUri>().map_err(|_| invalid())?;
         Ok((property, child))
     }
 
@@ -198,11 +198,11 @@ impl RelationshipStore for RedbRelationshipStore {
         Ok(())
     }
 
-    fn assemble_relationships(&self, parent_urn: &Urn) -> Result<StoredRelationships> {
+    fn assemble_relationships(&self, parent_id: &NgsiLdUri) -> Result<StoredRelationships> {
         // Read-only scan: redb read transactions are MVCC and lock-free, so
         // `rayon::par_iter` callers can assemble entities concurrently instead of
         // serializing on the single writer.
-        let prefix = Self::make_parent_prefix(parent_urn);
+        let prefix = Self::make_parent_prefix(parent_id);
         let end = Self::prefix_end(&prefix);
 
         let read_txn = self.db.begin_read().map_err(|e| self.redb_err(e.into(), StoreAction::BeginTransaction))?;
@@ -216,8 +216,8 @@ impl RelationshipStore for RedbRelationshipStore {
         let mut result = StoredRelationships::default();
         for entry in range {
             let (_, value) = entry.map_err(|e| self.redb_err(e.into(), StoreAction::Iterate))?;
-            let (property, child_urn) = Self::parse_value(value.value())?;
-            join(&mut result, property, child_urn);
+            let (property, child_id) = Self::parse_value(value.value())?;
+            join(&mut result, property, child_id);
         }
         Ok(result)
     }
@@ -262,8 +262,8 @@ mod tests {
         },
     };
     use cassiopeia_ir::source_position::SourcePosition;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     #[test]
     fn honours_the_cross_backend_contract() {
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn a_key_holds_the_parent_then_the_position_then_the_place_among_the_fragment_s_targets() {
-        let parent: Urn = "urn:ngsi-ld:Stop:S1".parse().unwrap();
+        let parent: NgsiLdUri = "urn:ngsi-ld:Stop:S1".parse().unwrap();
         let position = SourcePosition::first_of(2).advanced(258).nth_fragment(3);
 
         let key = RedbRelationshipStore::make_key(&parent, position, 5);
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn the_keys_of_one_parent_sort_bytewise_in_the_order_of_the_source() {
-        let parent: Urn = "urn:ngsi-ld:Stop:S1".parse().unwrap();
+        let parent: NgsiLdUri = "urn:ngsi-ld:Stop:S1".parse().unwrap();
         let keys = [
             RedbRelationshipStore::make_key(&parent, record(0), 0),
             RedbRelationshipStore::make_key(&parent, record(0), 1),
@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_value_reads_back_into_its_key_and_its_child() {
-        let child: Urn = "urn:ngsi-ld:Airport:A1".parse().unwrap();
+        let child: NgsiLdUri = "urn:ngsi-ld:Airport:A1".parse().unwrap();
 
         let value = RedbRelationshipStore::make_value("servesAirports#1", &child);
 
@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn assembling_a_parent_leaves_its_relationships_stored() {
         let store = RedbRelationshipStore::new().unwrap();
-        let parent: Urn = "urn:ngsi-ld:Parent:1".parse().unwrap();
+        let parent: NgsiLdUri = "urn:ngsi-ld:Parent:1".parse().unwrap();
         let written = edges(parent.as_str(), "hasPart", &["urn:ngsi-ld:Child:A"]);
 
         store
@@ -342,8 +342,8 @@ mod tests {
     #[test]
     fn prefix_scan_does_not_pick_up_other_parents() {
         let store = RedbRelationshipStore::new().unwrap();
-        let parent_a: Urn = "urn:ngsi-ld:Parent:1".parse().unwrap();
-        let parent_b: Urn = "urn:ngsi-ld:Parent:12".parse().unwrap();
+        let parent_a: NgsiLdUri = "urn:ngsi-ld:Parent:1".parse().unwrap();
+        let parent_b: NgsiLdUri = "urn:ngsi-ld:Parent:12".parse().unwrap();
         let to_a = edges(parent_a.as_str(), "has", &["urn:ngsi-ld:Child:X"]);
         let to_b = edges(parent_b.as_str(), "has", &["urn:ngsi-ld:Child:Y"]);
 

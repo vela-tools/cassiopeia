@@ -1,27 +1,35 @@
-use crate::attribute::conversion::{attribute_conversion::AttributeConversion, json_text, part_merge::PartMerge, source_parts::SourceParts, value_reading};
+use crate::attribute::{
+    conversion::{attribute_conversion::AttributeConversion, json_text, part_merge::PartMerge, source_parts::SourceParts, value_reading},
+    localized_text::LocalizedEntry,
+};
 use cassiopeia_ir::attribute_content::AttributeContent;
-use cassiopeia_mapping::reading::{read_context::ReadContext, required_value::RequiredValue, value_refusal::ValueRefusal};
+use cassiopeia_mapping::{
+    document::language_map_reading::LanguageMapReading,
+    reading::{read_context::ReadContext, required_value::RequiredValue, value_refusal::ValueRefusal},
+};
 use cassiopeia_ngsi_ld::{
-    entity::attribute::language_property::LanguageMap,
+    entity::attribute::{language_key::LanguageKey, language_property::LanguageMap, localized_text::LocalizedText},
     value::{json_payload::JsonObject, omitted_nulls::OmittedNulls, types::Value},
 };
 use langtag::LangTagBuf;
 use serde_json::Value as JsonValue;
 
 /// The conversion of a `LanguageProperty` read from one source into its `languageMap` (ETSI GS CIM
-/// 009 v1.9.1 clause 4.5.18).
+/// 009 v1.9.1 clause 4.5.18), reading its entries as the reading says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LanguageMapConversion;
+pub(crate) struct LanguageMapConversion(pub(crate) LanguageMapReading);
 
 /// The conversion of one `languageMap` entry into the localized string it holds (ETSI GS CIM 009
 /// v1.9.1 clause 4.5.18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LanguageTextConversion;
 
-/// Reads one object of text keyed by language tag, or its JSON text, as the `languageMap`.
+/// Reads one object of text keyed by language, or its JSON text, as the `languageMap`.
 ///
-/// Only an entry keyed by a well-formed BCP-47 tag and holding text enters the map; any other entry,
-/// a null one included, is no localized string and is left out. Blank text and a null value are
+/// Under the localized reading an entry keyed by a well-formed BCP-47 tag or `@none` and holding a
+/// string or an array of strings enters the map; under the mapping format v4 reading only an entry
+/// keyed by a tag and holding one string does. Any other entry, a null one included, is no localized
+/// text and is left out. Blank text and a null value are
 /// values the record does not carry and yield no map. A value that is no object, or an object with
 /// no entry that can enter the map, is refused as not [`RequiredValue::LanguageMap`]: an empty
 /// `languageMap` carries no value at all. Reading builds the map the type holds, so admitting keeps
@@ -34,7 +42,7 @@ impl AttributeConversion for LanguageMapConversion {
         PartMerge::Text
             .merge(parts)
             .map_or(Ok(None), |value| json_text::read_object(value, RequiredValue::LanguageMap))?
-            .map(language_map)
+            .map(|entries| language_map(entries, self.0))
             .transpose()
     }
 
@@ -72,10 +80,19 @@ impl AttributeConversion for LanguageTextConversion {
 /// # Errors
 /// Returns [`ValueRefusal::UnusableValue`] quoting the object as its compact JSON text when no
 /// entry can.
-fn language_map(entries: JsonObject) -> Result<LanguageMap, ValueRefusal> {
+fn language_map(entries: JsonObject, reading: LanguageMapReading) -> Result<LanguageMap, ValueRefusal> {
     let map = entries
         .iter()
-        .filter_map(|(language, text)| Some((LangTagBuf::new(language.clone()).ok()?, text.as_str()?.to_owned())))
+        .filter_map(|(language, text)| match reading {
+            LanguageMapReading::Localized => match LocalizedEntry::of(text) {
+                LocalizedEntry::Text(text) => Some((LanguageKey::new(language).ok()?, text)),
+                LocalizedEntry::Absent | LocalizedEntry::Misshapen => None,
+            },
+            LanguageMapReading::V4 => Some((
+                LanguageKey::Tag(LangTagBuf::new(language.clone()).ok()?),
+                LocalizedText::from(text.as_str()?.to_owned()),
+            )),
+        })
         .collect::<LanguageMap>();
 
     if map.is_empty() {
@@ -94,10 +111,9 @@ mod tests {
         transformation::Transformation,
     };
     use cassiopeia_ngsi_ld::{
-        entity::attribute::{NgsiLdAttributeKind, language_property::LanguageMap},
+        entity::attribute::{NgsiLdAttributeKind, language_key::LanguageKey, language_property::LanguageMap, localized_text::LocalizedText},
         value::types::Value,
     };
-    use langtag::LangTagBuf;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use smallvec::smallvec;
@@ -109,7 +125,7 @@ mod tests {
     fn language_map(entries: &[(&str, &str)]) -> LanguageMap {
         entries
             .iter()
-            .map(|(tag, text)| (LangTagBuf::new((*tag).to_owned()).unwrap(), (*text).to_owned()))
+            .map(|(tag, text)| (LanguageKey::new(tag).unwrap(), LocalizedText::from((*text).to_owned())))
             .collect()
     }
 

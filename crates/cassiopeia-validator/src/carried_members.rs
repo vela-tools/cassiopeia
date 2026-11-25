@@ -206,11 +206,10 @@ mod tests {
         schema_verdict::{DiagnosticsLevel, SchemaVerdict, ValidationDiagnostics},
         schema_violation_kind::MemberName,
     };
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use jsonschema::Validator;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use urn_rs::Urn;
 
     /// A schema that requires `dateObserved` and `location` at the top level and `pm10` to be a
     /// number, as the Smart Data Models `AirQualityObserved` schema does.
@@ -238,8 +237,8 @@ mod tests {
 
     fn bus() -> NgsiLdEntity {
         NgsiLdEntity::new(
-            "urn:ngsi-ld:AirQualityObserved:bus-12".parse::<Urn>().unwrap(),
-            NameBuf::new("AirQualityObserved").unwrap(),
+            "urn:ngsi-ld:AirQualityObserved:bus-12".parse::<NgsiLdUri>().unwrap(),
+            NameBuf::new("AirQualityObserved").unwrap().into(),
         )
     }
 

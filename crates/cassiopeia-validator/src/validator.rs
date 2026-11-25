@@ -43,9 +43,8 @@ mod tests {
         schema_verdict::{DiagnosticsLevel, SchemaVerdict, ValidationOutcome},
         validator::Validator,
     };
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     /// A validator that finds no schema for anything, used to exercise the default batch behaviour.
     struct AlwaysAbsent;
@@ -57,7 +56,7 @@ mod tests {
     }
 
     fn entity(id: &str, entity_type: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new(entity_type).unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new(entity_type).unwrap().into())
     }
 
     #[test]

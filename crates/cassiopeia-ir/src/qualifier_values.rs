@@ -1,3 +1,4 @@
+use crate::dataset_id_value::DatasetIdValue;
 use cassiopeia_ngsi_ld::value::types::Value;
 use getset::Getters;
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,7 @@ use typed_builder::TypedBuilder;
 pub struct QualifierValues {
     /// The `datasetId`, which tells the instances of a multi-attribute apart.
     #[builder(default)]
-    dataset_id: Option<Value>,
+    dataset_id: Option<DatasetIdValue>,
     /// The `observedAt`, the instant the value was observed at.
     #[builder(default)]
     observed_at: Option<Value>,

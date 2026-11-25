@@ -199,9 +199,9 @@ mod tests {
             template_namespaces::TemplateNamespaces,
         },
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value as JsonValue, json};
-    use urn_rs::Urn;
 
     /// The variables `network` and `districts` that the run-variable tests read.
     fn variables() -> RunVariables {
@@ -407,7 +407,7 @@ mod tests {
         let variables = RunVariables::none();
         let data = json!({"ids": "a field", "item": "another field"});
         let owner = EntityLabel::new("owner").unwrap();
-        let id: Urn = "urn:ngsi-ld:Organization:O1".parse().unwrap();
+        let id: NgsiLdUri = "urn:ngsi-ld:Organization:O1".parse().unwrap();
         let ids = EntityIds::new([(&owner, ProducedIdentifiers::One(&id))]);
         let item = json!({"code": "SI"});
         let input = TemplateInput::new(&data, &variables).with_ids(&ids).with_item(&item);

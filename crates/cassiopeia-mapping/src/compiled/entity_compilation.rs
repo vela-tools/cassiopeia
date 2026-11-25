@@ -88,9 +88,10 @@ pub(crate) fn compile_entity(
 
     Ok(EntityCompilation {
         template: CompiledEntityTemplate::builder()
-            // The compiled model owns its label and data model, held apart from the document.
+            // The compiled model owns its label, types and data model, held apart from the document.
             .label(label.clone())
             .id(id)
+            .entity_type(template.entity_type().clone())
             .data_model(template.data_model().clone())
             .scope(scope)
             .expires_at(expires_at)
@@ -195,6 +196,7 @@ mod tests {
             property_declaration::{PropertyDeclaration, PropertyValue},
             qualifiers::{QualifierDeclaration, Qualifiers},
             relationship_declaration::RelationshipDeclaration,
+            relationship_objects::RelationshipObjects,
             scope_declaration::ScopeDeclaration,
             template_form::{Compiled, Written},
             v4_declarer::V4Declarer,
@@ -209,13 +211,17 @@ mod tests {
     use cassiopeia_geometry::policy::GeometryPolicy;
     use cassiopeia_ngsi_ld::{
         data_model::DataModel,
-        entity::{attribute_path::AttributePath, error::NgsiLdError, name::NameBuf},
+        entity::{attribute_path::AttributePath, entity_types::EntityTypes, error::NgsiLdError, name::NameBuf},
     };
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::str::FromStr;
     use vec1::{Vec1, vec1};
+
+    fn entity_type() -> EntityTypes {
+        EntityTypes::from(name("Sensor"))
+    }
 
     fn data_model() -> DataModel {
         DataModel::from_str("Sensor").unwrap()
@@ -251,7 +257,11 @@ mod tests {
     }
 
     fn relationship() -> AttributeDeclaration<Written> {
-        AttributeDeclaration::Relationship(RelationshipDeclaration::builder().object(uri_template("urn:ngsi-ld:O:{{ o }}")).build())
+        AttributeDeclaration::Relationship(
+            RelationshipDeclaration::builder()
+                .object(RelationshipObjects::One(uri_template("urn:ngsi-ld:O:{{ o }}")))
+                .build(),
+        )
     }
 
     fn list_relationship() -> AttributeDeclaration<Written> {
@@ -264,7 +274,11 @@ mod tests {
 
     /// A `Property` whose only sub-attribute is `sub`.
     fn holding(sub: AttributeDeclaration<Written>) -> AttributeDeclaration<Written> {
-        property_of(written("{{ t }}"), None, SubAttributes::from_iter([(name("nested"), sub)]))
+        property_of(
+            written("{{ t }}"),
+            None,
+            SubAttributes::from_iter([(name("nested"), AttributeInstances::Single(Box::new(sub)))]),
+        )
     }
 
     /// The compiled form of `single(property(template))` declared at `site`.
@@ -283,7 +297,8 @@ mod tests {
     fn entity_with(attributes: Vec<(&str, AttributeInstances<Written>)>) -> EntityTemplate {
         EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
+            .data_model(Some(data_model()))
             .attributes(
                 attributes
                     .into_iter()
@@ -329,8 +344,8 @@ mod tests {
         let template = compilation.template;
 
         assert_eq!(template.label(), &label("sensor"));
-        assert_eq!(template.data_model(), &data_model());
-        assert_eq!(template.entity_type(), &name("Sensor"));
+        assert_eq!(template.data_model(), &Some(data_model()));
+        assert_eq!(template.entity_type(), &entity_type());
         assert_eq!(template.id(), &compiled_uri("urn:ngsi-ld:Sensor:{{ code }}", TemplateSite::EntityName));
         assert_eq!(template.scope(), &None);
         assert_eq!(template.expires_at(), &None);
@@ -345,7 +360,7 @@ mod tests {
     fn a_scope_compiles_every_template_beside_the_template_as_written() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .scope(Some(scope(&["/Madrid", "{{ district }}"])))
             .build();
 
@@ -365,7 +380,7 @@ mod tests {
     fn an_expires_at_template_compiles_at_its_own_site_and_reads_into_the_template() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .expires_at(Some(source("{{ valid_until }}")))
             .build();
 
@@ -379,7 +394,7 @@ mod tests {
     fn an_each_list_compiles_at_the_each_site_and_its_reads_are_the_declarers_not_the_templates() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .each(Some(each("{{ tags }}")))
             .build();
 
@@ -400,7 +415,7 @@ mod tests {
     fn a_declarer_compiles_its_gate_and_its_each_list_at_the_declaring_relationship() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Owner:{{ owner }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .each(Some(each("{{ tags }}")))
             .declarer(Some(declarer(Some(uri_template("urn:ngsi-ld:Owner:{{ gate }}")))))
             .build();
@@ -431,7 +446,7 @@ mod tests {
     fn a_declarer_without_a_gate_compiles_to_one_without_a_gate() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Owner:{{ owner }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .declarer(Some(declarer(None)))
             .build();
 
@@ -489,7 +504,11 @@ mod tests {
         let accuracy = observed_property("{{ at }}");
         let template = entity_with(vec![(
             "temperature",
-            single(property_of(written("{{ t }}"), None, SubAttributes::from_iter([(name("accuracy"), accuracy)]))),
+            single(property_of(
+                written("{{ t }}"),
+                None,
+                SubAttributes::from_iter([(name("accuracy"), AttributeInstances::Single(Box::new(accuracy)))]),
+            )),
         )]);
 
         let compilation = compile(&template).unwrap();
@@ -558,7 +577,7 @@ mod tests {
         let attributes = IndexMap::from_iter([(name("temperature"), single(observed_property("{{ at }}")))]);
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Owner:{{ owner }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .declarer(Some(declarer(None)))
             .attributes(attributes)
             .build();
@@ -608,7 +627,7 @@ mod tests {
 
     #[test]
     fn an_id_that_cannot_be_compiled_is_refused_at_the_entity_name_site() {
-        let template = EntityTemplate::builder().id(broken_uri()).data_model(data_model()).build();
+        let template = EntityTemplate::builder().id(broken_uri()).entity_type(entity_type()).build();
 
         assert_refused_at(&template, TemplateSite::EntityName);
     }
@@ -617,7 +636,7 @@ mod tests {
     fn a_scope_template_that_cannot_be_compiled_is_refused_at_the_scope_site() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .scope(Some(scope(&["/Madrid", BROKEN])))
             .build();
 
@@ -628,7 +647,7 @@ mod tests {
     fn an_expires_at_that_cannot_be_compiled_is_refused_at_the_expires_at_site() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .expires_at(Some(source(BROKEN)))
             .build();
 
@@ -646,7 +665,7 @@ mod tests {
     fn an_each_list_that_cannot_be_compiled_is_refused_at_the_each_site() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .each(Some(each(BROKEN)))
             .build();
 
@@ -657,13 +676,13 @@ mod tests {
     fn an_each_list_or_gate_of_a_declarer_that_cannot_be_compiled_is_refused_at_the_declaring_relationship() {
         let broken_each = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Owner:{{ owner }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .each(Some(each(BROKEN)))
             .declarer(Some(declarer(None)))
             .build();
         let broken_gate = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Owner:{{ owner }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .declarer(Some(declarer(Some(broken_uri()))))
             .build();
 
@@ -675,7 +694,7 @@ mod tests {
     fn an_observed_at_that_cannot_be_compiled_is_refused_at_the_observed_at_site_before_the_id() {
         let template = EntityTemplate::builder()
             .id(broken_uri())
-            .data_model(data_model())
+            .entity_type(entity_type())
             .attributes(IndexMap::from_iter([(name("temperature"), single(observed_property(BROKEN)))]))
             .build();
 
@@ -686,7 +705,7 @@ mod tests {
     fn an_observed_at_of_an_entity_with_a_declarer_is_refused_at_its_attribute_not_at_the_observed_at_site() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Owner:{{ owner }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .declarer(Some(declarer(None)))
             .attributes(IndexMap::from_iter([(name("temperature"), single(observed_property(BROKEN)))]))
             .build();
@@ -699,24 +718,24 @@ mod tests {
         let attributes = IndexMap::from_iter([(name("temperature"), single(property(BROKEN)))]);
         let id_and_scope = EntityTemplate::builder()
             .id(broken_uri())
-            .data_model(data_model())
+            .entity_type(entity_type())
             .scope(Some(scope(&[BROKEN])))
             .build();
         let scope_and_expires_at = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .scope(Some(scope(&[BROKEN])))
             .expires_at(Some(source(BROKEN)))
             .build();
         let expires_at_and_attribute = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .expires_at(Some(source(BROKEN)))
             .attributes(attributes.clone())
             .build();
         let attribute_and_each = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(data_model())
+            .entity_type(entity_type())
             .each(Some(each(BROKEN)))
             .attributes(attributes)
             .build();
@@ -732,7 +751,7 @@ mod tests {
         for literal in ["/Madrid-Centro", "Madrid//Gardens", "urn:ngsi-ld:null"] {
             let template = EntityTemplate::builder()
                 .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-                .data_model(data_model())
+                .entity_type(entity_type())
                 .scope(Some(scope(&["/Madrid", literal])))
                 .build();
 
@@ -753,7 +772,7 @@ mod tests {
         let refused = |literal: &str| {
             let template = EntityTemplate::builder()
                 .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-                .data_model(data_model())
+                .entity_type(entity_type())
                 .scope(Some(scope(&[literal])))
                 .build();
             let Some(MappingError::UnwritableScope { source, .. }) = compile(&template).err() else {
@@ -771,7 +790,7 @@ mod tests {
         for literal in ["/Madrid/Gardens", "Madrid", "", "/Madrid-{{ district }}", "{{ scope }}"] {
             let template = EntityTemplate::builder()
                 .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-                .data_model(data_model())
+                .entity_type(entity_type())
                 .scope(Some(scope(&[literal])))
                 .build();
 

@@ -30,6 +30,7 @@ thiserror = "2.0.21"
 typed-builder = "0.23.2"
 url = { version = "2.5.9", features = ["serde"] }
 urn-rs = { version = "1.0.0", features = ["serde"] }
+vec1 = { version = "1.12.1", features = ["serde"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

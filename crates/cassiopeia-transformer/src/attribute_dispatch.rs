@@ -16,12 +16,12 @@ use cassiopeia_ir::{attribute_content::AttributeContent, entity::AttributeValues
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled};
 use cassiopeia_ngsi_ld::{
     entity::{
-        attribute::{NgsiLdAttributeWrapper, language_property::LanguageMap},
+        attribute::{NgsiLdAttributeWrapper, language_property::LanguageMap, vocab_term::VocabTerm},
         name::NameBuf,
     },
     value::{json_payload::JsonPayload, types::Value},
 };
-use iri_rs::IriBuf;
+use vec1::Vec1;
 
 /// Builds one NGSI-LD attribute from its mapping declaration and the entity's resolved data.
 ///
@@ -56,11 +56,9 @@ pub(crate) fn build_attribute(
                 | AttributeDeclaration::VocabProperty(_)
                 | AttributeDeclaration::ListProperty(_)
                 | AttributeDeclaration::JsonProperty(_) => build_multi_instance_attribute(name, instances, values, metadata, cache, losses),
-                AttributeDeclaration::Relationship(relationship) => {
-                    build_multi_instance_relationship(name, relationship.object_type().as_ref(), instance_relationships, metadata, cache, losses)
-                }
-                AttributeDeclaration::ListRelationship(list) => {
-                    build_multi_instance_list_relationship(name, list.object_type().as_ref(), instance_relationships, metadata, cache, losses)
+                AttributeDeclaration::Relationship(_) => build_multi_instance_relationship(name, declarations, instance_relationships, metadata, cache, losses),
+                AttributeDeclaration::ListRelationship(_) => {
+                    build_multi_instance_list_relationship(name, declarations, instance_relationships, metadata, cache, losses)
                 }
             };
         }
@@ -78,8 +76,8 @@ pub(crate) fn build_attribute(
             Some(build_geo_property(geometry, property_metadata(name, declaration, metadata, cache, losses)?))
         }
         AttributeDeclaration::VocabProperty(_) => {
-            let iri = take_vocab(values, key)?;
-            Some(build_vocab_property(iri, property_metadata(name, declaration, metadata, cache, losses)?))
+            let vocab = take_vocab(values, key)?;
+            Some(build_vocab_property(vocab, property_metadata(name, declaration, metadata, cache, losses)?))
         }
         AttributeDeclaration::ListProperty(_) => {
             let value = take_value(values, key)?;
@@ -96,9 +94,7 @@ pub(crate) fn build_attribute(
                 property_metadata(name, declaration, metadata, cache, losses)?,
             ))
         }
-        AttributeDeclaration::Relationship(relationship) => {
-            build_single_relationship(name, relationship.object_type().as_ref(), relationships, metadata, cache, losses)
-        }
+        AttributeDeclaration::Relationship(relationship) => build_single_relationship(name, relationship, relationships, metadata, cache, losses),
         AttributeDeclaration::ListRelationship(list) => {
             build_list_relationship_attribute(name, list.object_type().as_ref(), relationships, metadata, cache, losses)
         }
@@ -146,10 +142,10 @@ fn take_json(values: &mut AttributeValues, key: &str) -> Option<JsonPayload> {
     }
 }
 
-/// Takes the vocabulary IRI a single-instance `VocabProperty` declaration resolved to.
-fn take_vocab(values: &mut AttributeValues, key: &str) -> Option<IriBuf> {
+/// Takes the vocabulary values a single-instance `VocabProperty` declaration resolved to.
+fn take_vocab(values: &mut AttributeValues, key: &str) -> Option<Vec1<VocabTerm>> {
     match take_content(values, key)? {
-        AttributeContent::Vocab(iri) => Some(iri),
+        AttributeContent::Vocab(vocab) => Some(vocab),
         AttributeContent::Value(_) | AttributeContent::Json(_) | AttributeContent::Language(_) => None,
     }
 }

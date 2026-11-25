@@ -3,10 +3,12 @@ use crate::{
     store_action::StoreAction,
 };
 use ahash::AHashMap;
-use cassiopeia_ngsi_ld::entity::scope::{NgsiLdScope, ScopeMerge};
+use cassiopeia_ngsi_ld::entity::{
+    ngsi_ld_uri::NgsiLdUri,
+    scope::{NgsiLdScope, ScopeMerge},
+};
 use redb::{ReadableTable, Table, TableDefinition};
 use std::collections::hash_map::Entry;
-use urn_rs::Urn;
 
 /// The table holding each base id's merged scope set, keyed by the id's UTF-8 bytes.
 pub(crate) const SCOPES_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("scopes");
@@ -22,7 +24,7 @@ pub(crate) struct PendingScopes(AHashMap<Vec<u8>, NgsiLdScope>);
 
 impl PendingScopes {
     /// Merges one fragment's scopes into the pending set for its base id.
-    pub(crate) fn add(&mut self, base_id: &Urn, scope: NgsiLdScope) {
+    pub(crate) fn add(&mut self, base_id: &NgsiLdUri, scope: NgsiLdScope) {
         match self.0.entry(base_id.as_str().as_bytes().to_vec()) {
             Entry::Occupied(mut pending) => {
                 pending.get_mut().merge(scope);
@@ -70,7 +72,7 @@ impl PendingScopes {
 ///
 /// Returns [`EntityStoreError`](crate::entity_store::error::EntityStoreError) when the row cannot be
 /// read or decoded.
-pub(crate) fn read_scope(table: &impl ReadableTable<&'static [u8], &'static [u8]>, base_id: &Urn, db: &RedbDatabase) -> Result<Option<NgsiLdScope>> {
+pub(crate) fn read_scope(table: &impl ReadableTable<&'static [u8], &'static [u8]>, base_id: &NgsiLdUri, db: &RedbDatabase) -> Result<Option<NgsiLdScope>> {
     match table.get(base_id.as_str().as_bytes()).map_err(|e| db.err(e.into(), StoreAction::Read))? {
         Some(guard) => Ok(Some(rmp_serde::from_slice(guard.value())?)),
         None => Ok(None),

@@ -22,11 +22,10 @@ mod tests {
         writer::Writer,
     };
     use cassiopeia_common::{file_framing::FileFraming, representation::NgsiLdRepresentation};
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, context::ContextSource, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, context::ContextSource, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use std::num::NonZeroUsize;
     use tempfile::TempDir;
-    use urn_rs::Urn;
 
     #[test]
     fn the_public_surface_writes_an_entity_to_a_file() {
@@ -44,8 +43,8 @@ mod tests {
 
         writer
             .write(NgsiLdEntity::new(
-                "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-                NameBuf::new("Sensor").unwrap(),
+                "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+                NameBuf::new("Sensor").unwrap().into(),
             ))
             .unwrap();
         let stats = writer.finalize(RunOutcome::Committed).unwrap();

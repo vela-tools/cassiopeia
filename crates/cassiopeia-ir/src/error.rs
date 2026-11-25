@@ -1,6 +1,6 @@
+use cassiopeia_ngsi_ld::entity::invalid_uri::InvalidUri;
 use std::result;
 use thiserror::Error;
-use urn_rs::Error as UrnParseError;
 
 /// Failures that can arise while building or reading Cassiopeia's intermediate representation.
 #[derive(Debug, Error)]
@@ -9,9 +9,9 @@ pub enum IrError {
     #[error("An intermediate value could not be (de)serialized")]
     SerializationError(#[from] serde_json::Error),
 
-    /// A URN failed to parse or validate.
-    #[error("A URN could not be parsed or validated")]
-    UrnError(#[from] UrnParseError),
+    /// A URI failed to validate.
+    #[error("A URI could not be validated")]
+    Uri(#[from] InvalidUri),
 }
 
 /// Shorthand for a `Result` whose error is [`IrError`].
@@ -20,13 +20,13 @@ pub type Result<T> = result::Result<T, IrError>;
 #[cfg(test)]
 mod tests {
     use crate::error::IrError;
-    use urn_rs::Urn;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 
     #[test]
-    fn a_urn_parse_failure_converts_into_the_typed_variant() {
-        let parse_error = "not-a-urn".parse::<Urn>().expect_err("must reject");
+    fn a_uri_validation_failure_converts_into_the_typed_variant() {
+        let parse_error = "not-a-uri".parse::<NgsiLdUri>().expect_err("must reject");
         let error: IrError = parse_error.into();
-        assert!(matches!(error, IrError::UrnError(_)));
+        assert!(matches!(error, IrError::Uri(_)));
     }
 
     #[test]

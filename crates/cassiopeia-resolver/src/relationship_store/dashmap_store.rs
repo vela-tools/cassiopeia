@@ -8,11 +8,11 @@ use crate::{
 };
 use ahash::RandomState;
 use cassiopeia_ir::source_position::SourcePosition;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use dashmap::DashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 use tracing::info;
-use urn_rs::Urn;
 
 /// One target a parent was given, beside the key it was given under and the place in the source of
 /// the fragment that gave it.
@@ -28,7 +28,7 @@ struct StoredTarget {
     /// The relationship key the target was given under, interned.
     property: Arc<String>,
     /// The target.
-    child: Urn,
+    child: NgsiLdUri,
 }
 
 /// Per-parent relationship bucket. Most entities carry one to three targets, so an inline `SmallVec`
@@ -39,7 +39,7 @@ type ParentEntries = SmallVec<[StoredTarget; 3]>;
 
 /// In-memory relationship store using [`DashMap`] for lock-free concurrent access.
 ///
-/// One outer map keyed directly by the base parent [`Urn`] maps to a `SmallVec` of the targets the
+/// One outer map keyed directly by the base parent [`NgsiLdUri`] maps to a `SmallVec` of the targets the
 /// parent was given, each beside its key and its fragment's position. The fragments of one batch are
 /// written concurrently, so the targets are kept in the order the writes landed and put in the order
 /// of the source when the parent's relationships are read. Every observation of one id shares the
@@ -53,7 +53,7 @@ type ParentEntries = SmallVec<[StoredTarget; 3]>;
 /// every stored target reuses the same heap allocation for its key.
 #[derive(Debug, Clone)]
 pub struct DashMapRelationshipStore {
-    relationships: Arc<DashMap<Urn, ParentEntries, RandomState>>,
+    relationships: Arc<DashMap<NgsiLdUri, ParentEntries, RandomState>>,
     property_interner: Arc<DashMap<String, Arc<String>, RandomState>>,
 }
 
@@ -121,8 +121,8 @@ impl RelationshipStore for DashMapRelationshipStore {
         Ok(())
     }
 
-    fn assemble_relationships(&self, parent_urn: &Urn) -> Result<StoredRelationships> {
-        let entries = self.relationships.remove(parent_urn).map(|(_, entries)| entries).unwrap_or_default();
+    fn assemble_relationships(&self, parent_id: &NgsiLdUri) -> Result<StoredRelationships> {
+        let entries = self.relationships.remove(parent_id).map(|(_, entries)| entries).unwrap_or_default();
         Ok(joined_in_source_order(entries))
     }
 
@@ -154,10 +154,10 @@ mod tests {
         },
     };
     use cassiopeia_ir::source_position::SourcePosition;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use smallvec::SmallVec;
     use std::{mem, sync::Arc};
-    use urn_rs::Urn;
 
     #[test]
     fn honours_the_cross_backend_contract() {
@@ -168,16 +168,16 @@ mod tests {
     fn a_target_grows_by_half_its_position_and_a_parent_s_bucket_does_not_grow() {
         assert_eq!(
             mem::size_of::<StoredTarget>(),
-            mem::size_of::<(Arc<str>, Urn)>() + mem::size_of::<SourcePosition>() / 2
+            mem::size_of::<(Arc<str>, NgsiLdUri)>() + mem::size_of::<SourcePosition>() / 2
         );
-        assert!(mem::size_of::<ParentEntries>() < mem::size_of::<SmallVec<[(Arc<str>, Urn); 4]>>());
+        assert!(mem::size_of::<ParentEntries>() < mem::size_of::<SmallVec<[(Arc<str>, NgsiLdUri); 4]>>());
     }
 
     #[test]
     fn assembling_a_parent_drains_its_relationships_and_leaves_other_parents_stored() {
         let store = DashMapRelationshipStore::new();
-        let parent: Urn = "urn:ngsi-ld:Parent:1".parse().unwrap();
-        let other: Urn = "urn:ngsi-ld:Parent:2".parse().unwrap();
+        let parent: NgsiLdUri = "urn:ngsi-ld:Parent:1".parse().unwrap();
+        let other: NgsiLdUri = "urn:ngsi-ld:Parent:2".parse().unwrap();
         let mut written: Vec<RelationshipEdge> = edges(parent.as_str(), "hasPart", &["urn:ngsi-ld:Child:A"]);
         written.extend(edges(other.as_str(), "hasPart", &["urn:ngsi-ld:Child:B"]));
 

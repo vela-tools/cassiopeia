@@ -1,19 +1,44 @@
 use crate::{attribute_content::AttributeContent, attribute_metadata::AttributeMetadata};
 use cassiopeia_ngsi_ld::{
-    entity::{attribute::NgsiLdAttributeKind, name::NameBuf, value_type::ValueType},
+    entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, name::NameBuf, value_type::ValueType},
     value::types::Value,
 };
 use foldhash::fast::RandomState;
 use getset::Getters;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::slice;
+use vec1::Vec1;
 
 /// A set of resolved sub-attributes, keyed by name in declaration order.
 ///
 /// The keys are sub-attribute names a mapping declared (trusted configuration rather than
 /// attacker-controlled input), and every attribute of every record builds and probes one of these,
 /// so it hashes with `foldhash` rather than the standard library's `SipHash`.
-pub type SubAttributes = IndexMap<NameBuf, SubAttribute, RandomState>;
+pub type SubAttributes = IndexMap<NameBuf, SubAttributeInstances, RandomState>;
+
+/// What one sub-attribute name resolved to: the one sub-attribute its declaration gave, or the
+/// instances of a multi-attribute declared beneath an attribute (ETSI GS CIM 009 v1.9.1 clause 4.5.5
+/// and Table 5.2.5-1 note 1), in declaration order.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum SubAttributeInstances {
+    /// The one sub-attribute a single declaration resolved to, boxed so the enum is no larger than a
+    /// list of instances.
+    Single(Box<SubAttribute>),
+    /// The instances of a multi-attribute that resolved to something, at least one.
+    Multiple(Vec1<SubAttribute>),
+}
+
+impl SubAttributeInstances {
+    /// Every sub-attribute resolved, in declaration order.
+    #[must_use]
+    pub fn instances(&self) -> &[SubAttribute] {
+        match self {
+            SubAttributeInstances::Single(sub) => slice::from_ref(sub.as_ref()),
+            SubAttributeInstances::Multiple(instances) => instances.as_slice(),
+        }
+    }
+}
 
 /// One sub-attribute resolved for an NGSI-LD attribute, carrying the kind it was declared as.
 ///
@@ -28,14 +53,13 @@ pub type SubAttributes = IndexMap<NameBuf, SubAttribute, RandomState>;
 /// own `geometry` policy produced, and a temporal one as the instant it read, so no later stage has to
 /// parse either again.
 ///
-/// A sub-attribute is single-instance: unlike a top-level attribute it has no `datasetId`-keyed
-/// instances (ETSI GS CIM 009 v1.9.1 clause 4.5.5 admits multiple instances only on top-level
-/// attributes), so its own qualifiers and sub-attributes are one [`AttributeMetadata`] rather than a
-/// [`MetadataStorage`](crate::metadata::MetadataStorage).
+/// Each instance of a multi-attribute sub-attribute is one `SubAttribute` of its own (see
+/// [`SubAttributeInstances`]), so its own qualifiers and sub-attributes are one [`AttributeMetadata`]
+/// rather than a [`MetadataStorage`](crate::metadata::MetadataStorage).
 ///
 /// A sub-attribute may also be a Relationship or `ListRelationship` (a relationship carried by
 /// another attribute, ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3): its `value` then holds the
-/// object URN, or the array of object URNs, and `object_type` names the target entity type. For the
+/// object URI, or the array of object URIs, and `object_type` names the types of the target entities. For the
 /// Property family `object_type` is `None`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Getters)]
 #[getset(get = "pub")]
@@ -49,7 +73,7 @@ pub struct SubAttribute {
     value: AttributeContent,
     /// The target entity type of a Relationship/`ListRelationship` sub-attribute (its `objectType`,
     /// ETSI GS CIM 009 v1.9.1 clause 4.5.3); `None` for the Property family.
-    object_type: Option<NameBuf>,
+    object_type: Option<EntityTypes>,
     /// The datatype the declaration named for a Property-family sub-attribute's value (its
     /// `valueType`, ETSI GS CIM 009 v1.9.1 clause 4.5.2); `None` for a relationship, which has none.
     value_type: Option<ValueType>,
@@ -81,7 +105,7 @@ impl SubAttribute {
     /// Builds a relationship sub-attribute, carrying the target entity type its `objectType`
     /// serializes to (ETSI GS CIM 009 v1.9.1 clause 4.5.3).
     #[must_use]
-    pub const fn new_relationship(kind: NgsiLdAttributeKind, value: Value, object_type: Option<NameBuf>, metadata: AttributeMetadata) -> SubAttribute {
+    pub const fn new_relationship(kind: NgsiLdAttributeKind, value: Value, object_type: Option<EntityTypes>, metadata: AttributeMetadata) -> SubAttribute {
         SubAttribute {
             kind,
             value: AttributeContent::Value(value),
@@ -98,7 +122,7 @@ mod tests {
         attribute_content::AttributeContent,
         attribute_metadata::AttributeMetadata,
         qualifier_values::QualifierValues,
-        sub_attribute::{SubAttribute, SubAttributes},
+        sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
     };
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ngsi_ld::{
@@ -120,7 +144,7 @@ mod tests {
             AttributeMetadata::default(),
         );
         let mut subs = SubAttributes::default();
-        subs.insert(name("accuracy"), inner);
+        subs.insert(name("accuracy"), SubAttributeInstances::Single(Box::new(inner)));
         let nested = AttributeMetadata::new(QualifierValues::default(), subs);
         let outer = SubAttribute::new(
             NgsiLdAttributeKind::VocabProperty,
@@ -134,7 +158,13 @@ mod tests {
             &AttributeContent::Value(Value::try_from(json!("https://example.org/level/high")).unwrap())
         );
         assert_eq!(
-            *outer.metadata().sub_attributes().get(&name("accuracy")).expect("nested sub-attribute").kind(),
+            *outer
+                .metadata()
+                .sub_attributes()
+                .get(&name("accuracy"))
+                .expect("nested sub-attribute")
+                .instances()[0]
+                .kind(),
             NgsiLdAttributeKind::Property
         );
     }
@@ -169,12 +199,12 @@ mod tests {
         let sub = SubAttribute::new_relationship(
             NgsiLdAttributeKind::Relationship,
             Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap(),
-            Some(name("Character")),
+            Some(name("Character").into()),
             AttributeMetadata::default(),
         );
 
         assert_eq!(*sub.kind(), NgsiLdAttributeKind::Relationship);
-        assert_eq!(sub.object_type().as_ref().map(NameBuf::as_str), Some("Character"));
+        assert_eq!(sub.object_type().as_ref().map(ToString::to_string).as_deref(), Some("Character"));
         assert_eq!(
             sub.value(),
             &AttributeContent::Value(Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap())
@@ -225,7 +255,7 @@ mod tests {
         let sub = SubAttribute::new_relationship(
             NgsiLdAttributeKind::ListRelationship,
             Value::try_from(json!(["urn:ngsi-ld:Person:1", "urn:ngsi-ld:Person:2"])).unwrap(),
-            Some(name("Person")),
+            Some(name("Person").into()),
             AttributeMetadata::default(),
         );
         let encoded = serde_json::to_string(&sub).expect("serializes");

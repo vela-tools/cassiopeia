@@ -50,6 +50,17 @@ pub enum ExtractorCode {
     /// An attribute's `datasetId` was neither an absolute URI nor `@none`, so the instance carrying
     /// it, or the attribute, was dropped.
     DatasetIdNotAUri,
+    /// A `VocabProperty`'s `vocab` value held whitespace or started with `@`, so it is no term,
+    /// compact IRI or IRI (ETSI GS CIM 009 v1.9.1 clause 4.5.20.2), and the attribute was dropped.
+    VocabUnreadable,
+    /// A boolean, an array or an object was inserted into a composite `datasetId` or `vocab`
+    /// template, whose text would name what the source never named, so the instance, or the
+    /// attribute, was dropped.
+    UriValueNotText,
+    /// Two instances of one attribute resolved in one record to the same `datasetId`, or both to
+    /// the default instance (ETSI GS CIM 009 v1.9.1 clause 4.5.5), so every instance after the first
+    /// was dropped.
+    DatasetIdDuplicate,
 }
 
 #[cfg(test)]
@@ -73,5 +84,8 @@ mod tests {
         assert_eq!(ExtractorCode::NumberUnreadable.to_string(), "number-unreadable");
         assert_eq!(ExtractorCode::ValueOnlyNull.to_string(), "value-only-null");
         assert_eq!(ExtractorCode::DatasetIdNotAUri.to_string(), "dataset-id-not-a-uri");
+        assert_eq!(ExtractorCode::VocabUnreadable.to_string(), "vocab-unreadable");
+        assert_eq!(ExtractorCode::UriValueNotText.to_string(), "uri-value-not-text");
+        assert_eq!(ExtractorCode::DatasetIdDuplicate.to_string(), "dataset-id-duplicate");
     }
 }

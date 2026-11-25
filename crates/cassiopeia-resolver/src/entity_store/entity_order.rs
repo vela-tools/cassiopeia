@@ -1,7 +1,7 @@
 use cassiopeia_ir::source_position::SourcePosition;
 use rayon::prelude::*;
 
-/// Orders entity ids, as `Urn`s or as their text, by the position of each one's first record, the
+/// Orders entity ids, as `NgsiLdUri`s or as their text, by the position of each one's first record, the
 /// order a store hands its entities on in.
 ///
 /// Every fragment of a run stands at a position of its own, so two ids share a first position only
@@ -20,10 +20,10 @@ pub(crate) fn in_source_order<Id: AsRef<str> + Send>(mut firsts: Vec<(SourcePosi
 mod tests {
     use crate::entity_store::entity_order::in_source_order;
     use cassiopeia_ir::source_position::SourcePosition;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -63,6 +63,6 @@ mod tests {
 
     #[test]
     fn no_ids_order_into_none() {
-        assert_eq!(in_source_order(Vec::<(SourcePosition, Urn)>::new()), Vec::<Urn>::new());
+        assert_eq!(in_source_order(Vec::<(SourcePosition, NgsiLdUri)>::new()), Vec::<NgsiLdUri>::new());
     }
 }

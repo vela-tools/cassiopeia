@@ -5,7 +5,7 @@ use cassiopeia_expander::error::ExpanderError;
 use cassiopeia_extractor::error::ExtractionError;
 use cassiopeia_ingestor::error::IngestorError;
 use cassiopeia_mapping::error::MappingError;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use cassiopeia_profiler::error::ProfilerError;
 use cassiopeia_resolver::{entity_store::error::EntityStoreError, error::ResolverError, relationship_store::error::RelationshipStoreError};
 use cassiopeia_sensorthings::{read_kind::ReadKind, service_root::ServiceRoot};
@@ -17,7 +17,6 @@ use cassiopeia_writer::error::WriterError;
 use std::{io, path::PathBuf, result};
 use thiserror::Error;
 use url::Url;
-use urn_rs::Urn;
 
 /// A failure that aborts a pipeline run.
 ///
@@ -80,9 +79,9 @@ pub enum PipelineError {
     #[error("No schema found for entity {entity_id} of type '{entity_type}' under strict validation")]
     ValidationSchemaMissing {
         /// The entity whose type had no schema.
-        entity_id: Urn,
+        entity_id: NgsiLdUri,
         /// The entity type whose schema was absent.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
     },
 
     /// A series temporal representation was configured against a Context Broker whose operation is not

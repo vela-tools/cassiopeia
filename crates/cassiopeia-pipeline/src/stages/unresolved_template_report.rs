@@ -2,7 +2,7 @@ use crate::stages::refusal_code::reading_code;
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
-    context_field::{ContextField, minted_id},
+    context_field::{ContextField, entity_iri},
     diagnostic::Diagnostic,
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
@@ -35,7 +35,7 @@ pub(crate) fn unresolved_template_diagnostic(
     UnresolvedDeclaration { declaration: attribute, .. }: UnresolvedDeclaration<NameBuf>,
     record: &UnresolvedTemplate,
 ) -> Diagnostic {
-    let entities = minted_id(&record.entity).map(|first| ContextField::Entities {
+    let entities = entity_iri(&record.entity).map(|first| ContextField::Entities {
         first,
         additional: record.occurrences.get() - 1,
     });
@@ -68,17 +68,16 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_unresolved_templates::unresolved_templates::UnresolvedTemplates;
     use pretty_assertions::assert_eq;
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 

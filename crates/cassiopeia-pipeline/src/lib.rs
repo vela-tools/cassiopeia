@@ -26,6 +26,7 @@ mod lane_failure;
 pub mod local_context_error;
 mod mapping_finding_report;
 mod mapping_loading;
+mod mapping_version;
 mod memory_sampler;
 pub mod observer;
 mod phase1;

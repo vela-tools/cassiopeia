@@ -46,16 +46,15 @@ fn nonconformance_error(diagnostics: ValidationDiagnostics, entity: &NgsiLdEntit
 #[cfg(test)]
 mod tests {
     use crate::{error::PipelineError, stages::validation_abort::abort_error};
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_validator::{
         error::ValidatorError,
         schema_verdict::{ValidationDiagnostics, ValidationOutcome},
     };
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     fn entity() -> NgsiLdEntity {
-        NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(), NameBuf::new("Sensor").unwrap())
+        NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Sensor").unwrap().into())
     }
 
     #[test]

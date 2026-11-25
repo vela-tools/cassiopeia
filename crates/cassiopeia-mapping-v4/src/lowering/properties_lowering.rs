@@ -12,6 +12,8 @@ use cassiopeia_mapping::{
     declaration_trail::{DeclarationTrail, Nesting},
     document::{
         attribute_declaration::SubAttributes,
+        attribute_instances::AttributeInstances,
+        dataset_id_declaration::DatasetIdDeclaration,
         qualifiers::{QualifierDeclaration, Qualifiers},
         template_form::Written,
     },
@@ -58,7 +60,7 @@ impl DeclarationLowering<'_> {
                         property.value_type().as_ref(),
                     )? {
                         // The model owns its names, held apart from the document they are read from.
-                        sub_attributes.insert((*key).clone(), declaration);
+                        sub_attributes.insert((*key).clone(), AttributeInstances::Single(Box::new(declaration)));
                     }
                     continue;
                 }
@@ -66,7 +68,7 @@ impl DeclarationLowering<'_> {
             *slot = self.qualifier(&frame, key, property)?;
         }
         Ok(QualifiedProperties {
-            qualifiers: Qualifiers::new(dataset_id, observed_at, expires_at),
+            qualifiers: Qualifiers::new(dataset_id.map(DatasetIdDeclaration::V4), observed_at, expires_at),
             unit_code: kept_unit_code,
             sub_attributes,
         })
@@ -151,12 +153,27 @@ mod tests {
     use cassiopeia_mapping::{
         conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
         declaration_site::DeclaringEntity,
-        document::{attribute_declaration::AttributeDeclaration, qualifiers::QualifierDeclaration, value_declaration::ValueDeclaration},
+        document::{
+            attribute_declaration::AttributeDeclaration,
+            attribute_instances::AttributeInstances,
+            dataset_id_declaration::DatasetIdDeclaration,
+            qualifiers::QualifierDeclaration,
+            template_form::Written,
+            value_declaration::ValueDeclaration,
+        },
     };
     use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::TemporalValueType};
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
+
+    /// The v4 `datasetId` a qualifier declaration lowered to, which every v4 one is.
+    fn v4_qualifier(dataset_id: &DatasetIdDeclaration<Written>) -> Option<&QualifierDeclaration<Written>> {
+        match dataset_id {
+            DatasetIdDeclaration::V4(qualifier) => Some(qualifier),
+            DatasetIdDeclaration::Uri(_) | DatasetIdDeclaration::DefaultInstance => None,
+        }
+    }
 
     /// The `properties` of `attribute`, lowered as those of the top-level attribute `temperature`.
     fn qualified(attribute: &Attribute, unit_code: UnitCode) -> (QualifiedProperties, Vec<IgnoredKey>) {
@@ -195,11 +212,21 @@ mod tests {
 
         assert_eq!(findings, []);
         assert_eq!(
-            qualified.qualifiers.dataset_id().as_ref().map(QualifierDeclaration::value),
+            qualified
+                .qualifiers
+                .dataset_id()
+                .as_ref()
+                .and_then(v4_qualifier)
+                .map(QualifierDeclaration::value),
             Some(&template("urn:ngsi-ld:Dataset:main"))
         );
         assert_eq!(
-            qualified.qualifiers.dataset_id().as_ref().map(QualifierDeclaration::reading),
+            qualified
+                .qualifiers
+                .dataset_id()
+                .as_ref()
+                .and_then(v4_qualifier)
+                .map(QualifierDeclaration::reading),
             Some(PropertyConversion::One(ValueReading::Text))
         );
         assert_eq!(
@@ -252,10 +279,10 @@ mod tests {
         );
         let (qualified, findings) = qualified(&attribute, UnitCode::Kept);
         let names: Vec<&str> = qualified.sub_attributes.keys().map(NameBuf::as_str).collect();
-        let Some(AttributeDeclaration::Property(accuracy)) = qualified.sub_attributes.get("accuracy") else {
+        let Some(AttributeDeclaration::Property(accuracy)) = qualified.sub_attributes.get("accuracy").map(AttributeInstances::first) else {
             panic!("a Property sub-attribute");
         };
-        let Some(AttributeDeclaration::Property(confidence)) = qualified.sub_attributes.get("confidence") else {
+        let Some(AttributeDeclaration::Property(confidence)) = qualified.sub_attributes.get("confidence").map(AttributeInstances::first) else {
             panic!("a Property sub-attribute");
         };
 

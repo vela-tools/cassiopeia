@@ -40,15 +40,15 @@ mod tests {
         document::entity_label::EntityLabel,
         template::{entity_ids::EntityIds, produced_identifiers::ProducedIdentifiers},
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
     #[test]
     fn each_label_reads_the_identifier_or_the_identifiers_its_template_produced() {
         let (owner, countries) = (EntityLabel::new("owner").unwrap(), EntityLabel::new("countries").unwrap());
-        let owner_id: Urn = "urn:ngsi-ld:Organization:O1".parse().unwrap();
-        let country_ids: Vec<Urn> = ["urn:ngsi-ld:Country:SI", "urn:ngsi-ld:Country:AT"].map(|id| id.parse().unwrap()).to_vec();
+        let owner_id: NgsiLdUri = "urn:ngsi-ld:Organization:O1".parse().unwrap();
+        let country_ids: Vec<NgsiLdUri> = ["urn:ngsi-ld:Country:SI", "urn:ngsi-ld:Country:AT"].map(|id| id.parse().unwrap()).to_vec();
         let countries_produced = country_ids.iter().collect();
 
         let ids = EntityIds::new([

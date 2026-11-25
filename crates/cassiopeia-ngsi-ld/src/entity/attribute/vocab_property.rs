@@ -1,22 +1,24 @@
 use crate::entity::{
-    attribute::NestedAttributes,
+    attribute::{NestedAttributes, vocab_term::VocabTerm},
     dataset_id::DatasetId,
+    one_or_more,
     representation::{SerializeRepr, concise, normalized, simplified},
     value_type::ValueType,
 };
 use cassiopeia_common::representation::NgsiLdRepresentation;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
-use iri_rs::IriBuf;
 use serde::{Deserialize, Serialize, Serializer};
 use typed_builder::TypedBuilder;
+use vec1::Vec1;
 
 /// An NGSI-LD `VocabProperty` attribute (ETSI GS CIM 009 v1.9.1, clause 4.5.20).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, TypedBuilder)]
 pub struct NgsiLdVocabProperty {
-    /// The vocabulary IRI this term maps to.
-    #[serde(rename = "vocab")]
-    pub has_vocab: IriBuf,
+    /// The vocabulary values, in order (ETSI GS CIM 009 v1.9.1 clause 4.5.20.2): one is written as a
+    /// string, several as an array.
+    #[serde(with = "one_or_more")]
+    pub vocab: Vec1<VocabTerm>,
     /// The datatype the mapping declared for the value (ETSI GS CIM 009 v1.9.1 table 5.2.35-1).
     #[serde(rename = "valueType", default, skip_serializing_if = "Option::is_none")]
     #[builder(default)]
@@ -40,10 +42,10 @@ pub struct NgsiLdVocabProperty {
 }
 
 impl NgsiLdVocabProperty {
-    /// Builds a vocab property mapping to the given vocabulary IRI.
+    /// Builds a vocab property holding the vocabulary values `vocab`.
     #[must_use]
-    pub fn new(has_vocab: IriBuf) -> NgsiLdVocabProperty {
-        NgsiLdVocabProperty::builder().has_vocab(has_vocab).build()
+    pub fn new(vocab: Vec1<VocabTerm>) -> NgsiLdVocabProperty {
+        NgsiLdVocabProperty::builder().vocab(vocab).build()
     }
 }
 
@@ -59,13 +61,13 @@ impl SerializeRepr for NgsiLdVocabProperty {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::attribute::vocab_property::NgsiLdVocabProperty;
-    use iri_rs::IriBuf;
+    use crate::entity::attribute::{vocab_property::NgsiLdVocabProperty, vocab_term::VocabTerm};
     use pretty_assertions::assert_eq;
+    use vec1::vec1;
 
     #[test]
-    fn a_new_vocab_property_holds_its_iri() {
-        let property = NgsiLdVocabProperty::new(IriBuf::new("urn:ngsi-ld:vocab:x".to_string()).unwrap());
-        assert_eq!(property.has_vocab.to_string(), "urn:ngsi-ld:vocab:x");
+    fn a_new_vocab_property_holds_its_values() {
+        let property = NgsiLdVocabProperty::new(vec1![VocabTerm::new("urn:ngsi-ld:vocab:x").unwrap()]);
+        assert_eq!(property.vocab.first().as_str(), "urn:ngsi-ld:vocab:x");
     }
 }

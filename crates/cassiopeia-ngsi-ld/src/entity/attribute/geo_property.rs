@@ -1,5 +1,6 @@
 use crate::entity::{
     dataset_id::DatasetId,
+    ngsi_ld_uri::NgsiLdUri,
     representation::{SerializeRepr, concise, normalized, simplified},
     value_type::ValueType,
 };
@@ -8,7 +9,6 @@ use cassiopeia_geometry::geometry::NgsiLdGeometry;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 use typed_builder::TypedBuilder;
-use urn_rs::Urn;
 
 /// An NGSI-LD `GeoProperty` attribute (ETSI GS CIM 009 v1.9.1, clause 4.7).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TypedBuilder)]
@@ -34,7 +34,7 @@ pub struct NgsiLdGeoProperty {
     /// The broker-assigned instance identifier (a URI).
     #[serde(rename = "instanceId", skip_serializing_if = "Option::is_none")]
     #[builder(default)]
-    pub instance_id: Option<Urn>,
+    pub instance_id: Option<NgsiLdUri>,
 }
 
 impl NgsiLdGeoProperty {

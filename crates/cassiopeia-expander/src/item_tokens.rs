@@ -3,14 +3,32 @@ use cassiopeia_mapping::{
     document::{item_source::ItemSource, template_form::Compiled},
     template::{resolver::TemplateResolver, template_input::TemplateInput},
 };
+use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+use serde_json::Value as JsonValue;
 
 /// The items an `each` list gives for the record `input` reads, in order.
 ///
+/// A template's array gives its elements, and any other value one item; a null, as the value or as
+/// an element, gives none. A mapping format v4 list gives the identifier tokens of its source, each
+/// as text.
+///
 /// # Errors
 /// Returns [`IdError::Template`] when a template the items are read from fails to render.
-pub(crate) fn item_tokens(resolver: &TemplateResolver, items: &ItemSource<Compiled>, input: TemplateInput<'_>) -> Result<Vec<String>, IdError> {
+pub(crate) fn item_tokens(resolver: &TemplateResolver, items: &ItemSource<Compiled>, input: TemplateInput<'_>) -> Result<Vec<JsonValue>, IdError> {
     match items {
-        ItemSource::V4Tokens(templates) => resolver.resolve_tokens(templates.as_slice(), input).map_err(IdError::Template),
+        ItemSource::Template(template) => Ok(
+            match resolver.resolve(template, input, &mut OmittedNulls::default()).map_err(IdError::Template)? {
+                JsonValue::Array(items) => items.into_iter().filter(|item| !item.is_null()).collect(),
+                JsonValue::Null => Vec::new(),
+                item @ (JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Object(_)) => vec![item],
+            },
+        ),
+        ItemSource::V4Tokens(templates) => Ok(resolver
+            .resolve_tokens(templates.as_slice(), input)
+            .map_err(IdError::Template)?
+            .into_iter()
+            .map(JsonValue::String)
+            .collect()),
     }
 }
 
@@ -23,7 +41,7 @@ mod tests {
 
     /// The items the `each` list of the synthetic entity of a `ListRelationship` reading `source`
     /// gives for one record.
-    fn items_of(source: &str, data: &Value) -> Result<Vec<String>, IdError> {
+    fn items_of(source: &str, data: &Value) -> Result<Vec<Value>, IdError> {
         let document = format!(
             r#"{{
                 version: "v4",

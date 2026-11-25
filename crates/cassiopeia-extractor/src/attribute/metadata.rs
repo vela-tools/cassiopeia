@@ -9,7 +9,7 @@ use cassiopeia_ir::{
     attribute_metadata::AttributeMetadata,
     metadata::MetadataStorage,
     relationship_path::RelationshipPath,
-    sub_attribute::{SubAttribute, SubAttributes},
+    sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
 };
 use cassiopeia_mapping::{
     declaration_trail::{DeclarationTrail, Nesting},
@@ -22,6 +22,7 @@ use cassiopeia_mapping::{
 use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value};
 use compact_str::CompactString;
 use smallvec::SmallVec;
+use vec1::Vec1;
 
 /// Extracts an attribute's qualifiers and sub-attributes into metadata storage.
 pub(crate) struct MetadataExtractor;
@@ -141,17 +142,16 @@ impl MetadataExtractor {
                 continue;
             }
             let resolved = match sub {
-                AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) if ctx.relationships.nested().is_some() => {
-                    Self::resolve_nested_relationship(ctx, path, name, sub)?
+                AttributeInstances::Single(declaration) => {
+                    Self::resolve_sub_attribute(ctx, path, name, declaration)?.map(|sub| SubAttributeInstances::Single(Box::new(sub)))
                 }
-                AttributeDeclaration::Property(_)
-                | AttributeDeclaration::GeoProperty(_)
-                | AttributeDeclaration::LanguageProperty(_)
-                | AttributeDeclaration::VocabProperty(_)
-                | AttributeDeclaration::ListProperty(_)
-                | AttributeDeclaration::JsonProperty(_)
-                | AttributeDeclaration::Relationship(_)
-                | AttributeDeclaration::ListRelationship(_) => Self::resolve_valued(ctx, path, name, sub)?,
+                AttributeInstances::Multiple(declarations) => {
+                    let mut instances = Vec::with_capacity(declarations.len());
+                    for declaration in declarations {
+                        instances.extend(Self::resolve_sub_attribute(ctx, path, name, declaration)?);
+                    }
+                    Vec1::try_from_vec(instances).ok().map(SubAttributeInstances::Multiple)
+                }
             };
             if let Some(resolved) = resolved {
                 // The map owns its key, which is only borrowed from the mapping's declaration.
@@ -159,6 +159,24 @@ impl MetadataExtractor {
             }
         }
         Ok(sub_attributes)
+    }
+
+    /// Resolves one sub-attribute declaration, or one instance of a multi-attribute declared as a
+    /// sub-attribute, or `None` when it resolves to nothing.
+    fn resolve_sub_attribute(ctx: &ResolutionContext, path: &[NameBuf], name: &NameBuf, sub: &AttributeDeclaration<Compiled>) -> Result<Option<SubAttribute>> {
+        match sub {
+            AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) if ctx.relationships.nested().is_some() => {
+                Self::resolve_nested_relationship(ctx, path, name, sub)
+            }
+            AttributeDeclaration::Property(_)
+            | AttributeDeclaration::GeoProperty(_)
+            | AttributeDeclaration::LanguageProperty(_)
+            | AttributeDeclaration::VocabProperty(_)
+            | AttributeDeclaration::ListProperty(_)
+            | AttributeDeclaration::JsonProperty(_)
+            | AttributeDeclaration::Relationship(_)
+            | AttributeDeclaration::ListRelationship(_) => Self::resolve_valued(ctx, path, name, sub),
+        }
     }
 
     /// Resolves a sub-attribute that holds a value of its own, with its own metadata beneath it, or

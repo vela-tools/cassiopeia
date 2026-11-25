@@ -10,12 +10,18 @@ use crate::{
     transformation::Transformation,
 };
 use cassiopeia_ngsi_ld::{
-    entity::{attribute::NgsiLdAttributeKind, attribute_path::AttributePath, context::ContextSource, name::NameBuf, value_type::ValueType},
+    entity::{
+        attribute::NgsiLdAttributeKind,
+        attribute_path::AttributePath,
+        context::ContextSource,
+        entity_types::EntityTypes,
+        name::NameBuf,
+        value_type::ValueType,
+    },
     value::types::TemporalValueType,
 };
 use cassiopeia_value_type_expansion::{error::ExpansionError, expanded_value_types::ExpandedValueTypes, value_type_expander::ValueTypeExpander};
 use indexmap::IndexMap;
-use std::slice;
 
 /// The time value data types of ETSI GS CIM 009 v1.9.1 clause 4.6.3, which a declared `valueType` may
 /// name.
@@ -76,7 +82,7 @@ fn check_template(template: &CompiledEntityTemplate, expander: &ValueTypeExpande
 
 /// Checks `declarations`, made by an entity of `entity_type`, against the `@context` its entities
 /// are written with. Nothing is expanded when there are none.
-fn check_declarations(declarations: &[Declaration<'_>], entity_type: &NameBuf, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
+fn check_declarations(declarations: &[Declaration<'_>], entity_type: &EntityTypes, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
     let Some(first) = declarations.first() else {
         return Ok(());
     };
@@ -130,8 +136,8 @@ fn collect_level<'a>(
 
 /// Gathers every `valueType` the sub-attributes `sub_attributes` declare, to any depth.
 fn collect_sub_attributes<'a>(owners: Option<&DeclarationTrail<'_>>, sub_attributes: &'a SubAttributes<Compiled>, declarations: &mut Vec<Declaration<'a>>) {
-    for (name, declaration) in sub_attributes {
-        collect_level(owners, name, slice::from_ref(declaration), declarations);
+    for (name, instances) in sub_attributes {
+        collect_level(owners, name, instances.declarations(), declarations);
     }
 }
 

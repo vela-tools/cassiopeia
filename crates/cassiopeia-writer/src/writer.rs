@@ -82,10 +82,9 @@ mod tests {
         run_outcome::RunOutcome,
         writer::{Writer, WriterStats},
     };
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use std::time::Duration;
-    use urn_rs::Urn;
 
     /// A writer that counts every entity it is handed, to exercise the default batch method.
     #[derive(Default)]
@@ -116,8 +115,8 @@ mod tests {
     fn the_default_batch_writes_every_entity() {
         let mut writer = CountingWriter::default();
         let entities = vec![
-            NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(), NameBuf::new("Sensor").unwrap()),
-            NgsiLdEntity::new("urn:ngsi-ld:Sensor:2".parse::<Urn>().unwrap(), NameBuf::new("Sensor").unwrap()),
+            NgsiLdEntity::new("urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Sensor").unwrap().into()),
+            NgsiLdEntity::new("urn:ngsi-ld:Sensor:2".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Sensor").unwrap().into()),
         ];
 
         writer.write_batch(entities).unwrap();

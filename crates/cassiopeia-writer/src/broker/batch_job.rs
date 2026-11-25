@@ -9,16 +9,15 @@ pub struct BatchJob {
 #[cfg(test)]
 mod tests {
     use crate::broker::batch_job::BatchJob;
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     #[test]
     fn a_job_carries_the_entities_it_was_built_with() {
         let job = BatchJob {
             entities: vec![NgsiLdEntity::new(
-                "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-                NameBuf::new("Sensor").unwrap(),
+                "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+                NameBuf::new("Sensor").unwrap().into(),
             )],
         };
 

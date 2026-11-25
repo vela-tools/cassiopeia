@@ -7,7 +7,8 @@ use crate::{
     entity::{
         attribute::NestedAttributes,
         dataset_id::DatasetId,
-        name::NameBuf,
+        entity_types::EntityTypes,
+        ngsi_ld_uri::NgsiLdUri,
         representation::{DisplayStr, ReprAdapter},
         value_type::ValueType,
     },
@@ -17,7 +18,6 @@ use cassiopeia_common::representation::NgsiLdRepresentation;
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 use serde::ser::SerializeMap;
-use urn_rs::Urn;
 
 /// Writes `valueType`: the one the mapping declared, or else the one a time value implies.
 ///
@@ -85,7 +85,7 @@ pub(crate) fn serialize_dataset_id<M: SerializeMap>(map: &mut M, dataset_id: Opt
 ///
 /// # Errors
 /// Returns the serializer's error if the instance id cannot be serialized.
-pub(crate) fn serialize_instance_id<M: SerializeMap>(map: &mut M, instance_id: Option<&Urn>) -> Result<(), M::Error> {
+pub(crate) fn serialize_instance_id<M: SerializeMap>(map: &mut M, instance_id: Option<&NgsiLdUri>) -> Result<(), M::Error> {
     if let Some(instance_id) = instance_id {
         map.serialize_entry("instanceId", &DisplayStr(instance_id))?;
     }
@@ -96,9 +96,9 @@ pub(crate) fn serialize_instance_id<M: SerializeMap>(map: &mut M, instance_id: O
 ///
 /// # Errors
 /// Returns the serializer's error if the object type cannot be serialized.
-pub(crate) fn serialize_object_type<M: SerializeMap>(map: &mut M, object_type: Option<&NameBuf>) -> Result<(), M::Error> {
+pub(crate) fn serialize_object_type<M: SerializeMap>(map: &mut M, object_type: Option<&EntityTypes>) -> Result<(), M::Error> {
     if let Some(object_type) = object_type {
-        map.serialize_entry("objectType", &DisplayStr(object_type))?;
+        map.serialize_entry("objectType", object_type)?;
     }
     Ok(())
 }

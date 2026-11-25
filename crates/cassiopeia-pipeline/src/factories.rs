@@ -8,7 +8,7 @@ use cassiopeia_manifest::output::{context_delivery::ContextDelivery as ManifestC
 use cassiopeia_mapping::template::resolver::TemplateResolver;
 use cassiopeia_ngsi_ld::{
     data_model::DataModelRepository,
-    entity::{context::ContextSource, name::NameBuf},
+    entity::{context::ContextSource, entity_types::EntityTypes},
 };
 use cassiopeia_reporter::reporter::ProgressStage;
 use cassiopeia_resolver::{
@@ -134,7 +134,11 @@ impl Pipeline {
     /// run's qualified data models, so a catalog schema stored at `<folder>/<repository>/<Type>.json`
     /// is found rather than only a flat `<folder>/<Type>.json`. The `custom_schemas` map carries an
     /// explicit schema file for each type that requested one, overriding that convention.
-    pub(crate) fn create_validator(&self, repositories: HashMap<NameBuf, DataModelRepository>, custom_schemas: HashMap<NameBuf, PathBuf>) -> SchemaValidator {
+    pub(crate) fn create_validator(
+        &self,
+        repositories: HashMap<EntityTypes, DataModelRepository>,
+        custom_schemas: HashMap<EntityTypes, PathBuf>,
+    ) -> SchemaValidator {
         SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: self.config.schemas_folder.clone(),
             repositories,

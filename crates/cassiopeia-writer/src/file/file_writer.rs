@@ -11,7 +11,7 @@ use cassiopeia_common::{
     file_framing::FileFraming,
     representation::NgsiLdRepresentation,
 };
-use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, context::ContextSource, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, context::ContextSource, entity_types::EntityTypes};
 use rayon::prelude::*;
 use std::{collections::hash_map::Entry, fs, mem, num::NonZeroUsize, path::PathBuf, time::Duration};
 
@@ -63,7 +63,7 @@ const fn file_extension(framing: FileFraming, has_context: bool) -> &'static str
 /// input order. Memory is therefore proportional to the batch rather than the whole dataset.
 pub struct FileWriter {
     output_dir: PathBuf,
-    sinks: AHashMap<NameBuf, EntityTypeSink>,
+    sinks: AHashMap<EntityTypes, EntityTypeSink>,
     pending: Vec<NgsiLdEntity>,
     batch_size: NonZeroUsize,
     written_count: usize,
@@ -82,7 +82,7 @@ const INITIAL_SIZE_ESTIMATE: usize = 256;
 
 /// One entity after context resolution and JSON serialization, ready for ordered output.
 struct PreparedEntity {
-    entity_type: NameBuf,
+    entity_type: EntityTypes,
     extension: &'static str,
     serialized: Vec<u8>,
 }
@@ -267,12 +267,12 @@ mod tests {
         NgsiLdEntity,
         context::{ContextSource, NgsiLdContext},
         name::NameBuf,
+        ngsi_ld_uri::NgsiLdUri,
     };
     use pretty_assertions::assert_eq;
     use std::{fs, num::NonZeroUsize};
     use tempfile::TempDir;
     use url::Url;
-    use urn_rs::Urn;
 
     fn writer(directory: &TempDir) -> FileWriter {
         framed_writer(directory, FileFraming::Array, ContextSource::None)
@@ -305,7 +305,7 @@ mod tests {
     }
 
     fn entity(entity_type: &str, id: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new(entity_type).unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new(entity_type).unwrap().into())
     }
 
     #[test]

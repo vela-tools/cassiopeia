@@ -99,7 +99,7 @@ impl TemplateTable {
     /// Notes every `observedAt` the sub-attributes of `declaration` declare, to any depth, all of
     /// which qualify the top-level attribute `attribute`.
     fn note_sub_attributes(&mut self, attribute: &NameBuf, declaration: &AttributeDeclaration<Written>) {
-        for sub in declaration.sub_attributes().values() {
+        for sub in declaration.sub_attributes().values().flat_map(AttributeInstances::declarations) {
             self.note_qualifier(attribute, sub.qualifiers().observed_at().as_ref());
             self.note_sub_attributes(attribute, sub);
         }
@@ -133,8 +133,7 @@ impl TemplateTable {
 }
 
 /// The template an `observedAt` reads its instant with: its template, or the JSON text of any other
-/// value it declares, so an epoch written as a number reads as one; one built member by member reads
-/// none.
+/// value it declares, so an epoch written as a number reads as one; a structured one reads none.
 fn observed_template(value: &ValueDeclaration<Written>) -> Option<TemplateSource> {
     match value {
         ValueDeclaration::Template(template) => Some(template.clone()),
@@ -150,7 +149,7 @@ fn observed_template(value: &ValueDeclaration<Written>) -> Option<TemplateSource
                 .collect();
             Some(TemplateSource::new(JsonValue::Array(parts).to_string()))
         }
-        ValueDeclaration::Members(_) => None,
+        ValueDeclaration::Object(_) | ValueDeclaration::Array(_) | ValueDeclaration::Members(_) => None,
     }
 }
 

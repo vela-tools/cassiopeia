@@ -9,9 +9,9 @@ use crate::entity::{
         relationship::NgsiLdRelationship,
         vocab_property::NgsiLdVocabProperty,
     },
+    one_or_more::OneOrMore,
     representation::{
         DisplaySeq,
-        DisplayStr,
         qualifiers::{
             serialize_dataset_id,
             serialize_expires_at,
@@ -62,24 +62,26 @@ pub fn serialize_property<S: Serializer>(prop: &NgsiLdProperty, serializer: S) -
     map.end()
 }
 
-/// Serializes a Relationship in the concise representation, collapsing to the bare object URN when
-/// it carries no metadata.
+/// Serializes a Relationship in the concise representation, collapsing to the bare object URI when
+/// it carries one object and no metadata. Several objects keep the object form, since a bare array
+/// would read as the instances of a multi-attribute (ETSI GS CIM 009 v1.9.1 clause 4.5.5).
 ///
 /// # Errors
 /// Returns the serializer's error if serialization fails.
 pub fn serialize_relationship<S: Serializer>(rel: &NgsiLdRelationship, serializer: S) -> Result<S::Ok, S::Error> {
-    let has_metadata = rel.object_type.is_some()
+    let has_metadata = rel.object.len() > 1
+        || rel.object_type.is_some()
         || rel.observed_at.is_some()
         || rel.expires_at.is_some()
         || rel.dataset_id.is_some()
         || rel.instance_id.is_some()
         || !rel.attributes.is_empty();
     if !has_metadata {
-        return serializer.collect_str(&rel.object);
+        return serializer.collect_str(rel.object.first());
     }
 
     let mut map = serializer.serialize_map(None)?;
-    map.serialize_entry("object", &DisplayStr(&rel.object))?;
+    map.serialize_entry("object", &OneOrMore(&rel.object))?;
     serialize_object_type(&mut map, rel.object_type.as_ref())?;
     serialize_observed_at(&mut map, rel.observed_at.as_ref())?;
     serialize_expires_at(&mut map, rel.expires_at.as_ref())?;
@@ -152,7 +154,7 @@ pub fn serialize_language_property<S: Serializer>(prop: &NgsiLdLanguageProperty,
 /// Returns the serializer's error if serialization fails.
 pub fn serialize_vocab_property<S: Serializer>(prop: &NgsiLdVocabProperty, serializer: S) -> Result<S::Ok, S::Error> {
     let mut map = serializer.serialize_map(None)?;
-    map.serialize_entry("vocab", &DisplayStr(&prop.has_vocab))?;
+    map.serialize_entry("vocab", &OneOrMore(&prop.vocab))?;
     serialize_value_type(&mut map, prop.value_type.as_ref(), None)?;
     serialize_observed_at(&mut map, prop.observed_at.as_ref())?;
     serialize_expires_at(&mut map, prop.expires_at.as_ref())?;

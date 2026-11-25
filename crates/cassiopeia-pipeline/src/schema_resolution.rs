@@ -6,7 +6,7 @@ use cassiopeia_collector::{downloader::Downloader, error::CollectorError};
 use cassiopeia_common::{masked_url::MaskedUrl, request_header::RequestHeaders, schema_source::SchemaSource, user_agent::UserAgent};
 use cassiopeia_expander::router::MappingRouter;
 use cassiopeia_manifest::mapping_binding::MappingBinding;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 use cassiopeia_reporter::reporter::MessageLog;
 use std::{
     collections::HashMap,
@@ -22,7 +22,7 @@ use url::Url;
 /// into.
 pub(crate) struct ResolvedSchemas {
     /// The explicit schema file for each entity type that named one, per-input or global.
-    pub(crate) by_type: HashMap<NameBuf, PathBuf>,
+    pub(crate) by_type: HashMap<EntityTypes, PathBuf>,
     /// Holds any downloaded remote schemas on disk. It is kept alive until validation finishes so
     /// lazy schema compilation can still read the files; dropping it deletes them. Never read
     /// directly: its only job is to own the directory for the run's lifetime.
@@ -127,7 +127,7 @@ impl<'a> SchemaDownloader<'a> {
 
     /// Resolves one source to an on-disk path: a local source is absolutized against `base`; a remote
     /// source is downloaded once into the run's temporary directory.
-    fn resolve(&mut self, source: &SchemaSource, base: &Path, entity_type: &NameBuf) -> Result<PathBuf> {
+    fn resolve(&mut self, source: &SchemaSource, base: &Path, entity_type: &EntityTypes) -> Result<PathBuf> {
         match source {
             SchemaSource::Local(path) => Ok(absolutize(base, path)),
             SchemaSource::Remote(url) => self.download(url, entity_type),
@@ -136,7 +136,7 @@ impl<'a> SchemaDownloader<'a> {
 
     /// Downloads a remote schema into the run's temporary directory, reusing the file a prior fetch of
     /// the same URL produced.
-    fn download(&mut self, url: &Url, entity_type: &NameBuf) -> Result<PathBuf> {
+    fn download(&mut self, url: &Url, entity_type: &EntityTypes) -> Result<PathBuf> {
         if let Some(existing) = self.fetched.get(url) {
             return Ok(existing.clone());
         }
@@ -195,7 +195,7 @@ mod tests {
     use cassiopeia_manifest::{input::ManifestInput, mapping_binding::MappingBinding};
     use cassiopeia_mapping::template::runner::TemplateRunner;
     use cassiopeia_mapping_v4::read::compile;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, name::NameBuf};
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use pretty_assertions::assert_eq;
     use std::{
@@ -265,7 +265,7 @@ mod tests {
 
         let resolved = resolve_custom_schemas(&loaded, None, &reporter, &user_agent(), &RUNNING).unwrap();
 
-        assert_eq!(resolved.by_type.get(&exoplanet()), Some(&PathBuf::from("/maps/e.json")));
+        assert_eq!(resolved.by_type.get(&EntityTypes::from(exoplanet())), Some(&PathBuf::from("/maps/e.json")));
     }
 
     #[test]
@@ -277,7 +277,7 @@ mod tests {
 
         let resolved = resolve_custom_schemas(&loaded, Some(&global), &reporter, &user_agent(), &RUNNING).unwrap();
 
-        assert_eq!(resolved.by_type.get(&exoplanet()), Some(&PathBuf::from("/schemas/g.json")));
+        assert_eq!(resolved.by_type.get(&EntityTypes::from(exoplanet())), Some(&PathBuf::from("/schemas/g.json")));
     }
 
     #[test]
@@ -290,7 +290,7 @@ mod tests {
         let resolved = resolve_custom_schemas(&loaded, Some(&global), &reporter, &user_agent(), &RUNNING).unwrap();
 
         // The per-input schema wins; the global one never reaches this type.
-        assert_eq!(resolved.by_type.get(&exoplanet()), Some(&PathBuf::from("/schemas/m.json")));
+        assert_eq!(resolved.by_type.get(&EntityTypes::from(exoplanet())), Some(&PathBuf::from("/schemas/m.json")));
     }
 
     #[test]
@@ -302,7 +302,7 @@ mod tests {
 
         let resolved = resolve_custom_schemas(&loaded, None, &reporter, &user_agent(), &RUNNING).unwrap();
 
-        let schema_path = &resolved.by_type[&exoplanet()];
+        let schema_path = &resolved.by_type[&EntityTypes::from(exoplanet())];
         assert_eq!(fs::read_to_string(schema_path).unwrap(), r#"{"type":"object","required":["mass"]}"#);
     }
 

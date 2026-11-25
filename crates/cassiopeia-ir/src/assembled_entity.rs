@@ -4,13 +4,12 @@ use crate::{
     observed_records::{ObservedRecords, RecordChoice},
 };
 use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, observation_slot::SlotIndex, template::run_variables::RunVariables};
-use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
+use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use getset::Getters;
 use serde_json::Value as JsonValue;
 use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
-use urn_rs::Urn;
 
 /// One source record paired with the entity template that renders it into attributes, and with the
 /// run variables of the input it came from.
@@ -81,8 +80,8 @@ pub type AssembledFragments = SmallVec<[AssembledFragment; 1]>;
 /// Each field is the [`AssembledEntity`] field of the same name.
 #[derive(Debug)]
 pub struct AssembledEntityParts {
-    /// The entity's base URN, shared by every fragment.
-    pub id: Urn,
+    /// The entity's base identifier, shared by every fragment.
+    pub id: NgsiLdUri,
     /// The entity's scope, when one was resolved.
     pub scope: Option<NgsiLdScope>,
     /// The entity's `expiresAt`, when one was resolved (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
@@ -103,8 +102,8 @@ pub struct AssembledEntityParts {
 #[derive(Debug, Clone, Getters)]
 #[getset(get = "pub")]
 pub struct AssembledEntity {
-    /// The entity's base URN, shared by every fragment.
-    id: Urn,
+    /// The entity's base identifier, shared by every fragment.
+    id: NgsiLdUri,
     /// The entity's scope, when one was resolved.
     scope: Option<NgsiLdScope>,
     /// The entity's `expiresAt`, when one was resolved (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
@@ -121,7 +120,7 @@ impl AssembledEntity {
     /// fragments.
     #[must_use]
     pub const fn new(
-        id: Urn,
+        id: NgsiLdUri,
         scope: Option<NgsiLdScope>,
         expires_at: Option<DateTime<Utc>>,
         relationships: EntityRelationships,
@@ -190,13 +189,12 @@ mod tests {
         template::{run_variables::RunVariables, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use chrono::{TimeZone, Utc};
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     fn template() -> Arc<CompiledEntityTemplate> {
         let document = r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "S-{{ id }}" }, attributes: { v: { source: "{{ v }}" } } }"#;
@@ -204,8 +202,8 @@ mod tests {
         Arc::clone(&mapping.entities()[0])
     }
 
-    fn urn() -> Urn {
-        "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap()
+    fn urn() -> NgsiLdUri {
+        "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap()
     }
 
     #[test]

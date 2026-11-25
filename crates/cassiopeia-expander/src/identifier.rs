@@ -1,38 +1,21 @@
 use crate::id_error::IdError;
 use cassiopeia_mapping::template::{resolver::TemplateResolver, template_input::TemplateInput, uri::compiled_uri_template::CompiledUriTemplate};
-use cassiopeia_uri_template::rendered_uri::RenderedUri;
-use urn_rs::Urn;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 
-/// Renders a URI template for one record into the URN it names, or `None` when it names none.
+/// Renders a URI template for one record into the URI it names, or `None` when it names none.
 ///
 /// # Errors
-/// Returns [`IdError::Template`] when a template fails to render, [`IdError::Uri`] when the URI is
-/// not one, and [`IdError::NotUrn`] when it is an absolute URI but no URN.
-pub(crate) fn render_urn(resolver: &TemplateResolver, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Option<Urn>, IdError> {
-    resolver.resolve_uri(template, input)?.map(urn_of).transpose()
-}
-
-/// Renders a URI template in a list position for one record into the URNs it names, in order.
-///
-/// # Errors
-/// Returns the errors of [`render_urn`] for the first URI that fails.
-pub(crate) fn render_urns(resolver: &TemplateResolver, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Vec<Urn>, IdError> {
-    resolver.resolve_uri_list(template, input)?.into_iter().map(urn_of).collect()
-}
-
-/// The URN a rendered URI is, refusing an absolute URI of any other scheme.
-fn urn_of(uri: RenderedUri) -> Result<Urn, IdError> {
-    match uri {
-        RenderedUri::Urn(urn) => Ok(urn),
-        RenderedUri::Other(uri) => Err(IdError::NotUrn {
-            uri: uri.into_inner().into_boxed_str(),
-        }),
-    }
+/// Returns the [`IdError`] the failure is for a template reading the namespaces `template` reads
+/// (see [`IdError::rendering`]).
+pub(crate) fn render_uri(resolver: &TemplateResolver, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Option<NgsiLdUri>, IdError> {
+    resolver
+        .resolve_uri(template, input)
+        .map_err(|failure| IdError::rendering(failure, template.namespaces()))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{expander_fixture::compiled_with_resolver, identifier::render_urn};
+    use crate::{expander_fixture::compiled_with_resolver, identifier::render_uri};
     use cassiopeia_mapping::template::{run_variables::RunVariables, template_input::TemplateInput};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -50,7 +33,7 @@ mod tests {
             .replace("IDENTITY", identity),
         );
 
-        render_urn(&resolver, mapping.entities()[0].id(), TemplateInput::new(data, &RunVariables::none()))
+        render_uri(&resolver, mapping.entities()[0].id(), TemplateInput::new(data, &RunVariables::none()))
             .unwrap()
             .map(|urn| urn.to_string())
     }

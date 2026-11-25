@@ -1,5 +1,6 @@
 use crate::{
     attribute_builder::{build_list_relationship, build_relationship, list_relationship_instance, relationship_instance},
+    distinct_instances::{distinct_instances, renders_datasets},
     metadata::transform_metadata,
     qualifier_cache::QualifierCache,
     qualifier_losses::QualifierLosses,
@@ -8,28 +9,47 @@ use cassiopeia_ir::{
     metadata::EntityMetadata,
     relationships::{InstanceRelationships, Relationships},
 };
+use cassiopeia_mapping::document::{
+    attribute_declaration::AttributeDeclaration,
+    relationship_declaration::RelationshipDeclaration,
+    relationship_objects::RelationshipObjects,
+    template_form::Compiled,
+};
 use cassiopeia_ngsi_ld::entity::{
     attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper},
+    entity_types::EntityTypes,
     name::NameBuf,
+    ngsi_ld_uri::NgsiLdUri,
 };
+use vec1::Vec1;
 
-/// Builds a single-object Relationship from the first target URN, if any, and unless its `datasetId`
-/// is no URI.
+/// Builds a Relationship from its target URIs, if any, and unless its `datasetId` is no URI: the
+/// first target when one object template is declared, every target, in the order it was first read,
+/// when several are (ETSI GS CIM 009 v1.9.1 Table 5.2.6-1).
 pub(crate) fn build_single_relationship(
     name: &NameBuf,
-    object_type: Option<&NameBuf>,
+    declared: &RelationshipDeclaration<Compiled>,
     relationships: &mut Relationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
     losses: &QualifierLosses,
 ) -> Option<NgsiLdAttributeWrapper> {
-    let object = relationships.swap_remove(name.as_str())?.into_iter().next()?;
+    let objects = written_objects(declared.object(), relationships.swap_remove(name.as_str())?)?;
     let meta = transform_metadata(metadata, name, None, cache, losses)?;
 
-    Some(build_relationship(object, object_type.cloned(), meta))
+    Some(build_relationship(objects, declared.object_type().clone(), meta))
 }
 
-/// Builds a single `ListRelationship` over every target URN, carrying the attribute's shared
+/// The objects a Relationship declaring `declared` writes of the `targets` its records gave, or
+/// `None` when they gave none.
+fn written_objects(declared: &RelationshipObjects<Compiled>, targets: Vec<NgsiLdUri>) -> Option<Vec1<NgsiLdUri>> {
+    match declared {
+        RelationshipObjects::One(_) => targets.into_iter().next().map(Vec1::new),
+        RelationshipObjects::List(_) => Vec1::try_from_vec(targets).ok(),
+    }
+}
+
+/// Builds a single `ListRelationship` over every target URI, carrying the attribute's shared
 /// qualifiers and any sub-attributes qualifying the list as a whole (ETSI GS CIM 009 v1.9.1 clause
 /// 4.5.2.2), unless its `datasetId` is no URI.
 ///
@@ -38,7 +58,7 @@ pub(crate) fn build_single_relationship(
 /// one instance here.
 pub(crate) fn build_list_relationship_attribute(
     name: &NameBuf,
-    object_type: Option<&NameBuf>,
+    object_type: Option<&EntityTypes>,
     relationships: &mut Relationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
@@ -58,13 +78,13 @@ pub(crate) fn build_list_relationship_attribute(
 ///
 /// Each instance's object was minted under the instance's declaration index, and the extractor
 /// recorded the instance's metadata at that same index, so an instance whose source named no target
-/// is simply absent and every other instance still meets its own `datasetId`. A Relationship has a
-/// single object, so an instance carrying several keeps the first, as a plain Relationship does. An
-/// instance whose `datasetId` is no URI is dropped, since written without it, it would be the
-/// default instance (clause 4.5.5.1). When no instance survives, the attribute is omitted.
+/// is simply absent and every other instance still meets its own `datasetId`. Each instance writes
+/// the objects its own declaration says, as a plain Relationship does. An instance whose `datasetId`
+/// is no URI is dropped, since written without it, it would be the default instance (clause
+/// 4.5.5.1). When no instance survives, the attribute is omitted.
 pub(crate) fn build_multi_instance_relationship(
     name: &NameBuf,
-    object_type: Option<&NameBuf>,
+    declarations: &[AttributeDeclaration<Compiled>],
     instance_relationships: &mut InstanceRelationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
@@ -73,13 +93,22 @@ pub(crate) fn build_multi_instance_relationship(
     let per_instance = instance_relationships.swap_remove(name.as_str())?;
     let instances = per_instance
         .into_iter()
-        .filter_map(|(index, objects)| {
-            let object = objects.into_iter().next()?;
+        .filter_map(|(index, targets)| {
+            let AttributeDeclaration::Relationship(declared) = declarations.get(usize::from(index))? else {
+                return None;
+            };
+            let objects = written_objects(declared.object(), targets)?;
             let meta = transform_metadata(metadata, name, Some(usize::from(index)), cache, losses)?;
-            // The declaration names one object type for every instance, so each takes its own copy.
-            Some(relationship_instance(object, object_type.cloned(), meta))
+            // The declaration answers for every entity it produces, so each instance takes its own copy
+            // of the object types it names.
+            Some(relationship_instance(objects, declared.object_type().clone(), meta))
         })
         .collect::<Vec<NgsiLdAttribute>>();
+    let instances = if renders_datasets(declarations) {
+        distinct_instances(name, instances, losses)
+    } else {
+        instances
+    };
 
     if instances.is_empty() {
         None
@@ -98,7 +127,7 @@ pub(crate) fn build_multi_instance_relationship(
 /// (clause 4.5.5.1). When no instance survives, the attribute is omitted.
 pub(crate) fn build_multi_instance_list_relationship(
     name: &NameBuf,
-    object_type: Option<&NameBuf>,
+    declarations: &[AttributeDeclaration<Compiled>],
     instance_relationships: &mut InstanceRelationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
@@ -109,11 +138,20 @@ pub(crate) fn build_multi_instance_list_relationship(
         .into_iter()
         .filter(|(_, object_list)| !object_list.is_empty())
         .filter_map(|(index, object_list)| {
+            let AttributeDeclaration::ListRelationship(declared) = declarations.get(usize::from(index))? else {
+                return None;
+            };
             let meta = transform_metadata(metadata, name, Some(usize::from(index)), cache, losses)?;
-            // The declaration names one object type for every instance, so each takes its own copy.
-            Some(list_relationship_instance(object_list, object_type.cloned(), meta))
+            // The declaration answers for every entity it produces, so each instance takes its own copy
+            // of the object types it names.
+            Some(list_relationship_instance(object_list, declared.object_type().clone(), meta))
         })
         .collect::<Vec<NgsiLdAttribute>>();
+    let instances = if renders_datasets(declarations) {
+        distinct_instances(name, instances, losses)
+    } else {
+        instances
+    };
 
     if instances.is_empty() {
         None

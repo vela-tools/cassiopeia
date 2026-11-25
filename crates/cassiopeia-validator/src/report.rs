@@ -1,16 +1,15 @@
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use serde::Serialize;
 use serde_json::Value;
-use urn_rs::Urn;
 
 /// Validation failures for a single entity, in jsonschema's list output format.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ValidationReportEntry {
-    /// The failing entity's URN.
-    pub entity_id: Urn,
+    /// The failing entity's identifier.
+    pub entity_id: NgsiLdUri,
     /// The failing entity's type.
-    pub entity_type: NameBuf,
+    pub entity_type: EntityTypes,
     /// The jsonschema list-format evaluation output for this entity.
     pub evaluation: Value,
 }
@@ -30,15 +29,14 @@ pub struct ValidationReport {
 #[cfg(test)]
 mod tests {
     use crate::report::{ValidationReport, ValidationReportEntry};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use urn_rs::Urn;
 
     fn entry() -> ValidationReportEntry {
         ValidationReportEntry {
-            entity_id: "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Sensor").unwrap(),
+            entity_id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Sensor").unwrap().into(),
             evaluation: json!({ "valid": false }),
         }
     }

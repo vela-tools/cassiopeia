@@ -1,14 +1,19 @@
-use crate::document::{attribute_declaration::SubAttributes, qualifiers::Qualifiers, template_form::TemplateForm, value_declaration::ValueDeclaration};
-use cassiopeia_ngsi_ld::entity::value_type::ValueType;
+use crate::document::{
+    attribute_declaration::SubAttributes,
+    language_map_reading::LanguageMapReading,
+    qualifiers::Qualifiers,
+    template_form::TemplateForm,
+    value_declaration::ValueDeclaration,
+};
+use cassiopeia_ngsi_ld::entity::{attribute::language_key::LanguageKey, value_type::ValueType};
 use derive_where::derive_where;
 use getset::Getters;
 use indexmap::IndexMap;
-use langtag::LangTagBuf;
 use typed_builder::TypedBuilder;
 
-/// The entries of a `languageMap` declared one language at a time, keyed by BCP-47 language tag
-/// (ETSI GS CIM 009 v1.9.1 clause 4.5.18), each read as one localized string.
-pub type LanguageMapDeclaration<F> = IndexMap<LangTagBuf, ValueDeclaration<F>>;
+/// The entries of a `languageMap` declared one language at a time, keyed by BCP-47 language tag or
+/// `@none` (ETSI GS CIM 009 v1.9.1 clause 4.5.18), each read as localized text.
+pub type LanguageMapDeclaration<F> = IndexMap<LanguageKey, ValueDeclaration<F>>;
 
 /// What a `LanguageProperty`'s `languageMap` is read from.
 #[derive_where(Debug, Clone, PartialEq)]
@@ -26,6 +31,8 @@ pub enum LanguageValue<F: TemplateForm> {
 pub struct LanguagePropertyDeclaration<F: TemplateForm> {
     /// What the `languageMap` is read from.
     value: LanguageValue<F>,
+    /// How the text of its entries is read.
+    reading: LanguageMapReading,
     /// The datatype of the value, written as its `valueType` member exactly as declared; only
     /// `langString` is checked to agree.
     #[builder(default)]

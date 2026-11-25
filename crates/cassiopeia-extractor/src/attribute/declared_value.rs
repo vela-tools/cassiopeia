@@ -1,16 +1,22 @@
 use crate::attribute::conversion::value_conversion::ValueConversion;
-use cassiopeia_mapping::document::{
-    attribute_declaration::AttributeDeclaration,
-    geo_property_declaration::GeoPropertyValue,
-    json_property_declaration::JsonPropertyValue,
-    language_property_declaration::{LanguageMapDeclaration, LanguageValue},
-    list_property_declaration::ListPropertyValue,
-    member_declaration::MemberDeclaration,
-    property_declaration::PropertyValue,
-    template_form::Compiled,
-    value_declaration::ValueDeclaration,
-    vocab_property_declaration::VocabPropertyValue,
+use cassiopeia_mapping::{
+    conversion::value_reading::IdentifierReading,
+    document::{
+        attribute_declaration::AttributeDeclaration,
+        geo_property_declaration::GeoPropertyValue,
+        json_property_declaration::JsonPropertyValue,
+        language_map_reading::LanguageMapReading,
+        language_property_declaration::{LanguageMapDeclaration, LanguageValue},
+        list_property_declaration::ListPropertyValue,
+        member_declaration::MemberDeclaration,
+        property_declaration::PropertyValue,
+        template_form::Compiled,
+        value_declaration::ValueDeclaration,
+        vocab_property_declaration::VocabPropertyValue,
+        vocab_template::VocabTemplate,
+    },
 };
+use vec1::Vec1;
 
 /// The value one declaration states, as the record is read for it.
 #[derive(Debug, Clone, Copy)]
@@ -22,9 +28,16 @@ pub(crate) enum DeclaredValue<'d> {
         /// How what is read converts.
         conversion: ValueConversion,
     },
-    /// A `languageMap` declared entry by entry, each entry read and converted on its own (ETSI GS
-    /// CIM 009 v1.9.1 clause 4.5.18).
-    LanguageMap(&'d LanguageMapDeclaration<Compiled>),
+    /// A `languageMap` declared entry by entry, each entry read and converted on its own as the
+    /// reading says (ETSI GS CIM 009 v1.9.1 clause 4.5.18).
+    LanguageMap(&'d LanguageMapDeclaration<Compiled>, LanguageMapReading),
+    /// A `vocab` declared value by value, each rendered and read on its own (clause 4.5.20.2).
+    Vocab {
+        /// The values, in order.
+        terms: &'d Vec1<VocabTemplate<Compiled>>,
+        /// The identifier each value is read as, when one is declared.
+        reading: Option<IdentifierReading>,
+    },
 }
 
 impl<'d> DeclaredValue<'d> {
@@ -34,7 +47,7 @@ impl<'d> DeclaredValue<'d> {
         match declaration {
             AttributeDeclaration::Property(declaration) => Some(DeclaredValue::of_property(declaration.value())),
             AttributeDeclaration::GeoProperty(declaration) => Some(DeclaredValue::of_geo_property(declaration.value())),
-            AttributeDeclaration::LanguageProperty(declaration) => Some(DeclaredValue::of_language_property(declaration.value())),
+            AttributeDeclaration::LanguageProperty(declaration) => Some(DeclaredValue::of_language_property(declaration.value(), *declaration.reading())),
             AttributeDeclaration::VocabProperty(declaration) => Some(DeclaredValue::of_vocab_property(declaration.value())),
             AttributeDeclaration::ListProperty(declaration) => Some(DeclaredValue::of_list_property(declaration.value())),
             AttributeDeclaration::JsonProperty(declaration) => Some(DeclaredValue::of_json_property(declaration.value())),
@@ -47,7 +60,7 @@ impl<'d> DeclaredValue<'d> {
         match member {
             MemberDeclaration::Property(value) => DeclaredValue::of_property(value),
             MemberDeclaration::GeoProperty(value) => DeclaredValue::of_geo_property(value),
-            MemberDeclaration::LanguageProperty(value) => DeclaredValue::of_language_property(value),
+            MemberDeclaration::LanguageProperty(value) => DeclaredValue::of_language_property(value, LanguageMapReading::V4),
             MemberDeclaration::VocabProperty(value) => DeclaredValue::of_vocab_property(value),
             MemberDeclaration::ListProperty(value) => DeclaredValue::of_list_property(value),
             MemberDeclaration::JsonProperty(value) => DeclaredValue::of_json_property(value),
@@ -64,24 +77,27 @@ impl<'d> DeclaredValue<'d> {
     fn of_geo_property(value: &'d GeoPropertyValue<Compiled>) -> DeclaredValue<'d> {
         DeclaredValue::Read {
             value: value.value(),
-            conversion: ValueConversion::GeoProperty(value.target(), value.geometry()),
+            conversion: ValueConversion::GeoProperty(value.target(), value.geometry(), value.coordinates()),
         }
     }
 
-    const fn of_language_property(value: &'d LanguageValue<Compiled>) -> DeclaredValue<'d> {
+    const fn of_language_property(value: &'d LanguageValue<Compiled>, reading: LanguageMapReading) -> DeclaredValue<'d> {
         match value {
-            LanguageValue::Map(entries) => DeclaredValue::LanguageMap(entries),
+            LanguageValue::Map(entries) => DeclaredValue::LanguageMap(entries, reading),
             LanguageValue::Whole(value) => DeclaredValue::Read {
                 value,
-                conversion: ValueConversion::LanguageMap,
+                conversion: ValueConversion::LanguageMap(reading),
             },
         }
     }
 
-    fn of_vocab_property(value: &'d VocabPropertyValue<Compiled>) -> DeclaredValue<'d> {
-        DeclaredValue::Read {
-            value: value.value(),
-            conversion: ValueConversion::VocabProperty(value.reading()),
+    const fn of_vocab_property(value: &'d VocabPropertyValue<Compiled>) -> DeclaredValue<'d> {
+        match value {
+            VocabPropertyValue::Terms { terms, reading } => DeclaredValue::Vocab { terms, reading: *reading },
+            VocabPropertyValue::V4 { value, reading } => DeclaredValue::Read {
+                value,
+                conversion: ValueConversion::VocabProperty(*reading),
+            },
         }
     }
 
@@ -111,9 +127,16 @@ mod tests {
             property_conversion::PropertyConversion,
             value_reading::{IdentifierReading, ValueReading},
         },
-        document::{attribute_declaration::AttributeDeclaration, template_form::Compiled, value_declaration::ValueDeclaration},
+        document::{
+            attribute_declaration::AttributeDeclaration,
+            coordinate_reading::CoordinateReading,
+            language_map_reading::LanguageMapReading,
+            template_form::Compiled,
+            value_declaration::ValueDeclaration,
+            vocab_property_declaration::VocabPropertyValue,
+        },
     };
-    use langtag::LangTagBuf;
+    use cassiopeia_ngsi_ld::entity::attribute::language_key::LanguageKey;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -131,7 +154,7 @@ mod tests {
     fn read_whole(declared: Option<DeclaredValue<'_>>) -> (&ValueDeclaration<Compiled>, ValueConversion) {
         match declared {
             Some(DeclaredValue::Read { value, conversion }) => (value, conversion),
-            other @ (Some(DeclaredValue::LanguageMap(_)) | None) => panic!("expected a value read whole, got {other:?}"),
+            other @ (Some(DeclaredValue::LanguageMap(..) | DeclaredValue::Vocab { .. }) | None) => panic!("expected a value read whole, got {other:?}"),
         }
     }
 
@@ -166,7 +189,7 @@ mod tests {
         assert_eq!(value, geo_property.value().value());
         assert_eq!(
             conversion,
-            ValueConversion::GeoProperty(GeometryTarget::Coerce(GeometryKind::Point), centroid())
+            ValueConversion::GeoProperty(GeometryTarget::Coerce(GeometryKind::Point), centroid(), CoordinateReading::V4)
         );
     }
 
@@ -176,7 +199,7 @@ mod tests {
 
         let (_, conversion) = read_whole(DeclaredValue::of_declaration(resolution.declaration()));
 
-        assert_eq!(conversion, ValueConversion::LanguageMap);
+        assert_eq!(conversion, ValueConversion::LanguageMap(LanguageMapReading::V4));
     }
 
     #[test]
@@ -186,11 +209,11 @@ mod tests {
             json!({}),
         );
 
-        let Some(DeclaredValue::LanguageMap(entries)) = DeclaredValue::of_declaration(resolution.declaration()) else {
+        let Some(DeclaredValue::LanguageMap(entries, _)) = DeclaredValue::of_declaration(resolution.declaration()) else {
             panic!("expected a language map declared entry by entry");
         };
 
-        assert_eq!(entries.keys().map(LangTagBuf::as_str).collect::<Vec<_>>(), ["en", "sl"]);
+        assert_eq!(entries.keys().map(LanguageKey::as_str).collect::<Vec<_>>(), ["en", "sl"]);
     }
 
     #[test]
@@ -202,7 +225,10 @@ mod tests {
 
         let (value, conversion) = read_whole(DeclaredValue::of_declaration(resolution.declaration()));
 
-        assert_eq!(value, vocab_property.value().value());
+        let VocabPropertyValue::V4 { value: declared, .. } = vocab_property.value() else {
+            panic!("a v4 vocab read from its source");
+        };
+        assert_eq!(value, declared);
         assert_eq!(conversion, ValueConversion::VocabProperty(IdentifierReading::Urn));
     }
 
@@ -281,7 +307,7 @@ mod tests {
             .map(|(key, member)| {
                 let conversion = match DeclaredValue::of_member(member) {
                     DeclaredValue::Read { conversion, .. } => Some(conversion),
-                    DeclaredValue::LanguageMap(_) => None,
+                    DeclaredValue::LanguageMap(..) | DeclaredValue::Vocab { .. } => None,
                 };
                 (key.as_str(), conversion)
             })
@@ -299,9 +325,13 @@ mod tests {
                 ),
                 (
                     "place",
-                    Some(ValueConversion::GeoProperty(GeometryTarget::Coerce(GeometryKind::Point), centroid()))
+                    Some(ValueConversion::GeoProperty(
+                        GeometryTarget::Coerce(GeometryKind::Point),
+                        centroid(),
+                        CoordinateReading::V4
+                    ))
                 ),
-                ("title", Some(ValueConversion::LanguageMap)),
+                ("title", Some(ValueConversion::LanguageMap(LanguageMapReading::V4))),
                 ("kind", Some(ValueConversion::VocabProperty(IdentifierReading::Iri))),
                 (
                     "codes",

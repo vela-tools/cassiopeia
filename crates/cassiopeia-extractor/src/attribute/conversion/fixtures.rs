@@ -71,9 +71,11 @@ pub(crate) const fn language_entry() -> ValueConversion {
 const fn under(conversion: ValueConversion, policy: GeometryPolicy) -> ValueConversion {
     match conversion {
         ValueConversion::Property(reading, _) => ValueConversion::Property(reading, policy),
-        ValueConversion::GeoProperty(target, _) => ValueConversion::GeoProperty(target, policy),
+        ValueConversion::GeoProperty(target, _, coordinates) => ValueConversion::GeoProperty(target, policy, coordinates),
         ValueConversion::ListProperty(reading, _) => ValueConversion::ListProperty(reading, policy),
-        other @ (ValueConversion::JsonProperty(_) | ValueConversion::LanguageMap | ValueConversion::LanguageText | ValueConversion::VocabProperty(_)) => other,
+        other @ (ValueConversion::JsonProperty(_) | ValueConversion::LanguageMap(_) | ValueConversion::LanguageText | ValueConversion::VocabProperty(_)) => {
+            other
+        }
     }
 }
 

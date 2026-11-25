@@ -23,9 +23,9 @@ use cassiopeia_mapping::{
     observation_plan::{ObservationPlan, RenderedObservations},
     template::{resolver::TemplateResolver, run_variables::RunVariables},
 };
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use dashmap::{DashMap, mapref::entry::Entry};
 use std::{sync::Arc, time::Duration};
-use urn_rs::Urn;
 
 /// Standard implementation of the [`FragmentSink`] and
 /// [`EntitySource`](crate::entity_source::EntitySource) traits.
@@ -36,7 +36,7 @@ use urn_rs::Urn;
 ///
 /// # Mapping tracking
 ///
-/// Instead of a per-URN map of `Arc<CompiledEntityTemplate>`, the resolver keeps a compact [`MappingRegistry`] of
+/// Instead of a per-id map of `Arc<CompiledEntityTemplate>`, the resolver keeps a compact [`MappingRegistry`] of
 /// O(M) entries and stores the resulting [`MappingId`] alongside each fragment. This handles the
 /// multi-input case where two inputs produce fragments of the same NGSI-LD entity type under
 /// different mappings: each mapping gets its own id, read back during assembly.
@@ -131,7 +131,7 @@ impl FragmentResolver {
         self
     }
 
-    /// Builds the parent-child edges the fragment at `position` records, keyed on base URNs, in the
+    /// Builds the parent-child edges the fragment at `position` records, keyed on base identifiers, in the
     /// order its record names their targets.
     ///
     /// A temporal mapping re-declares its static relationships on every observation, so an identical
@@ -140,7 +140,7 @@ impl FragmentResolver {
     /// earlier in the source than the repeat written before it writes the edge again, so the store
     /// reads the target back at its earliest place. A non-temporal mapping writes every edge, and the
     /// store reads each target back once.
-    pub(crate) fn build_edges(&self, base_urn: &Urn, objects: Vec<RelationshipObject>, temporal: bool, position: SourcePosition) -> Vec<RelationshipEdge> {
+    pub(crate) fn build_edges(&self, base_id: &NgsiLdUri, objects: Vec<RelationshipObject>, temporal: bool, position: SourcePosition) -> Vec<RelationshipEdge> {
         let mut edges = Vec::with_capacity(objects.len());
         for object in objects {
             // The store key is the relationship key's text form: a bare name for a top-level
@@ -148,7 +148,7 @@ impl FragmentResolver {
             // multi-attribute relationship, so the store groups each instance's objects apart.
             let edge = RelationshipEdge {
                 // Every edge of the fragment owns its own copy of the entity holding it.
-                parent: base_urn.clone(),
+                parent: base_id.clone(),
                 property: object.key().to_string(),
                 child: object.into_object(),
             };
@@ -340,12 +340,11 @@ mod tests {
         template::{run_variables::RunVariables, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Map, json};
     use smallvec::smallvec;
     use std::{path::Path, sync::Arc, time::Duration};
-    use urn_rs::Urn;
 
     const SIMPLE: &str = r#"{
         version: "v4",
@@ -386,7 +385,7 @@ mod tests {
         (fragment_resolver, mappings)
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -408,7 +407,7 @@ mod tests {
                 .resolve(Mapped::new(
                     Fragment::builder()
                         .source_data(json!({"temperature": 20, "timestamp": timestamp}))
-                        .target_urn(station.clone())
+                        .target_id(station.clone())
                         .position(next_position())
                         .objects(vec![context])
                         .build(),
@@ -441,7 +440,7 @@ mod tests {
     }
 
     /// The station every third record of an interleaved batch describes.
-    fn station() -> Urn {
+    fn station() -> NgsiLdUri {
         urn("urn:ngsi-ld:Station:S1")
     }
 
@@ -467,7 +466,7 @@ mod tests {
                 };
                 let fragment = Fragment::builder()
                     .source_data(json!({"temperature": record, "timestamp": "2026-04-03T22:00:20Z"}))
-                    .target_urn(target)
+                    .target_id(target)
                     .position(first.advanced(record))
                     .objects(links(record / 3))
                     .build();
@@ -485,8 +484,8 @@ mod tests {
 
     /// Every target `targets` gives the records of [`station`], in the order of the source, each once
     /// at its first place.
-    fn in_source_order(targets: impl Fn(usize) -> Vec<String>) -> Vec<Urn> {
-        let mut ordered: Vec<Urn> = Vec::new();
+    fn in_source_order(targets: impl Fn(usize) -> Vec<String>) -> Vec<NgsiLdUri> {
+        let mut ordered: Vec<NgsiLdUri> = Vec::new();
         for target in (0..RECORDS.div_ceil(3)).flat_map(targets) {
             let target = urn(&target);
             if !ordered.contains(&target) {
@@ -642,7 +641,7 @@ mod tests {
             Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"t": 1}))
-                    .target_urn(urn("urn:ngsi-ld:Station:1"))
+                    .target_id(urn("urn:ngsi-ld:Station:1"))
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -650,7 +649,7 @@ mod tests {
             Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"t": 2}))
-                    .target_urn(urn("urn:ngsi-ld:Station:2"))
+                    .target_id(urn("urn:ngsi-ld:Station:2"))
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -670,7 +669,7 @@ mod tests {
                 Mapped::new(
                     Fragment::builder()
                         .source_data(json!({"t": index}))
-                        .target_urn(urn(&format!("urn:ngsi-ld:Station:{index}")))
+                        .target_id(urn(&format!("urn:ngsi-ld:Station:{index}")))
                         .position(next_position())
                         .build(),
                     Arc::clone(&mappings[0]),
@@ -697,7 +696,7 @@ mod tests {
             Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"t": 1}))
-                    .target_urn(air.clone())
+                    .target_id(air.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -705,7 +704,7 @@ mod tests {
             Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"h": 2}))
-                    .target_urn(weather.clone())
+                    .target_id(weather.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[1]),
@@ -713,7 +712,7 @@ mod tests {
             Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"t": 3}))
-                    .target_urn(air.clone())
+                    .target_id(air.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -743,11 +742,11 @@ mod tests {
     }
 
     /// One fragment of the station `id`, read with `variables`, under `mapping`.
-    fn station_fragment(id: &Urn, record: serde_json::Value, variables: RunVariables, mapping: &Arc<CompiledEntityTemplate>) -> Mapped<Fragment> {
+    fn station_fragment(id: &NgsiLdUri, record: serde_json::Value, variables: RunVariables, mapping: &Arc<CompiledEntityTemplate>) -> Mapped<Fragment> {
         let fragment = Fragment::builder()
             .source_data(record)
             // Every fragment owns its target id, while the test keeps it to assemble the entity.
-            .target_urn(id.clone())
+            .target_id(id.clone())
             .position(next_position())
             .variables(variables)
             .build();
@@ -806,7 +805,7 @@ mod tests {
                     Mapped::new(
                         Fragment::builder()
                             .source_data(json!({"t": index}))
-                            .target_urn(urn(&format!("urn:ngsi-ld:Station:{index}")))
+                            .target_id(urn(&format!("urn:ngsi-ld:Station:{index}")))
                             .position(next_position())
                             .build(),
                         Arc::clone(&mappings[0]),
@@ -834,7 +833,7 @@ mod tests {
                 Mapped::new(
                     Fragment::builder()
                         .source_data(json!({"t": index}))
-                        .target_urn(urn(&format!("urn:ngsi-ld:Station:{index}")))
+                        .target_id(urn(&format!("urn:ngsi-ld:Station:{index}")))
                         .position(next_position())
                         .build(),
                     Arc::clone(&mappings[0]),

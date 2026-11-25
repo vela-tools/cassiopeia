@@ -57,10 +57,10 @@ mod tests {
     use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, source_position::SourcePosition};
     use cassiopeia_mapping::template::runner::TemplateRunner;
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use std::{path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     const STATION: &str = r#"{
         version: "v4",
@@ -97,11 +97,11 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(record, data)| {
-                let target: Urn = format!("urn:ngsi-ld:Station:{}", data["code"].as_str().unwrap()).parse().unwrap();
+                let target: NgsiLdUri = format!("urn:ngsi-ld:Station:{}", data["code"].as_str().unwrap()).parse().unwrap();
                 Mapped::new(
                     Fragment::builder()
                         .source_data(data.clone())
-                        .target_urn(target)
+                        .target_id(target)
                         .position(first.advanced(record))
                         .build(),
                     Arc::clone(&mapping),
@@ -115,7 +115,7 @@ mod tests {
     }
 
     /// The record `resolved` keeps for `id`.
-    fn kept_record(store: Box<dyn EntityStore>, document: &str, records: &[Value], id: &Urn) -> Value {
+    fn kept_record(store: Box<dyn EntityStore>, document: &str, records: &[Value], id: &NgsiLdUri) -> Value {
         resolved(store, document, records).assemble(id).unwrap().units[0].fragments()[0]
             .record()
             .clone()
@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn a_field_the_records_of_one_batch_disagree_on_keeps_the_first_record_s_value_in_every_run_and_store() {
-        let s1: Urn = "urn:ngsi-ld:Station:S1".parse().unwrap();
+        let s1: NgsiLdUri = "urn:ngsi-ld:Station:S1".parse().unwrap();
         let records = interleaved(|record| {
             let code = if record % 3 == 0 { "S1" } else { "S2" };
             json!({"code": code, "name": format!("Name {record}"), "capacity": record})
@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn records_naming_the_same_observed_at_keep_the_one_last_in_the_source_in_every_run_and_store() {
-        let s1: Urn = "urn:ngsi-ld:Station:S1".parse().unwrap();
+        let s1: NgsiLdUri = "urn:ngsi-ld:Station:S1".parse().unwrap();
         let records = interleaved(|record| {
             let code = if record % 3 == 0 { "S1" } else { "S2" };
             json!({"code": code, "t": record, "time": "2026-03-01T11:00:00Z"})

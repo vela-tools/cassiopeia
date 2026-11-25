@@ -82,15 +82,14 @@ mod tests {
         instance_index::InstanceIndex,
         relationships::{InstanceObjects, InstanceRelationships, Relationships},
     };
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().expect("valid urn")
     }
 

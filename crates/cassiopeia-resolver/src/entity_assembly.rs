@@ -28,6 +28,7 @@ use cassiopeia_ir::{
     relationships::{InstanceRelationships, NestedRelationships, Relationships},
 };
 use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use rayon::prelude::*;
 use smallvec::SmallVec;
 use std::{
@@ -37,7 +38,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use urn_rs::Urn;
 
 /// Every distinct mapping, with the run variables it reads records with, that one base id's stored
 /// fragments were produced by, paired with its id and with how many records it contributed to the id.
@@ -62,13 +62,13 @@ impl FragmentResolver {
     /// Splits the stored relationship edges of one base id by the key each was minted under: top-level
     /// objects by attribute name, nested objects by path, and the objects of a multi-attribute
     /// relationship by the instance that minted them (ETSI GS CIM 009 v1.9.1 clause 4.5.5).
-    fn split_relationships(&self, base_id: &Urn) -> Result<EntityRelationships> {
+    fn split_relationships(&self, base_id: &NgsiLdUri) -> Result<EntityRelationships> {
         let stored_relationships = self.relationship_store.assemble_relationships(base_id)?;
         let mut relationships = Relationships::default();
         let mut nested_relationships = NestedRelationships::default();
         let mut instance_relationships = InstanceRelationships::default();
         for (key, targets) in stored_relationships {
-            let targets = targets.into_iter().collect::<Vec<Urn>>();
+            let targets = targets.into_iter().collect::<Vec<NgsiLdUri>>();
             match key.parse::<RelationshipKey>()? {
                 RelationshipKey::Path(RelationshipPath::Flat(name)) => {
                     relationships.insert(name, targets);
@@ -99,7 +99,7 @@ impl FragmentResolver {
     /// one fragment per mapping, each counting the records folded into it, and a series id one
     /// single-record unit per observation, so the sum is the mapping's record count whichever store
     /// kept them.
-    fn resolve_unit_mappings<'mappings>(units: &[StoredUnit], base_id: &Urn, mappings: &'mappings RegisteredMappings) -> Result<MappingTable<'mappings>> {
+    fn resolve_unit_mappings<'mappings>(units: &[StoredUnit], base_id: &NgsiLdUri, mappings: &'mappings RegisteredMappings) -> Result<MappingTable<'mappings>> {
         let mut resolved = MappingTable::new();
         for stored in units.iter().flatten() {
             if let Some((_, _, records)) = resolved.iter_mut().find(|(known, _, _)| *known == stored.mapping_id) {
@@ -156,7 +156,7 @@ impl FragmentResolver {
     /// Assembles `base_id` as [`assemble`](EntitySource::assemble) does, reading the mappings its
     /// fragments name from `mappings`, which one scan takes once rather than locking the registry for
     /// every id.
-    pub(crate) fn assemble_with(&self, base_id: &Urn, mappings: &RegisteredMappings) -> Result<IdAssembly> {
+    pub(crate) fn assemble_with(&self, base_id: &NgsiLdUri, mappings: &RegisteredMappings) -> Result<IdAssembly> {
         let StoredUnits { scope, expires_at, mut units } = self.entity_store.assemble_entity(base_id, mappings)?;
         if units.is_empty() {
             return Err(ResolverError::MissingConfigForEntity { entity: base_id.clone() });
@@ -246,11 +246,11 @@ impl FragmentResolver {
 }
 
 impl EntitySource for FragmentResolver {
-    fn assemble(&self, base_id: &Urn) -> Result<IdAssembly> {
+    fn assemble(&self, base_id: &NgsiLdUri) -> Result<IdAssembly> {
         self.assemble_with(base_id, &self.mapping_registry.snapshot())
     }
 
-    fn get_entity_ids(&self) -> Result<Vec<Urn>> {
+    fn get_entity_ids(&self) -> Result<Vec<NgsiLdUri>> {
         Ok(self.entity_store.get_entity_ids()?)
     }
 
@@ -280,7 +280,7 @@ impl EntitySource for FragmentResolver {
         let mut assembly = Duration::ZERO;
         let mut broken = false;
 
-        self.entity_store.for_each_entity_id_chunk(id_chunk, &mut |chunk: Vec<Urn>| {
+        self.entity_store.for_each_entity_id_chunk(id_chunk, &mut |chunk: Vec<NgsiLdUri>| {
             if broken {
                 return Ok(());
             }
@@ -378,12 +378,11 @@ mod tests {
         template_site::TemplateSite,
     };
     use cassiopeia_mapping_v4::read::compile;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{num::NonZeroU64, ops::ControlFlow, path::Path, slice, sync::Arc, time::Duration};
-    use urn_rs::Urn;
 
     const TEMPORAL: &str = r#"{
         version: "v4",
@@ -434,10 +433,10 @@ mod tests {
         let sink: &dyn FragmentSink = &resolver;
         for id in 0..ids {
             for observation in 0..observations {
-                let urn: Urn = format!("urn:ngsi-ld:Station:{id}").parse().unwrap();
+                let urn: NgsiLdUri = format!("urn:ngsi-ld:Station:{id}").parse().unwrap();
                 let record = json!({ "temperature": observation, "timestamp": format!("2026-04-03T22:{observation:02}:00Z") });
                 sink.resolve(Mapped::new(
-                    Fragment::builder().source_data(record).target_urn(urn).position(next_position()).build(),
+                    Fragment::builder().source_data(record).target_id(urn).position(next_position()).build(),
                     Arc::clone(&mapping),
                 ))
                 .unwrap();
@@ -448,7 +447,7 @@ mod tests {
         // times the units each carries; recording it shows how large a slice assembly materialised.
         let mut per_chunk: Vec<usize> = Vec::new();
         let mut seen = 0;
-        let mut last_id: Option<Urn> = None;
+        let mut last_id: Option<NgsiLdUri> = None;
         resolver
             .drive_assembly(batch_size, &mut AssemblyLosses::new(), &mut |result| {
                 let entity = result.unwrap();
@@ -481,10 +480,10 @@ mod tests {
         let sink: &dyn FragmentSink = &resolver;
         for id in 0..10 {
             for observation in 0..100 {
-                let urn: Urn = format!("urn:ngsi-ld:Station:{id}").parse().unwrap();
+                let urn: NgsiLdUri = format!("urn:ngsi-ld:Station:{id}").parse().unwrap();
                 let record = json!({ "temperature": observation, "timestamp": format!("2026-04-03T22:{observation:02}:00Z") });
                 sink.resolve(Mapped::new(
-                    Fragment::builder().source_data(record).target_urn(urn).position(next_position()).build(),
+                    Fragment::builder().source_data(record).target_id(urn).position(next_position()).build(),
                     Arc::clone(&mapping),
                 ))
                 .unwrap();
@@ -501,11 +500,11 @@ mod tests {
         let (resolver, mapping) = resolver_over(Box::new(DashMapLatestEntityStore::new()), SIMPLE);
         let sink: &dyn FragmentSink = &resolver;
         for id in 0..5 {
-            let urn: Urn = format!("urn:ngsi-ld:Station:{id}").parse().unwrap();
+            let urn: NgsiLdUri = format!("urn:ngsi-ld:Station:{id}").parse().unwrap();
             sink.resolve(Mapped::new(
                 Fragment::builder()
                     .source_data(json!({ "temperature": 20 }))
-                    .target_urn(urn)
+                    .target_id(urn)
                     .position(next_position())
                     .build(),
                 Arc::clone(&mapping),
@@ -536,10 +535,10 @@ mod tests {
         let (resolver, mapping) = resolver_over(Box::new(DashMapSeriesEntityStore::new()), TEMPORAL);
         let sink: &dyn FragmentSink = &resolver;
         for observation in 0..20 {
-            let urn: Urn = "urn:ngsi-ld:Station:1".parse().unwrap();
+            let urn: NgsiLdUri = "urn:ngsi-ld:Station:1".parse().unwrap();
             let record = json!({ "temperature": observation, "timestamp": format!("2026-04-03T22:{observation:02}:00Z") });
             sink.resolve(Mapped::new(
-                Fragment::builder().source_data(record).target_urn(urn).position(next_position()).build(),
+                Fragment::builder().source_data(record).target_id(urn).position(next_position()).build(),
                 Arc::clone(&mapping),
             ))
             .unwrap();
@@ -564,7 +563,7 @@ mod tests {
         (fragment_resolver, mappings)
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -573,7 +572,7 @@ mod tests {
     }
 
     /// The one assembled unit for a base id, asserting exactly one exists.
-    fn only_unit(resolver: &FragmentResolver, id: &Urn) -> AssembledEntity {
+    fn only_unit(resolver: &FragmentResolver, id: &NgsiLdUri) -> AssembledEntity {
         let mut units = resolver.assemble(id).unwrap().units;
         assert_eq!(units.len(), 1, "expected exactly one unit for {id}");
         units.remove(0)
@@ -585,7 +584,7 @@ mod tests {
         let station = urn("urn:ngsi-ld:Station:1");
         let fragment = Fragment::builder()
             .source_data(json!({"temperature": 21.5}))
-            .target_urn(station.clone())
+            .target_id(station.clone())
             .position(next_position())
             .build();
 
@@ -604,13 +603,13 @@ mod tests {
         let instant = |seconds: i64| Utc.timestamp_opt(seconds, 0).single().unwrap();
         let first = Fragment::builder()
             .source_data(json!({"temperature": 20}))
-            .target_urn(station.clone())
+            .target_id(station.clone())
             .position(next_position())
             .expires_at(Some(instant(300)))
             .build();
         let second = Fragment::builder()
             .source_data(json!({"temperature": 21}))
-            .target_urn(station.clone())
+            .target_id(station.clone())
             .position(next_position())
             .expires_at(Some(instant(100)))
             .build();
@@ -628,13 +627,13 @@ mod tests {
         let instant = Utc.timestamp_opt(300, 0).single().unwrap();
         let expiring = Fragment::builder()
             .source_data(json!({"temperature": 20}))
-            .target_urn(station.clone())
+            .target_id(station.clone())
             .position(next_position())
             .expires_at(Some(instant))
             .build();
         let unexpiring = Fragment::builder()
             .source_data(json!({"name": "North"}))
-            .target_urn(station.clone())
+            .target_id(station.clone())
             .position(next_position())
             .build();
 
@@ -652,7 +651,7 @@ mod tests {
         let context = RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name("refRoad"))), road.clone());
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
-            .target_urn(station.clone())
+            .target_id(station.clone())
             .position(next_position())
             .objects(vec![context])
             .build();
@@ -693,7 +692,7 @@ mod tests {
         for (station, contexts) in records {
             let fragment = Fragment::builder()
                 .source_data(json!({"t": 1}))
-                .target_urn(station.clone())
+                .target_id(station.clone())
                 .position(next_position())
                 .objects(contexts)
                 .build();
@@ -719,7 +718,7 @@ mod tests {
         let context = RelationshipObject::new(RelationshipKey::Path(path.clone()), character.clone());
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
-            .target_urn(movie.clone())
+            .target_id(movie.clone())
             .position(next_position())
             .objects(vec![context])
             .build();
@@ -750,7 +749,7 @@ mod tests {
         ];
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
-            .target_urn(route.clone())
+            .target_id(route.clone())
             .position(next_position())
             .objects(contexts)
             .build();
@@ -782,7 +781,7 @@ mod tests {
             .resolve(Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"t": 1}))
-                    .target_urn(station.clone())
+                    .target_id(station.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -815,7 +814,7 @@ mod tests {
             .resolve(Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"temperature": 1}))
-                    .target_urn(station.clone())
+                    .target_id(station.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -825,7 +824,7 @@ mod tests {
             .resolve(Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"name": "s"}))
-                    .target_urn(station.clone())
+                    .target_id(station.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[1]),
@@ -849,7 +848,7 @@ mod tests {
                 .resolve(Mapped::new(
                     Fragment::builder()
                         .source_data(json!({"temperature": temperature, "timestamp": timestamp}))
-                        .target_urn(base.clone())
+                        .target_id(base.clone())
                         .position(next_position())
                         .build(),
                     Arc::clone(&mappings[0]),
@@ -872,7 +871,7 @@ mod tests {
                 .resolve(Mapped::new(
                     Fragment::builder()
                         .source_data(json!({"temperature": temperature, "timestamp": timestamp}))
-                        .target_urn(base.clone())
+                        .target_id(base.clone())
                         .position(next_position())
                         .build(),
                     Arc::clone(&mappings[0]),
@@ -904,7 +903,7 @@ mod tests {
                     Mapped::new(
                         Fragment::builder()
                             .source_data(json!({"temperature": record, "timestamp": "2026-04-03T22:00:00Z"}))
-                            .target_urn(stations[record % 2].clone())
+                            .target_id(stations[record % 2].clone())
                             .position(first.advanced(record))
                             .build(),
                         Arc::clone(&mappings[0]),
@@ -933,13 +932,13 @@ mod tests {
     fn ids_written_from_many_threads_are_handed_on_in_the_order_of_their_first_records_in_every_current_state_store() {
         /// One record of the input at `input` for each of `records`, the record at `record` naming the
         /// station `record` steps through `stations` to.
-        fn batch(stations: &[Urn], mapping: &Arc<CompiledEntityTemplate>, input: u32, records: impl Iterator<Item = usize>) -> Vec<Mapped<Fragment>> {
+        fn batch(stations: &[NgsiLdUri], mapping: &Arc<CompiledEntityTemplate>, input: u32, records: impl Iterator<Item = usize>) -> Vec<Mapped<Fragment>> {
             records
                 .map(|record| {
                     Mapped::new(
                         Fragment::builder()
                             .source_data(json!({"temperature": record}))
-                            .target_urn(stations[record % stations.len()].clone())
+                            .target_id(stations[record % stations.len()].clone())
                             .position(SourcePosition::first_of(input).advanced(record))
                             .build(),
                         Arc::clone(mapping),
@@ -953,7 +952,7 @@ mod tests {
             let (resolver, mappings) = resolver_with(store, &[SIMPLE]);
             // The stations' text runs opposite to the order of their first records, so only that order
             // puts them in this one.
-            let stations: Vec<Urn> = (0..60_usize).rev().map(|station| urn(&format!("urn:ngsi-ld:Station:{station:02}"))).collect();
+            let stations: Vec<NgsiLdUri> = (0..60_usize).rev().map(|station| urn(&format!("urn:ngsi-ld:Station:{station:02}"))).collect();
 
             // The second input's records reach the store first, four for each station, and the first
             // input's two for every other station after them.
@@ -965,7 +964,7 @@ mod tests {
                     .all(Result::is_ok)
             );
 
-            let expected: Vec<Urn> = stations.iter().skip(1).step_by(2).chain(stations.iter().step_by(2)).cloned().collect();
+            let expected: Vec<NgsiLdUri> = stations.iter().skip(1).step_by(2).chain(stations.iter().step_by(2)).cloned().collect();
             assert_eq!(resolver.get_entity_ids().unwrap(), expected);
         }
     }
@@ -979,7 +978,7 @@ mod tests {
                 .resolve(Mapped::new(
                     Fragment::builder()
                         .source_data(json!({"temperature": temperature, "timestamp": timestamp}))
-                        .target_urn(base.clone())
+                        .target_id(base.clone())
                         .position(next_position())
                         .build(),
                     Arc::clone(&mappings[0]),
@@ -1006,7 +1005,7 @@ mod tests {
             .resolve(Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"temperature": 1}))
-                    .target_urn(station.clone())
+                    .target_id(station.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -1016,7 +1015,7 @@ mod tests {
             .resolve(Mapped::new(
                 Fragment::builder()
                     .source_data(json!({"name": "s"}))
-                    .target_urn(station.clone())
+                    .target_id(station.clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(&mappings[1]),
@@ -1082,12 +1081,12 @@ mod tests {
     }
 
     /// Resolves each `(mapping, id, record)` as its own batch, the way separate resolver batches land.
-    fn resolve_each(resolver: &FragmentResolver, fragments: &[(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)]) {
+    fn resolve_each(resolver: &FragmentResolver, fragments: &[(&Arc<CompiledEntityTemplate>, &NgsiLdUri, serde_json::Value)]) {
         for (mapping, id, record) in fragments {
             let batch = vec![Mapped::new(
                 Fragment::builder()
                     .source_data(record.clone())
-                    .target_urn((*id).clone())
+                    .target_id((*id).clone())
                     .position(next_position())
                     .build(),
                 Arc::clone(mapping),
@@ -1102,7 +1101,7 @@ mod tests {
         let (resolver, mappings) = resolver_with(store, &[READING_EVERYTHING]);
         assert_eq!(mappings[0].source_reads(), &SourceReads::Everything);
         let station = urn("urn:ngsi-ld:AirQualityObserved:Station");
-        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)> =
+        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &NgsiLdUri, serde_json::Value)> =
             records.iter().map(|record| (&mappings[0], &station, record.clone())).collect();
         resolve_each(&resolver, &fragments);
         resolver.assemble(&station).unwrap().merge
@@ -1123,7 +1122,7 @@ mod tests {
                 merge,
                 Some(RecordMerge {
                     id: urn("urn:ngsi-ld:AirQualityObserved:Station"),
-                    entity_type: name("AirQualityObserved"),
+                    entity_type: name("AirQualityObserved").into(),
                     records: records(2),
                     field: FieldPath::new(&["temperature"]),
                 }),
@@ -1232,7 +1231,7 @@ mod tests {
                     Mapped::new(
                         Fragment::builder()
                             .source_data(json!({ "temperature": temperature }))
-                            .target_urn(station.clone())
+                            .target_id(station.clone())
                             .position(next_position())
                             .build(),
                         Arc::clone(&mappings[0]),
@@ -1371,7 +1370,8 @@ mod tests {
         );
         let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
         let cell = urn("urn:ngsi-ld:AirQualityObserved:cell");
-        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)> = records.iter().map(|record| (&mapping, &cell, record.clone())).collect();
+        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &NgsiLdUri, serde_json::Value)> =
+            records.iter().map(|record| (&mapping, &cell, record.clone())).collect();
         resolve_each(&resolver, &fragments);
         resolver.assemble(&cell).unwrap().merge
     }
@@ -1452,7 +1452,7 @@ mod tests {
             let batch = vec![Mapped::new(
                 Fragment::builder()
                     .source_data(record.clone())
-                    .target_urn(station.clone())
+                    .target_id(station.clone())
                     .position(SourcePosition::first_of(*input).advanced(arrival))
                     .build(),
                 Arc::clone(&mappings[0]),
@@ -1481,7 +1481,7 @@ mod tests {
                         merge,
                         Some(RecordMerge {
                             id: urn("urn:ngsi-ld:AirQualityObserved:Station"),
-                            entity_type: name("AirQualityObserved"),
+                            entity_type: name("AirQualityObserved").into(),
                             records: records(2),
                             field: FieldPath::new(&["temperature"]),
                         }),
@@ -1532,7 +1532,7 @@ mod tests {
     fn discards_of(store: Box<dyn EntityStore>, records: &[serde_json::Value]) -> (Vec<serde_json::Value>, AssemblyLosses) {
         let (resolver, mappings) = resolver_with(store, &[TRIMMED_TIMESTAMP]);
         let thing = urn("urn:ngsi-ld:Thing:A");
-        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)> =
+        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &NgsiLdUri, serde_json::Value)> =
             records.iter().map(|record| (&mappings[0], &thing, record.clone())).collect();
         resolve_each(&resolver, &fragments);
 

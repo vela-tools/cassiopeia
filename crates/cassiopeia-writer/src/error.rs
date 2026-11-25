@@ -1,9 +1,8 @@
 use crate::broker::atomic_writer::AtomicSpoolError;
 use cassiopeia_common::{error::io::IoError, masked_url::MaskedUrl};
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use std::result;
 use thiserror::Error;
-use urn_rs::Urn;
 
 /// Failures raised while writing entities to a destination.
 #[derive(Debug, Error)]
@@ -19,7 +18,7 @@ pub enum WriterError {
         #[source]
         source: sonic_rs::Error,
         /// The entity type that could not be serialized.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
     },
 
     /// The HTTP client could not be initialized.
@@ -84,7 +83,7 @@ pub enum WriterError {
     #[error("Entity {entity} was dropped after every delivery attempt failed")]
     BrokerEntityDropped {
         /// The entity that never reached the broker.
-        entity: Urn,
+        entity: NgsiLdUri,
     },
 
     /// Every delivery worker had exited before a batch could be handed to one.

@@ -11,7 +11,10 @@ use crate::{
     source_reads::SourceReads,
     template::{CompiledTemplate, uri::compiled_uri_template::CompiledUriTemplate},
 };
-use cassiopeia_ngsi_ld::{data_model::DataModel, entity::name::NameBuf};
+use cassiopeia_ngsi_ld::{
+    data_model::DataModel,
+    entity::{entity_types::EntityTypes, name::NameBuf},
+};
 use getset::Getters;
 use indexmap::IndexMap;
 use typed_builder::TypedBuilder;
@@ -27,8 +30,11 @@ pub struct CompiledEntityTemplate {
     label: EntityLabel,
     /// The URI template the entity's `id` is rendered from.
     id: CompiledUriTemplate,
-    /// The Smart Data Model the entity follows, which names its type.
-    data_model: DataModel,
+    /// The entity's type or types, written exactly as declared.
+    entity_type: EntityTypes,
+    /// The Smart Data Model the entity follows, which selects its schema and `@context`; a custom
+    /// type follows none.
+    data_model: Option<DataModel>,
     /// The `scope`.
     scope: Option<CompiledScope>,
     /// The entity `expiresAt` template.
@@ -53,12 +59,6 @@ pub struct CompiledEntityTemplate {
 }
 
 impl CompiledEntityTemplate {
-    /// The NGSI-LD entity type of the entities the template produces.
-    #[must_use]
-    pub const fn entity_type(&self) -> &NameBuf {
-        self.data_model.entity_type()
-    }
-
     /// Whether the template's records are ranked by an `observedAt` rather than merged.
     #[must_use]
     pub const fn is_temporal(&self) -> bool {

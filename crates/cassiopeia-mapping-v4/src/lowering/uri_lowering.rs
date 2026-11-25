@@ -114,8 +114,7 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
-    use cassiopeia_uri_template::rendered_uri::RenderedUri;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
@@ -124,7 +123,7 @@ mod tests {
 
     /// What the identifier of a `entity_type` entity named `{{ name }}` renders for a record whose
     /// `name` is `value`.
-    fn identifier(entity_type: &str, value: &str) -> Option<RenderedUri> {
+    fn identifier(entity_type: &str, value: &str) -> Option<NgsiLdUri> {
         let mut runner = TemplateRunner::new();
         let location = TemplateLocation::new(Arc::from(Path::new("m.json5")), TemplateSite::EntityName);
         let template = cleaned_identifier(&NameBuf::new(entity_type).unwrap(), vec1![TemplateSource::new("{{ name }}")]);
@@ -141,7 +140,7 @@ mod tests {
         for (entity_type, name) in [("WeatherObserved", "E7W"), ("ex:Device", "7"), ("Road_segment", "A-1")] {
             assert_eq!(
                 identifier(entity_type, name),
-                Some(RenderedUri::Urn(UrnBuilder::new("ngsi-ld", &format!("{entity_type}:{name}")).build().unwrap())),
+                Some(NgsiLdUri::parse(UrnBuilder::new("ngsi-ld", &format!("{entity_type}:{name}")).build().unwrap().into_string()).unwrap()),
                 "{entity_type}"
             );
         }

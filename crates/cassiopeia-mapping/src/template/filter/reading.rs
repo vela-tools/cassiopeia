@@ -35,12 +35,12 @@ pub(crate) fn read_as(reading: PropertyConversion, value: JsonValue, omitted: &m
 
 /// Whether `reading` reads an array item by item, as a `ListProperty` declaring its transformation
 /// reads its items: a scalar, temporal, or identifier reading, which finds no value in a whole
-/// array. The text, object, JSON, and geometry readings read a whole array, as its text, as a value
-/// that is no object, as itself, or as coordinates.
+/// array. The text, as-read, object, JSON, and geometry readings read a whole array, as its text, as
+/// itself, as a value that is no object, as itself, or as coordinates.
 const fn reads_each_item(reading: ValueReading) -> bool {
     match reading {
         ValueReading::Boolean | ValueReading::Integer | ValueReading::Float | ValueReading::Temporal(_) | ValueReading::Identifier(_) => true,
-        ValueReading::Text | ValueReading::Object | ValueReading::Json | ValueReading::Geometry(_) => false,
+        ValueReading::Text | ValueReading::AsRead | ValueReading::Object | ValueReading::Json | ValueReading::Geometry(_) => false,
     }
 }
 

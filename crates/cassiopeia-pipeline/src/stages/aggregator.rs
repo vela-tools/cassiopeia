@@ -158,6 +158,7 @@ mod tests {
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty},
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
         },
         value::types::Value,
     };
@@ -175,7 +176,6 @@ mod tests {
     use serde_json::json;
     use std::{collections::HashMap, fs, num::NonZeroUsize, sync::Arc};
     use temp_dir::TempDir;
-    use urn_rs::Urn;
 
     static NOOP: NoopReporter = NoopReporter::new();
 
@@ -201,7 +201,7 @@ mod tests {
     fn wind_entity(id: &str, value: f64, observed_at: &str) -> NgsiLdEntity {
         let mut property = NgsiLdProperty::new(Value::try_from(json!(value)).unwrap());
         property.observed_at = Some(observed_at.parse::<DateTime<Utc>>().unwrap());
-        let mut entity = NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new("TropicalCyclone").unwrap());
+        let mut entity = NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new("TropicalCyclone").unwrap().into());
         entity.attributes.insert(
             NameBuf::new("maxSustainedWind").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::Property(property)),
@@ -215,7 +215,7 @@ mod tests {
             coordinates: coordinates.into(),
         });
         geo.observed_at = Some(observed_at.parse::<DateTime<Utc>>().unwrap());
-        let mut entity = NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new("TropicalCyclone").unwrap());
+        let mut entity = NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new("TropicalCyclone").unwrap().into());
         entity.attributes.insert(
             NameBuf::new("location").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::GeoProperty(geo)),

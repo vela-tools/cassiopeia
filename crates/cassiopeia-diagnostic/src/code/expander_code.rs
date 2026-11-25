@@ -34,6 +34,17 @@ pub enum ExpanderCode {
     CollectionUnmatched,
     /// The record carries no source collection, which a collections binding requires.
     CollectionMissing,
+    /// An entity's `id` rendered as no absolute URI, or as a `urn:` URI that is no URN (ETSI GS CIM
+    /// 009 v1.9.1 clause 4.5.1), so the entity was not written.
+    IdNotAUri,
+    /// A boolean, an array or an object was inserted into a composite `id`, `object` or `objectList`
+    /// element, whose text would name what the source never named, so the entity, or that object,
+    /// was not written.
+    UriValueNotText,
+    /// A Relationship's `object`, or a `ListRelationship`'s `objectList` element, rendered as no
+    /// absolute URI, or as a `urn:` URI that is no URN (ETSI GS CIM 009 v1.9.1 Tables 5.2.6-1 and
+    /// 5.2.37-1), so that object was left out, and with none left, the relationship.
+    ObjectNotAUri,
 }
 
 #[cfg(test)]
@@ -52,6 +63,12 @@ mod tests {
     #[test]
     fn each_reason_an_entity_is_not_written_for_its_identity_or_scope_renders_its_own_code() {
         assert_eq!(DiagnosticCode::Expander(ExpanderCode::IdAbsent).to_string(), "expander-id-absent");
+        assert_eq!(DiagnosticCode::Expander(ExpanderCode::IdNotAUri).to_string(), "expander-id-not-a-uri");
+        assert_eq!(
+            DiagnosticCode::Expander(ExpanderCode::UriValueNotText).to_string(),
+            "expander-uri-value-not-text"
+        );
+        assert_eq!(DiagnosticCode::Expander(ExpanderCode::ObjectNotAUri).to_string(), "expander-object-not-a-uri");
         assert_eq!(DiagnosticCode::Expander(ExpanderCode::IdUnresolvable).to_string(), "expander-id-unresolvable");
         assert_eq!(
             DiagnosticCode::Expander(ExpanderCode::ScopeUnresolvable).to_string(),

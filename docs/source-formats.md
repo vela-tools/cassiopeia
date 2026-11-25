@@ -878,7 +878,7 @@ Each data stream links the Sensor that makes its readings (OGC 18-088 section 8.
 
 Ids keep the JSON type the server sent, and a member that is absent or `null` is left out, as for every member of a record, so a Sensor served without an id has no `id`. An id that is neither an integer nor a text fails the source, naming its line. A data stream served without a Sensor gives readings without `sensor`, and the read goes on.
 
-**Mapping.** Smart Data Models describe an instrument as a `Device`, and observation models such as `AirQualityObserved` link it through `refDevice`. A mapping links each observation to a `Device` that describes the Sensor of one of its readings with a [synthetic entity](mapping.md#emit-a-related-entity):
+**Mapping.** Smart Data Models describe an instrument as a `Device`, and observation models such as `AirQualityObserved` link it through `refDevice`. A mapping links each observation to a `Device` that describes the Sensor of one of its readings with a [synthetic entity](mapping-v4.md#emit-a-related-entity):
 
 ~~~json5
 refDevice: {

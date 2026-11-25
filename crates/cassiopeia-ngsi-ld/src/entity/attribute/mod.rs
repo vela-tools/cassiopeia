@@ -9,6 +9,7 @@ use crate::entity::{
         relationship::NgsiLdRelationship,
         vocab_property::NgsiLdVocabProperty,
     },
+    dataset_id::DatasetId,
     name::NameBuf,
     representation::{ReprAdapter, SerializeRepr},
 };
@@ -21,12 +22,15 @@ use strum::EnumDiscriminants;
 
 pub mod geo_property;
 pub mod json_property;
+pub mod language_key;
 pub mod language_property;
 pub mod list_property;
 pub mod list_relationship;
+pub mod localized_text;
 pub mod property;
 pub mod relationship;
 pub mod vocab_property;
+pub mod vocab_term;
 
 /// An attribute occurrence: a single instance, or several instances that differ by `datasetId`.
 ///
@@ -83,6 +87,22 @@ pub enum NgsiLdAttribute {
 }
 
 impl NgsiLdAttribute {
+    /// The dataset this instance belongs to, or `None` for the default instance (ETSI GS CIM 009
+    /// v1.9.1 clause 4.5.5.1).
+    #[must_use]
+    pub const fn dataset_id(&self) -> Option<&DatasetId> {
+        match self {
+            NgsiLdAttribute::Property(p) => p.dataset_id.as_ref(),
+            NgsiLdAttribute::Relationship(r) => r.dataset_id.as_ref(),
+            NgsiLdAttribute::GeoProperty(g) => g.dataset_id.as_ref(),
+            NgsiLdAttribute::ListRelationship(lr) => lr.dataset_id.as_ref(),
+            NgsiLdAttribute::LanguageProperty(lp) => lp.dataset_id.as_ref(),
+            NgsiLdAttribute::VocabProperty(vp) => vp.dataset_id.as_ref(),
+            NgsiLdAttribute::ListProperty(lp) => lp.dataset_id.as_ref(),
+            NgsiLdAttribute::JsonProperty(jp) => jp.dataset_id.as_ref(),
+        }
+    }
+
     /// The instant this instance was observed, if it is a temporal instance.
     ///
     /// Every attribute kind carries an optional `observedAt` (NGSI-LD 4.8), so temporal
@@ -137,6 +157,7 @@ mod tests {
             NgsiLdEntity,
             attribute::{Attributes, NgsiLdAttribute, NgsiLdAttributeWrapper, property::NgsiLdProperty},
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
             representation::NgsiLdSerializable,
         },
         value::types::Value,
@@ -145,17 +166,16 @@ mod tests {
     use compact_str::CompactString;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
-    use urn_rs::Urn;
 
     fn property(value: Value) -> NgsiLdAttribute {
         NgsiLdAttribute::Property(NgsiLdProperty::new(value))
     }
 
     fn entity_with(name: &str, wrapper: NgsiLdAttributeWrapper) -> NgsiLdEntity {
-        let id: Urn = "urn:ngsi-ld:Sensor:1".parse().expect("valid urn");
+        let id: NgsiLdUri = "urn:ngsi-ld:Sensor:1".parse().expect("valid urn");
         NgsiLdEntity::builder()
             .id(id)
-            .entity_type(NameBuf::new("Sensor").expect("valid name"))
+            .entity_type(NameBuf::new("Sensor").expect("valid name").into())
             .attributes(Attributes::from_iter([(NameBuf::new(name).expect("valid name"), wrapper)]))
             .build()
     }

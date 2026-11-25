@@ -1,9 +1,8 @@
 use crate::broker::batch_result::BatchOperationResult;
-use cassiopeia_diagnostic::context_field::minted_id;
-use cassiopeia_ngsi_ld::entity::NgsiLdEntity;
+use cassiopeia_diagnostic::context_field::entity_iri;
+use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, ngsi_ld_uri::NgsiLdUri};
 use getset::{CopyGetters, Getters};
 use iri_rs::IriBuf;
-use urn_rs::Urn;
 
 /// What a 207 Multi-Status body actually accounted for, checked against the batch that was sent.
 #[derive(Debug, CopyGetters, Getters, PartialEq, Eq)]
@@ -22,11 +21,12 @@ pub struct Reconciliation {
 /// Checks a 207 body against the batch it answers, so the writer's totals reflect what was sent.
 ///
 /// The healthy case pays one integer comparison: a body whose two lists cover the batch exactly is
-/// taken as it stands. Only a disagreement costs a diff, and the diff compares identifiers as URNs.
-/// Clause 5.5.1 requires URI comparison to follow RFC 3986 section 6, whose scheme-based rung for
-/// the `urn` scheme is RFC 8141 section 3: the scheme and the NID are case-insensitive and
-/// percent-encoding is normalized. `Urn` equality is that equivalence, so a broker echoing
-/// `URN:NGSI-LD:A:1` for the `urn:ngsi-ld:A:1` Cassiopeia sent still reconciles.
+/// taken as it stands. Only a disagreement costs a diff, and the diff compares identifiers as
+/// [`NgsiLdUri`]s. Clause 5.5.1 requires URI comparison to follow RFC 3986 section 6, whose
+/// scheme-based rung for the `urn` scheme is RFC 8141 section 3: the scheme and the NID are
+/// case-insensitive and percent-encoding is normalized. An `NgsiLdUri` holds a URN in that normal
+/// form, so a broker echoing `URN:NGSI-LD:A:1` for the `urn:ngsi-ld:A:1` Cassiopeia sent still
+/// reconciles.
 ///
 /// An entity the broker never mentioned is counted as failed, not as written: its outcome is
 /// unknown, and a data producer that guesses in its own favour reports data it may never have
@@ -42,18 +42,18 @@ pub fn reconcile(result: &BatchOperationResult, entities: &[NgsiLdEntity]) -> Re
         };
     }
 
-    // Every entity Cassiopeia sends is identified by a URN, so an echoed identifier that is not
-    // one names no entity of this batch and can be left out of the comparison.
-    let echoed: Vec<Urn> = result
+    // Every entity Cassiopeia sends is identified by an absolute URI, so an echoed identifier that
+    // is not one names no entity of this batch and can be left out of the comparison.
+    let echoed: Vec<NgsiLdUri> = result
         .success
         .iter()
         .chain(result.errors.iter().map(|error| &error.entity_id))
-        .filter_map(|id| id.as_str().parse::<Urn>().ok())
+        .filter_map(|id| id.as_str().parse::<NgsiLdUri>().ok())
         .collect();
     let unaccounted: Vec<IriBuf> = entities
         .iter()
         .filter(|entity| !echoed.contains(&entity.id))
-        .filter_map(|entity| minted_id(&entity.id))
+        .filter_map(|entity| entity_iri(&entity.id))
         .collect();
 
     let failed = result.errors.len().saturating_add(unaccounted.len()).min(total);
@@ -67,14 +67,13 @@ pub fn reconcile(result: &BatchOperationResult, entities: &[NgsiLdEntity]) -> Re
 #[cfg(test)]
 mod tests {
     use crate::broker::{batch_reconciliation::reconcile, batch_result::BatchOperationResult};
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use iri_rs::{Iri, IriBuf};
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     fn entities(ids: &[&str]) -> Vec<NgsiLdEntity> {
         ids.iter()
-            .map(|id| NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new("Thing").unwrap()))
+            .map(|id| NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new("Thing").unwrap().into()))
             .collect()
     }
 
@@ -159,8 +158,8 @@ mod tests {
     }
 
     #[test]
-    fn an_echoed_identifier_that_is_not_a_urn_accounts_for_no_entity() {
-        // Clause 4.5.1 lets an `id` be any URI, but every entity Cassiopeia sends is a URN.
+    fn an_echoed_identifier_naming_no_entity_of_the_batch_accounts_for_none() {
+        // Clause 4.5.1 lets an `id` be any URI; one the batch did not send names none of its entities.
         let outcome = reconcile(
             &result(r#"{"success":["urn:ngsi-ld:A:1"],"errors":[{"entityId":"https://example.org/A/2","error":{}}]}"#),
             &entities(&["urn:ngsi-ld:A:1", "urn:ngsi-ld:A:2", "urn:ngsi-ld:A:3"]),

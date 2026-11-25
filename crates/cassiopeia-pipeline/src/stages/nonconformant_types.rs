@@ -1,24 +1,23 @@
 use crate::stages::validation_decision::WarnReason;
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, schema_code::SchemaCode},
-    context_field::{ContextField, minted_id},
+    context_field::{ContextField, entity_iri},
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
-use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use cassiopeia_reporter::reporter::DiagnosticSink;
 use indexmap::IndexMap;
 use std::num::NonZeroU64;
-use urn_rs::Urn;
 
 /// What one warned (reason, type) pair has accounted for.
 struct WarnedType {
     /// The first entity warned about under this pair, so the report can point at a real offender.
-    exemplar: Urn,
+    exemplar: NgsiLdUri,
     /// The entity counted last under this pair. A series run checks each record of an entity on its
     /// own, and the records of one entity arrive in a row, so a record of the entity counted last
     /// adds nothing to the count.
-    latest: Urn,
+    latest: NgsiLdUri,
     /// How many entities were warned about.
     occurrences: NonZeroU64,
 }
@@ -44,7 +43,7 @@ pub(crate) enum WarnedEntity {
 /// every time.
 #[derive(Default)]
 pub(crate) struct NonconformantTypes {
-    entries: IndexMap<(WarnReason, NameBuf), WarnedType>,
+    entries: IndexMap<(WarnReason, EntityTypes), WarnedType>,
 }
 
 impl NonconformantTypes {
@@ -67,7 +66,7 @@ impl NonconformantTypes {
             return WarnedEntity::New;
         }
 
-        // A pair seen for the first time owns its type name as the map key, and the exemplar and the
+        // A pair seen for the first time owns its types as the map key, and the exemplar and the
         // latest id must outlive the borrowed entity.
         self.entries.insert(
             (reason, entity.entity_type.clone()),
@@ -96,7 +95,7 @@ impl NonconformantTypes {
                     headline(reason, count, &entity_type, &warned.exemplar),
                 )
                 .with_context(ContextField::EntityType(entity_type))
-                .with_optional_context(minted_id(&warned.exemplar).map(|first| ContextField::Entities {
+                .with_optional_context(entity_iri(&warned.exemplar).map(|first| ContextField::Entities {
                     first,
                     additional: count.saturating_sub(1),
                 }))
@@ -117,7 +116,7 @@ const fn code_of(reason: WarnReason) -> SchemaCode {
 }
 
 /// The sentence one warned group renders as.
-fn headline(reason: WarnReason, count: u64, entity_type: &NameBuf, exemplar: &Urn) -> String {
+fn headline(reason: WarnReason, count: u64, entity_type: &EntityTypes, exemplar: &NgsiLdUri) -> String {
     match reason {
         WarnReason::SchemaAbsent => format!("{count} '{entity_type}' entities have no schema and were not validated (first: {exemplar})"),
         WarnReason::Nonconformant => format!("{count} '{entity_type}' entities do not conform to their schema (first: {exemplar})"),
@@ -131,13 +130,12 @@ mod tests {
         nonconformant_types::{NonconformantTypes, WarnedEntity},
         validation_decision::WarnReason,
     };
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     fn entity(entity_type: &str, id: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new(entity_type).unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new(entity_type).unwrap().into())
     }
 
     #[test]

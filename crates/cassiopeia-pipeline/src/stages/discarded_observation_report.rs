@@ -2,7 +2,7 @@ use crate::stages::refusal_code::reading_code;
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
-    context_field::{ContextField, minted_id},
+    context_field::{ContextField, entity_iri},
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
@@ -39,7 +39,7 @@ pub(crate) fn report_discarded_observations(sink: &dyn DiagnosticSink, discarded
     }
 
     discarded.into_entries().into_iter().fold(0, |total: u64, entry| {
-        let entities = minted_id(&entry.entity).map(|first| ContextField::Entities {
+        let entities = entity_iri(&entry.entity).map(|first| ContextField::Entities {
             first,
             additional: entry.entities.get() - 1,
         });
@@ -70,10 +70,10 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use cassiopeia_resolver::{discarded_observations::DiscardedObservations, mapping_id::MappingId, observed_at_failures::ObservedAtFailures};
     use pretty_assertions::assert_eq;
     use std::{num::NonZeroU64, path::Path, sync::Arc};
-    use urn_rs::Urn;
 
     fn failure() -> TemplateError {
         TemplateError {
@@ -90,7 +90,7 @@ mod tests {
         failures.record(MappingId::new(1), failure());
         let mut tally = DiscardedObservations::new();
         for (entity, records) in entities {
-            let entity: Urn = entity.parse().unwrap();
+            let entity: NgsiLdUri = entity.parse().unwrap();
             tally.record(MappingId::new(1), &entity, NonZeroU64::new(*records).unwrap(), &failures);
         }
         tally

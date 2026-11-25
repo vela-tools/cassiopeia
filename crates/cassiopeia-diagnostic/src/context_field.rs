@@ -1,12 +1,11 @@
 use crate::{detail::Detail, json_pointer::JsonPointer, schema_keyword::SchemaKeyword, unit_text::UnitText};
 use cassiopeia_common::{captured_body::CapturedBody, input::Input, masked_url::MaskedUrl};
 use cassiopeia_csv_column::renamed_column::RenamedColumn;
-use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use http::StatusCode;
 use iri_rs::IriBuf;
 use std::path::PathBuf;
 use strum::EnumDiscriminants;
-use urn_rs::Urn;
 
 /// One typed fact attached to a diagnostic.
 ///
@@ -25,7 +24,7 @@ pub enum ContextField {
     /// section 3.1.1 permits a relative form, which a plain IRI would reject.
     ProblemType(iri_rs::IriRefBuf),
     /// The NGSI-LD entity type involved.
-    EntityType(NameBuf),
+    EntityType(EntityTypes),
     /// The attribute involved, named by its path from the top-level attribute so that two
     /// sub-attributes of one name under different attributes stay two findings.
     Attribute(AttributePath),
@@ -82,27 +81,26 @@ impl ContextField {
     }
 }
 
-/// Renders a Cassiopeia-minted URN as the identifier a diagnostic carries.
+/// Renders an entity identifier as the identifier a diagnostic carries.
 ///
-/// Broker-echoed identifiers may be any URI (ETSI GS CIM 009 v1.9.1 clause 4.5.1: an `id` "shall be
-/// a URI"), while Cassiopeia mints only URNs, so both meet as an IRI: RFC 3987 section 3.1 makes
-/// every URI an IRI. `urn_rs::Urn` only constructs from RFC 8141 syntax, a strict subset, so the
-/// conversion cannot fail in practice; it is fallible in type only, and an identifier that somehow
-/// did not convert is reported without its id rather than not reported at all.
+/// An entity's `id` is a URI (ETSI GS CIM 009 v1.9.1 clause 4.5.1), whether Cassiopeia wrote it or
+/// a broker echoed it, and RFC 3987 section 3.1 makes every URI an IRI, so the conversion cannot
+/// fail in practice; it is fallible in type only, and an identifier that somehow did not convert is
+/// reported without its id rather than not reported at all.
 #[must_use]
-pub fn minted_id(urn: &Urn) -> Option<IriBuf> {
-    IriBuf::new(urn.to_string()).ok()
+pub fn entity_iri(id: &NgsiLdUri) -> Option<IriBuf> {
+    IriBuf::new(id.to_string()).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        context_field::{ContextField, ContextFieldKind, minted_id},
+        context_field::{ContextField, ContextFieldKind, entity_iri},
         detail::Detail,
     };
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use http::StatusCode;
     use pretty_assertions::assert_eq;
-    use urn_rs::Urn;
 
     #[test]
     fn a_field_reports_its_own_kind() {
@@ -112,8 +110,8 @@ mod tests {
 
     #[test]
     fn a_minted_urn_converts_into_an_identifier() {
-        let urn: Urn = "urn:ngsi-ld:AirQualityObserved:LJ-001".parse().unwrap();
+        let urn: NgsiLdUri = "urn:ngsi-ld:AirQualityObserved:LJ-001".parse().unwrap();
 
-        assert_eq!(minted_id(&urn).unwrap().as_str(), "urn:ngsi-ld:AirQualityObserved:LJ-001");
+        assert_eq!(entity_iri(&urn).unwrap().as_str(), "urn:ngsi-ld:AirQualityObserved:LJ-001");
     }
 }

@@ -58,6 +58,7 @@ mod tests {
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty},
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
             representation::NgsiLdSerializable,
         },
         value::types::Value,
@@ -65,9 +66,8 @@ mod tests {
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -79,7 +79,7 @@ mod tests {
     fn wind_observation(id: &str, value: f64, observed_at: &str) -> NgsiLdEntity {
         let mut property = NgsiLdProperty::new(Value::try_from(json!(value)).unwrap());
         property.observed_at = Some(at(observed_at));
-        let mut entity = NgsiLdEntity::new(urn(id), NameBuf::new("TropicalCyclone").unwrap());
+        let mut entity = NgsiLdEntity::new(urn(id), NameBuf::new("TropicalCyclone").unwrap().into());
         entity.attributes.insert(
             NameBuf::new("maxSustainedWind").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::Property(property)),
@@ -98,7 +98,7 @@ mod tests {
             coordinates: [lon, lat].into(),
         });
         geo.observed_at = Some(at(observed_at));
-        let mut entity = NgsiLdEntity::new(urn(id), NameBuf::new("TropicalCyclone").unwrap());
+        let mut entity = NgsiLdEntity::new(urn(id), NameBuf::new("TropicalCyclone").unwrap().into());
         entity.attributes.insert(
             NameBuf::new("location").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::GeoProperty(geo)),

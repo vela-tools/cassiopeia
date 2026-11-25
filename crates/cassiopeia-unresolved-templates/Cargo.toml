@@ -10,12 +10,11 @@ repository.workspace = true
 [dependencies]
 cassiopeia-batch-sink.workspace = true
 cassiopeia-mapping.workspace = true
+cassiopeia-ngsi-ld.workspace = true
 derive-where = "1.7.0"
 derive_more = { version = "2.1.1", features = ["deref", "into"] }
-urn-rs = "1.0.0"
 
 [dev-dependencies]
-cassiopeia-ngsi-ld.workspace = true
 pretty_assertions = "1.4.1"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 

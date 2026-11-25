@@ -1,6 +1,7 @@
 use crate::{
     conversion::{admitted_transformations::AdmittedTransformations, declaration_shape::DeclarationShape},
     declaration_site::DeclaringEntity,
+    refusal::document_refusal::DocumentRefusal,
     template::compile_error::TemplateCompileError,
     template_location::TemplateLocation,
     transformation::Transformation,
@@ -9,7 +10,7 @@ use cassiopeia_common::error::io::IoError;
 use cassiopeia_geometry::error::GeometryError;
 use cassiopeia_ngsi_ld::{
     entity::{
-        attribute::NgsiLdAttributeKind,
+        attribute::{NgsiLdAttributeKind, language_key::LanguageKey},
         attribute_path::AttributePath,
         error::NgsiLdError,
         name::NameBuf,
@@ -19,7 +20,6 @@ use cassiopeia_ngsi_ld::{
     value::types::TemporalValueType,
 };
 use cassiopeia_value_type_expansion::error::ExpansionError;
-use langtag::LangTagBuf;
 use std::{path::PathBuf, result};
 use thiserror::Error;
 
@@ -29,6 +29,20 @@ pub enum MappingError {
     /// The mapping file could not be read from disk.
     #[error(transparent)]
     Io(#[from] IoError),
+
+    /// The mapping document declares a format version Cassiopeia does not read, or none.
+    #[error("The mapping document at '{}' declares {}, but Cassiopeia reads `version: \"v4\"` and `version: \"v5\"`", path.display(), declared_version(version.as_deref()))]
+    UnsupportedVersion {
+        /// The document.
+        path: PathBuf,
+        /// The `version` it declares, written as JSON, or `None` when it declares none.
+        version: Option<Box<str>>,
+    },
+
+    /// A mapping format v5 declaration cannot load. Boxed so this variant does not enlarge every
+    /// `Result` carrying the error past the large-error threshold.
+    #[error(transparent)]
+    Refused(#[from] Box<DocumentRefusal>),
 
     /// The mapping document could not be parsed.
     #[error("Failed to parse the mapping document at '{}'", path.display())]
@@ -182,7 +196,7 @@ pub enum MappingError {
         /// Where the `LanguageProperty` holding the entry sits.
         attribute: AttributePath,
         /// The language the entry is keyed by.
-        language: LangTagBuf,
+        language: LanguageKey,
     },
 
     /// A Relationship or `ListRelationship`, or one of its instances, declares a `valueType`.
@@ -297,6 +311,11 @@ pub enum MappingError {
         /// enlarge every `Result` carrying the error past the large-error threshold.
         value_type: Box<ValueType>,
     },
+}
+
+/// What a document declares as its `version`, as a refusal of the version quotes it.
+fn declared_version(version: Option<&str>) -> String {
+    version.map_or_else(|| "no `version`".to_owned(), |version| format!("`version: {version}`"))
 }
 
 /// The result type used throughout mapping loading.

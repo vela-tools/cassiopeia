@@ -24,6 +24,7 @@ use cassiopeia_mapping::{
         mapping_document::MappingDocument,
         object_list_declaration::ObjectListDeclaration,
         relationship_declaration::RelationshipDeclaration,
+        relationship_objects::RelationshipObjects,
         scope_declaration::ScopeDeclaration,
         template_form::Written,
         v4_declarer::V4Declarer,
@@ -31,7 +32,7 @@ use cassiopeia_mapping::{
     error::Result,
     template::template_namespaces::TemplateNamespaces,
 };
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, name::NameBuf};
 use indexmap::IndexMap;
 use vec1::{Vec1, vec1};
 
@@ -154,7 +155,8 @@ fn lower_main(mapping: &Mapping, peers: &[Peer<'_>], findings: &mut Vec<IgnoredK
     Ok(EntityTemplate::builder()
         // The model owns its values, held apart from the document, whose findings are read after the lowering.
         .id(cleaned_identifier(entity_type, vec1![mapping.identity().entity_name().clone()]))
-        .data_model(mapping.data_model().clone())
+        .entity_type(EntityTypes::from(entity_type.clone()))
+        .data_model(Some(mapping.data_model().clone()))
         .scope(scope(mapping.scope().as_ref()))
         .expires_at(mapping.expires_at().clone())
         .attributes(attributes)
@@ -178,7 +180,7 @@ fn link(lowering: &mut DeclarationLowering<'_>, peer: &Peer<'_>) -> Result<Optio
         NgsiLdAttributeKind::ListRelationship => AttributeDeclaration::ListRelationship(
             ListRelationshipDeclaration::builder()
                 .object_list(ObjectListDeclaration::Template(link_to(&peer.label)))
-                .object_type(object_type)
+                .object_type(object_type.map(EntityTypes::from))
                 .qualifiers(qualifiers)
                 .sub_attributes(sub_attributes)
                 .build(),
@@ -192,8 +194,8 @@ fn link(lowering: &mut DeclarationLowering<'_>, peer: &Peer<'_>) -> Result<Optio
         | NgsiLdAttributeKind::ListProperty
         | NgsiLdAttributeKind::JsonProperty => AttributeDeclaration::Relationship(
             RelationshipDeclaration::builder()
-                .object(link_to(&peer.label))
-                .object_type(object_type)
+                .object(RelationshipObjects::One(link_to(&peer.label)))
+                .object_type(object_type.map(EntityTypes::from))
                 .qualifiers(qualifiers)
                 .sub_attributes(sub_attributes)
                 .build(),
@@ -242,7 +244,8 @@ fn lower_peer(peer: &Peer<'_>, main: &EntityLabel, findings: &mut Vec<IgnoredKey
         EntityTemplate::builder()
             // The model owns its values, held apart from the document, whose findings are read after the lowering.
             .id(cleaned_identifier(entity_type, vec1![synthetic.identity().entity_name().clone()]))
-            .data_model(synthetic.data_model().clone())
+            .entity_type(EntityTypes::from(entity_type.clone()))
+            .data_model(Some(synthetic.data_model().clone()))
             .scope(scope(synthetic.scope().as_ref()))
             .expires_at(synthetic.expires_at().clone())
             .each(each)
@@ -281,6 +284,7 @@ mod tests {
             scope_declaration::ScopeDeclaration,
             template_form::Written,
             value_declaration::ValueDeclaration,
+            vocab_property_declaration::VocabPropertyValue,
         },
         template::{
             TemplateSource,
@@ -300,10 +304,10 @@ mod tests {
         template_site::TemplateSite,
     };
     use cassiopeia_ngsi_ld::{
-        entity::{name::NameBuf, value_type::ValueType},
+        entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri, value_type::ValueType},
         value::types::TemporalValueType,
     };
-    use cassiopeia_uri_template::{rendered_uri::RenderedUri, uri_text::UriText};
+    use cassiopeia_uri_template::uri_text::UriText;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
@@ -349,7 +353,10 @@ mod tests {
 
         assert_eq!(labels(&document), ["weatherObserved"]);
         let template = template(&document, "weatherObserved");
-        assert_eq!(template.data_model().to_string(), "dataModel.Weather/WeatherObserved");
+        assert_eq!(
+            template.data_model().as_ref().map(ToString::to_string).as_deref(),
+            Some("dataModel.Weather/WeatherObserved")
+        );
         assert_eq!(template.scope(), &Some(ScopeDeclaration::new(vec1![TemplateSource::new("/{{ city }}")])));
         assert_eq!(template.expires_at(), &Some(TemplateSource::new("{{ until }}")));
         assert_eq!(document.namespaces(), TemplateNamespaces::V4);
@@ -384,7 +391,7 @@ mod tests {
                 .resolve_uri(&compiled, TemplateInput::new(&record, &RunVariables::none()))
                 .unwrap()
         };
-        assert_eq!(render("E 7/W"), Some(RenderedUri::parse("urn:ngsi-ld:WeatherObserved:E7W".to_owned()).unwrap()));
+        assert_eq!(render("E 7/W"), Some(NgsiLdUri::parse("urn:ngsi-ld:WeatherObserved:E7W".to_owned()).unwrap()));
         assert_eq!(render("-"), None);
     }
 
@@ -426,7 +433,7 @@ mod tests {
         ));
         assert!(matches!(
             declaration(&document, "thing", "category"),
-            AttributeDeclaration::VocabProperty(vocab) if vocab.value().reading() == IdentifierReading::Iri
+            AttributeDeclaration::VocabProperty(vocab) if matches!(vocab.value(), VocabPropertyValue::V4 { reading: IdentifierReading::Iri, .. })
         ));
     }
 
@@ -534,16 +541,16 @@ mod tests {
         };
 
         assert_eq!(
-            relationship.object(),
-            &UriTemplate::new(
+            relationship.object().templates(),
+            &[UriTemplate::new(
                 UriForm::Composite(vec1![
                     literal("urn:ngsi-ld:Device:"),
                     UriPart::Section(FilterSection::new(DirectFilter::AsciiId, vec1![TemplateSource::new("{{ d }}")])),
                 ]),
                 TemplateNamespaces::V4,
-            )
+            )]
         );
-        assert_eq!(relationship.object_type().as_ref().map(NameBuf::as_str), Some("Device"));
+        assert_eq!(relationship.object_type().as_ref().map(ToString::to_string).as_deref(), Some("Device"));
     }
 
     #[test]
@@ -591,8 +598,11 @@ mod tests {
 
         assert_eq!(labels(&document), ["owner", "thing"]);
         assert_eq!(
-            owner.object(),
-            &UriTemplate::new(UriForm::Whole(TemplateSource::new("{{ ids.owner }}")), TemplateNamespaces::Entities)
+            owner.object().templates(),
+            &[UriTemplate::new(
+                UriForm::Whole(TemplateSource::new("{{ ids.owner }}")),
+                TemplateNamespaces::Entities
+            )]
         );
         assert_eq!(declarer.entity().as_str(), "thing");
         assert_eq!(declarer.relationship().as_str(), "owner");

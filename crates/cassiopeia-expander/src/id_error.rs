@@ -1,5 +1,5 @@
-use cassiopeia_mapping::template::{error::TemplateError, uri::uri_failure::UriFailure};
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_mapping::template::{error::TemplateError, template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure};
+use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 use thiserror::Error;
 
 /// Why an entity's identifier, or a relationship's object, gives no identifier the pipeline can
@@ -10,7 +10,7 @@ pub enum IdError {
     #[error("The identifier resolved for a '{entity_type}' entity is empty, so no URN can be minted")]
     Absent {
         /// The entity type the identifier was meant to name.
-        entity_type: NameBuf,
+        entity_type: EntityTypes,
     },
 
     /// A template the identifier is rendered from failed to resolve against the source record. The
@@ -18,26 +18,56 @@ pub enum IdError {
     #[error(transparent)]
     Template(TemplateError),
 
-    /// The rendered identifier is not the URI it has to be, or a value inserted into it is no text.
+    /// The rendered identifier is not the URI it has to be, a value inserted into it is no text, or
+    /// a section's filter refused its text.
     #[error(transparent)]
     Uri(UriFailure),
 
-    /// The rendered identifier is an absolute URI but no URN, which no entity Cassiopeia writes is
-    /// identified by yet.
-    #[error("`{uri}` is no URN, so it cannot identify an entity")]
-    NotUrn {
-        /// The rendered URI, kept as-is because it is unvalidated input.
-        uri: Box<str>,
-    },
+    /// The identifier a mapping format v4 identity, or relationship target, mints is not the URN it
+    /// has to be, as under an entity type such as `Straße`, so no entity can be minted from it.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
+    #[error(transparent)]
+    Unminted(UriFailure),
 }
 
-impl From<UriFailure> for IdError {
-    // Manual because a template's failure is told apart from every other failure of the URI it
-    // renders, which no derive splits.
-    fn from(failure: UriFailure) -> IdError {
-        match failure {
-            UriFailure::Template(error) => IdError::Template(error),
-            other @ (UriFailure::NotText { .. } | UriFailure::SectionRefused { .. } | UriFailure::Invalid(_)) => IdError::Uri(other),
+impl IdError {
+    /// The error `failure` is for an identifier rendered from a template reading `namespaces`.
+    ///
+    /// A template's own failure is told apart from every other: it names the declaration that
+    /// failed. Under the namespaces of mapping format v4, which mints its identifiers, every other
+    /// failure is an identity that cannot be minted.
+    #[must_use]
+    pub fn rendering(failure: UriFailure, namespaces: TemplateNamespaces) -> IdError {
+        match (failure, namespaces) {
+            (UriFailure::Template(error), TemplateNamespaces::V4 | TemplateNamespaces::Entities) => IdError::Template(error),
+            (other @ (UriFailure::NotText { .. } | UriFailure::SectionRefused { .. } | UriFailure::Invalid(_)), TemplateNamespaces::V4) => {
+                IdError::Unminted(other)
+            }
+            (other @ (UriFailure::NotText { .. } | UriFailure::SectionRefused { .. } | UriFailure::Invalid(_)), TemplateNamespaces::Entities) => {
+                IdError::Uri(other)
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::id_error::IdError;
+    use cassiopeia_mapping::template::{template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure};
+    use cassiopeia_ngsi_ld::entity::invalid_uri::InvalidUri;
+
+    fn invalid() -> UriFailure {
+        UriFailure::Invalid(InvalidUri::NotAbsolute { text: Box::from("B 12") })
+    }
+
+    #[test]
+    fn an_identifier_that_is_no_uri_is_unminted_under_v4_and_no_uri_under_v5_keeping_its_message() {
+        let v4 = IdError::rendering(invalid(), TemplateNamespaces::V4);
+        let v5 = IdError::rendering(invalid(), TemplateNamespaces::Entities);
+
+        assert!(matches!(v4, IdError::Unminted(UriFailure::Invalid(_))), "{v4:?}");
+        assert!(matches!(v5, IdError::Uri(UriFailure::Invalid(_))), "{v5:?}");
+        assert_eq!(v4.to_string(), v5.to_string());
     }
 }

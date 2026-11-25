@@ -16,8 +16,8 @@ use serde_json::Value as JsonValue;
 /// Reads one value, already merged from a declaration's parts, taken as one item of a list, or
 /// handed to a reading filter, the way `reading` names, saying why when it carried nothing to read.
 ///
-/// A null value carries nothing, and so does blank text under every reading but text, which keeps
-/// it as it is; the `json` reading reads text spelling `null` as the null it spells. The object and
+/// A null value carries nothing, and so does blank text under every reading but text and the value
+/// as it is, which keep it as it is; the `json` reading reads text spelling `null` as the null it spells. The object and
 /// JSON readings keep raw JSON with every null in it. Every other reading builds a value, which
 /// holds no null (ETSI GS CIM 009 v1.9.1 clause 4.5.0): a null nested in what it reads is left out
 /// and counted in the context.
@@ -27,15 +27,17 @@ use serde_json::Value as JsonValue;
 /// readings refuse text that does not read as the JSON they ask for, and the object reading any
 /// other value that is no object; an identifier reading refuses a value that is not the identifier;
 /// and a geometry reading refuses a value that spells no geometry, a geometry the declared type
-/// cannot hold, or one this mapping did not authorise converting. The text reading never refuses a
-/// value.
+/// cannot hold, or one this mapping did not authorise converting. The text reading, and the reading
+/// of the value as it is, never refuse a value.
 ///
 /// # Errors
 /// Returns the [`ValueRefusal`] naming what the reading could not use.
 pub fn read_value(value: JsonValue, reading: ValueReading, ctx: &mut ReadContext<'_>) -> Result<ValueRead, ValueRefusal> {
     let value = match value {
         JsonValue::Null => return Ok(ValueRead::Absent(Absence::Null)),
-        JsonValue::String(text) if is_blank(&text) && !matches!(reading, ValueReading::Text) => return Ok(ValueRead::Absent(Absence::Blank(text))),
+        JsonValue::String(text) if is_blank(&text) && !matches!(reading, ValueReading::Text | ValueReading::AsRead) => {
+            return Ok(ValueRead::Absent(Absence::Blank(text)));
+        }
         present @ (JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_)) => present,
     };
 
@@ -51,6 +53,16 @@ pub fn read_value(value: JsonValue, reading: ValueReading, ctx: &mut ReadContext
             }
         }),
         ValueReading::Text => built(value, ctx.omitted, |value| Ok(Value::String(value.into_text()))),
+        // Read as it is, an empty array or object carries nothing, as a field the record does not
+        // carry, so the attribute is left out without a warning; one holding only nulls is still
+        // built, and refused as holding nothing but null.
+        ValueReading::AsRead => match &value {
+            JsonValue::Array(items) if items.is_empty() => Ok(ValueRead::Absent(Absence::Null)),
+            JsonValue::Object(members) if members.is_empty() => Ok(ValueRead::Absent(Absence::Null)),
+            JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_) => {
+                built(value, ctx.omitted, Ok)
+            }
+        },
         ValueReading::Boolean => built(value, ctx.omitted, |value| found(value.to_boolean().map(Value::from), reading, &value)),
         ValueReading::Integer => built(value, ctx.omitted, |value| found(value.to_integer().map(Value::from), reading, &value)),
         ValueReading::Float => built(value, ctx.omitted, |value| {
@@ -141,6 +153,15 @@ mod tests {
     /// What a reading that built `value` found.
     fn built(value: Value) -> ValueRead {
         ValueRead::Read(ReadValue::Value(value))
+    }
+
+    #[test]
+    fn read_as_it_is_an_empty_array_or_object_carries_nothing_and_any_other_value_keeps_its_type() {
+        assert_eq!(read_one(json!([]), ValueReading::AsRead), Ok(ValueRead::Absent(Absence::Null)));
+        assert_eq!(read_one(json!({}), ValueReading::AsRead), Ok(ValueRead::Absent(Absence::Null)));
+        assert_eq!(read_one(json!(" "), ValueReading::AsRead), Ok(built(Value::String(" ".into()))));
+        assert_eq!(read_one(json!(21.5), ValueReading::AsRead), Ok(built(Value::try_from(21.5).unwrap())));
+        assert_eq!(read_one(json!(true), ValueReading::AsRead), Ok(built(Value::Boolean(true))));
     }
 
     #[test]

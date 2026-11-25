@@ -205,7 +205,7 @@ mod tests {
         for id in ids {
             let fragment = Fragment::builder()
                 .source_data(json!({ "temperature": 20 }))
-                .target_urn(id.parse().unwrap())
+                .target_id(id.parse().unwrap())
                 .position(SourcePosition::first_of(0))
                 .build();
             sink.resolve(Mapped::new(fragment, Arc::clone(&mapping))).unwrap();

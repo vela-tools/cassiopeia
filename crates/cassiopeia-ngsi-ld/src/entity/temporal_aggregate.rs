@@ -2,13 +2,14 @@ use crate::entity::{
     NgsiLdEntity,
     attribute::{Attributes, NgsiLdAttribute, NgsiLdAttributeWrapper},
     context::NgsiLdContext,
+    entity_types::EntityTypes,
     name::NameBuf,
+    ngsi_ld_uri::NgsiLdUri,
     scope::NgsiLdScope,
 };
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
 use indexmap::{IndexMap, map::Entry};
-use urn_rs::Urn;
 
 /// One attribute's occurrences accumulated across every observation of a single entity id.
 ///
@@ -43,9 +44,9 @@ pub struct TemporalAggregate {
     /// The `@context` of the first observation, carried onto the folded entity.
     context: Option<NgsiLdContext>,
     /// The shared base id every observation resolves to.
-    id: Urn,
-    /// The entity type of the first observation.
-    entity_type: NameBuf,
+    id: NgsiLdUri,
+    /// The entity type or types of the first observation.
+    entity_type: EntityTypes,
     /// The scopes of the first observation. The entity store merges every fragment's scopes per id
     /// before assembly, so every observation of one id carries the same set.
     scope: Option<NgsiLdScope>,
@@ -86,7 +87,7 @@ impl TemporalAggregate {
     /// The fold stage reads it to tell whether the next observation continues the open aggregate or
     /// starts a new id.
     #[must_use]
-    pub const fn id(&self) -> &Urn {
+    pub const fn id(&self) -> &NgsiLdUri {
         &self.id
     }
 
@@ -186,6 +187,7 @@ mod tests {
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty},
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
             representation::NgsiLdSerializable,
             temporal_aggregate::TemporalAggregate,
         },
@@ -196,10 +198,9 @@ mod tests {
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use urn_rs::Urn;
 
-    fn storm_id() -> Urn {
-        "urn:ngsi-ld:TropicalCyclone:AL122005".parse::<Urn>().unwrap()
+    fn storm_id() -> NgsiLdUri {
+        "urn:ngsi-ld:TropicalCyclone:AL122005".parse::<NgsiLdUri>().unwrap()
     }
 
     fn at(rfc3339: &str) -> DateTime<Utc> {
@@ -210,7 +211,7 @@ mod tests {
     fn wind_observation(value: f64, observed_at: &str) -> NgsiLdEntity {
         let mut property = NgsiLdProperty::new(Value::try_from(json!(value)).unwrap());
         property.observed_at = Some(at(observed_at));
-        let mut entity = NgsiLdEntity::new(storm_id(), NameBuf::new("TropicalCyclone").unwrap());
+        let mut entity = NgsiLdEntity::new(storm_id(), NameBuf::new("TropicalCyclone").unwrap().into());
         entity.attributes.insert(
             NameBuf::new("maxSustainedWind").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::Property(property)),
@@ -320,7 +321,7 @@ mod tests {
                 coordinates: [lon, lat].into(),
             });
             geo.observed_at = Some(at(observed_at));
-            let mut entity = NgsiLdEntity::new(storm_id(), NameBuf::new("TropicalCyclone").unwrap());
+            let mut entity = NgsiLdEntity::new(storm_id(), NameBuf::new("TropicalCyclone").unwrap().into());
             entity.attributes.insert(
                 NameBuf::new("location").unwrap(),
                 NgsiLdAttributeWrapper::single(NgsiLdAttribute::GeoProperty(geo)),

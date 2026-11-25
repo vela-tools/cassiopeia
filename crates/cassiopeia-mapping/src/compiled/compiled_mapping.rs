@@ -96,17 +96,17 @@ mod tests {
         template_site::TemplateSite,
     };
     use cassiopeia_geometry::policy::GeometryPolicy;
-    use cassiopeia_ngsi_ld::data_model::DataModel;
+    use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
-    use std::{path::Path, str::FromStr, sync::Arc};
+    use std::{path::Path, sync::Arc};
     use vec1::vec1;
 
     /// An entity template of the data model `data_model` whose `id` is `id`.
     fn entity(data_model: &str, id: &str) -> EntityTemplate {
         EntityTemplate::builder()
             .id(uri_template(id))
-            .data_model(DataModel::from_str(data_model).unwrap())
+            .entity_type(EntityTypes::from(name(data_model)))
             .build()
     }
 
@@ -131,7 +131,7 @@ mod tests {
         );
         EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
-            .data_model(DataModel::from_str("Sensor").unwrap())
+            .entity_type(EntityTypes::from(name("Sensor")))
             .attributes(IndexMap::from_iter([(name("temperature"), AttributeInstances::Single(Box::new(temperature)))]))
             .build()
     }
@@ -147,7 +147,7 @@ mod tests {
         );
         EntityTemplate::builder()
             .id(entity.id().clone())
-            .data_model(entity.data_model().clone())
+            .entity_type(entity.entity_type().clone())
             .attributes(entity.attributes().clone())
             .each(Some(each))
             .declarer(Some(declarer))
@@ -283,14 +283,14 @@ mod tests {
                 "alert",
                 EntityTemplate::builder()
                     .id(UriTemplate::new(UriForm::Whole(source("{{ first | upper ")), NAMESPACES))
-                    .data_model(DataModel::from_str("Alert").unwrap())
+                    .entity_type(EntityTypes::from(name("Alert")))
                     .build(),
             ),
             (
                 "parking",
                 EntityTemplate::builder()
                     .id(UriTemplate::new(UriForm::Whole(source("{{ second | upper ")), NAMESPACES))
-                    .data_model(DataModel::from_str("Parking").unwrap())
+                    .entity_type(EntityTypes::from(name("Parking")))
                     .build(),
             ),
         ]);

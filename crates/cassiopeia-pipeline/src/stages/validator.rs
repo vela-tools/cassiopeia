@@ -101,13 +101,12 @@ mod tests {
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, schema_code::SchemaCode};
     use cassiopeia_manifest::output::validation_mode::ValidationMode;
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_reporter::{backend::noop::NoopReporter, reporter::Reporter};
     use cassiopeia_validator::{schema_validator::SchemaValidator, schema_validator_config::SchemaValidatorConfig};
     use pretty_assertions::assert_eq;
     use std::{collections::HashMap, sync::Arc};
     use temp_dir::TempDir;
-    use urn_rs::Urn;
 
     static NOOP: NoopReporter = NoopReporter::new();
     static RECORDER: RecordingReporter = RecordingReporter::new();
@@ -123,7 +122,7 @@ mod tests {
 
     /// A stub entity of the given type; nothing in these tests inspects its attributes.
     fn entity(entity_type: &str, id: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new(entity_type).unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new(entity_type).unwrap().into())
     }
 
     /// What one run of the validator stage produced.

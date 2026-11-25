@@ -17,15 +17,18 @@ use cassiopeia_mapping::{
     document::{
         attribute_declaration::AttributeDeclaration,
         attribute_instances::AttributeInstances,
+        coordinate_reading::CoordinateReading,
         geo_property_declaration::{GeoPropertyDeclaration, GeoPropertyValue},
         item_source::ItemSource,
         json_property_declaration::{JsonPropertyDeclaration, JsonPropertyValue},
+        language_map_reading::LanguageMapReading,
         language_property_declaration::LanguagePropertyDeclaration,
         list_property_declaration::{ListPropertyDeclaration, ListPropertyValue},
         list_relationship_declaration::ListRelationshipDeclaration,
         object_list_declaration::ObjectListDeclaration,
         property_declaration::{PropertyDeclaration, PropertyValue},
         relationship_declaration::RelationshipDeclaration,
+        relationship_objects::RelationshipObjects,
         template_form::Written,
         vocab_property_declaration::{VocabPropertyDeclaration, VocabPropertyValue},
     },
@@ -210,7 +213,7 @@ impl<'f> DeclarationLowering<'f> {
             ),
             ValueReading::GeoProperty(target) => AttributeDeclaration::GeoProperty(
                 GeoPropertyDeclaration::builder()
-                    .value(GeoPropertyValue::new(self.value(owners, name, input)?, target, geometry))
+                    .value(GeoPropertyValue::new(self.value(owners, name, input)?, target, geometry, CoordinateReading::V4))
                     .value_type(value_type)
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
@@ -234,7 +237,10 @@ impl<'f> DeclarationLowering<'f> {
             ),
             ValueReading::VocabProperty(reading) => AttributeDeclaration::VocabProperty(
                 VocabPropertyDeclaration::builder()
-                    .value(VocabPropertyValue::new(self.value(owners, name, input)?, reading))
+                    .value(VocabPropertyValue::V4 {
+                        value: self.value(owners, name, input)?,
+                        reading,
+                    })
                     .value_type(value_type)
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
@@ -243,6 +249,7 @@ impl<'f> DeclarationLowering<'f> {
             ValueReading::LanguageProperty => AttributeDeclaration::LanguageProperty(
                 LanguagePropertyDeclaration::builder()
                     .value(self.language_value(owners, name, input)?)
+                    .reading(LanguageMapReading::V4)
                     .value_type(value_type)
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
@@ -282,7 +289,7 @@ impl<'f> DeclarationLowering<'f> {
                         object: item_identifier(target_type),
                     })
                     // The model owns its names, held apart from the document they are read from.
-                    .object_type(Some(target_type.clone()))
+                    .object_type(Some(target_type.clone().into()))
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
                     .build(),
@@ -295,9 +302,9 @@ impl<'f> DeclarationLowering<'f> {
             | NgsiLdAttributeKind::ListProperty
             | NgsiLdAttributeKind::JsonProperty => AttributeDeclaration::Relationship(
                 RelationshipDeclaration::builder()
-                    .object(cleaned_identifier(target_type, source))
+                    .object(RelationshipObjects::One(cleaned_identifier(target_type, source)))
                     // The model owns its names, held apart from the document they are read from.
-                    .object_type(Some(target_type.clone()))
+                    .object_type(Some(target_type.clone().into()))
                     .qualifiers(qualifiers)
                     .sub_attributes(sub_attributes)
                     .build(),
@@ -340,6 +347,7 @@ mod tests {
             qualifiers::QualifierDeclaration,
             template_form::Written,
             value_declaration::ValueDeclaration,
+            vocab_property_declaration::VocabPropertyValue,
         },
         error::MappingError,
         template::{
@@ -481,7 +489,13 @@ mod tests {
             panic!("a VocabProperty");
         };
 
-        assert_eq!(vocab.value().reading(), IdentifierReading::Urn);
+        assert!(matches!(
+            vocab.value(),
+            VocabPropertyValue::V4 {
+                reading: IdentifierReading::Urn,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -669,8 +683,11 @@ mod tests {
             panic!("a Relationship");
         };
 
-        assert_eq!(relationship.object(), &identifier("Device", vec1![TemplateSource::new("{{ d }}")]));
-        assert_eq!(relationship.object_type().as_ref().map(NameBuf::as_str), Some("Device"));
+        assert_eq!(
+            relationship.object().templates(),
+            &[identifier("Device", vec1![TemplateSource::new("{{ d }}")])]
+        );
+        assert_eq!(relationship.object_type().as_ref().map(ToString::to_string).as_deref(), Some("Device"));
     }
 
     #[test]
@@ -684,11 +701,11 @@ mod tests {
         };
 
         assert_eq!(
-            relationship.object(),
-            &identifier(
+            relationship.object().templates(),
+            &[identifier(
                 "Device",
                 vec1![TemplateSource::new("{{ a }}"), TemplateSource::new("-"), TemplateSource::new("{{ b }}")]
-            )
+            )]
         );
     }
 
@@ -718,7 +735,7 @@ mod tests {
                 ),
             }
         );
-        assert_eq!(relationship.object_type().as_ref().map(NameBuf::as_str), Some("Country"));
+        assert_eq!(relationship.object_type().as_ref().map(ToString::to_string).as_deref(), Some("Country"));
     }
 
     #[test]

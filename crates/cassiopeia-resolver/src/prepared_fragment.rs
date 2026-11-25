@@ -18,11 +18,10 @@ use cassiopeia_mapping::{
     observation_plan::RenderedObservations,
     template::template_input::TemplateInput,
 };
-use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
+use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::sync::Arc;
-use urn_rs::Urn;
 
 /// One fragment taken apart for its store writes, with its record's `observedAt` templates rendered
 /// and its relationship edges built.
@@ -31,7 +30,7 @@ use urn_rs::Urn;
 /// and the scope apart rather than borrowing them, and the store write moves them into place.
 pub(crate) struct PreparedFragment {
     /// The entity the fragment contributes to.
-    pub(crate) base_id: Urn,
+    pub(crate) base_id: NgsiLdUri,
     /// The source record the fragment was expanded from.
     pub(crate) source_data: Value,
     /// Where that record stands in the run's sources.
@@ -71,7 +70,7 @@ impl FragmentResolver {
         // The variables were interned into the mapping id, which is what the store keeps.
         let FragmentParts {
             source_data,
-            target_urn: base_id,
+            target_id: base_id,
             position,
             scope,
             expires_at,
@@ -166,7 +165,7 @@ mod tests {
         let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
         let fragment = Fragment::builder()
             .source_data(json!({"id": "S1", "r": 1, "s": "ok", "read_time": "2026-03-01T11:00:00Z", "status_time": "2026-03-01T12:00:00Z"}))
-            .target_urn("urn:ngsi-ld:Sensor:S1".parse().unwrap())
+            .target_id("urn:ngsi-ld:Sensor:S1".parse().unwrap())
             .position(next_position())
             .build();
         resolver

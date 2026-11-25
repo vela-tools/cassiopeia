@@ -3,9 +3,10 @@ use cassiopeia_mapping::{
     conversion::value_reading::IdentifierReading,
     reading::{identifier::Identifier, read_context::ReadContext, required_value::RequiredValue, value_refusal::ValueRefusal},
 };
-use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+use cassiopeia_ngsi_ld::{entity::attribute::vocab_term::VocabTerm, value::omitted_nulls::OmittedNulls};
 use iri_rs::IriBuf;
 use serde_json::Value as JsonValue;
+use vec1::Vec1;
 
 /// The IRI a `VocabProperty`'s `vocab` member names (ETSI GS CIM 009 v1.9.1 clause 4.5.20), read
 /// from the parts as a `Property` reads the identifier the reading names, and written in its normal
@@ -14,9 +15,9 @@ use serde_json::Value as JsonValue;
 /// A null or blank value is one the record does not carry, so it yields no IRI rather than a
 /// refusal; text that is not the identifier is refused quoting it, and any other value as its
 /// rendering. A URN is an absolute IRI (RFC 8141 clause 2 and RFC 3987 clause 2.2), so admitting
-/// writes it as the IRI the type holds.
+/// writes it as the IRI the type holds, the one vocabulary value of the attribute.
 impl AttributeConversion for IdentifierReading {
-    type Content = IriBuf;
+    type Content = Vec1<VocabTerm>;
     type Reading = Identifier;
 
     fn read(self, parts: SourceParts, ctx: &mut ReadContext<'_>) -> Result<Option<Identifier>, ValueRefusal> {
@@ -26,13 +27,12 @@ impl AttributeConversion for IdentifierReading {
     /// # Errors
     /// Returns [`ValueRefusal::UnusableValue`] quoting a URN that `iri-rs`, which parses IRIs
     /// apart from the URN parser, does not read as an IRI, as not [`RequiredValue::Iri`].
-    fn admit(self, reading: Identifier, _omitted: &mut OmittedNulls) -> Result<Option<IriBuf>, ValueRefusal> {
-        match reading {
-            Identifier::Iri(iri) => Ok(Some(iri)),
-            Identifier::Urn(urn) => IriBuf::new(urn.to_string())
-                .map(Some)
-                .map_err(|_| ValueRefusal::unusable(RequiredValue::Iri, urn.as_str())),
-        }
+    fn admit(self, reading: Identifier, _omitted: &mut OmittedNulls) -> Result<Option<Vec1<VocabTerm>>, ValueRefusal> {
+        let iri = match reading {
+            Identifier::Iri(iri) => iri,
+            Identifier::Urn(urn) => IriBuf::new(urn.to_string()).map_err(|_| ValueRefusal::unusable(RequiredValue::Iri, urn.as_str()))?,
+        };
+        Ok(Some(Vec1::new(VocabTerm::from(iri))))
     }
 
     fn into_json(reading: Identifier) -> JsonValue {
@@ -48,8 +48,8 @@ mod tests {
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         transformation::Transformation,
     };
-    use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
-    use iri_rs::IriBuf;
+    use cassiopeia_ngsi_ld::entity::attribute::{NgsiLdAttributeKind, vocab_term::VocabTerm};
+
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use smallvec::smallvec;
@@ -59,7 +59,7 @@ mod tests {
     }
 
     fn content(iri: &str) -> AttributeContent {
-        AttributeContent::Vocab(IriBuf::new(iri.to_owned()).unwrap())
+        AttributeContent::Vocab(vec1::vec1![VocabTerm::new(iri).unwrap()])
     }
 
     #[test]

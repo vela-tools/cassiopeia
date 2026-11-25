@@ -7,13 +7,13 @@ use crate::{
     store_action::StoreAction,
 };
 use cassiopeia_ir::source_position::{SOURCE_POSITION_BYTES, SourcePosition};
+use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use extsort::{ExternalSorter, Sortable};
 use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use std::{
     io::{self, Read, Write},
     mem,
 };
-use urn_rs::Urn;
 
 /// How many ids are sorted in memory at a time. A store with no more entities sorts them in memory
 /// alone and writes nothing. A larger one writes each run of this many to a temporary file sorted,
@@ -27,14 +27,14 @@ const RUN_IDS: usize = 1 << 16;
 /// # Errors
 ///
 /// Returns [`EntityStoreError`] when the table cannot be read, the ids cannot be sorted through
-/// their temporary files or a base id read back is not a URN, or propagates any error `position_of`
+/// their temporary files or a base id read back is not a URI, or propagates any error `position_of`
 /// or the callback returns.
 pub(crate) fn for_each_id_chunk_in_source_order(
     db: &RedbDatabase,
     table: TableDefinition<'static, &'static [u8], &'static [u8]>,
     position_of: impl Fn(&[u8], &[u8]) -> Result<SourcePosition>,
     chunk_size: usize,
-    callback: &mut dyn FnMut(Vec<Urn>) -> Result<()>,
+    callback: &mut dyn FnMut(Vec<NgsiLdUri>) -> Result<()>,
 ) -> Result<()> {
     hand_on_in_source_order(db, table, position_of, RUN_IDS, IdChunks::new(chunk_size, callback))
 }
@@ -45,13 +45,13 @@ pub(crate) fn for_each_id_chunk_in_source_order(
 /// # Errors
 ///
 /// Returns [`EntityStoreError`] when the table cannot be read, the ids cannot be sorted through
-/// their temporary files or a base id read back is not a URN, or propagates any error `position_of`
+/// their temporary files or a base id read back is not a URI, or propagates any error `position_of`
 /// returns.
 pub(crate) fn ids_in_source_order(
     db: &RedbDatabase,
     table: TableDefinition<'static, &'static [u8], &'static [u8]>,
     position_of: impl Fn(&[u8], &[u8]) -> Result<SourcePosition>,
-) -> Result<Vec<Urn>> {
+) -> Result<Vec<NgsiLdUri>> {
     let mut ids = Vec::new();
     for_each_id_chunk_in_source_order(db, table, position_of, usize::MAX, &mut |chunk| {
         ids.extend(chunk);
@@ -63,7 +63,7 @@ pub(crate) fn ids_in_source_order(
 /// Hands the distinct base ids in `table` on to `chunks` in the order of their first records, sorting
 /// them `run_ids` at a time.
 ///
-/// Keys sort with the separator ahead of any URN character, so every key of one base id is contiguous
+/// Keys sort with the separator ahead of any URI character, so every key of one base id is contiguous
 /// and one scan meets each id's keys together: an id's first record is known once the next id begins.
 fn hand_on_in_source_order(
     db: &RedbDatabase,
@@ -144,14 +144,14 @@ struct IdChunks<'a> {
     /// How many ids one chunk holds.
     size: usize,
     /// The chunk being filled.
-    chunk: Vec<Urn>,
+    chunk: Vec<NgsiLdUri>,
     /// What each chunk is handed to.
-    callback: &'a mut dyn FnMut(Vec<Urn>) -> Result<()>,
+    callback: &'a mut dyn FnMut(Vec<NgsiLdUri>) -> Result<()>,
 }
 
 impl<'a> IdChunks<'a> {
     /// Chunks of `size` ids, handed to `callback`.
-    fn new(size: usize, callback: &'a mut dyn FnMut(Vec<Urn>) -> Result<()>) -> IdChunks<'a> {
+    fn new(size: usize, callback: &'a mut dyn FnMut(Vec<NgsiLdUri>) -> Result<()>) -> IdChunks<'a> {
         // The initial capacity is bounded so `ids_in_source_order` can pass `usize::MAX` without a
         // giant reserve.
         IdChunks {
@@ -187,9 +187,9 @@ mod tests {
         redb_source_order::{IdChunks, for_each_id_chunk_in_source_order, hand_on_in_source_order, ids_in_source_order},
     };
     use cassiopeia_ir::source_position::{SOURCE_POSITION_BYTES, SourcePosition};
+    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use redb::TableDefinition;
-    use urn_rs::Urn;
 
     const TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("keys");
 
@@ -197,7 +197,7 @@ mod tests {
         SourcePosition::first_of(0).advanced(record)
     }
 
-    fn urn(value: &str) -> Urn {
+    fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
     }
 
@@ -223,9 +223,9 @@ mod tests {
     }
 
     /// Every id `db` hands on, sorted `run_ids` at a time.
-    fn handed_on(db: &RedbDatabase, run_ids: usize) -> Vec<Urn> {
+    fn handed_on(db: &RedbDatabase, run_ids: usize) -> Vec<NgsiLdUri> {
         let mut ids = Vec::new();
-        let mut collect = |chunk: Vec<Urn>| {
+        let mut collect = |chunk: Vec<NgsiLdUri>| {
             ids.extend(chunk);
             Ok(())
         };

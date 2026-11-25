@@ -27,7 +27,7 @@ pub trait Validate {
 
 impl Validate for NgsiLdEntity {
     fn validate(&self) -> Result<()> {
-        // Names and URNs are validated by their respective types (NameBuf, Urn)
+        // Names and URIs are validated by their respective types (NameBuf, NgsiLdUri)
         for wrapper in self.attributes.values() {
             wrapper.validate()?;
         }

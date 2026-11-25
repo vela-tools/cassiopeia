@@ -365,7 +365,7 @@ mod tests {
         test_reporter::TestReporter,
         tuning::BrokerTuning,
     };
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_reporter::stage_id::StageId;
     use crossbeam_channel::bounded;
     use pretty_assertions::assert_eq;
@@ -376,10 +376,9 @@ mod tests {
         },
         thread,
     };
-    use urn_rs::Urn;
 
     fn thing() -> NgsiLdEntity {
-        NgsiLdEntity::new("urn:ngsi-ld:Thing:1".parse::<Urn>().unwrap(), NameBuf::new("Thing").unwrap())
+        NgsiLdEntity::new("urn:ngsi-ld:Thing:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Thing").unwrap().into())
     }
 
     #[test]

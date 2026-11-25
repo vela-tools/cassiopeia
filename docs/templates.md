@@ -1,6 +1,6 @@
 # Templates
 
-A template reads values from a record. Wherever a mapping accepts a `source`, that source is a template: `{{ field }}` pulls a value, while any surrounding text stays literal. Cassiopeia uses the [Tera](https://keats.github.io/tera/) template language and adds its own filters and functions. This page covers the Tera syntax used by mappings and the complete Cassiopeia vocabulary. For the rest of Tera, follow the links to its documentation.
+A template reads values from a record. Wherever a mapping accepts a template, in a value or URI position of a format v5 mapping or in a `source` of a format v4 one, `{{ field }}` pulls a value, while any surrounding text stays literal. Cassiopeia uses the [Tera](https://keats.github.io/tera/) template language and adds its own filters and functions. This page covers the Tera syntax used by mappings and the complete Cassiopeia vocabulary. For the rest of Tera, follow the links to its documentation.
 
 ## Read the record
 
@@ -31,7 +31,7 @@ For a field name that is not a valid identifier, such as one with spaces, parent
 
 Inside a filter, an operator, or a tag, Tera reads only ASCII names. Write a field with a non-ASCII name through `this` there as well, as in `{{ this['čas'] | upper }}`, or `{{ ulica['številka'] | upper }}` for a nested one. Cassiopeia rejects `{{ čas | upper }}` when it loads the mapping.
 
-`{{ context }}`, written as the whole `source` string and spaced any way, resolves to the whole current record as a value: the fields the source gave, without the run variables. Use it when a transformation needs the entire source object, such as when passing a structured geometry straight through.
+In a format v4 mapping, `{{ context }}`, written as the whole `source` string and spaced any way, resolves to the whole current record as a value: the fields the source gave, without the run variables. Use it when a transformation needs the entire source object, such as when passing a structured geometry straight through. In a format v5 mapping, `context` is a field like any other, so `{{ context }}` reads a field called `context`.
 
 A run's variables are read the same way, as `{{ vars.NAME }}`, from the `vars` a manifest sets or from `--var` on the command line. A bare `vars` always names them, so a source field called `vars` is read through `this`, as `{{ this['vars'] }}`. See [Run variables](manifest.md#run-variables).
 
@@ -40,6 +40,20 @@ A plain reference to a field the record does not have, or holds as null, resolve
 Inside a template that Tera evaluates, the operation decides what a missing or null field does. A filter such as `upper` or `split` fails on a missing or null field. Arithmetic, an ordering comparison such as `>`, and printing a field the record does not have fail on a missing field. Other operations treat the field as empty: `~` joins it as empty text, `==` compares it as unequal, and printing a null field prints nothing. Guard or default a field that can be absent, as in `{% if code %}{{ code | split(pat=' ') }}{% endif %}`.
 
 A template that fails to render costs only the attribute it belongs to. [When a template fails](#when-a-template-fails) covers what Cassiopeia reports and how to fix it.
+
+## Template namespaces
+
+A bare name reads a field of the record, so `{{ name }}` is `{{ this.name }}`. A few names are namespaces instead. Which names a template reads as namespaces is fixed when the mapping loads, by the format of the mapping, so a source field never changes meaning because a run declares a variable:
+
+| Name | In a format v5 mapping | In a format v4 mapping |
+| --- | --- | --- |
+| `this` | The current record. | The current record. |
+| `vars` | The run variables. | The run variables. |
+| `item` | The current item, in the `object` of a `ListRelationship` `objectList` element with `each`. A template that reads it anywhere else does not load. | A field. |
+| `ids`, `let`, `request` | Reserved: a template that reads one does not load. | Fields. |
+| `context` | A field. | The whole record, where it is the whole `source`. |
+
+A field whose name is a namespace is read through `this`, as `{{ this['ids'] }}`, `{{ this['item'] }}`, or `{{ this['vars'] }}`. The error that refuses a reserved name says so.
 
 ## Control flow
 
@@ -65,7 +79,7 @@ Put a space on at least one side of a `-` between two names. `{{ a - b }}` subtr
 
 When a template's whole output is one `{{ }}` expression, the attribute receives that expression's value with its type intact:
 
-- `split` gives an array, and `json_decode` gives whatever the text encodes.
+- `split` gives an array, and `json_decode`, in a format v4 mapping, gives whatever the text encodes.
 - Arithmetic such as `{{ n + 1 }}` gives a number, and so do `round`, `int`, `float`, `length`, the math filters, and the math functions.
 - A comparison such as `{{ n > 1 }}`, or a test such as `{{ code is string }}`, gives a boolean.
 - `get` gives the entry with its own type.
@@ -81,7 +95,7 @@ This is how a text source such as CSV builds a list value from one cell:
 
 With `transformation: "array"`, a cell holding `BS IN` becomes `["BS", "IN"]`. A cell holding the JSON text `["BS","IN"]` needs no template at all: `array` reads JSON text as the array it encodes, so `{{ this[2] }}` gives the same result.
 
-The attribute's `transformation` still applies to the value. When none is named, the attribute's type picks the default. On a `Property`, the default is `string`: a number becomes its text and an array or object becomes its compact JSON text, so `{{ this[2] | split(pat=' ') }}` with no transformation gives the string `["BS","IN"]`. To keep the type, name it: `integer` or `float` for a number, `boolean` for a boolean, `array` for an array, `object` for an object, or a geometry transformation such as `point` for a geometry. A `GeoProperty` defaults to `geometry`, a `ListProperty` to `array`, and a `JsonProperty` to `json`, so none of them needs a transformation to keep a geometry, a list, or a structured value; [Convert values](mapping.md#convert-values) lists the default of every type. A `GeoProperty` takes only a geometry transformation: any other is rejected when the mapping loads. Every transformation reads its type from text: `integer` turns `"12"` into `12`, `array` and `object` read JSON text as the array or object it encodes, `json` reads JSON text as whatever value it encodes, and the geometry transformations read a GeoJSON geometry written as JSON text. So a CSV cell holding JSON needs no `json_decode`, and a `JsonProperty` reads one with no transformation at all, since its default is `json`.
+In a format v5 mapping the value keeps that type unless the attribute's `as` names a reading (see [Convert values](mapping.md#convert-values)). In a format v4 mapping, the attribute's `transformation` still applies to the value. When none is named, the attribute's type picks the default. On a `Property`, the default is `string`: a number becomes its text and an array or object becomes its compact JSON text, so `{{ this[2] | split(pat=' ') }}` with no transformation gives the string `["BS","IN"]`. To keep the type, name it: `integer` or `float` for a number, `boolean` for a boolean, `array` for an array, `object` for an object, or a geometry transformation such as `point` for a geometry. A `GeoProperty` defaults to `geometry`, a `ListProperty` to `array`, and a `JsonProperty` to `json`, so none of them needs a transformation to keep a geometry, a list, or a structured value; [Convert values](mapping-v4.md#convert-values) lists the default of every type. A `GeoProperty` takes only a geometry transformation: any other is rejected when the mapping loads. Every transformation reads its type from text: `integer` turns `"12"` into `12`, `array` and `object` read JSON text as the array or object it encodes, `json` reads JSON text as whatever value it encodes, and the geometry transformations read a GeoJSON geometry written as JSON text. So a CSV cell holding JSON needs no `json_decode`, and a `JsonProperty` reads one with no transformation at all, since its default is `json`.
 
 The expression may sit behind `{% if %}`, `{% elif %}`, `{% else %}`, and `{% set %}` tags and `{# #}` comments, with only whitespace around them, as long as the template holds one `{{ }}` in total. A condition that skips the expression gives no value, so the attribute is omitted:
 
@@ -89,7 +103,43 @@ The expression may sit behind `{% if %}`, `{% elif %}`, `{% else %}`, and `{% se
 {% if this[2] %}{{ this[2] | split(pat=' ') }}{% endif %}
 ~~~
 
-Anything else renders to text. That covers literal text around or between the tags, more than one expression, and a loop. For example, `{% if code %}{{ code }}{% else %}none{% endif %}` always gives a string. A transformation such as `integer` still reads a number out of that text.
+Anything else renders to text. That covers literal text around or between the tags, more than one expression, and a loop. For example, `{% if code %}{{ code }}{% else %}none{% endif %}` always gives a string. A reading such as `integer` still reads a number out of that text.
+
+## URI templates
+
+A format v5 mapping renders a URI from a template wherever NGSI-LD expects one: an entity's `id`, a Relationship's `object`, the elements of a ListRelationship's `objectList`, an instance's `datasetId`, and a VocabProperty's `vocab`. Such a template takes one of four forms:
+
+| Form | Example | Result |
+| --- | --- | --- |
+| Literal | `urn:ngsi-ld:Device:gateway` | The same URI for every record. A literal that is no absolute URI stops the mapping from loading. |
+| Whole expression | `{{ building_uri }}` | The value, used as written, as the complete URI. In a list position, an `object` array or an `objectList`, an array gives one URI per item. |
+| Literal text with expressions | `urn:ngsi-ld:WeatherObserved:Station-{{ station_id }}` | The literal text kept verbatim, with each expression's value encoded by the encoding rule below. The literal text holds only characters a URI can, so a space in it stops the mapping from loading. |
+| Raw insertion | `https://data.example.org/{{ path \| safe }}` | The value inserted without encoding, as RFC 6570's `{+var}` inserts one. Use it only for a field that holds URI syntax on purpose, such as a path with its own `/` separators. |
+
+A template with tags, such as `{% if %}`, is rendered whole, and every value it prints is encoded by the same rule.
+
+A value inserted into literal text is turned into text and encoded:
+
+1. A string is used as it is, and a number is its JSON text, such as `7` or `2.5`. A boolean, an array, or an object is refused, with a warning naming the field and the shape.
+2. The text is NFC-normalized, so composed and decomposed spellings of one character give one identifier.
+3. Every byte of the UTF-8 text is percent-encoded with uppercase hex, except the characters RFC 3986 admits unencoded in a path segment (`pchar`): the unreserved `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `.`, `_`, and `~`; the sub-delimiters `!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `;`, and `=`; and `:` and `@`.
+
+| Inserted value | Inserted text |
+| --- | --- |
+| `A-17` | `A-17` |
+| `A 17` | `A%2017` |
+| `A/17` | `A%2F17` |
+| `München` | `M%C3%BCnchen` |
+| `50%` | `50%25` |
+| `a:b` | `a:b` |
+| `x?y#z` | `x%3Fy%23z` |
+| the number `7` | `7` |
+
+Because `/`, `?`, `#`, and `%` are always encoded, an inserted value never adds a path segment, a query, or a fragment, and never forms a percent-encoding by accident. Two different values never give the same text. Text inserted into `urn:ngsi-ld:<Type>:` always forms a valid URN, since RFC 8141 builds the namespace-specific string from `pchar`.
+
+A URI template resolves to nothing when an expression in literal text renders nothing, from a missing, null, or empty field or a filter whose output is empty, when a template with tags renders empty output, or when a whole expression reads a missing, null, or empty field. What that costs depends on where the template stands: an entity whose `id` resolves to nothing is not produced, an object or `objectList` element is left out, a `datasetId` makes the instance the default instance, and a `vocab` value is left out.
+
+The rendered text is then checked. An `id`, an `object`, an `objectList` element, and a `datasetId` must be an absolute URI (RFC 3986), and one whose scheme is `urn` must also be a URN (RFC 8141), written in its normal form: the `urn:` prefix and the namespace identifier lowercased and percent-encodings in uppercase hex, the rest keeping its case. A `vocab` value follows its own rule (see [VocabProperty](mapping.md#vocabproperty)). Text that fails the check costs what an absent value costs, with a warning: `expander-id-not-a-uri` for an `id`, `expander-object-not-a-uri` for an object, and `extractor-dataset-id-not-a-uri` for a `datasetId`. A boolean, an array, or an object inserted into an `id` or an object warns under `expander-uri-value-not-text`, and inserted into a `vocab` or a `datasetId` under `extractor-uri-value-not-text`.
 
 ## Built-in filters
 
@@ -117,7 +167,7 @@ Cassiopeia adds these filters to the built-in set.
 | `as_string`, `as_number`, `as_integer`, `as_boolean`, `as_json`, `as_array`, `as_object`, `as_iri`, `as_urn`, `as_geometry` | Read a value the way the matching transformation reads it, with the same result and the same warning: `as_number` as `float` does, `as_integer` as `integer` does, and so on. `{{ t \| as_number }} °C`. See [Reading filters](#reading-filters). |
 | `clean` | Fold every run of whitespace to a single space and trim the ends. `{{ name \| clean }}`. |
 | `get(key=..., default=...)` | Read `key` from a map value. It returns the entry, `default` if given, or nothing when the key is absent. Unlike Tera's built-in `get`, a missing key does not cause an error. |
-| `json_decode` | Parse a JSON string into a structured value the template can index and iterate, the decode counterpart of `json_encode`. `{{ cast \| json_decode \| first \| get(key='id') }}`. As the whole expression, it gives the decoded value itself, which `transformation: "object"` or `"array"` keeps, as do a `ListProperty` and a `JsonProperty` with no transformation. To read a whole field that holds JSON text, name the `json`, `object`, or `array` transformation instead, or declare a `JsonProperty`, which reads it with none. A non-string passes through unchanged, and empty text yields nothing. A non-empty, malformed string fails the template, so the attribute is dropped with a warning. `as_json` decodes the same way, but counts malformed text under `extractor-json-text-unreadable`, as the `json` transformation does. |
+| `json_decode` | A format v4 filter: a format v5 template that calls it does not load, and the error names `as_json`. Parse a JSON string into a structured value the template can index and iterate, the decode counterpart of `json_encode`. `{{ cast \| json_decode \| first \| get(key='id') }}`. As the whole expression, it gives the decoded value itself, which `transformation: "object"` or `"array"` keeps, as do a `ListProperty` and a `JsonProperty` with no transformation. To read a whole field that holds JSON text, name the `json`, `object`, or `array` transformation instead, or declare a `JsonProperty`, which reads it with none. A non-string passes through unchanged, and empty text yields nothing. A non-empty, malformed string fails the template, so the attribute is dropped with a warning. `as_json` decodes the same way, but counts malformed text under `extractor-json-text-unreadable`, as the `json` transformation does. |
 | `date_subtract_seconds(seconds=..., format=...)` | Shift a timestamp backwards by `seconds` and format it. `seconds` defaults to 0, and `format` defaults to `%Y-%m-%dT%H:%M:%SZ`. The input may be an epoch number or a textual date-time. |
 | `tokens` | Split a value into a list of identifiers exactly as a `ListRelationship` splits its `source`. `{{ codes \| tokens }}`. See [Tokens](#tokens). |
 
@@ -348,7 +398,7 @@ A value a [reading filter](#reading-filters) cannot read fails its template at t
   ╰─ `abc` is not an integer
 ~~~
 
-A relationship's `source`, or the identity of the synthetic entity it declares, that fails for a record costs only that link and that synthetic entity. The entity is still written, and the warning is counted under `expander-relationship-unresolvable`. A template that names the entity itself fails differently: there is no entity without an ID, so when `identity.entityName` or a `scope` template fails for a record, Cassiopeia does not write that entity and warns, counted under `expander-id-unresolvable` for the identity and `expander-scope-unresolvable` for the scope. An entity `expiresAt` template that fails keeps the entity from being written the same way, counted under `expander-expires-at-unresolvable`. Such a failure costs only the entity whose template failed. The other entities of the record, the main entity or the synthetic entities it declares, are still written, and a link to an entity that is not written is left out. When the main entity is not written, a synthetic entity's identity or relationship `source` that fails has no link to cost, so it keeps that synthetic entity from being written under `expander-id-unresolvable`. See [Emit a related entity](mapping.md#emit-a-related-entity).
+A relationship's `source`, or the identity of the synthetic entity it declares, that fails for a record costs only that link and that synthetic entity. The entity is still written, and the warning is counted under `expander-relationship-unresolvable`. A template that names the entity itself fails differently: there is no entity without an ID, so when `identity.entityName` or a `scope` template fails for a record, Cassiopeia does not write that entity and warns, counted under `expander-id-unresolvable` for the identity and `expander-scope-unresolvable` for the scope. An entity `expiresAt` template that fails keeps the entity from being written the same way, counted under `expander-expires-at-unresolvable`. Such a failure costs only the entity whose template failed. The other entities of the record, the main entity or the synthetic entities it declares, are still written, and a link to an entity that is not written is left out. When the main entity is not written, a synthetic entity's identity or relationship `source` that fails has no link to cost, so it keeps that synthetic entity from being written under `expander-id-unresolvable`. See [Emit a related entity](mapping-v4.md#emit-a-related-entity).
 
 To keep a field that can be absent from failing the template, guard it or give it a default:
 

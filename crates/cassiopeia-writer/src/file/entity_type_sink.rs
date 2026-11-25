@@ -1,13 +1,13 @@
 use crate::{
     error::{Result, WriterError},
-    file::indent_prefix_writer::IndentPrefixWriter,
+    file::{indent_prefix_writer::IndentPrefixWriter, type_file_stem::type_file_stem},
 };
 use cassiopeia_common::{
     error::io::{IoAction, IoError},
     file_framing::FileFraming,
     representation::NgsiLdRepresentation,
 };
-use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, representation::ReprAdapter};
+use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, entity_types::EntityTypes, representation::ReprAdapter};
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -37,12 +37,13 @@ pub struct EntityTypeSink {
 }
 
 impl EntityTypeSink {
-    /// Opens the file backing one entity type under the given framing.
+    /// Opens the file backing one entity type, or one set of types, under the given framing (see
+    /// [`type_file_stem`]).
     ///
     /// # Errors
     /// Returns a [`WriterError`] when the file cannot be created.
-    pub fn open(output_dir: &Path, entity_type: &NameBuf, extension: &str, framing: FileFraming) -> Result<EntityTypeSink> {
-        let path = output_dir.join(format!("{entity_type}.{extension}"));
+    pub fn open(output_dir: &Path, entity_type: &EntityTypes, extension: &str, framing: FileFraming) -> Result<EntityTypeSink> {
+        let path = output_dir.join(format!("{}.{extension}", type_file_stem(entity_type)));
         let file = File::create(&path).map_err(|source| IoError::FileOperation {
             source,
             path: path.clone(),
@@ -165,20 +166,25 @@ impl EntityTypeSink {
 mod tests {
     use crate::file::entity_type_sink::EntityTypeSink;
     use cassiopeia_common::{file_framing::FileFraming, representation::NgsiLdRepresentation};
-    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, entity_types::EntityTypes, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use std::fs;
     use tempfile::TempDir;
-    use urn_rs::Urn;
 
     fn entity(id: &str) -> NgsiLdEntity {
-        NgsiLdEntity::new(id.parse::<Urn>().unwrap(), NameBuf::new("Sensor").unwrap())
+        NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), NameBuf::new("Sensor").unwrap().into())
     }
 
     #[test]
     fn an_empty_array_sink_finalizes_to_an_empty_json_array() {
         let directory = TempDir::new().unwrap();
-        let sink = EntityTypeSink::open(directory.path(), &NameBuf::new("Sensor").unwrap(), "json", FileFraming::Array).unwrap();
+        let sink = EntityTypeSink::open(
+            directory.path(),
+            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            "json",
+            FileFraming::Array,
+        )
+        .unwrap();
 
         sink.finalize().unwrap();
 
@@ -188,7 +194,13 @@ mod tests {
     #[test]
     fn written_entities_frame_a_json_array() {
         let directory = TempDir::new().unwrap();
-        let mut sink = EntityTypeSink::open(directory.path(), &NameBuf::new("Sensor").unwrap(), "json", FileFraming::Array).unwrap();
+        let mut sink = EntityTypeSink::open(
+            directory.path(),
+            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            "json",
+            FileFraming::Array,
+        )
+        .unwrap();
 
         sink.write_entity(&entity("urn:ngsi-ld:Sensor:1"), NgsiLdRepresentation::Normalized).unwrap();
         sink.write_entity(&entity("urn:ngsi-ld:Sensor:2"), NgsiLdRepresentation::Normalized).unwrap();
@@ -205,7 +217,13 @@ mod tests {
     #[test]
     fn an_empty_line_delimited_sink_finalizes_to_a_zero_byte_file() {
         let directory = TempDir::new().unwrap();
-        let sink = EntityTypeSink::open(directory.path(), &NameBuf::new("Sensor").unwrap(), "jsonl", FileFraming::LineDelimited).unwrap();
+        let sink = EntityTypeSink::open(
+            directory.path(),
+            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            "jsonl",
+            FileFraming::LineDelimited,
+        )
+        .unwrap();
 
         sink.finalize().unwrap();
 
@@ -215,7 +233,13 @@ mod tests {
     #[test]
     fn written_entities_become_newline_terminated_compact_lines() {
         let directory = TempDir::new().unwrap();
-        let mut sink = EntityTypeSink::open(directory.path(), &NameBuf::new("Sensor").unwrap(), "jsonl", FileFraming::LineDelimited).unwrap();
+        let mut sink = EntityTypeSink::open(
+            directory.path(),
+            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            "jsonl",
+            FileFraming::LineDelimited,
+        )
+        .unwrap();
 
         sink.write_entity(&entity("urn:ngsi-ld:Sensor:1"), NgsiLdRepresentation::Normalized).unwrap();
         sink.write_entity(&entity("urn:ngsi-ld:Sensor:2"), NgsiLdRepresentation::Normalized).unwrap();
@@ -248,6 +272,7 @@ mod parity_tests {
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty, relationship::NgsiLdRelationship},
             dataset_id::DatasetId,
             name::NameBuf,
+            ngsi_ld_uri::NgsiLdUri,
             representation::NgsiLdSerializable,
         },
         value::types::Value,
@@ -257,7 +282,6 @@ mod parity_tests {
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
-    use urn_rs::Urn;
 
     // A property carrying observed-at, a dataset id, and a nested sub-attribute, exercising the
     // qualifier and nested-attribute paths in both the normalized map and the concise collapse.
@@ -279,8 +303,8 @@ mod parity_tests {
 
     // A relationship carrying an object type, exercising the relationship qualifier path.
     fn ref_device() -> NgsiLdAttributeWrapper {
-        let mut relationship = NgsiLdRelationship::new("urn:ngsi-ld:Device:1".parse::<Urn>().unwrap());
-        relationship.object_type = Some(NameBuf::new("Device").unwrap());
+        let mut relationship = NgsiLdRelationship::new(vec1::Vec1::new("urn:ngsi-ld:Device:1".parse::<NgsiLdUri>().unwrap()));
+        relationship.object_type = Some(NameBuf::new("Device").unwrap().into());
         NgsiLdAttributeWrapper::single(NgsiLdAttribute::Relationship(relationship))
     }
 
@@ -315,8 +339,8 @@ mod parity_tests {
         attributes.insert(NameBuf::new("readings").unwrap(), readings());
 
         NgsiLdEntity {
-            id: "urn:ngsi-ld:Sensor:1".parse::<Urn>().unwrap(),
-            entity_type: NameBuf::new("Sensor").unwrap(),
+            id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
+            entity_type: NameBuf::new("Sensor").unwrap().into(),
             context: None,
             scope: None,
             expires_at: None,

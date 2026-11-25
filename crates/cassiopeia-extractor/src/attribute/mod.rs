@@ -3,6 +3,7 @@ pub(crate) mod declaration_output;
 pub(crate) mod declared_value;
 pub(crate) mod earlier_instance;
 pub(crate) mod instance_selection;
+pub(crate) mod localized_text;
 pub(crate) mod metadata;
 pub(crate) mod observed_resolution;
 pub(crate) mod qualifier_resolution;
@@ -11,5 +12,7 @@ pub(crate) mod resolution_error;
 #[cfg(test)]
 pub(crate) mod resolution_fixture;
 pub(crate) mod resolver;
+pub(crate) mod structured_value;
 pub(crate) mod timestamp_filing;
 pub(crate) mod value_resolution;
+pub(crate) mod vocab_resolution;

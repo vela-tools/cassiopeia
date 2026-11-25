@@ -9,16 +9,16 @@ repository.workspace = true
 
 [dependencies]
 derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
-iri-rs = "4.1.1"
 percent-encoding = "2.3.2"
 serde_json = "1.0.154"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 unicode-normalization = "0.1.26"
-urn-rs = "1.0.0"
 
 [dev-dependencies]
+cassiopeia-ngsi-ld.workspace = true
 pretty_assertions = "1.4.1"
+urn-rs = "1.0.0"
 
 [lints]
 workspace = true

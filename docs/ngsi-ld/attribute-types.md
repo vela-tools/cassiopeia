@@ -4,7 +4,7 @@ An NGSI-LD entity has an `id`, a `type`, and a set of attributes. Each attribute
 
 The examples below are based on the worked examples in the [examples repository](https://github.com/vela-tools/cassiopeia-examples). Where a type has a complete example, the page links to it so you can reproduce the mapping.
 
-This page focuses on the types themselves. The [data-representation guide](representation.md) compares normalized, concise, and simplified entities. The [mapping guide](../mapping.md#use-ngsi-ld-attribute-types) shows how to declare the types, and the [data-model guide](../data-models.md) explains how to choose the model that owns an entity's attributes.
+This page focuses on the types themselves. The [data-representation guide](representation.md) compares normalized, concise, and simplified entities. The [mapping guide](../mapping.md#use-ngsi-ld-attribute-types) shows how to declare the types in mapping format v5, the [format v4 guide](../mapping-v4.md#use-ngsi-ld-attribute-types) how to declare them in format v4, and the [data-model guide](../data-models.md) explains how to choose the model that owns an entity's attributes.
 
 The payloads here use the **normalized** form, where each attribute's type token and qualifiers are visible. Cassiopeia uses normalized representation by default. The [data-representation guide](representation.md) shows how the same attributes look in concise and simplified form.
 
@@ -69,7 +69,7 @@ Its value member is `object`. This link from the `ExoPlanet` in [example 20](htt
 
 **When to use it.** Use a `Relationship` when the value points to another entity with its own `id`. Use a `Property` or `VocabProperty` when the value belongs to the current entity. For several targets on one attribute, use `ListRelationship` for an ordered collection, or use multiple `Relationship` instances with `datasetId` when the targets represent independent roles. [Example 29](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/29-csv-multi-attribute-relationship/example.md) gives a flight one `servesAirport` name holding a departure and an arrival instance.
 
-Produce it with Cassiopeia: `type: "Relationship"` with a `target.entity`; see the [mapping guide](../mapping.md#relationship).
+Produce it with Cassiopeia: `type: "Relationship"` with an `object` that renders the URI of the entity it links to, and optionally an `objectType`; see the [mapping guide](../mapping.md#relationship).
 
 ## ListRelationship
 
@@ -91,7 +91,7 @@ Its value member is `objectList`. In the normalized representation, each element
 
 **When to use it.** Use a `ListRelationship` when one attribute represents an ordered collection of related entities, such as the aircraft on a route or stops on a line. Do not confuse it with a multi-attribute Relationship. A `ListRelationship` is one ordered list, while a multi-attribute contains several independent instances of the same relationship name, each identified by `datasetId`. The [data-representation guide](representation.md#relationships-and-arrays) explains the difference. [Example 12](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/12-csv-list-relationship/example.md) also shows that some published models do not yet describe `ListRelationship`, so its output may fail their schemas.
 
-Produce it with Cassiopeia: `type: "ListRelationship"` with a `target.entity`; see the [mapping guide](../mapping.md#listrelationship).
+Produce it with Cassiopeia: `type: "ListRelationship"` with an `objectList` that renders the URIs of the entities it links to, in order; see the [mapping guide](../mapping.md#listrelationship).
 
 ## GeoProperty
 
@@ -114,7 +114,7 @@ Its value member is `value`, holding the geometry. From [example 14](https://git
 
 **When to use it.** Use a `GeoProperty` for geometry that consumers may query spatially, which is usually the right choice for a location. Use a `Property` only when the coordinates are data rather than a place. A location stored inside a `Property` cannot be found by a spatial query.
 
-Produce it with Cassiopeia: `type: "GeoProperty"` alone for an existing geometry, since a GeoProperty defaults to `transformation: "geometry"`, or a specific geometry transformation such as `point` to build one from coordinates. A transformation that produces no geometry, such as `string`, is rejected when the mapping loads. When the source's geometry type is not the one the model wants, a sibling `geometry` block names the conversion. A GeoProperty declared as a sub-attribute honours its own `geometry` block the same way; see the [mapping guide](../mapping.md#geoproperty).
+Produce it with Cassiopeia: `type: "GeoProperty"` with a `value` that resolves to a GeoJSON geometry or its JSON text, or a GeoJSON geometry object whose `coordinates` hold templates to build one from fields. When the source's geometry type is not the one the model wants, a `geometry` directive names the conversion. A GeoProperty declared as a sub-attribute honours its own `geometry` directive the same way; see the [mapping guide](../mapping.md#geoproperty).
 
 ## LanguageProperty
 
@@ -142,7 +142,7 @@ Its value member is `languageMap`. From the `Region` of [example 8](https://gith
 
 **When to use it.** Use a `LanguageProperty` when one attribute has translations and the set of languages may vary. Use a plain `Property` for one canonical value or a value that has only one language. `languageMap` keys are checked as language tags, so `pt-BR` and `zh-CN` are valid even though they are not valid attribute names.
 
-Produce it with Cassiopeia: `type: "LanguageProperty"` with a `languageMap` block; see the [mapping guide](../mapping.md#languageproperty).
+Produce it with Cassiopeia: `type: "LanguageProperty"` with a `languageMap` of language tag to template, or a template that resolves to the whole map; see the [mapping guide](../mapping.md#languageproperty).
 
 ## VocabProperty
 
@@ -159,7 +159,7 @@ Its value member is `vocab`. From the `UrbanMobilityPoint` of [example 26](https
 
 **When to use it.** Use a `VocabProperty` when a shared vocabulary gives the value an IRI. Use a plain `Property` for an opaque code with no shared vocabulary. A `VocabProperty` identifies a concept, while a `Relationship` points to an entity with its own attributes. A fixed classification term is vocabulary data; a record that belongs in the entity graph is a relationship target.
 
-Produce it with Cassiopeia: `type: "VocabProperty"` with a source that resolves to an IRI; see the [mapping guide](../mapping.md#vocabproperty).
+Produce it with Cassiopeia: `type: "VocabProperty"` with a `vocab` that resolves to a term, a compact IRI, or an IRI, or an array of them; see the [mapping guide](../mapping.md#vocabproperty).
 
 ## ListProperty
 
@@ -201,7 +201,7 @@ Its value member is `valueList`. From the `BicycleCounter` of [example 24](https
 
 **When to use it.** Use a `ListProperty` for an ordered sequence such as hourly readings, ranked results, or ordered steps. Use a plain `Property` with an array when order does not matter. Use `ListRelationship` when the elements are links to other entities. In the example above, `valueList[7]` represents the 07:00 count because the list preserves positions.
 
-Produce it with Cassiopeia: `type: "ListProperty"`, which defaults to `transformation: "array"`; see the [mapping guide](../mapping.md#listproperty-and-jsonproperty). That default collects array values and reads text such as `"[1,7,15]"` as the JSON array it encodes, but does not split other text, so build a list from a field such as `"BS IN"` with a template like `{{ codes | split(pat=' ') }}` (see [Keep a value's type](../templates.md#keep-a-values-type)).
+Produce it with Cassiopeia: `type: "ListProperty"` with a `valueList`; see the [mapping guide](../mapping.md#listproperty-and-jsonproperty). A `valueList` gives the items of an array and reads text such as `"[1,7,15]"` as the JSON array it encodes, but does not split other text, so build a list from a field such as `"BS IN"` with a template like `{{ codes | split(pat=' ') }}` (see [Keep a value's type](../templates.md#keep-a-values-type)).
 
 ## JsonProperty
 
@@ -245,7 +245,7 @@ Its value member is `json`. In the `WeatherAlert` from [example 25](https://gith
 
 **When to use it.** Use a `JsonProperty` when a value changes shape between records or is an opaque document that the consumer parses. Prefer real attributes, a nested `Property` built with `mappings`, or top-level attributes when the structure is stable and should be queried. The inner keys of a `JsonProperty` are not NGSI-LD attributes and cannot be targeted by NGSI-LD queries. A custom JSON Schema can still validate the raw JSON when that is useful.
 
-Produce it with Cassiopeia: `type: "JsonProperty"` with no transformation; see the [mapping guide](../mapping.md#listproperty-and-jsonproperty). Without a transformation, the type reads its source as `transformation: "json"` does: a field that holds JSON text, such as any CSV field, becomes the JSON it encodes, keeping any `null` the text holds, and an object field stays an object and an array field stays an array. A transformation you write still applies as written: `object` keeps an object, an empty one included, read from its JSON text too, and drops anything else with a warning, and `array` gathers the source values into one array, which has to hold only objects. Any other transformation is rejected when the mapping loads.
+Produce it with Cassiopeia: `type: "JsonProperty"` with a `json`; see the [mapping guide](../mapping.md#listproperty-and-jsonproperty). By default the type reads its value as the `json` reading does: a field that holds JSON text, such as any CSV field, becomes the JSON it encodes, keeping any `null` the text holds, and an object field stays an object and an array field stays an array. `as: "object"` keeps an object, an empty one included, read from its JSON text too, and drops anything else with a warning, and `as: "array"` gathers the values into one array, which has to hold only objects. Any other reading is rejected when the mapping loads.
 
 ## Attribute metadata
 
@@ -280,7 +280,7 @@ An `observedAt` anywhere in an entity marks the entity as temporal. Successive r
 
 Source text that reads as no date-time is not emitted as a malformed qualifier: the attribute is still published without `expiresAt`, and the run warns with the attribute name and the text it could not read, under its own `transform-expires-at-unreadable` code.
 
-`expiresAt` is also an optional reserved member of the entity itself (ETSI GS CIM 009 v1.9.1 clause 4.5.1, defined by clause 4.22): one `DateTime` bounding the whole entity, not one of its values. A mapping declares it at the top level, beside `identity` (see [Set an expiry](../mapping.md#set-an-expiry)), and Cassiopeia writes it as a direct member of the entity object, right after `scope`, in the normalized and concise representations (the simplified representation of clause 4.5.4 carries neither member):
+`expiresAt` is also an optional reserved member of the entity itself (ETSI GS CIM 009 v1.9.1 clause 4.5.1, defined by clause 4.22): one `DateTime` bounding the whole entity, not one of its values. A mapping declares it in the entity template, beside `id` (see [Set an expiry](../mapping.md#set-an-expiry)), and Cassiopeia writes it as a direct member of the entity object, right after `scope`, in the normalized and concise representations (the simplified representation of clause 4.5.4 carries neither member):
 
 ```json
 {
@@ -331,7 +331,7 @@ From the `WeatherForecast` of [example 21](https://github.com/vela-tools/cassiop
 ]
 ```
 
-A mapping creates this shape with an `instances` block. Each entry reads its own value and declares its own `datasetId`, while the attribute supplies the shared `type`, `transformation`, and qualifiers. The mechanism applies to Property and Relationship attributes, including specialized types: [example 21](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/21-json-dataset-id/example.md) works it on a Property and [example 29](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/29-csv-multi-attribute-relationship/example.md) on a Relationship, where each instance's `source` is an object id rather than a value. Use `ListRelationship` when several links belong to one ordered list, and use separate dataset-specific instances when the lists represent different versions or roles. Clause 4.5.5 does not allow `observedAt`, `expiresAt`, or `unitCode` themselves to be multi-attributes.
+A mapping creates this shape by declaring the attribute as an array of complete declarations, each reading its own value and declaring its own `datasetId` (see [Carry several instances under one name](../mapping.md#carry-several-instances-under-one-name)); a format v4 mapping declares an `instances` block instead, whose entries share the attribute's `type`, `transformation`, and qualifiers. The mechanism applies to Property and Relationship attributes, including specialized types, and the examples below are written in format v4: [example 21](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/21-json-dataset-id/example.md) works it on a Property and [example 29](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/29-csv-multi-attribute-relationship/example.md) on a Relationship, where each instance's `source` is an object id rather than a value. Use `ListRelationship` when several links belong to one ordered list, and use separate dataset-specific instances when the lists represent different versions or roles. Clause 4.5.5 does not allow `observedAt`, `expiresAt`, or `unitCode` themselves to be multi-attributes.
 
 ### instanceId, createdAt, and modifiedAt
 

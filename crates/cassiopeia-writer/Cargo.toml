@@ -30,7 +30,6 @@ sonic-rs = "0.5.12"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 url = "2.5.9"
-urn-rs = { version = "1.0.0", features = ["serde"] }
 
 [dev-dependencies]
 cassiopeia-geometry.workspace = true
@@ -40,6 +39,7 @@ execution-time = "0.3.1"
 mockito = { version = "1.7.2", default-features = false }
 pretty_assertions = "1.4.1"
 secrecy = "0.10.3"
+vec1 = "1.12.1"
 
 [lints]
 workspace = true
