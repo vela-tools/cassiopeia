@@ -1,4 +1,4 @@
-use crate::urn::{error::UrnError, scope_error::ScopeError};
+use crate::{id_error::IdError, scope_error::ScopeError};
 use cassiopeia_common::collection::CollectionName;
 use cassiopeia_mapping::template::error::TemplateError;
 use thiserror::Error;
@@ -6,9 +6,9 @@ use thiserror::Error;
 /// Why an entity a record describes is not written, or why the record describes none.
 #[derive(Debug, Error)]
 pub enum ExpanderError {
-    /// Identifier generation failed for the entity or one of its relationships.
+    /// The entity's identifier, or the object of one of its relationships, gives no identifier.
     #[error(transparent)]
-    Urn(#[from] UrnError),
+    Id(#[from] IdError),
 
     /// The entity's scope could not be generated.
     #[error(transparent)]

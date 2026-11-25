@@ -1,0 +1,359 @@
+use crate::attribute::{
+    conversion::value_conversion::ValueConversion,
+    earlier_instance::EarlierInstance,
+    resolution_context::ResolutionContext,
+    resolution_error::{ResolutionError, Result},
+    timestamp_filing::TimestampFiling,
+    value_resolution::{convert, read_value},
+};
+use cassiopeia_geometry::policy::GeometryPolicy;
+use cassiopeia_ir::{attribute_content::AttributeContent, qualifier_values::QualifierValues};
+use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, qualifiers::QualifierDeclaration, template_form::Compiled};
+use cassiopeia_ngsi_ld::{
+    entity::{attribute_qualifier::AttributeQualifier, name::NameBuf},
+    value::types::Value,
+};
+
+/// Resolves the qualifiers `declaration` declares against the record, each by what it is.
+///
+/// `ctx` is the context the declaration's sub-attributes resolve in, beneath the declaration, so a
+/// loss among the qualifiers is named by its path. A qualifier one of the `earlier` instances of the
+/// same attribute declares alike takes what it resolved to (see [`EarlierInstance`]). Each qualifier is read as a `Property` value
+/// through its own reading, in a fixed order: `datasetId`, `observedAt`, `expiresAt`, then a
+/// `Property`'s `unitCode`. A qualifier that resolves to nothing, or to anything but an NGSI-LD
+/// Value, carries nothing.
+///
+/// # Errors
+/// Returns [`ResolutionError::Template`] when a qualifier's template fails to render, and
+/// [`ResolutionError::RecursionLimitExceeded`] past the guard depth.
+pub(crate) fn resolve_qualifiers(
+    ctx: &ResolutionContext,
+    declaration: &AttributeDeclaration<Compiled>,
+    earlier: &[EarlierInstance<'_>],
+) -> Result<QualifierValues> {
+    let value = |qualifier| -> Result<Option<Value>> {
+        let Some(declared) = declared_qualifier(declaration, qualifier) else {
+            return Ok(None);
+        };
+        match earlier
+            .iter()
+            .find(|instance| declared_qualifier(instance.declaration, qualifier) == Some(declared))
+        {
+            // Each instance owns its metadata, so the value an identical declaration resolved is
+            // copied into it rather than resolved again.
+            Some(instance) => Ok(resolved_qualifier(instance.metadata.qualifiers(), qualifier).cloned()),
+            None => resolve_qualifier(ctx, qualifier, declared),
+        }
+    };
+    Ok(QualifierValues::builder()
+        .dataset_id(value(AttributeQualifier::DatasetId)?)
+        .observed_at(value(AttributeQualifier::ObservedAt)?)
+        .expires_at(value(AttributeQualifier::ExpiresAt)?)
+        .unit_code(value(AttributeQualifier::UnitCode)?)
+        .build())
+}
+
+/// How `declaration` declares the qualifier `qualifier`, if it does.
+fn declared_qualifier(declaration: &AttributeDeclaration<Compiled>, qualifier: AttributeQualifier) -> Option<&QualifierDeclaration<Compiled>> {
+    let qualifiers = declaration.qualifiers();
+    match qualifier {
+        AttributeQualifier::DatasetId => qualifiers.dataset_id().as_ref(),
+        AttributeQualifier::ObservedAt => qualifiers.observed_at().as_ref(),
+        AttributeQualifier::ExpiresAt => qualifiers.expires_at().as_ref(),
+        AttributeQualifier::UnitCode => declaration.unit_code(),
+    }
+}
+
+/// What the qualifier `qualifier` resolved to among `values`.
+fn resolved_qualifier(values: &QualifierValues, qualifier: AttributeQualifier) -> Option<&Value> {
+    match qualifier {
+        AttributeQualifier::DatasetId => values.dataset_id().as_ref(),
+        AttributeQualifier::ObservedAt => values.observed_at().as_ref(),
+        AttributeQualifier::ExpiresAt => values.expires_at().as_ref(),
+        AttributeQualifier::UnitCode => values.unit_code().as_ref(),
+    }
+}
+
+/// Resolves the qualifier `qualifier` as `declared`, or `None` when it carries nothing.
+///
+/// An `observedAt` that does not read as a date-time is the loss of the top-level attribute it
+/// qualifies; any other refusal is filed under the qualifier's own name, as a sub-attribute's is.
+fn resolve_qualifier(ctx: &ResolutionContext, qualifier: AttributeQualifier, declared: &QualifierDeclaration<Compiled>) -> Result<Option<Value>> {
+    let child = ctx.child(ctx.input.record());
+    if child.recursion_limit_exceeded() {
+        return Err(ResolutionError::RecursionLimitExceeded { depth: child.depth });
+    }
+    let name = NameBuf::from(qualifier);
+    let timestamps = match (qualifier, child.root_attribute()) {
+        (AttributeQualifier::ObservedAt, Some(attribute)) => TimestampFiling::ObservedAt(attribute),
+        (AttributeQualifier::ObservedAt, None) | (AttributeQualifier::DatasetId | AttributeQualifier::ExpiresAt | AttributeQualifier::UnitCode, _) => {
+            TimestampFiling::Value
+        }
+    };
+    let read = read_value(&child, &name, declared.value())?;
+    let conversion = ValueConversion::Property(declared.reading(), GeometryPolicy::default());
+    Ok(match convert(&child, &name, conversion, read, timestamps) {
+        Some(AttributeContent::Value(value)) => Some(value),
+        Some(AttributeContent::Json(_) | AttributeContent::Vocab(_) | AttributeContent::Language(_)) | None => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::attribute::{
+        earlier_instance::EarlierInstance,
+        qualifier_resolution::resolve_qualifiers,
+        resolution_error::{ResolutionError, Result},
+        resolution_fixture::{Resolution, name},
+    };
+    use cassiopeia_ir::{attribute_metadata::AttributeMetadata, qualifier_values::QualifierValues, sub_attribute::SubAttributes};
+    use cassiopeia_mapping::declaration_trail::{DeclarationTrail, Nesting};
+    use cassiopeia_ngsi_ld::value::types::Value;
+    use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
+    use pretty_assertions::assert_eq;
+    use serde_json::{Value as JsonValue, json};
+
+    /// An attribute whose four qualifiers each read a field of its own.
+    const QUALIFIED: &str = r#"{
+        source: "{{ v }}",
+        properties: {
+            datasetId: { source: "{{ ds }}" },
+            observedAt: { source: "{{ t }}", transformation: "datetime" },
+            expiresAt: { source: "{{ e }}", transformation: "datetime" },
+            unitCode: { source: "{{ u }}" },
+        },
+    }"#;
+
+    /// Two instances of one attribute, both reading the `observedAt` the attribute declares, and
+    /// each its own `datasetId`.
+    const SHARED_OBSERVED_AT: &str = r#"{
+        transformation: "float",
+        properties: { observedAt: { source: "{{ t }}", transformation: "datetime" } },
+        instances: [
+            { source: "{{ a }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:a" } } },
+            { source: "{{ b }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:b" } } },
+        ],
+    }"#;
+
+    /// What a qualifier carries, as JSON: `null` for none.
+    fn carried(qualifier: Option<&Value>) -> JsonValue {
+        serde_json::to_value(qualifier).unwrap()
+    }
+
+    /// Resolves the qualifiers of the instance `index` beneath the attribute `value`, as an
+    /// attribute's metadata does, given the `earlier` instances.
+    fn resolved_beneath_value(resolution: &Resolution, index: usize, earlier: &[EarlierInstance<'_>]) -> Result<QualifierValues> {
+        let attribute = name("value");
+        let owner = DeclarationTrail::below(&attribute, Nesting::SubAttribute, None);
+        let base = resolution.context();
+
+        resolve_qualifiers(&base.beneath(&owner), &resolution.declarations()[index], earlier)
+    }
+
+    /// Resolves the qualifiers of the attribute's first declaration beneath the attribute `value`.
+    fn resolved(resolution: &Resolution) -> QualifierValues {
+        resolved_beneath_value(resolution, 0, &[]).unwrap()
+    }
+
+    #[test]
+    fn each_qualifier_resolves_into_its_own_typed_field() {
+        let resolution = Resolution::new(
+            QUALIFIED,
+            json!({"v": 1, "ds": "urn:ngsi-ld:Dataset:a", "t": "2026-03-01T10:00:00Z", "e": "2026-03-02T10:00:00Z", "u": "CEL"}),
+        );
+
+        let qualifiers = resolved(&resolution);
+
+        assert_eq!(carried(qualifiers.dataset_id().as_ref()), json!("urn:ngsi-ld:Dataset:a"));
+        assert_eq!(carried(qualifiers.observed_at().as_ref()), json!("2026-03-01T10:00:00Z"));
+        assert!(matches!(qualifiers.observed_at(), Some(Value::Temporal(_))));
+        assert_eq!(carried(qualifiers.expires_at().as_ref()), json!("2026-03-02T10:00:00Z"));
+        assert!(matches!(qualifiers.expires_at(), Some(Value::Temporal(_))));
+        assert_eq!(carried(qualifiers.unit_code().as_ref()), json!("CEL"));
+        assert!(resolution.dropped.timestamps.is_empty());
+    }
+
+    #[test]
+    fn a_qualifier_the_declaration_does_not_declare_carries_nothing() {
+        let resolution = Resolution::new(
+            r#"{ source: "{{ v }}", properties: { unitCode: { source: "{{ u }}" } } }"#,
+            json!({"v": 1, "u": "CEL"}),
+        );
+
+        let qualifiers = resolved(&resolution);
+
+        assert_eq!(qualifiers.dataset_id(), &None);
+        assert_eq!(qualifiers.observed_at(), &None);
+        assert_eq!(qualifiers.expires_at(), &None);
+        assert_eq!(carried(qualifiers.unit_code().as_ref()), json!("CEL"));
+    }
+
+    #[test]
+    fn a_qualifier_over_a_field_the_record_lacks_carries_nothing() {
+        let resolution = Resolution::new(QUALIFIED, json!({"v": 1}));
+
+        let qualifiers = resolved(&resolution);
+
+        assert!(qualifiers.is_empty(), "{qualifiers:?}");
+        assert!(resolution.dropped.timestamps.is_empty());
+    }
+
+    #[test]
+    fn a_unit_code_is_carried_by_a_property_alone() {
+        let resolution = Resolution::new(
+            r#"{ type: "GeoProperty", source: "{{ g }}", properties: { unitCode: { source: "{{ u }}" } } }"#,
+            json!({"g": {"type": "Point", "coordinates": [1.0, 2.0]}, "u": "CEL"}),
+        );
+
+        assert_eq!(resolved(&resolution).unit_code(), &None);
+    }
+
+    #[test]
+    fn an_unreadable_observed_at_is_the_loss_of_the_attribute_it_qualifies() {
+        let resolution = Resolution::new(QUALIFIED, json!({"v": 1, "t": "soon", "u": "CEL"}));
+
+        let qualifiers = resolved(&resolution);
+
+        assert_eq!(qualifiers.observed_at(), &None);
+        assert_eq!(carried(qualifiers.unit_code().as_ref()), json!("CEL"));
+        assert_eq!(
+            resolution.timestamp_losses(),
+            [(TimestampLoss::ObservedAt, "value".to_owned(), "soon".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn an_unreadable_expires_at_is_filed_as_the_loss_of_an_attribute_value_named_expires_at() {
+        let resolution = Resolution::new(QUALIFIED, json!({"v": 1, "e": "later"}));
+
+        let qualifiers = resolved(&resolution);
+
+        assert_eq!(qualifiers.expires_at(), &None);
+        assert_eq!(
+            resolution.timestamp_losses(),
+            [(TimestampLoss::AttributeValue, "expiresAt".to_owned(), "later".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn an_unreadable_observed_at_beneath_no_attribute_is_filed_as_the_loss_of_its_own_value() {
+        let resolution = Resolution::new(QUALIFIED, json!({"v": 1, "t": "soon"}));
+
+        let qualifiers = resolve_qualifiers(&resolution.context(), resolution.declaration(), &[]).unwrap();
+
+        assert_eq!(qualifiers.observed_at(), &None);
+        assert_eq!(
+            resolution.timestamp_losses(),
+            [(TimestampLoss::AttributeValue, "observedAt".to_owned(), "soon".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn qualifiers_nested_past_the_guard_depth_fail_the_resolution() {
+        let resolution = Resolution::new(QUALIFIED, json!({"v": 1, "u": "CEL"}));
+        let attribute = name("value");
+        let owner = DeclarationTrail::below(&attribute, Nesting::SubAttribute, None);
+        let base = resolution.context();
+        let mut ctx = base.beneath(&owner);
+        ctx.depth = 50;
+
+        assert!(matches!(
+            resolve_qualifiers(&ctx, resolution.declaration(), &[]),
+            Err(ResolutionError::RecursionLimitExceeded { depth: 51 })
+        ));
+    }
+
+    #[test]
+    fn a_qualifier_an_earlier_instance_declares_identically_takes_the_earlier_value_without_resolving_again() {
+        let resolution = Resolution::new(SHARED_OBSERVED_AT, json!({"a": 1.0, "b": 2.0, "t": "2026-03-01T10:00:00Z"}));
+        let declarations = resolution.declarations();
+        let earlier_metadata = AttributeMetadata::new(
+            QualifierValues::builder()
+                .observed_at(Some(Value::String("taken from the earlier instance".into())))
+                .build(),
+            SubAttributes::default(),
+        );
+        let earlier = [EarlierInstance {
+            declaration: &declarations[0],
+            metadata: &earlier_metadata,
+        }];
+
+        let qualifiers = resolved_beneath_value(&resolution, 1, &earlier).unwrap();
+
+        assert_eq!(carried(qualifiers.observed_at().as_ref()), json!("taken from the earlier instance"));
+    }
+
+    #[test]
+    fn a_qualifier_an_earlier_instance_declares_identically_but_resolved_to_nothing_stays_absent() {
+        let resolution = Resolution::new(SHARED_OBSERVED_AT, json!({"a": 1.0, "b": 2.0, "t": "2026-03-01T10:00:00Z"}));
+        let declarations = resolution.declarations();
+        let earlier_metadata = AttributeMetadata::default();
+        let earlier = [EarlierInstance {
+            declaration: &declarations[0],
+            metadata: &earlier_metadata,
+        }];
+
+        let qualifiers = resolved_beneath_value(&resolution, 1, &earlier).unwrap();
+
+        assert_eq!(qualifiers.observed_at(), &None);
+    }
+
+    #[test]
+    fn a_qualifier_an_earlier_instance_declares_differently_resolves_on_its_own() {
+        let resolution = Resolution::new(
+            r#"{
+                transformation: "float",
+                instances: [
+                    { source: "{{ a }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:a" }, observedAt: { source: "{{ ta }}", transformation: "datetime" } } },
+                    { source: "{{ b }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:b" }, observedAt: { source: "{{ tb }}", transformation: "datetime" } } },
+                ],
+            }"#,
+            json!({"a": 1.0, "b": 2.0, "ta": "2026-03-01T10:00:00Z", "tb": "2026-03-01T12:00:00Z"}),
+        );
+        let declarations = resolution.declarations();
+        let earlier_metadata = AttributeMetadata::new(resolved_beneath_value(&resolution, 0, &[]).unwrap(), SubAttributes::default());
+        let earlier = [EarlierInstance {
+            declaration: &declarations[0],
+            metadata: &earlier_metadata,
+        }];
+
+        let qualifiers = resolved_beneath_value(&resolution, 1, &earlier).unwrap();
+
+        assert_eq!(carried(qualifiers.dataset_id().as_ref()), json!("urn:ngsi-ld:Dataset:b"));
+        assert_eq!(carried(qualifiers.observed_at().as_ref()), json!("2026-03-01T12:00:00Z"));
+    }
+
+    #[test]
+    fn an_unreadable_observed_at_two_instances_share_is_recorded_once() {
+        let resolution = Resolution::new(SHARED_OBSERVED_AT, json!({"a": 1.0, "b": 2.0, "t": "soon"}));
+        let declarations = resolution.declarations();
+        let first = resolved_beneath_value(&resolution, 0, &[]).unwrap();
+        let first_metadata = AttributeMetadata::new(first, SubAttributes::default());
+        let earlier = [EarlierInstance {
+            declaration: &declarations[0],
+            metadata: &first_metadata,
+        }];
+
+        let second = resolved_beneath_value(&resolution, 1, &earlier).unwrap();
+
+        assert_eq!(second.observed_at(), &None);
+        assert_eq!(carried(second.dataset_id().as_ref()), json!("urn:ngsi-ld:Dataset:b"));
+        assert_eq!(
+            resolution.timestamp_losses(),
+            [(TimestampLoss::ObservedAt, "value".to_owned(), "soon".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn an_unreadable_observed_at_two_instances_share_is_recorded_per_instance_when_none_is_earlier() {
+        let resolution = Resolution::new(SHARED_OBSERVED_AT, json!({"a": 1.0, "b": 2.0, "t": "soon"}));
+
+        resolved_beneath_value(&resolution, 0, &[]).unwrap();
+        resolved_beneath_value(&resolution, 1, &[]).unwrap();
+
+        assert_eq!(
+            resolution.timestamp_losses(),
+            [(TimestampLoss::ObservedAt, "value".to_owned(), "soon".to_owned(), 2)]
+        );
+    }
+}

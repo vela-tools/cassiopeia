@@ -5,14 +5,14 @@ use crate::{
 use cassiopeia_ir::{
     assembled_entity::AssembledFragment,
     attribute_content::AttributeContent,
+    attribute_metadata::AttributeMetadata,
     entity_relationships::EntityRelationships,
     metadata::{EntityMetadata, MetadataStorage},
     observed_records::RecordChoice,
     resolved_attribute::ResolvedAttribute,
-    sub_attribute::SubAttributes,
 };
 use cassiopeia_mapping::{
-    attribute::Attribute,
+    document::{attribute_instances::AttributeInstances, template_form::Compiled},
     observation_slot::AttributeSlots,
     template::{resolver::TemplateResolver, template_input::TemplateInput},
 };
@@ -20,7 +20,7 @@ use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use smallvec::SmallVec;
 use std::{iter, mem};
 
-/// A fragment whose mapping kept its attributes from several records, with what resolving it
+/// A fragment whose entity template kept its attributes from several records, with what resolving it
 /// against any of them reads.
 ///
 /// ETSI GS CIM 009 v1.9.1 clause 4.5.5.3 resolves conflicting instances of an attribute per
@@ -39,11 +39,17 @@ pub(crate) struct ObservedFragment<'a> {
 }
 
 impl ObservedFragment<'_> {
-    /// Resolves the top-level attribute `name`, declared as `config` at `index` among its mapping's
-    /// attributes, recording its metadata in `metadata`.
-    pub(crate) fn resolve(&self, index: usize, name: &NameBuf, config: &Attribute, metadata: &mut EntityMetadata) -> Result<Option<ResolvedAttribute>> {
-        let slots = self.fragment.mapping().observation_plan().slots_of(index);
-        let Some(instances) = config.instances() else {
+    /// Resolves the top-level attribute `name`, declared as `config` at `index` among its entity
+    /// template's attributes, recording its metadata in `metadata`.
+    pub(crate) fn resolve(
+        &self,
+        index: usize,
+        name: &NameBuf,
+        config: &AttributeInstances<Compiled>,
+        metadata: &mut EntityMetadata,
+    ) -> Result<Option<ResolvedAttribute>> {
+        let slots = self.fragment.template().observation_plan().slots_of(index);
+        let AttributeInstances::Multiple(instances) = config else {
             let choice = self.fragment.choice(slots.and_then(AttributeSlots::declaration));
             return self.resolve_on(choice, InstanceSelection::All, name, config, metadata);
         };
@@ -64,7 +70,7 @@ impl ObservedFragment<'_> {
         choice: RecordChoice,
         instances: InstanceSelection<'_>,
         name: &NameBuf,
-        config: &Attribute,
+        config: &AttributeInstances<Compiled>,
         metadata: &mut EntityMetadata,
     ) -> Result<Option<ResolvedAttribute>> {
         let input = TemplateInput::new(self.fragment.record_of(choice), self.fragment.variables());
@@ -79,11 +85,11 @@ impl ObservedFragment<'_> {
         &self,
         choices: &[RecordChoice],
         name: &NameBuf,
-        config: &Attribute,
+        config: &AttributeInstances<Compiled>,
         metadata: &mut EntityMetadata,
     ) -> Result<Option<ResolvedAttribute>> {
         let mut contents: Vec<Option<AttributeContent>> = iter::repeat_with(|| None).take(choices.len()).collect();
-        let mut per_item: Vec<SubAttributes> = iter::repeat_with(SubAttributes::default).take(choices.len()).collect();
+        let mut per_item: Vec<AttributeMetadata> = iter::repeat_with(AttributeMetadata::default).take(choices.len()).collect();
         let mut recorded = false;
         let mut groups: SmallVec<[RecordChoice; 4]> = SmallVec::new();
         for choice in choices {
@@ -133,6 +139,7 @@ impl ObservedFragment<'_> {
             }
         }
         if recorded {
+            // The map owns its key, which is only borrowed from the mapping's declaration.
             metadata.insert(name.clone(), MetadataStorage::per_item(per_item));
         }
         Ok(contents.iter().any(Option::is_some).then_some(ResolvedAttribute::Instances(contents)))
@@ -141,20 +148,16 @@ impl ObservedFragment<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{dropped_attributes::DroppedAttributes, entity_extractor::EntityExtractor, extractor::Extractor};
-    use cassiopeia_expander::compiler::ExpanderCompiler;
+    use crate::{dropped_attributes::DroppedAttributes, entity_extractor::EntityExtractor, extractor::Extractor, metadata_entries::entries};
     use cassiopeia_ir::{
         assembled_entity::{AssembledEntity, AssembledFragment},
         entity::Entity,
         entity_relationships::EntityRelationships,
         observed_records::{ObservedRecords, RecordChoice},
         resolved_attribute::ResolvedAttribute,
-        sub_attribute::SubAttributes,
     };
-    use cassiopeia_mapping::{
-        mapping::Mapping,
-        template::{run_variables::RunVariables, runner::TemplateRunner},
-    };
+    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
@@ -212,10 +215,14 @@ mod tests {
     /// assemble into when the second slot kept `newest`.
     fn extract(document: &str, newest: JsonValue, kept_for_first: JsonValue, dropped: &DroppedAttributes) -> Entity {
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
         let observed = ObservedRecords::new(vec![kept_for_first], vec![RecordChoice::Observed(0), RecordChoice::Newest]);
-        let fragment = AssembledFragment::new(newest, Some(Box::new(observed)), Arc::new(mapping), RunVariables::none());
+        let fragment = AssembledFragment::new(
+            newest,
+            Some(Box::new(observed)),
+            Arc::clone(mapping.entities().last().unwrap()),
+            RunVariables::none(),
+        );
         let assembled = AssembledEntity::new(
             "urn:ngsi-ld:Sensor:S1".parse().unwrap(),
             None,
@@ -224,14 +231,6 @@ mod tests {
             smallvec![fragment],
         );
         EntityExtractor::new(runner.resolver()).extract(assembled, dropped).unwrap().into_parts().0
-    }
-
-    /// Every sub-attribute of `metadata` with a plain value, by name, as JSON.
-    fn qualifiers(metadata: &SubAttributes) -> Vec<(String, JsonValue)> {
-        metadata
-            .iter()
-            .filter_map(|(key, sub)| sub.value().as_value().map(|value| (key.to_string(), serde_json::to_value(value).unwrap())))
-            .collect()
     }
 
     /// The value of the single-instance attribute `attribute` of `entity`, as JSON.
@@ -244,7 +243,7 @@ mod tests {
 
     /// The shared qualifiers of `attribute` of `entity`.
     fn shared(entity: &Entity, attribute: &str) -> Vec<(String, JsonValue)> {
-        qualifiers(entity.metadata().as_ref().unwrap().get(&name(attribute)).unwrap().as_shared().unwrap())
+        entries(entity.metadata().as_ref().unwrap().get(&name(attribute)).unwrap().as_shared().unwrap())
     }
 
     #[test]
@@ -290,22 +289,22 @@ mod tests {
             .as_per_item()
             .unwrap()
             .iter()
-            .map(qualifiers)
+            .map(entries)
             .collect();
         assert_eq!(
             items,
             [
                 vec![
-                    ("unitCode".to_string(), json!("CEL")),
                     ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:ecmwf")),
-                    ("provider".to_string(), json!("ecmwf-earlier")),
                     ("observedAt".to_string(), json!("2026-03-01T11:00:00Z")),
+                    ("unitCode".to_string(), json!("CEL")),
+                    ("provider".to_string(), json!("ecmwf-earlier")),
                 ],
                 vec![
-                    ("unitCode".to_string(), json!("FAH")),
                     ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:gfs")),
-                    ("provider".to_string(), json!("gfs-newest")),
                     ("observedAt".to_string(), json!("2026-03-01T12:00:00Z")),
+                    ("unitCode".to_string(), json!("FAH")),
+                    ("provider".to_string(), json!("gfs-newest")),
                 ],
             ]
         );

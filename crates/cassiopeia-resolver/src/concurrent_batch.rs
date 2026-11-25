@@ -23,9 +23,9 @@ impl FragmentResolver {
     pub(crate) fn resolve_batch_concurrent(&self, fragments: Vec<Mapped<Fragment>>) -> (Vec<Result<()>>, ResolveBatchTiming) {
         let started = Instant::now();
         let batch = self.write_batches.next();
-        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.mapping(), fragment.inner().variables())));
+        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.template(), fragment.inner().variables())));
         let resolve = |fragment: Mapped<Fragment>| {
-            let mapping_id = self.interned_id(&interned, fragment.mapping(), fragment.inner().variables());
+            let mapping_id = self.interned_id(&interned, fragment.template(), fragment.inner().variables());
             self.write_prepared(self.prepare(fragment, mapping_id), batch)
         };
         let results = match self.parallelism {
@@ -55,7 +55,8 @@ mod tests {
         relationship_store::dashmap_store::DashMapRelationshipStore,
     };
     use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, source_position::SourcePosition};
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping::template::runner::TemplateRunner;
+    use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use std::{path::Path, sync::Arc};
@@ -89,7 +90,7 @@ mod tests {
     /// every one of them was written.
     fn resolved(store: Box<dyn EntityStore>, document: &str, records: &[Value]) -> FragmentResolver {
         let mut runner = TemplateRunner::new();
-        let mapping = Arc::new(Mapping::from_json5(document, Path::new("station.json5"), &mut runner).unwrap());
+        let mapping = Arc::clone(&compile(document, Path::new("station.json5"), &mut runner).unwrap().0.entities()[0]);
         let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
         let first = SourcePosition::first_of(0);
         let batch = records

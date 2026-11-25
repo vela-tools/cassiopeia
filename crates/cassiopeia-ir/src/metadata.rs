@@ -1,4 +1,4 @@
-use crate::sub_attribute::SubAttributes;
+use crate::attribute_metadata::AttributeMetadata;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use foldhash::fast::RandomState;
 use indexmap::IndexMap;
@@ -13,38 +13,35 @@ pub type EntityMetadata = IndexMap<NameBuf, MetadataStorage, RandomState>;
 
 /// Metadata for one attribute, either shared across all its values or supplied per item.
 ///
-/// Keys are attribute member names such as `observedAt`, `unitCode`, or `datasetId` (ETSI GS CIM 009
-/// v1.9.1), and each entry is a [`SubAttribute`](crate::sub_attribute::SubAttribute) carrying the NGSI-LD kind it was declared as, so a
-/// nested Property subclass keeps its kind (clause 4.5.2.2). The reserved qualifiers are stored as
-/// plain-Property sub-attributes and lifted by name downstream.
+/// Each holds the attribute's qualifiers, typed by what each is, and its sub-attributes, each a
+/// [`SubAttribute`](crate::sub_attribute::SubAttribute) carrying the NGSI-LD kind it was declared
+/// as, so a nested Property subclass keeps its kind (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, SmartDefault)]
 pub enum MetadataStorage {
     /// Shared metadata that applies to the entire attribute.
-    /// Example: { "observedAt": "2023-01-01T00:00:00Z", "unitCode": "EUR" }
     #[default]
-    Shared(SubAttributes),
+    Shared(AttributeMetadata),
 
-    /// Per-item metadata for arrays/lists where each item has its own metadata.
-    /// Example: [ { "count": 5 }, { "count": 3 } ]
-    PerItem(Vec<SubAttributes>),
+    /// Per-item metadata, one entry per instance of a multi-attribute, each its own.
+    PerItem(Vec<AttributeMetadata>),
 }
 
 impl MetadataStorage {
     /// Builds shared metadata that applies to the whole attribute.
     #[must_use]
-    pub const fn shared(metadata: SubAttributes) -> MetadataStorage {
+    pub const fn shared(metadata: AttributeMetadata) -> MetadataStorage {
         MetadataStorage::Shared(metadata)
     }
 
     /// Builds per-item metadata, one entry per array element of the attribute.
     #[must_use]
-    pub const fn per_item(metadata: Vec<SubAttributes>) -> MetadataStorage {
+    pub const fn per_item(metadata: Vec<AttributeMetadata>) -> MetadataStorage {
         MetadataStorage::PerItem(metadata)
     }
 
     /// Returns the shared metadata map, or `None` when this is per-item storage.
     #[must_use]
-    pub const fn as_shared(&self) -> Option<&SubAttributes> {
+    pub const fn as_shared(&self) -> Option<&AttributeMetadata> {
         match self {
             MetadataStorage::Shared(m) => Some(m),
             MetadataStorage::PerItem(_) => None,
@@ -53,7 +50,7 @@ impl MetadataStorage {
 
     /// Returns the per-item metadata list, or `None` when this is shared storage.
     #[must_use]
-    pub const fn as_per_item(&self) -> Option<&Vec<SubAttributes>> {
+    pub const fn as_per_item(&self) -> Option<&Vec<AttributeMetadata>> {
         match self {
             MetadataStorage::PerItem(v) => Some(v),
             MetadataStorage::Shared(_) => None,
@@ -63,7 +60,7 @@ impl MetadataStorage {
     /// Metadata for one item at `index`: the shared value for `Shared`, or the entry at `index` for
     /// `PerItem`.
     #[must_use]
-    pub fn get_for_index(&self, index: usize) -> Option<&SubAttributes> {
+    pub fn get_for_index(&self, index: usize) -> Option<&AttributeMetadata> {
         match self {
             MetadataStorage::Shared(m) => Some(m),
             MetadataStorage::PerItem(v) => v.get(index),
@@ -75,34 +72,35 @@ impl MetadataStorage {
 mod tests {
     use crate::{
         attribute_content::AttributeContent,
+        attribute_metadata::AttributeMetadata,
         metadata::MetadataStorage,
+        qualifier_values::QualifierValues,
         sub_attribute::{SubAttribute, SubAttributes},
     };
     use cassiopeia_ngsi_ld::{
         entity::{attribute::NgsiLdAttributeKind, name::NameBuf},
         value::types::Value,
     };
-    use indexmap::IndexMap;
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Value as JsonValue, json};
 
-    fn entry(key: &str, value: JsonValue) -> SubAttributes {
-        let mut map = IndexMap::default();
+    fn entry(key: &str, value: JsonValue) -> AttributeMetadata {
+        let mut map = SubAttributes::default();
         map.insert(
             NameBuf::new(key).expect("valid name"),
             SubAttribute::new(
                 NgsiLdAttributeKind::Property,
                 AttributeContent::Value(Value::try_from(value).unwrap()),
-                IndexMap::default(),
+                AttributeMetadata::default(),
             ),
         );
-        map
+        AttributeMetadata::new(QualifierValues::default(), map)
     }
 
     #[test]
     fn default_is_an_empty_shared_map() {
         let storage = MetadataStorage::default();
-        assert_eq!(storage.as_shared(), Some(&IndexMap::default()));
+        assert_eq!(storage.as_shared(), Some(&AttributeMetadata::default()));
         assert_eq!(storage.as_per_item(), None);
     }
 

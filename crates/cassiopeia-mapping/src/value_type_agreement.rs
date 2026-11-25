@@ -1,36 +1,41 @@
 use crate::{
-    attribute::{
-        Attribute,
-        Attributes,
-        declaration_trail::{DeclarationTrail, Nesting},
+    compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping},
+    declaration_trail::{DeclarationTrail, Nesting},
+    document::{
+        attribute_declaration::{AttributeDeclaration, SubAttributes},
+        attribute_instances::AttributeInstances,
+        template_form::Compiled,
     },
     error::{MappingError, Result},
-    mapping::Mapping,
     transformation::Transformation,
 };
 use cassiopeia_ngsi_ld::{
-    entity::{attribute::NgsiLdAttributeKind, attribute_path::AttributePath, context::ContextSource, value_type::ValueType},
+    entity::{attribute::NgsiLdAttributeKind, attribute_path::AttributePath, context::ContextSource, name::NameBuf, value_type::ValueType},
     value::types::TemporalValueType,
 };
 use cassiopeia_value_type_expansion::{error::ExpansionError, expanded_value_types::ExpandedValueTypes, value_type_expander::ValueTypeExpander};
+use indexmap::IndexMap;
+use std::slice;
 
 /// The time value data types of ETSI GS CIM 009 v1.9.1 clause 4.6.3, which a declared `valueType` may
 /// name.
 const TIME_DATA_TYPES: [TemporalValueType; 3] = [TemporalValueType::DateTime, TemporalValueType::Date, TemporalValueType::Time];
 
-/// One declared `valueType` and the attribute that declares it, for itself or for one of its
-/// instances.
+/// One declared `valueType` and what the attribute that declares it, for itself or for one of its
+/// instances, reads.
 struct Declaration<'a> {
     /// Where the attribute, or sub-attribute, the value type is declared for sits, from its
     /// top-level attribute down.
     path: AttributePath,
-    /// Its declaration, whose `type` and conversion the value type has to agree with.
-    attribute: &'a Attribute,
+    /// The attribute's type, which a `LanguageProperty`'s value type has to agree with.
+    kind: NgsiLdAttributeKind,
+    /// The time value data type the attribute reads its value, or each item, as, if any.
+    temporal_reading: Option<TemporalValueType>,
     /// The value type as declared.
     value_type: &'a ValueType,
 }
 
-/// Checks that every `valueType` a mapping and its synthetic entities declare agrees with the
+/// Checks that every `valueType` the entity templates of `mapping` declare agrees with the
 /// attribute it is declared on, once expanded against the `@context` each entity is written with.
 ///
 /// Two spellings name the same datatype only when they expand to the same IRI, so `DateTime`,
@@ -52,55 +57,81 @@ struct Declaration<'a> {
 /// expands to no IRI, and [`MappingError::LanguagePropertyValueType`],
 /// [`MappingError::ValueTypeContradictsTransformation`], or
 /// [`MappingError::TimeValueTypeWithoutTransformation`] naming the first declaration that disagrees.
-pub fn check_value_types(mapping: &Mapping, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
-    let mut declarations = Vec::new();
-    collect(None, mapping.attributes(), &mut declarations);
-
-    if let Some(first) = declarations.first() {
-        let references = TIME_DATA_TYPES.map(ValueType::from);
-        let lang_string = ValueType::lang_string();
-        let compared = declarations
-            .iter()
-            .map(|declaration| declaration.value_type)
-            .chain(references.iter())
-            .chain([&lang_string]);
-        let context = contexts.resolve(mapping.data_model().entity_type());
-        let datatypes = expander
-            .expand(context, compared)
-            .map_err(|source| unexpandable(&declarations, first, source))?;
-
-        declarations.iter().try_for_each(|declaration| check(declaration, &datatypes, &lang_string))?;
-    }
-
+pub fn check_value_types(mapping: &CompiledMapping, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
+    // A mapping format v4 document's own entity is checked before the synthetic entities its
+    // relationships declare, so the first disagreement named is the one v4 names.
+    let synthetic = mapping.entities().iter().filter(|template| template.declarer().is_some());
     mapping
-        .iter_all_attributes()
-        .filter_map(|attribute| attribute.synthetic_entity().as_ref())
-        .try_for_each(|synthetic| check_value_types(synthetic, expander, contexts))
+        .own_entities()
+        .chain(synthetic)
+        .try_for_each(|template| check_template(template, expander, contexts))
 }
 
-/// Gathers every `valueType` declared on one level of attributes, which sit below the declarations
-/// `owners` holds, and on their sub-attributes.
-///
-/// An attribute with `instances` declares one per instance, its own or else the attribute's, and an
-/// instance's own `properties` are sub-attributes of the attribute just as its shared ones are.
-/// Nested `mappings` and `languageMap` entries declare none, which loading already ensured.
-fn collect<'a>(owners: Option<&DeclarationTrail<'_>>, attributes: &'a Attributes, declarations: &mut Vec<Declaration<'a>>) {
-    for (name, attribute) in attributes {
-        let declaration = |value_type| Declaration {
-            path: DeclarationTrail::path_of(owners, name),
-            attribute,
-            value_type,
-        };
-        match attribute.instances() {
-            Some(instances) => declarations.extend(instances.iter().filter_map(|instance| attribute.instance_value_type(instance)).map(declaration)),
-            None => declarations.extend(attribute.value_type().iter().map(declaration)),
-        }
+/// Checks the `valueType`s one entity template declares.
+fn check_template(template: &CompiledEntityTemplate, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
+    let mut declarations = Vec::new();
+    collect_declared(None, template.attributes(), &mut declarations);
+    check_declarations(&declarations, template.entity_type(), expander, contexts)
+}
 
-        let qualified = DeclarationTrail::below(name, Nesting::SubAttribute, owners);
-        let instance_properties = attribute.instances().iter().flatten().filter_map(|instance| instance.properties().as_ref());
-        for properties in attribute.properties().iter().chain(instance_properties) {
-            collect(Some(&qualified), properties, declarations);
-        }
+/// Checks `declarations`, made by an entity of `entity_type`, against the `@context` its entities
+/// are written with. Nothing is expanded when there are none.
+fn check_declarations(declarations: &[Declaration<'_>], entity_type: &NameBuf, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
+    let Some(first) = declarations.first() else {
+        return Ok(());
+    };
+    let references = TIME_DATA_TYPES.map(ValueType::from);
+    let lang_string = ValueType::lang_string();
+    let compared = declarations
+        .iter()
+        .map(|declaration| declaration.value_type)
+        .chain(references.iter())
+        .chain([&lang_string]);
+    let context = contexts.resolve(entity_type);
+    let datatypes = expander.expand(context, compared).map_err(|source| unexpandable(declarations, first, source))?;
+
+    declarations.iter().try_for_each(|declaration| check(declaration, &datatypes, &lang_string))
+}
+
+/// Gathers every `valueType` declared on one level of compiled attributes, which sit below the
+/// declarations `owners` holds, and on their sub-attributes: first every declaration's own, each
+/// instance's included, then each declaration's sub-attributes.
+fn collect_declared<'a>(
+    owners: Option<&DeclarationTrail<'_>>,
+    attributes: &'a IndexMap<NameBuf, AttributeInstances<Compiled>>,
+    declarations: &mut Vec<Declaration<'a>>,
+) {
+    for (name, instances) in attributes {
+        collect_level(owners, name, instances.declarations(), declarations);
+    }
+}
+
+/// Gathers every `valueType` the declarations `declared` of the attribute `name` declare, then those
+/// of their sub-attributes.
+fn collect_level<'a>(
+    owners: Option<&DeclarationTrail<'_>>,
+    name: &NameBuf,
+    declared: &'a [AttributeDeclaration<Compiled>],
+    declarations: &mut Vec<Declaration<'a>>,
+) {
+    declarations.extend(declared.iter().filter_map(|declaration| {
+        Some(Declaration {
+            path: DeclarationTrail::path_of(owners, name),
+            kind: declaration.kind(),
+            temporal_reading: declaration.temporal_reading(),
+            value_type: declaration.value_type()?,
+        })
+    }));
+    let qualified = DeclarationTrail::below(name, Nesting::SubAttribute, owners);
+    for declaration in declared {
+        collect_sub_attributes(Some(&qualified), declaration.sub_attributes(), declarations);
+    }
+}
+
+/// Gathers every `valueType` the sub-attributes `sub_attributes` declare, to any depth.
+fn collect_sub_attributes<'a>(owners: Option<&DeclarationTrail<'_>>, sub_attributes: &'a SubAttributes<Compiled>, declarations: &mut Vec<Declaration<'a>>) {
+    for (name, declaration) in sub_attributes {
+        collect_level(owners, name, slice::from_ref(declaration), declarations);
     }
 }
 
@@ -113,6 +144,7 @@ fn unexpandable(declarations: &[Declaration<'_>], first: &Declaration<'_>, sourc
     };
 
     MappingError::UnexpandableValueType {
+        // The error owns what it names, since it outlives the mapping it is met on.
         attribute: culprit.path.clone(),
         value_type: Box::new(culprit.value_type.clone()),
         source: Box::new(source),
@@ -121,14 +153,20 @@ fn unexpandable(declarations: &[Declaration<'_>], first: &Declaration<'_>, sourc
 
 /// Checks one declaration against its attribute's type and conversion.
 fn check(declaration: &Declaration<'_>, expanded: &ExpandedValueTypes, lang_string: &ValueType) -> Result<()> {
-    let Declaration { path, attribute, value_type } = declaration;
+    let Declaration {
+        path,
+        kind,
+        temporal_reading,
+        value_type,
+    } = declaration;
     let value_type = *value_type;
 
-    if let NgsiLdAttributeKind::LanguageProperty = attribute.kind() {
+    if let NgsiLdAttributeKind::LanguageProperty = kind {
         return if expanded.same_datatype(value_type, lang_string) {
             Ok(())
         } else {
             Err(MappingError::LanguagePropertyValueType {
+                // The error owns what it names, since it outlives the mapping it is met on.
                 attribute: path.clone(),
                 value_type: Box::new(value_type.clone()),
             })
@@ -139,274 +177,22 @@ fn check(declaration: &Declaration<'_>, expanded: &ExpandedValueTypes, lang_stri
         .into_iter()
         .find(|time| expanded.same_datatype(value_type, &ValueType::from(*time)));
 
-    match (attribute.conversion().temporal_reading(), named) {
+    match (*temporal_reading, named) {
         (Some(implied), Some(named)) if implied == named => Ok(()),
         (Some(implied), Some(_) | None) => Err(MappingError::ValueTypeContradictsTransformation {
+            // The error owns what it names, since it outlives the mapping it is met on.
             attribute: path.clone(),
             value_type: Box::new(value_type.clone()),
             transformation: Transformation::reading(implied),
             implied,
         }),
         (None, Some(named)) => Err(MappingError::TimeValueTypeWithoutTransformation {
+            // The error owns what it names, since it outlives the mapping it is met on.
             attribute: path.clone(),
             value_type: Box::new(value_type.clone()),
             named,
             needed: Transformation::reading(named),
         }),
         (None, None) => Ok(()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{error::MappingError, mapping::Mapping, template::runner::TemplateRunner, value_type_agreement::check_value_types};
-    use cassiopeia_common::user_agent::UserAgent;
-    use cassiopeia_ngsi_ld::{
-        entity::{context::ContextSource, name::NameBuf},
-        value::types::TemporalValueType,
-    };
-    use cassiopeia_value_type_expansion::{error::ExpansionError, value_type_expander::ValueTypeExpander};
-    use pretty_assertions::assert_eq;
-    use serde_json::json;
-    use std::{collections::HashMap, path::Path};
-
-    fn mapping(attributes: &str) -> Mapping {
-        let document = format!(
-            r#"{{
-                version: "v4",
-                dataModel: "Alert",
-                identity: {{ entityName: "Alert-{{{{ id }}}}" }},
-                attributes: {attributes},
-            }}"#
-        );
-
-        Mapping::from_json5(&document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap()
-    }
-
-    fn checked(attributes: &str, contexts: &ContextSource) -> Result<(), MappingError> {
-        let expander = ValueTypeExpander::new(&UserAgent::from("test".to_owned())).unwrap();
-
-        check_value_types(&mapping(attributes), &expander, contexts)
-    }
-
-    fn checked_under_core(attributes: &str) -> Result<(), MappingError> {
-        checked(attributes, &ContextSource::None)
-    }
-
-    #[test]
-    fn a_time_value_type_matching_its_transformation_loads_whichever_way_it_is_spelt() {
-        for spelling in ["DateTime", "ngsi-ld:DateTime", "https://uri.etsi.org/ngsi-ld/DateTime"] {
-            let attributes = format!(r#"{{ due: {{ source: "{{{{ due }}}}", transformation: "datetime", valueType: "{spelling}" }} }}"#);
-
-            assert!(checked_under_core(&attributes).is_ok(), "{spelling}");
-        }
-        assert!(checked_under_core(r#"{ day: { source: "{{ day }}", transformation: "date", valueType: "Date" } }"#).is_ok());
-        assert!(checked_under_core(r#"{ at: { source: "{{ at }}", transformation: "time", valueType: "Time" } }"#).is_ok());
-    }
-
-    #[test]
-    fn a_value_type_contradicting_a_time_transformation_is_refused_naming_both() {
-        let error = checked_under_core(r#"{ due: { source: "{{ due }}", transformation: "datetime", valueType: "Date" } }"#)
-            .expect_err("Date is not what datetime writes");
-
-        assert!(matches!(
-            &error,
-            MappingError::ValueTypeContradictsTransformation { attribute, implied: TemporalValueType::DateTime, .. } if attribute.to_string() == "due"
-        ));
-        assert_eq!(
-            error.to_string(),
-            r#"Attribute `due` declares `valueType: "Date"`, but `transformation: "datetime"` produces a `DateTime`; declare `DateTime` or remove the `valueType`"#
-        );
-    }
-
-    #[test]
-    fn a_value_type_that_is_no_time_beside_a_time_transformation_is_refused() {
-        let error =
-            checked_under_core(r#"{ due: { source: "{{ due }}", transformation: "time", valueType: "PostalAddress" } }"#).expect_err("a time is written");
-
-        assert!(matches!(
-            error,
-            MappingError::ValueTypeContradictsTransformation {
-                implied: TemporalValueType::Time,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn a_time_value_type_on_a_value_not_read_as_a_time_is_refused_naming_the_transformation_to_add() {
-        let error = checked_under_core(r#"{ due: { source: "{{ due }}", valueType: "ngsi-ld:DateTime" } }"#).expect_err("the text is not read as a time");
-
-        assert!(matches!(
-            &error,
-            MappingError::TimeValueTypeWithoutTransformation {
-                named: TemporalValueType::DateTime,
-                ..
-            }
-        ));
-        assert!(error.to_string().ends_with(r#"add `transformation: "datetime"`"#), "{error}");
-    }
-
-    #[test]
-    fn a_value_type_naming_no_time_on_any_other_transformation_loads() {
-        assert!(checked_under_core(r#"{ address: { source: "{{ address }}", valueType: "PostalAddress" } }"#).is_ok());
-        assert!(checked_under_core(r#"{ price: { source: "{{ price }}", transformation: "float", valueType: "xsd:decimal" } }"#).is_ok());
-    }
-
-    #[test]
-    fn a_language_property_value_type_expanding_to_lang_string_loads() {
-        for spelling in ["langString", "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"] {
-            let attributes = format!(r#"{{ name: {{ type: "LanguageProperty", source: "{{{{ name }}}}", valueType: "{spelling}" }} }}"#);
-
-            assert!(checked_under_core(&attributes).is_ok(), "{spelling}");
-        }
-    }
-
-    #[test]
-    fn a_language_property_value_type_other_than_lang_string_is_refused() {
-        let error = checked_under_core(r#"{ name: { type: "LanguageProperty", source: "{{ name }}", valueType: "String" } }"#).expect_err("only langString");
-
-        assert!(matches!(&error, MappingError::LanguagePropertyValueType { attribute, .. } if attribute.to_string() == "name"));
-        assert!(error.to_string().contains("table 5.2.32-1"));
-    }
-
-    #[test]
-    fn an_instance_value_type_is_checked_against_the_shared_transformation() {
-        let error = checked_under_core(
-            r#"{
-                due: {
-                    transformation: "datetime",
-                    instances: [
-                        { source: "{{ a }}", valueType: "DateTime" },
-                        { source: "{{ b }}", valueType: "Time" },
-                    ],
-                },
-            }"#,
-        )
-        .expect_err("the second instance contradicts the transformation");
-
-        assert!(matches!(&error, MappingError::ValueTypeContradictsTransformation { value_type, .. } if value_type.as_str() == "Time"));
-    }
-
-    #[test]
-    fn a_sub_attribute_value_type_is_checked_under_its_path() {
-        let error = checked_under_core(r#"{ reading: { source: "{{ r }}", properties: { takenAt: { source: "{{ t }}", valueType: "Date" } } } }"#)
-            .expect_err("the sub-attribute's text is not read as a date");
-
-        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.to_string() == "reading.takenAt"));
-    }
-
-    #[test]
-    fn a_value_type_on_a_sub_attribute_of_an_instance_is_checked_under_its_path() {
-        let error = checked_under_core(
-            r#"{
-                reading: {
-                    instances: [{ source: "{{ r }}", properties: { takenAt: { source: "{{ t }}", valueType: "Time" } } }],
-                },
-            }"#,
-        )
-        .expect_err("the instance's sub-attribute text is not read as a time");
-
-        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.to_string() == "reading.takenAt"));
-    }
-
-    #[test]
-    fn a_list_of_times_agrees_with_the_value_type_its_items_have() {
-        assert!(checked_under_core(r#"{ slots: { type: "ListProperty", source: "{{ slots }}", transformation: "time", valueType: "Time" } }"#).is_ok());
-    }
-
-    #[test]
-    fn a_value_type_contradicting_the_items_of_a_list_of_times_is_refused() {
-        let error = checked_under_core(r#"{ slots: { type: "ListProperty", source: "{{ slots }}", transformation: "time", valueType: "DateTime" } }"#)
-            .expect_err("each item is a Time, which the valueList's valueType types");
-
-        assert!(matches!(
-            error,
-            MappingError::ValueTypeContradictsTransformation {
-                implied: TemporalValueType::Time,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn a_time_value_type_on_a_list_whose_items_are_not_read_as_times_is_refused() {
-        let error =
-            checked_under_core(r#"{ slots: { type: "ListProperty", source: "{{ slots }}", valueType: "Time" } }"#).expect_err("the items are kept as read");
-
-        assert!(matches!(
-            error,
-            MappingError::TimeValueTypeWithoutTransformation {
-                named: TemporalValueType::Time,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn a_user_context_term_mapped_to_a_time_data_type_names_that_data_type() {
-        let context = serde_json::from_value(json!({"Due": "https://uri.etsi.org/ngsi-ld/DateTime"})).unwrap();
-        let contexts = ContextSource::PerEntityType(HashMap::from([(NameBuf::new("Alert").unwrap(), context)]));
-
-        let error = checked(r#"{ due: { source: "{{ due }}", valueType: "Due" } }"#, &contexts).expect_err("Due names a DateTime under this context");
-
-        assert!(matches!(
-            error,
-            MappingError::TimeValueTypeWithoutTransformation {
-                named: TemporalValueType::DateTime,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn a_value_type_expanding_to_no_iri_is_refused_naming_its_attribute() {
-        let context = serde_json::from_value(json!({"Anonymous": "_:b0"})).unwrap();
-
-        let error =
-            checked(r#"{ shape: { source: "{{ s }}", valueType: "Anonymous" } }"#, &ContextSource::Static(context)).expect_err("a blank node is no datatype");
-
-        assert!(
-            matches!(&error, MappingError::UnexpandableValueType { attribute, source, .. } if attribute.to_string() == "shape" && matches!(**source, ExpansionError::NotAnIri { .. }))
-        );
-    }
-
-    #[test]
-    fn a_value_type_inside_a_synthetic_entity_is_checked_too() {
-        let error = checked_under_core(
-            r#"{
-                site: {
-                    type: "Relationship",
-                    source: "{{ id }}",
-                    target: { entity: "Site" },
-                    syntheticEntity: {
-                        dataModel: "Site",
-                        identity: { entityName: "Site-{{ id }}" },
-                        attributes: { openedOn: { source: "{{ opened }}", transformation: "date", valueType: "DateTime" } },
-                    },
-                },
-            }"#,
-        )
-        .expect_err("date writes a Date");
-
-        assert!(matches!(&error, MappingError::ValueTypeContradictsTransformation { attribute, .. } if attribute.to_string() == "openedOn"));
-    }
-
-    #[test]
-    fn a_mapping_declaring_no_value_type_is_not_expanded() {
-        let contexts = ContextSource::Static(serde_json::from_value(json!("http://127.0.0.1:9/unreachable.jsonld")).unwrap());
-
-        assert!(checked(r#"{ temperature: { source: "{{ t }}", transformation: "float" } }"#, &contexts).is_ok());
-    }
-
-    #[test]
-    fn a_context_that_cannot_be_loaded_refuses_the_mapping() {
-        let contexts = ContextSource::Static(serde_json::from_value(json!("http://127.0.0.1:9/unreachable.jsonld")).unwrap());
-
-        let error = checked(r#"{ address: { source: "{{ a }}", valueType: "PostalAddress" } }"#, &contexts).expect_err("the context cannot be loaded");
-
-        assert!(
-            matches!(&error, MappingError::UnexpandableValueType { attribute, source, .. } if attribute.to_string() == "address" && matches!(**source, ExpansionError::Expansion(_)))
-        );
     }
 }

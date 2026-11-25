@@ -27,7 +27,7 @@ use cassiopeia_ir::{
     relationship_path::RelationshipPath,
     relationships::{InstanceRelationships, NestedRelationships, Relationships},
 };
-use cassiopeia_mapping::mapping::Mapping;
+use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use rayon::prelude::*;
 use smallvec::SmallVec;
 use std::{
@@ -120,7 +120,7 @@ impl FragmentResolver {
     /// A current-state store holds one fragment per mapping that already merged its records and kept
     /// where they disagreed. A series store holds every record apart, so they are merged here, by the
     /// same rule the current-state store applies; the answer does not depend on their order.
-    fn conflict_of(mapping_id: MappingId, mapping: &Mapping, units: &[StoredUnit]) -> Option<FieldPath> {
+    fn conflict_of(mapping_id: MappingId, mapping: &CompiledEntityTemplate, units: &[StoredUnit]) -> Option<FieldPath> {
         let mut fragments = units.iter().flatten().filter(|stored| stored.mapping_id == mapping_id);
         let first = fragments.next()?;
         match fragments.next() {
@@ -177,7 +177,7 @@ impl FragmentResolver {
         let merge = RecordMerge::among(
             base_id,
             resolved.iter().map(|(mapping_id, bound, records)| {
-                let mapping = bound.mapping();
+                let mapping = bound.template();
                 let conflict = if RecordMerge::counts_records_of(mapping) {
                     Self::conflict_of(*mapping_id, mapping, &units)
                 } else {
@@ -199,7 +199,7 @@ impl FragmentResolver {
                 mapping_id: stored.mapping_id,
                 // The tally of a discard outlives the id's assembly; only a slot that discarded
                 // something pays for the handle.
-                mapping: Arc::clone(bound.mapping()),
+                mapping: Arc::clone(bound.template()),
                 discarded: mem::take(&mut stored.discarded),
             });
         }
@@ -218,7 +218,7 @@ impl FragmentResolver {
                 fragments.push(AssembledFragment::new(
                     stored.data,
                     stored.observed,
-                    Arc::clone(bound.mapping()),
+                    Arc::clone(bound.template()),
                     bound.variables().clone(),
                 ));
             }
@@ -364,19 +364,20 @@ mod tests {
         fragment::Fragment,
         instance_index::InstanceIndex,
         mapped::Mapped,
-        parent_context::{ParentContext, ParentContextType},
         relationship_key::RelationshipKey,
         relationship_key_error::RelationshipKeyError,
+        relationship_object::RelationshipObject,
         relationship_path::RelationshipPath,
         relationships::InstanceObjects,
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::{
-        mapping::Mapping,
+        compiled::compiled_entity_template::CompiledEntityTemplate,
         source_reads::{SourceKey, SourceReads},
         template::runner::TemplateRunner,
         template_site::TemplateSite,
     };
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
@@ -403,6 +404,14 @@ mod tests {
         attributes: { temperature: { source: "{{ temperature }}" } },
     }"#;
 
+    /// A static mapping that reads every key of its records.
+    const READING_EVERYTHING: &str = r#"{
+        version: "v4",
+        dataModel: "AirQualityObserved",
+        identity: { entityName: "Station-{{ id }}" },
+        attributes: { record: { source: "{{ context }}" } },
+    }"#;
+
     const OTHER: &str = r#"{
         version: "v4",
         dataModel: "AirQualityObserved",
@@ -411,9 +420,9 @@ mod tests {
     }"#;
 
     /// Builds a resolver over `store` holding `document`'s mapping.
-    fn resolver_over(store: Box<dyn EntityStore>, document: &str) -> (FragmentResolver, Arc<Mapping>) {
+    fn resolver_over(store: Box<dyn EntityStore>, document: &str) -> (FragmentResolver, Arc<CompiledEntityTemplate>) {
         let mut runner = TemplateRunner::new();
-        let mapping = Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap());
+        let mapping = Arc::clone(&compile(document, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]);
         let resolver = runner.resolver();
         (FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), resolver), mapping)
     }
@@ -544,11 +553,11 @@ mod tests {
     }
 
     /// Loads every mapping into one runner so a single resolver serves them all.
-    fn resolver_with(store: Box<dyn EntityStore>, documents: &[&str]) -> (FragmentResolver, Vec<Arc<Mapping>>) {
+    fn resolver_with(store: Box<dyn EntityStore>, documents: &[&str]) -> (FragmentResolver, Vec<Arc<CompiledEntityTemplate>>) {
         let mut runner = TemplateRunner::new();
-        let mappings: Vec<Arc<Mapping>> = documents
+        let mappings: Vec<Arc<CompiledEntityTemplate>> = documents
             .iter()
-            .map(|document| Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap()))
+            .map(|document| Arc::clone(&compile(document, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]))
             .collect();
         let resolver = runner.resolver();
         let fragment_resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), resolver);
@@ -640,15 +649,12 @@ mod tests {
         let (resolver, mappings) = resolver_with(Box::new(DashMapLatestEntityStore::new()), &[SIMPLE]);
         let station = urn("urn:ngsi-ld:Station:1");
         let road = urn("urn:ngsi-ld:Road:9");
-        let context = ParentContext::new(
-            ParentContextType::Child(road.clone()),
-            RelationshipKey::Path(RelationshipPath::flat(name("refRoad"))),
-        );
+        let context = RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name("refRoad"))), road.clone());
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
             .target_urn(station.clone())
             .position(next_position())
-            .parent_context(Some(vec![context]))
+            .objects(vec![context])
             .build();
 
         resolver.resolve(Mapped::new(fragment, Arc::clone(&mappings[0]))).unwrap();
@@ -666,8 +672,8 @@ mod tests {
         let lines = |targets: &[&str]| {
             targets
                 .iter()
-                .map(|target| ParentContext::new(ParentContextType::Child(urn(target)), ref_line()))
-                .collect::<Vec<ParentContext>>()
+                .map(|target| RelationshipObject::new(ref_line(), urn(target)))
+                .collect::<Vec<RelationshipObject>>()
         };
         let victoria = urn("urn:ngsi-ld:TransportStation:VIC");
         let bank = urn("urn:ngsi-ld:TransportStation:BAN");
@@ -689,7 +695,7 @@ mod tests {
                 .source_data(json!({"t": 1}))
                 .target_urn(station.clone())
                 .position(next_position())
-                .parent_context(Some(contexts))
+                .objects(contexts)
                 .build();
             resolver.resolve(Mapped::new(fragment, Arc::clone(&mappings[0]))).unwrap();
         }
@@ -710,12 +716,12 @@ mod tests {
         let movie = urn("urn:ngsi-ld:Movie:1");
         let character = urn("urn:ngsi-ld:Character:JackSparrow");
         let path = RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter"));
-        let context = ParentContext::new(ParentContextType::Child(character.clone()), RelationshipKey::Path(path.clone()));
+        let context = RelationshipObject::new(RelationshipKey::Path(path.clone()), character.clone());
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
             .target_urn(movie.clone())
             .position(next_position())
-            .parent_context(Some(vec![context]))
+            .objects(vec![context])
             .build();
 
         resolver.resolve(Mapped::new(fragment, Arc::clone(&mappings[0]))).unwrap();
@@ -738,15 +744,15 @@ mod tests {
         };
         // The first instance minted nothing, so only the second and third carry objects.
         let contexts = vec![
-            ParentContext::new(ParentContextType::Child(urn("urn:ngsi-ld:Airport:2")), instance(1)),
-            ParentContext::new(ParentContextType::Child(urn("urn:ngsi-ld:Airport:3")), instance(2)),
-            ParentContext::new(ParentContextType::Child(urn("urn:ngsi-ld:Airport:4")), instance(2)),
+            RelationshipObject::new(instance(1), urn("urn:ngsi-ld:Airport:2")),
+            RelationshipObject::new(instance(2), urn("urn:ngsi-ld:Airport:3")),
+            RelationshipObject::new(instance(2), urn("urn:ngsi-ld:Airport:4")),
         ];
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
             .target_urn(route.clone())
             .position(next_position())
-            .parent_context(Some(contexts))
+            .objects(contexts)
             .build();
 
         resolver.resolve(Mapped::new(fragment, Arc::clone(&mappings[0]))).unwrap();
@@ -927,7 +933,7 @@ mod tests {
     fn ids_written_from_many_threads_are_handed_on_in_the_order_of_their_first_records_in_every_current_state_store() {
         /// One record of the input at `input` for each of `records`, the record at `record` naming the
         /// station `record` steps through `stations` to.
-        fn batch(stations: &[Urn], mapping: &Arc<Mapping>, input: u32, records: impl Iterator<Item = usize>) -> Vec<Mapped<Fragment>> {
+        fn batch(stations: &[Urn], mapping: &Arc<CompiledEntityTemplate>, input: u32, records: impl Iterator<Item = usize>) -> Vec<Mapped<Fragment>> {
             records
                 .map(|record| {
                     Mapped::new(
@@ -988,7 +994,7 @@ mod tests {
         // configuration the registry holds, not a copy of it.
         for unit in &units {
             assert_eq!(unit.fragments().len(), 1);
-            assert!(Arc::ptr_eq(unit.fragments()[0].mapping(), &mappings[0]));
+            assert!(Arc::ptr_eq(unit.fragments()[0].template(), &mappings[0]));
         }
     }
 
@@ -1026,7 +1032,7 @@ mod tests {
             } else {
                 &mappings[1]
             };
-            assert!(Arc::ptr_eq(fragment.mapping(), expected));
+            assert!(Arc::ptr_eq(fragment.template(), expected));
         }
     }
 
@@ -1076,7 +1082,7 @@ mod tests {
     }
 
     /// Resolves each `(mapping, id, record)` as its own batch, the way separate resolver batches land.
-    fn resolve_each(resolver: &FragmentResolver, fragments: &[(&Arc<Mapping>, &Urn, serde_json::Value)]) {
+    fn resolve_each(resolver: &FragmentResolver, fragments: &[(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)]) {
         for (mapping, id, record) in fragments {
             let batch = vec![Mapped::new(
                 Fragment::builder()
@@ -1090,12 +1096,14 @@ mod tests {
         }
     }
 
-    /// The merge assembling `id` reveals after `records` of the one `SIMPLE` mapping land on it, in
-    /// `store`, each record resolved as its own batch.
+    /// The merge assembling one station reveals after `records` of one static mapping reading the
+    /// whole record land on it, in `store`, each record resolved as its own batch.
     fn merge_of(store: Box<dyn EntityStore>, records: &[serde_json::Value]) -> Option<RecordMerge> {
-        let (resolver, mappings) = resolver_with(store, &[SIMPLE]);
+        let (resolver, mappings) = resolver_with(store, &[READING_EVERYTHING]);
+        assert_eq!(mappings[0].source_reads(), &SourceReads::Everything);
         let station = urn("urn:ngsi-ld:AirQualityObserved:Station");
-        let fragments: Vec<(&Arc<Mapping>, &Urn, serde_json::Value)> = records.iter().map(|record| (&mappings[0], &station, record.clone())).collect();
+        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)> =
+            records.iter().map(|record| (&mappings[0], &station, record.clone())).collect();
         resolve_each(&resolver, &fragments);
         resolver.assemble(&station).unwrap().merge
     }
@@ -1301,15 +1309,11 @@ mod tests {
         }"#;
         for store in every_store() {
             let (resolver, mappings) = resolver_with(store, &[document]);
-            // One shared synthetic mapping is the strictest case: every record's fragment lands on the
-            // same mapping id and disagrees on `name`, so only the mapping's role keeps the many-to-one
-            // out of the report.
-            let country = mappings[0]
-                .attributes()
-                .values()
-                .find_map(|attribute| attribute.synthetic_entity().as_ref())
-                .map(Arc::clone)
-                .unwrap();
+            // One shared synthetic entity template is the strictest case: every record's fragment lands
+            // on the same mapping id and disagrees on `name`, so only the template's declarer keeps the
+            // many-to-one out of the report. The synthetic template comes before the one declaring it.
+            let country = Arc::clone(&mappings[0]);
+            assert!(country.declarer().is_some());
             let nepal = urn("urn:ngsi-ld:Country:Nepal");
 
             resolve_each(
@@ -1358,12 +1362,16 @@ mod tests {
     /// `reads` land on it, in `store`, each record resolved as its own batch.
     fn merge_reading(store: Box<dyn EntityStore>, reads: &[&str], records: &[serde_json::Value]) -> Option<RecordMerge> {
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(SIMPLE, Path::new("test.json5"), &mut runner).unwrap();
-        mapping.set_source_reads(SourceReads::Keys(reads.iter().map(|key| SourceKey::new(key)).collect()));
-        let mapping = Arc::new(mapping);
+        let entity_name: String = reads.iter().flat_map(|key| ["{{ ", key, " }}"]).collect();
+        let document = format!(r#"{{ version: "v4", dataModel: "AirQualityObserved", identity: {{ entityName: "{entity_name}" }}, attributes: {{}} }}"#);
+        let mapping = Arc::clone(&compile(&document, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]);
+        assert_eq!(
+            mapping.source_reads(),
+            &SourceReads::Keys(reads.iter().map(|key| SourceKey::new(key)).collect())
+        );
         let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
         let cell = urn("urn:ngsi-ld:AirQualityObserved:cell");
-        let fragments: Vec<(&Arc<Mapping>, &Urn, serde_json::Value)> = records.iter().map(|record| (&mapping, &cell, record.clone())).collect();
+        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)> = records.iter().map(|record| (&mapping, &cell, record.clone())).collect();
         resolve_each(&resolver, &fragments);
         resolver.assemble(&cell).unwrap().merge
     }
@@ -1524,7 +1532,8 @@ mod tests {
     fn discards_of(store: Box<dyn EntityStore>, records: &[serde_json::Value]) -> (Vec<serde_json::Value>, AssemblyLosses) {
         let (resolver, mappings) = resolver_with(store, &[TRIMMED_TIMESTAMP]);
         let thing = urn("urn:ngsi-ld:Thing:A");
-        let fragments: Vec<(&Arc<Mapping>, &Urn, serde_json::Value)> = records.iter().map(|record| (&mappings[0], &thing, record.clone())).collect();
+        let fragments: Vec<(&Arc<CompiledEntityTemplate>, &Urn, serde_json::Value)> =
+            records.iter().map(|record| (&mappings[0], &thing, record.clone())).collect();
         resolve_each(&resolver, &fragments);
 
         let mut kept = Vec::new();

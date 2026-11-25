@@ -5,7 +5,7 @@ use crate::{
     qualifier_losses::QualifierLosses,
 };
 use cassiopeia_ir::{attribute_content::AttributeContent, entity::AttributeValues, metadata::EntityMetadata, resolved_attribute::ResolvedAttribute};
-use cassiopeia_mapping::attribute::Attribute;
+use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled};
 use cassiopeia_ngsi_ld::entity::{
     attribute::{NgsiLdAttribute, NgsiLdAttributeKind, NgsiLdAttributeWrapper},
     name::NameBuf,
@@ -15,14 +15,14 @@ use cassiopeia_ngsi_ld::entity::{
 ///
 /// The resolved attribute holds one entry per declared instance; each present entry becomes its own
 /// attribute instance carrying the per-instance metadata at the same index (its `datasetId` and the
-/// shared qualifiers) and the `valueType` its declaration, or else the attribute, names. An absent
+/// shared qualifiers) and the `valueType` its own declaration names. An absent
 /// entry is a missing instance and contributes nothing, so a model that reports no value for this
 /// record simply has no instance (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An entry whose `datasetId`
 /// is no URI is dropped too, since written without it, it would be the default instance (clause
 /// 4.5.5.1). When no instance survives, the attribute is omitted.
 pub(crate) fn build_multi_instance_attribute(
     name: &NameBuf,
-    config: &Attribute,
+    instances: &AttributeInstances<Compiled>,
     values: &mut AttributeValues,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
@@ -33,28 +33,22 @@ pub(crate) fn build_multi_instance_attribute(
         ResolvedAttribute::Single(content) => vec![Some(content)],
     };
 
-    let declared = config.instances().as_ref();
-    let instances = items
+    let kind = instances.first().kind();
+    let declared = instances.declarations();
+    let built = items
         .into_iter()
         .enumerate()
         .filter_map(|(index, item)| {
             let content = item?;
             let meta = transform_metadata(metadata, name, Some(index), cache, losses)?;
-            // Each instance takes its own copy of the datatype its declaration, or its attribute's,
-            // names: the declaration answers for every entity it produces.
-            let value_type = declared
-                .and_then(|instances| instances.get(index))
-                .and_then(|instance| config.instance_value_type(instance))
-                .cloned();
-            build_property_instance(*config.kind(), content, meta.with_value_type(value_type))
+            // Each instance takes its own copy of the datatype its declaration names: the
+            // declaration answers for every entity it produces.
+            let value_type = declared.get(index).and_then(AttributeDeclaration::value_type).cloned();
+            build_property_instance(kind, content, meta.with_value_type(value_type))
         })
         .collect::<Vec<NgsiLdAttribute>>();
 
-    if instances.is_empty() {
-        None
-    } else {
-        Some(NgsiLdAttributeWrapper::Multi(instances))
-    }
+    if built.is_empty() { None } else { Some(NgsiLdAttributeWrapper::Multi(built)) }
 }
 
 /// Builds one Property-family attribute instance from its content and metadata.

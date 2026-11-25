@@ -3,7 +3,7 @@ use crate::{
     entity_relationships::EntityRelationships,
     observed_records::{ObservedRecords, RecordChoice},
 };
-use cassiopeia_mapping::{mapping::Mapping, observation_slot::SlotIndex, template::run_variables::RunVariables};
+use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, observation_slot::SlotIndex, template::run_variables::RunVariables};
 use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
 use chrono::{DateTime, Utc};
 use getset::Getters;
@@ -12,44 +12,49 @@ use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
 use urn_rs::Urn;
 
-/// One source record paired with the mapping that renders it into attributes, and with the run
-/// variables of the input it came from.
+/// One source record paired with the entity template that renders it into attributes, and with the
+/// run variables of the input it came from.
 ///
-/// Each fragment resolves through its own mapping against its own record: a current-state join of a
-/// static geometry mapping and a temporal state mapping keeps each mapping's record distinct rather
-/// than merging them, so two mappings that happen to read the same column do not collide. A mapping
-/// whose attributes are observed at distinct times can keep several records of one entity, one per
-/// slot it ranks them in; the fragment then carries them beside its own record, which is the one
-/// observed last, and each attribute resolves against the record its slot kept.
+/// Each fragment resolves through its own entity template against its own record: a current-state
+/// join of a static geometry mapping and a temporal state mapping keeps each template's record
+/// distinct rather than merging them, so two templates that happen to read the same column do not
+/// collide. A template whose attributes are observed at distinct times can keep several records of
+/// one entity, one per slot it ranks them in; the fragment then carries them beside its own record,
+/// which is the one observed last, and each attribute resolves against the record its slot kept.
 #[derive(Debug, Clone, Getters)]
 #[getset(get = "pub")]
 pub struct AssembledFragment {
     /// The source record, exactly as the source gave it: the one observed last, for a mapping whose
     /// records are ranked.
     record: JsonValue,
-    /// The records some slot of the mapping kept besides `record`, or `None` when every attribute
+    /// The records some slot of the template kept besides `record`, or `None` when every attribute
     /// comes from `record`.
     observed: Option<Box<ObservedRecords>>,
-    /// The mapping that renders the record.
-    mapping: Arc<Mapping>,
-    /// The run variables the mapping reads the record with.
+    /// The entity template that renders the record.
+    template: Arc<CompiledEntityTemplate>,
+    /// The run variables the template reads the record with.
     variables: RunVariables,
 }
 
 impl AssembledFragment {
-    /// Pairs a source record, and the records the slots of its mapping kept besides it, with the
-    /// mapping that renders them and the run variables they are read with.
+    /// Pairs a source record, and the records the slots of its entity template kept besides it, with
+    /// the template that renders them and the run variables they are read with.
     #[must_use]
-    pub const fn new(record: JsonValue, observed: Option<Box<ObservedRecords>>, mapping: Arc<Mapping>, variables: RunVariables) -> AssembledFragment {
+    pub const fn new(
+        record: JsonValue,
+        observed: Option<Box<ObservedRecords>>,
+        template: Arc<CompiledEntityTemplate>,
+        variables: RunVariables,
+    ) -> AssembledFragment {
         AssembledFragment {
             record,
             observed,
-            mapping,
+            template,
             variables,
         }
     }
 
-    /// Which record the slot `slot` of the fragment's mapping kept: its own record for an attribute
+    /// Which record the slot `slot` of the fragment's entity template kept: its own record for an attribute
     /// no slot ranks, and for a fragment whose slots all kept it.
     #[must_use]
     pub fn choice(&self, slot: Option<SlotIndex>) -> RecordChoice {
@@ -67,7 +72,7 @@ impl AssembledFragment {
 }
 
 /// The fragments contributing to one emit-unit. One in the common case; several when more than one
-/// mapping targets a single entity id (the current-state join). The inline capacity of one keeps the
+/// entity template targets a single entity id (the current-state join). The inline capacity of one keeps the
 /// single-fragment case off the heap.
 pub type AssembledFragments = SmallVec<[AssembledFragment; 1]>;
 
@@ -84,7 +89,7 @@ pub struct AssembledEntityParts {
     pub expires_at: Option<DateTime<Utc>>,
     /// Every relationship object minted for the entity: top-level, nested, and per instance.
     pub relationships: EntityRelationships,
-    /// One record, with its mapping and run variables, per fragment. Never empty.
+    /// One record, with its entity template and run variables, per fragment. Never empty.
     pub fragments: AssembledFragments,
 }
 
@@ -106,8 +111,8 @@ pub struct AssembledEntity {
     expires_at: Option<DateTime<Utc>>,
     /// Every relationship object minted for the entity: top-level, nested, and per instance.
     relationships: EntityRelationships,
-    /// One record, with its mapping and run variables, per fragment, each rendered through its own
-    /// mapping against its own record. Never empty.
+    /// One record, with its entity template and run variables, per fragment, each rendered through
+    /// its own template against its own record. Never empty.
     fragments: AssembledFragments,
 }
 
@@ -131,13 +136,13 @@ impl AssembledEntity {
         }
     }
 
-    /// Assembles a single-fragment entity from an [`Entity`] and the mapping that produced it, its
+    /// Assembles a single-fragment entity from an [`Entity`] and the entity template that produced it, its
     /// record read with no run variables.
     ///
     /// The entity's already-resolved values and metadata are discarded: an assembled entity holds only
-    /// what extraction needs, namely the source record, its mapping, and the relationship objects.
+    /// what extraction needs, namely the source record, its template, and the relationship objects.
     #[must_use]
-    pub fn from_single(entity: Entity, mapping: Arc<Mapping>) -> AssembledEntity {
+    pub fn from_single(entity: Entity, template: Arc<CompiledEntityTemplate>) -> AssembledEntity {
         let EntityParts {
             id,
             data,
@@ -153,7 +158,7 @@ impl AssembledEntity {
             scope,
             expires_at,
             relationships: EntityRelationships::new(relationships, nested_relationships, instance_relationships),
-            fragments: smallvec![AssembledFragment::new(data, None, mapping, RunVariables::none())],
+            fragments: smallvec![AssembledFragment::new(data, None, template, RunVariables::none())],
         }
     }
 
@@ -180,10 +185,11 @@ mod tests {
         relationships::{InstanceObjects, InstanceRelationships},
     };
     use cassiopeia_mapping::{
-        mapping::Mapping,
+        compiled::compiled_entity_template::CompiledEntityTemplate,
         observation_slot::SlotIndex,
         template::{run_variables::RunVariables, runner::TemplateRunner},
     };
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use chrono::{TimeZone, Utc};
     use indexmap::IndexMap;
@@ -192,10 +198,10 @@ mod tests {
     use std::{path::Path, sync::Arc};
     use urn_rs::Urn;
 
-    fn mapping() -> Arc<Mapping> {
+    fn template() -> Arc<CompiledEntityTemplate> {
         let document = r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "S-{{ id }}" }, attributes: { v: { source: "{{ v }}" } } }"#;
-        let mut runner = TemplateRunner::new();
-        Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap())
+        let (mapping, _) = compile(document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap();
+        Arc::clone(&mapping.entities()[0])
     }
 
     fn urn() -> Urn {
@@ -204,7 +210,7 @@ mod tests {
 
     #[test]
     fn a_fragment_without_observed_records_resolves_every_slot_against_its_own_record() {
-        let fragment = AssembledFragment::new(json!({"v": 1}), None, mapping(), RunVariables::none());
+        let fragment = AssembledFragment::new(json!({"v": 1}), None, template(), RunVariables::none());
 
         assert_eq!(fragment.choice(Some(SlotIndex::new(0))), RecordChoice::Newest);
         assert_eq!(fragment.choice(None), RecordChoice::Newest);
@@ -214,7 +220,7 @@ mod tests {
     #[test]
     fn a_fragment_resolves_each_slot_against_the_record_it_kept() {
         let observed = ObservedRecords::new(vec![json!({"v": 0})], vec![RecordChoice::Observed(0), RecordChoice::Newest]);
-        let fragment = AssembledFragment::new(json!({"v": 1}), Some(Box::new(observed)), mapping(), RunVariables::none());
+        let fragment = AssembledFragment::new(json!({"v": 1}), Some(Box::new(observed)), template(), RunVariables::none());
 
         let first = fragment.choice(Some(SlotIndex::new(0)));
         assert_eq!(fragment.record_of(first), &json!({"v": 0}));
@@ -223,9 +229,9 @@ mod tests {
     }
 
     #[test]
-    fn from_single_carries_the_record_and_its_mapping() {
+    fn from_single_carries_the_record_and_its_template() {
         let entity = Entity::new(urn(), json!({"v": 1}), None, None, IndexMap::default(), None);
-        let assembled = AssembledEntity::from_single(entity, mapping());
+        let assembled = AssembledEntity::from_single(entity, template());
 
         assert_eq!(assembled.id(), &urn());
         assert_eq!(assembled.fragments().len(), 1);
@@ -243,7 +249,7 @@ mod tests {
         let mut entity = Entity::new(urn(), json!({"v": 1}), None, None, IndexMap::default(), None);
         entity.set_instance_relationships(Some(instances.clone()));
 
-        let assembled = AssembledEntity::from_single(entity, mapping());
+        let assembled = AssembledEntity::from_single(entity, template());
 
         assert_eq!(assembled.relationships().instances().as_ref(), Some(&instances));
     }
@@ -252,7 +258,7 @@ mod tests {
     fn from_single_carries_the_entity_expiry() {
         let expires_at = Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap();
         let entity = Entity::new(urn(), json!({"v": 1}), None, Some(expires_at), IndexMap::default(), None);
-        let assembled = AssembledEntity::from_single(entity, mapping());
+        let assembled = AssembledEntity::from_single(entity, template());
 
         assert_eq!(assembled.expires_at(), &Some(expires_at));
     }
@@ -260,7 +266,7 @@ mod tests {
     #[test]
     fn into_parts_returns_every_field() {
         let entity = Entity::new(urn(), json!({"v": 1}), None, None, IndexMap::default(), None);
-        let assembled = AssembledEntity::from_single(entity, mapping());
+        let assembled = AssembledEntity::from_single(entity, template());
 
         let AssembledEntityParts {
             id,

@@ -4,6 +4,7 @@ pub mod compile_error;
 pub mod contrib;
 pub(crate) mod direct_form;
 pub mod engine_report;
+pub mod entity_ids;
 pub mod error;
 pub mod failure_kind;
 pub mod field_path;
@@ -15,6 +16,7 @@ pub(crate) mod identifier;
 pub mod identifier_lint;
 pub mod lexer;
 pub mod numeric_value;
+pub mod produced_identifiers;
 pub(crate) mod reading_log;
 pub mod registered_template;
 pub mod registrar;
@@ -25,7 +27,9 @@ pub mod runner;
 pub mod source_position;
 pub mod template_input;
 pub mod template_name;
+pub mod template_namespaces;
 pub mod template_origin;
+pub mod uri;
 pub mod value_expression;
 pub mod vocabulary;
 
@@ -60,7 +64,7 @@ impl TemplateSource {
 ///
 /// Most mapping expressions are a bare field reference or a short concatenation. Recognising those
 /// shapes up front lets the hot loop resolve them without entering Tera at all.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CompiledTemplate {
     /// A literal with no interpolation, such as `Start`.
     Static(String),
@@ -102,7 +106,7 @@ pub enum CompiledTemplate {
 }
 
 /// One segment of a `CompiledTemplate::Composite`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TemplatePart {
     /// Literal text, emitted as-is.
     Static(String),

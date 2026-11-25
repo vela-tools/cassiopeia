@@ -1,0 +1,34 @@
+[package]
+name = "cassiopeia-mapping-v4"
+description = "Mapping format v4 for Cassiopeia: the v4 document, its load-time checks, and its lowering into the mapping model every pipeline stage runs; removed with mapping format v4"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cassiopeia-common.workspace = true
+cassiopeia-diagnostic.workspace = true
+cassiopeia-geometry.workspace = true
+cassiopeia-mapping.workspace = true
+cassiopeia-ngsi-ld.workspace = true
+cassiopeia-uri-template.workspace = true
+derive_more = { version = "2.1.1", features = ["display"] }
+getset = "0.1.7"
+indexmap = { version = "2.14.2", features = ["serde"] }
+langtag = { version = "1.1.0", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json5 = "0.2.1"
+strum = { version = "0.28.0", features = ["derive"] }
+typed-builder = "0.23.2"
+vec1 = "1.12.1"
+
+[dev-dependencies]
+cassiopeia-value-type-expansion.workspace = true
+pretty_assertions = "1.4.1"
+urn-rs = "1.0.0"
+
+[lints]
+workspace = true

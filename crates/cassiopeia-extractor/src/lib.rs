@@ -41,6 +41,8 @@ pub mod dropped_nulls;
 pub mod entity_extractor;
 pub mod error;
 pub mod extractor;
+#[cfg(test)]
+mod metadata_entries;
 pub mod out_of_range_geometries;
 pub mod refused_json_payload;
 pub mod refused_json_payloads;

@@ -5,10 +5,7 @@ use crate::{
     unknown_unit_codes::UnknownUnitCodes,
     unusable_dataset_ids::UnusableDatasetIds,
 };
-use cassiopeia_ir::{
-    metadata::EntityMetadata,
-    sub_attribute::{SubAttribute, SubAttributes},
-};
+use cassiopeia_ir::{attribute_metadata::AttributeMetadata, metadata::EntityMetadata};
 use cassiopeia_ngsi_ld::{
     entity::{attribute::NestedAttributes, dataset_id::DatasetId, name::NameBuf, value_type::ValueType},
     value::types::Value,
@@ -24,8 +21,8 @@ const DEFAULT_INSTANCE: &str = "@none";
 /// The NGSI-LD metadata resolved for one attribute (or one relationship instance).
 ///
 /// The standard qualifiers NGSI-LD defines on an attribute (ETSI GS CIM 009 v1.9.1 clauses 4.5.2.2
-/// and 4.22) are lifted into typed fields; anything else the mapping declared as an attribute
-/// property is carried as a nested Property in `custom_attributes`.
+/// and 4.22) are lifted into typed fields; every sub-attribute the mapping declared is carried as
+/// the NGSI-LD kind it was declared as in `custom_attributes`.
 pub struct MetadataSummary {
     /// The `observedAt` temporal qualifier.
     pub observed_at: Option<DateTime<Utc>>,
@@ -75,13 +72,13 @@ pub fn transform_metadata(
     cache: &mut QualifierCache<'_>,
     losses: &QualifierLosses,
 ) -> Option<MetadataSummary> {
-    let properties = metadata.and_then(|metadata| metadata.get(attr_name.as_str())).and_then(|storage| match index {
+    let declared = metadata.and_then(|metadata| metadata.get(attr_name.as_str())).and_then(|storage| match index {
         Some(index) => storage.get_for_index(index),
         None => storage.as_shared(),
     });
 
-    match properties {
-        Some(properties) => summary_from(properties, attr_name, cache, losses),
+    match declared {
+        Some(declared) => summary_from(declared, attr_name, cache, losses),
         None => Some(empty_summary()),
     }
 }
@@ -150,12 +147,6 @@ fn unit_code(value: &Value, attribute: &NameBuf, cache: &mut QualifierCache<'_>,
     code
 }
 
-/// The NGSI-LD Value a qualifier sub-attribute carries; a qualifier declared as raw JSON carries
-/// none.
-fn qualifier(sub: &SubAttribute) -> Option<&Value> {
-    sub.value().as_value()
-}
-
 /// An empty summary: no qualifiers and no sub-attributes.
 fn empty_summary() -> MetadataSummary {
     MetadataSummary {
@@ -168,14 +159,14 @@ fn empty_summary() -> MetadataSummary {
     }
 }
 
-/// Folds a sub-attribute map into a [`MetadataSummary`], recursively.
+/// Folds an attribute's metadata into a [`MetadataSummary`], recursively.
 ///
-/// The standard qualifiers (NGSI-LD 4.5.2.2 with 4.22) are lifted by name into typed fields; every
-/// other entry becomes a sub-attribute built as the NGSI-LD kind it declared, carrying its own
+/// The standard qualifiers (NGSI-LD 4.5.2.2 with 4.22) are lifted from their typed fields; every
+/// sub-attribute becomes a sub-attribute built as the NGSI-LD kind it declared, carrying its own
 /// qualifiers and, recursively, its own sub-attributes (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2). A
 /// sub-attribute whose builder rejects its value is dropped rather than emitted malformed.
 ///
-/// `attribute` names the attribute these properties qualify, so an `observedAt` or `expiresAt` that
+/// `attribute` names the attribute this metadata qualifies, so an `observedAt` or `expiresAt` that
 /// will not read, a `unitCode` that is no code, or a `datasetId` that is no URI is recorded against
 /// it, including one declared on a nested sub-attribute, which is a qualifier that same attribute
 /// lost.
@@ -183,36 +174,34 @@ fn empty_summary() -> MetadataSummary {
 /// Returns `None` when the `datasetId` is no URI. It is read first, so a declaration lost to it
 /// reports no other qualifier it carried. A sub-attribute lost to its own `datasetId` drops only that
 /// sub-attribute.
-fn summary_from(props: &SubAttributes, attribute: &NameBuf, cache: &mut QualifierCache<'_>, losses: &QualifierLosses) -> Option<MetadataSummary> {
+fn summary_from(metadata: &AttributeMetadata, attribute: &NameBuf, cache: &mut QualifierCache<'_>, losses: &QualifierLosses) -> Option<MetadataSummary> {
     let mut summary = empty_summary();
+    let qualifiers = metadata.qualifiers();
 
-    if let Some(declared) = props.get("datasetId").and_then(qualifier) {
+    if let Some(declared) = qualifiers.dataset_id() {
         match dataset_id(declared, attribute, &losses.dataset_ids) {
             DatasetIdQualifier::Default => {}
             DatasetIdQualifier::Named(dataset_id) => summary.dataset_id = Some(dataset_id),
             DatasetIdQualifier::Refused => return None,
         }
     }
-    if let Some(observed_at) = props.get("observedAt").and_then(qualifier) {
+    if let Some(observed_at) = qualifiers.observed_at() {
         match cache.instant(observed_at) {
             Some(datetime) => summary.observed_at = Some(datetime),
             None => record_unreadable(TimestampLoss::ObservedAt, attribute, observed_at, &losses.timestamps),
         }
     }
-    if let Some(expires_at) = props.get("expiresAt").and_then(qualifier) {
+    if let Some(expires_at) = qualifiers.expires_at() {
         match cache.instant(expires_at) {
             Some(datetime) => summary.expires_at = Some(datetime),
             None => record_unreadable(TimestampLoss::ExpiresAt, attribute, expires_at, &losses.timestamps),
         }
     }
-    if let Some(declared) = props.get("unitCode").and_then(qualifier) {
+    if let Some(declared) = qualifiers.unit_code() {
         summary.unit_code = unit_code(declared, attribute, cache, &losses.unit_codes);
     }
 
-    for (name, sub) in props {
-        if matches!(name.as_str(), "observedAt" | "expiresAt" | "unitCode" | "datasetId") {
-            continue;
-        }
+    for (name, sub) in metadata.sub_attributes() {
         let Some(sub_meta) = summary_from(sub.metadata(), attribute, cache, losses) else {
             continue;
         };
@@ -242,7 +231,9 @@ mod tests {
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ir::{
         attribute_content::AttributeContent,
-        metadata::MetadataStorage,
+        attribute_metadata::AttributeMetadata,
+        metadata::{EntityMetadata, MetadataStorage},
+        qualifier_values::QualifierValues,
         sub_attribute::{SubAttribute, SubAttributes},
     };
     use cassiopeia_ngsi_ld::{
@@ -257,7 +248,6 @@ mod tests {
     use cassiopeia_unreadable_timestamps::{attribute_loss::AttributeLoss, timestamp_loss::TimestampLoss};
     use cefact_units::UnitCode;
     use chrono::{TimeZone, Utc};
-    use indexmap::IndexMap;
     use iri_rs::IriBuf;
     use langtag::LangTagBuf;
     use pretty_assertions::{assert_eq, assert_ne};
@@ -268,7 +258,27 @@ mod tests {
     }
 
     fn sub(kind: NgsiLdAttributeKind, value: JsonValue) -> SubAttribute {
-        SubAttribute::new(kind, AttributeContent::Value(Value::try_from(value).unwrap()), IndexMap::default())
+        SubAttribute::new(kind, AttributeContent::Value(Value::try_from(value).unwrap()), AttributeMetadata::default())
+    }
+
+    /// The qualifier value a declaration read, as the extractor stores it.
+    fn qualifier(value: JsonValue) -> Value {
+        Value::try_from(value).unwrap()
+    }
+
+    /// Metadata carrying only the given `qualifiers`.
+    fn qualified(qualifiers: QualifierValues) -> AttributeMetadata {
+        AttributeMetadata::new(qualifiers, SubAttributes::default())
+    }
+
+    /// Metadata carrying only the given sub-attributes.
+    fn with_sub_attributes(sub_attributes: impl IntoIterator<Item = (NameBuf, SubAttribute)>) -> AttributeMetadata {
+        AttributeMetadata::new(QualifierValues::default(), sub_attributes.into_iter().collect())
+    }
+
+    /// The entity metadata holding `metadata` as the shared metadata of `attribute`.
+    fn entity_metadata(attribute: &str, metadata: AttributeMetadata) -> EntityMetadata {
+        EntityMetadata::from_iter([(name(attribute), MetadataStorage::shared(metadata))])
     }
 
     /// The vocabulary IRI content a `VocabProperty` sub-attribute resolves to.
@@ -286,13 +296,13 @@ mod tests {
     #[test]
     fn a_sub_attribute_carries_the_value_type_its_declaration_named() {
         let declared = ValueType::new("PostalAddress").unwrap();
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("formatted"),
-            sub(NgsiLdAttributeKind::Property, json!("Pariser Platz")).with_value_type(Some(declared.clone())),
+        let metadata = entity_metadata(
+            "address",
+            with_sub_attributes([(
+                name("formatted"),
+                sub(NgsiLdAttributeKind::Property, json!("Pariser Platz")).with_value_type(Some(declared.clone())),
+            )]),
         );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("address"), MetadataStorage::shared(shared));
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -329,12 +339,16 @@ mod tests {
 
     #[test]
     fn the_standard_qualifiers_are_lifted_and_the_rest_become_custom_attributes() {
-        let mut shared = IndexMap::default();
-        shared.insert(name("observedAt"), sub(NgsiLdAttributeKind::Property, json!("2026-04-03T22:00:20Z")));
-        shared.insert(name("unitCode"), sub(NgsiLdAttributeKind::Property, json!("CEL")));
-        shared.insert(name("accuracy"), sub(NgsiLdAttributeKind::Property, json!(0.5)));
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("temperature"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata(
+            "temperature",
+            AttributeMetadata::new(
+                QualifierValues::builder()
+                    .observed_at(Some(qualifier(json!("2026-04-03T22:00:20Z"))))
+                    .unit_code(Some(qualifier(json!("CEL"))))
+                    .build(),
+                SubAttributes::from_iter([(name("accuracy"), sub(NgsiLdAttributeKind::Property, json!(0.5)))]),
+            ),
+        );
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -353,13 +367,7 @@ mod tests {
 
     /// The summary for a `temperature` whose only qualifier is the `observedAt` `value`.
     fn summary_with_observed_at(value: Value, losses: &QualifierLosses) -> MetadataSummary {
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("observedAt"),
-            SubAttribute::new(NgsiLdAttributeKind::Property, AttributeContent::Value(value), IndexMap::default()),
-        );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("temperature"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata("temperature", qualified(QualifierValues::builder().observed_at(Some(value)).build()));
 
         transform_metadata(
             Some(&metadata),
@@ -423,13 +431,7 @@ mod tests {
 
     /// The summary for a `temperature` whose only qualifier is the `expiresAt` `value`.
     fn summary_with_expires_at(value: Value, losses: &QualifierLosses) -> MetadataSummary {
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("expiresAt"),
-            SubAttribute::new(NgsiLdAttributeKind::Property, AttributeContent::Value(value), IndexMap::default()),
-        );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("temperature"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata("temperature", qualified(QualifierValues::builder().expires_at(Some(value)).build()));
 
         transform_metadata(
             Some(&metadata),
@@ -496,11 +498,15 @@ mod tests {
     #[test]
     fn one_attribute_losing_both_qualifiers_records_each_under_its_own_loss() {
         let losses = QualifierLosses::new();
-        let mut shared = IndexMap::default();
-        shared.insert(name("observedAt"), sub(NgsiLdAttributeKind::Property, json!("nope")));
-        shared.insert(name("expiresAt"), sub(NgsiLdAttributeKind::Property, json!("later")));
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("temperature"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata(
+            "temperature",
+            qualified(
+                QualifierValues::builder()
+                    .observed_at(Some(qualifier(json!("nope"))))
+                    .expires_at(Some(qualifier(json!("later"))))
+                    .build(),
+            ),
+        );
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -533,10 +539,7 @@ mod tests {
 
     /// The summary for a `pm10` whose only qualifier is the `unitCode` `value`.
     fn summary_with_unit_code(value: JsonValue, losses: &QualifierLosses) -> MetadataSummary {
-        let mut shared = IndexMap::default();
-        shared.insert(name("unitCode"), sub(NgsiLdAttributeKind::Property, value));
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("pm10"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata("pm10", qualified(QualifierValues::builder().unit_code(Some(qualifier(value))).build()));
 
         transform_metadata(
             Some(&metadata),
@@ -625,15 +628,12 @@ mod tests {
     #[test]
     fn an_unknown_unit_code_on_a_sub_attribute_is_recorded_against_its_attribute() {
         let losses = QualifierLosses::new();
-        let mut max = IndexMap::default();
-        max.insert(name("unitCode"), sub(NgsiLdAttributeKind::Property, json!("x")));
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("max"),
-            SubAttribute::new(NgsiLdAttributeKind::Property, AttributeContent::Value(Value::try_from(json!(30)).unwrap()), max),
+        let max = SubAttribute::new(
+            NgsiLdAttributeKind::Property,
+            AttributeContent::Value(Value::try_from(json!(30)).unwrap()),
+            qualified(QualifierValues::builder().unit_code(Some(qualifier(json!("x")))).build()),
         );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("temperature"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata("temperature", with_sub_attributes([(name("max"), max)]));
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -651,11 +651,10 @@ mod tests {
         assert_eq!(unknown_unit_codes(losses), [entry("temperature", "x", 1)]);
     }
 
-    /// The summary for a `temperature` whose qualifiers are `qualifiers`, or `None` when its
-    /// declaration was lost.
-    fn summary_with(qualifiers: SubAttributes, losses: &QualifierLosses) -> Option<MetadataSummary> {
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("temperature"), MetadataStorage::shared(qualifiers));
+    /// The summary for a `temperature` whose metadata is `declared`, or `None` when its declaration
+    /// was lost.
+    fn summary_with(declared: AttributeMetadata, losses: &QualifierLosses) -> Option<MetadataSummary> {
+        let metadata = entity_metadata("temperature", declared);
 
         transform_metadata(
             Some(&metadata),
@@ -668,10 +667,7 @@ mod tests {
 
     /// The summary for a `temperature` whose only qualifier is the `datasetId` `value`.
     fn summary_with_dataset_id(value: JsonValue, losses: &QualifierLosses) -> Option<MetadataSummary> {
-        summary_with(
-            SubAttributes::from_iter([(name("datasetId"), sub(NgsiLdAttributeKind::Property, value))]),
-            losses,
-        )
+        summary_with(qualified(QualifierValues::builder().dataset_id(Some(qualifier(value))).build()), losses)
     }
 
     /// Every unusable `datasetId` `losses` recorded, as its attribute, its first text, and how often
@@ -752,12 +748,14 @@ mod tests {
     #[test]
     fn a_declaration_lost_to_its_dataset_id_reports_no_other_qualifier_loss() {
         let losses = QualifierLosses::new();
-        let qualifiers = SubAttributes::from_iter([
-            (name("datasetId"), sub(NgsiLdAttributeKind::Property, json!("gfs model"))),
-            (name("unitCode"), sub(NgsiLdAttributeKind::Property, json!("bogus"))),
-        ]);
+        let declared = qualified(
+            QualifierValues::builder()
+                .dataset_id(Some(qualifier(json!("gfs model"))))
+                .unit_code(Some(qualifier(json!("bogus"))))
+                .build(),
+        );
 
-        assert!(summary_with(qualifiers, &losses).is_none());
+        assert!(summary_with(declared, &losses).is_none());
         assert!(losses.unit_codes.is_empty());
         assert_eq!(unusable_dataset_ids(losses), [entry("temperature", "gfs model", 1)]);
     }
@@ -768,10 +766,10 @@ mod tests {
         let accuracy = SubAttribute::new(
             NgsiLdAttributeKind::Property,
             AttributeContent::Value(Value::try_from(json!(0.5)).unwrap()),
-            SubAttributes::from_iter([(name("datasetId"), sub(NgsiLdAttributeKind::Property, json!("x y")))]),
+            qualified(QualifierValues::builder().dataset_id(Some(qualifier(json!("x y")))).build()),
         );
 
-        let summary = summary_with(SubAttributes::from_iter([(name("accuracy"), accuracy)]), &losses).expect("the attribute is kept");
+        let summary = summary_with(with_sub_attributes([(name("accuracy"), accuracy)]), &losses).expect("the attribute is kept");
 
         assert!(!summary.custom_attributes.contains_key(&name("accuracy")));
         assert_eq!(unusable_dataset_ids(losses), [entry("temperature", "x y", 1)]);
@@ -779,10 +777,13 @@ mod tests {
 
     #[test]
     fn one_cache_shared_across_attributes_yields_the_same_summaries_as_fresh_ones() {
-        let mut shared = IndexMap::default();
-        shared.insert(name("observedAt"), sub(NgsiLdAttributeKind::Property, json!("2026-04-03T22:00:20Z")));
-        shared.insert(name("unitCode"), sub(NgsiLdAttributeKind::Property, json!("KWH")));
-        let mut metadata = IndexMap::default();
+        let shared = qualified(
+            QualifierValues::builder()
+                .observed_at(Some(qualifier(json!("2026-04-03T22:00:20Z"))))
+                .unit_code(Some(qualifier(json!("KWH"))))
+                .build(),
+        );
+        let mut metadata = EntityMetadata::default();
         metadata.insert(name("import"), MetadataStorage::shared(shared.clone()));
         metadata.insert(name("export"), MetadataStorage::shared(shared));
 
@@ -808,13 +809,19 @@ mod tests {
 
     #[test]
     fn attributes_carrying_different_qualifiers_each_resolve_through_one_cache() {
-        let mut early = IndexMap::default();
-        early.insert(name("observedAt"), sub(NgsiLdAttributeKind::Property, json!("2026-04-03T22:00:20Z")));
-        early.insert(name("unitCode"), sub(NgsiLdAttributeKind::Property, json!("KWH")));
-        let mut late = IndexMap::default();
-        late.insert(name("observedAt"), sub(NgsiLdAttributeKind::Property, json!("2026-04-03T23:15:00Z")));
-        late.insert(name("unitCode"), sub(NgsiLdAttributeKind::Property, json!("VLT")));
-        let mut metadata = IndexMap::default();
+        let early = qualified(
+            QualifierValues::builder()
+                .observed_at(Some(qualifier(json!("2026-04-03T22:00:20Z"))))
+                .unit_code(Some(qualifier(json!("KWH"))))
+                .build(),
+        );
+        let late = qualified(
+            QualifierValues::builder()
+                .observed_at(Some(qualifier(json!("2026-04-03T23:15:00Z"))))
+                .unit_code(Some(qualifier(json!("VLT"))))
+                .build(),
+        );
+        let mut metadata = EntityMetadata::default();
         metadata.insert(name("energy"), MetadataStorage::shared(early));
         metadata.insert(name("voltage"), MetadataStorage::shared(late));
 
@@ -844,13 +851,17 @@ mod tests {
 
     #[test]
     fn a_vocab_property_sub_attribute_keeps_its_kind() {
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("level"),
-            SubAttribute::new(NgsiLdAttributeKind::VocabProperty, vocab("https://example.org/level/high"), IndexMap::default()),
+        let metadata = entity_metadata(
+            "sugars",
+            with_sub_attributes([(
+                name("level"),
+                SubAttribute::new(
+                    NgsiLdAttributeKind::VocabProperty,
+                    vocab("https://example.org/level/high"),
+                    AttributeMetadata::default(),
+                ),
+            )]),
         );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("sugars"), MetadataStorage::shared(shared));
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -869,23 +880,25 @@ mod tests {
 
     #[test]
     fn a_list_property_and_a_language_property_sub_attribute_keep_their_kinds() {
-        let mut shared = IndexMap::default();
-        shared.insert(name("tags"), sub(NgsiLdAttributeKind::ListProperty, json!(["a", "b"])));
-        shared.insert(
-            name("label"),
-            SubAttribute::new(
-                NgsiLdAttributeKind::LanguageProperty,
-                AttributeContent::Language(
-                    [("en", "high"), ("fr", "eleve")]
-                        .into_iter()
-                        .map(|(tag, text)| (LangTagBuf::new(tag.to_owned()).unwrap(), text.to_owned()))
-                        .collect(),
+        let metadata = entity_metadata(
+            "sugars",
+            with_sub_attributes([
+                (name("tags"), sub(NgsiLdAttributeKind::ListProperty, json!(["a", "b"]))),
+                (
+                    name("label"),
+                    SubAttribute::new(
+                        NgsiLdAttributeKind::LanguageProperty,
+                        AttributeContent::Language(
+                            [("en", "high"), ("fr", "eleve")]
+                                .into_iter()
+                                .map(|(tag, text)| (LangTagBuf::new(tag.to_owned()).unwrap(), text.to_owned()))
+                                .collect(),
+                        ),
+                        AttributeMetadata::default(),
+                    ),
                 ),
-                IndexMap::default(),
-            ),
+            ]),
         );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("sugars"), MetadataStorage::shared(shared));
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -913,17 +926,17 @@ mod tests {
                 [0.0, 0.0].into(),
             ]],
         };
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("footprint"),
-            SubAttribute::new(
-                NgsiLdAttributeKind::GeoProperty,
-                AttributeContent::Value(Value::Geospatial(Box::new(clockwise.clone()))),
-                IndexMap::default(),
-            ),
+        let metadata = entity_metadata(
+            "name",
+            with_sub_attributes([(
+                name("footprint"),
+                SubAttribute::new(
+                    NgsiLdAttributeKind::GeoProperty,
+                    AttributeContent::Value(Value::Geospatial(Box::new(clockwise.clone()))),
+                    AttributeMetadata::default(),
+                ),
+            )]),
         );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("name"), MetadataStorage::shared(shared));
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -942,10 +955,10 @@ mod tests {
 
     #[test]
     fn an_untyped_sub_attribute_stays_a_property() {
-        let mut shared = IndexMap::default();
-        shared.insert(name("accuracy"), sub(NgsiLdAttributeKind::Property, json!(0.5)));
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("temperature"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata(
+            "temperature",
+            with_sub_attributes([(name("accuracy"), sub(NgsiLdAttributeKind::Property, json!(0.5)))]),
+        );
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -961,18 +974,14 @@ mod tests {
 
     #[test]
     fn a_relationship_sub_attribute_becomes_a_relationship_with_object_type_and_nested_sub_attribute() {
-        let mut inner = IndexMap::default();
-        inner.insert(name("billingOrder"), sub(NgsiLdAttributeKind::Property, json!(0)));
+        let inner = with_sub_attributes([(name("billingOrder"), sub(NgsiLdAttributeKind::Property, json!(0)))]);
         let relationship = SubAttribute::new_relationship(
             NgsiLdAttributeKind::Relationship,
             Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap(),
             Some(name("Character")),
             inner,
         );
-        let mut shared = IndexMap::default();
-        shared.insert(name("playsCharacter"), relationship);
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("hasLeadActor"), MetadataStorage::shared(shared));
+        let metadata = entity_metadata("hasLeadActor", with_sub_attributes([(name("playsCharacter"), relationship)]));
 
         let summary = transform_metadata(
             Some(&metadata),
@@ -993,15 +1002,14 @@ mod tests {
 
     #[test]
     fn a_two_level_nested_sub_attribute_carries_its_own_sub_attribute() {
-        let mut inner = IndexMap::default();
-        inner.insert(name("source"), sub(NgsiLdAttributeKind::Property, json!("measured")));
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("level"),
-            SubAttribute::new(NgsiLdAttributeKind::VocabProperty, vocab("https://example.org/level/high"), inner),
+        let inner = with_sub_attributes([(name("source"), sub(NgsiLdAttributeKind::Property, json!("measured")))]);
+        let metadata = entity_metadata(
+            "sugars",
+            with_sub_attributes([(
+                name("level"),
+                SubAttribute::new(NgsiLdAttributeKind::VocabProperty, vocab("https://example.org/level/high"), inner),
+            )]),
         );
-        let mut metadata = IndexMap::default();
-        metadata.insert(name("sugars"), MetadataStorage::shared(shared));
 
         let summary = transform_metadata(
             Some(&metadata),

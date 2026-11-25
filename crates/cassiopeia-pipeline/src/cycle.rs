@@ -6,8 +6,9 @@ use crate::{
     cycle_outcome::CycleOutcome,
     error::{PipelineError, Result},
     first_cycle::CycleOrder,
-    ignored_key_report::report_ignored_keys,
     input_config::InputConfig,
+    mapping_finding_report::report_mapping_findings,
+    mapping_loading::load_mapping,
     memory_sampler::MemorySampler,
     observer::{PipelineProgress, PipelineResult},
     phase1::CycleLane,
@@ -18,12 +19,14 @@ use crate::{
 };
 use cassiopeia_collector::sensorthings::unread_check::UnreadCheck;
 use cassiopeia_common::{telemetry::run::RunTelemetry, user_agent::UserAgent};
-use cassiopeia_expander::{
-    compiler::ExpanderCompiler,
-    router::{CollectionRoutes, MappingRouter},
-};
+use cassiopeia_expander::router::{CollectionRoutes, MappingRouter};
 use cassiopeia_manifest::mapping_binding::MappingBinding;
-use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner, value_type_agreement::check_value_types};
+use cassiopeia_mapping::{
+    compiled::compiled_mapping::CompiledMapping,
+    mapping_finding::MappingFinding,
+    template::runner::TemplateRunner,
+    value_type_agreement::check_value_types,
+};
 use cassiopeia_ngsi_ld::{
     data_model::DataModelRepository,
     entity::{context::ContextSource, name::NameBuf},
@@ -56,7 +59,7 @@ impl Pipeline {
         // referenced by two collections (or two inputs) compiles once and is shared behind one `Arc`.
         // Each input's binding becomes a router the expander selects mappings from. The mappings keep
         // the order they were first loaded in, which is the order their warnings are reported in.
-        let mut compiled: IndexMap<PathBuf, Arc<Mapping>> = IndexMap::new();
+        let mut compiled: IndexMap<PathBuf, LoadedMapping> = IndexMap::new();
         let mut loaded: Vec<(&InputConfig, MappingRouter)> = Vec::with_capacity(self.inputs.len());
         for input in &self.inputs {
             let router = build_router(&input.mapping_binding, &mut compiled, &mut runner)?;
@@ -68,7 +71,11 @@ impl Pipeline {
         let template_resolver = runner.resolver();
 
         let context = resolve_context_source(&loaded, &self.output.global_context_mode, &self.config.schemas_folder, self.context.reporter)?;
-        check_declared_value_types(compiled.values().map(Arc::as_ref), &context, &self.config.default_user_agent)?;
+        check_declared_value_types(
+            compiled.values().map(|loaded| loaded.mapping.as_ref()),
+            &context,
+            &self.config.default_user_agent,
+        )?;
 
         let fragment_resolver = self.create_resolver(template_resolver.clone())?;
         let writer = self.create_writer(context)?;
@@ -78,8 +85,9 @@ impl Pipeline {
         // only a flat file at the folder root.
         let repositories: HashMap<NameBuf, DataModelRepository> = compiled
             .values()
-            .filter_map(|mapping| {
-                let data_model = mapping.data_model();
+            .flat_map(|loaded| loaded.mapping.own_entities())
+            .filter_map(|template| {
+                let data_model = template.data_model();
                 data_model.repository().map(|repository| (data_model.entity_type().clone(), repository.clone()))
             })
             .collect();
@@ -113,8 +121,8 @@ impl Pipeline {
         // for unread `MultiDatastreams`.
         let unread_check = match self.first_cycle.claim() {
             CycleOrder::First => {
-                let mappings = compiled.iter().map(|(path, mapping)| (path.as_path(), mapping.as_ref()));
-                telemetry.add_warnings(report_ignored_keys(self.context.reporter, mappings));
+                let findings = compiled.iter().map(|(path, loaded)| (path.as_path(), loaded.findings.as_slice()));
+                telemetry.add_warnings(report_mapping_findings(self.context.reporter, findings));
                 UnreadCheck::Due
             }
             CycleOrder::Later => UnreadCheck::Done,
@@ -194,8 +202,16 @@ impl Pipeline {
     }
 }
 
+/// A mapping file compiled for the run, with what reading it found.
+struct LoadedMapping {
+    /// Every entity template the document declares, compiled.
+    mapping: Arc<CompiledMapping>,
+    /// What reading the document found, reported once per run.
+    findings: Vec<MappingFinding>,
+}
+
 /// Builds the mapping router for one input's binding, compiling each distinct path once.
-fn build_router(binding: &MappingBinding, compiled: &mut IndexMap<PathBuf, Arc<Mapping>>, runner: &mut TemplateRunner) -> Result<MappingRouter> {
+fn build_router(binding: &MappingBinding, compiled: &mut IndexMap<PathBuf, LoadedMapping>, runner: &mut TemplateRunner) -> Result<MappingRouter> {
     match binding {
         MappingBinding::Single { mapping } => Ok(MappingRouter::Single(compile_mapping(compiled, runner, mapping)?)),
         MappingBinding::Collections { mappings } => {
@@ -211,15 +227,20 @@ fn build_router(binding: &MappingBinding, compiled: &mut IndexMap<PathBuf, Arc<M
 }
 
 /// Loads and compiles a mapping, reusing an already-compiled one for the same path.
-fn compile_mapping(compiled: &mut IndexMap<PathBuf, Arc<Mapping>>, runner: &mut TemplateRunner, path: &Path) -> Result<Arc<Mapping>> {
+fn compile_mapping(compiled: &mut IndexMap<PathBuf, LoadedMapping>, runner: &mut TemplateRunner, path: &Path) -> Result<Arc<CompiledMapping>> {
     if let Some(existing) = compiled.get(path) {
-        return Ok(Arc::clone(existing));
+        return Ok(Arc::clone(&existing.mapping));
     }
 
-    let mut mapping = Mapping::from_file(path, runner)?;
-    ExpanderCompiler::compile(&mut mapping, path, runner)?;
+    let (mapping, findings) = load_mapping(path, runner)?;
     let mapping = Arc::new(mapping);
-    compiled.insert(path.to_path_buf(), Arc::clone(&mapping));
+    compiled.insert(
+        path.to_path_buf(),
+        LoadedMapping {
+            mapping: Arc::clone(&mapping),
+            findings,
+        },
+    );
     Ok(mapping)
 }
 
@@ -229,7 +250,7 @@ fn compile_mapping(compiled: &mut IndexMap<PathBuf, Arc<Mapping>>, runner: &mut 
 /// Expansion needs that `@context`, which only the run knows, so this runs once it is resolved and
 /// before a record is read. A `@context` that cannot be loaded refuses the run as well: a `valueType`
 /// that cannot be expanded cannot be checked.
-fn check_declared_value_types<'a>(mappings: impl IntoIterator<Item = &'a Mapping>, context: &ContextSource, user_agent: &UserAgent) -> Result<()> {
+fn check_declared_value_types<'a>(mappings: impl IntoIterator<Item = &'a CompiledMapping>, context: &ContextSource, user_agent: &UserAgent) -> Result<()> {
     let expander = ValueTypeExpander::new(user_agent).map_err(PipelineError::ValueTypeExpander)?;
 
     mappings.into_iter().try_for_each(|mapping| check_value_types(mapping, &expander, context))?;
@@ -252,7 +273,8 @@ mod tests {
     };
     use cassiopeia_expander::router::MappingRouter;
     use cassiopeia_manifest::mapping_binding::{CollectionMapping, MappingBinding};
-    use cassiopeia_mapping::{error::MappingError, mapping::Mapping, template::runner::TemplateRunner, template_site::TemplateSite};
+    use cassiopeia_mapping::{compiled::compiled_mapping::CompiledMapping, error::MappingError, template::runner::TemplateRunner, template_site::TemplateSite};
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, context::ContextSource, name::NameBuf};
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
@@ -272,9 +294,9 @@ mod tests {
         path
     }
 
-    fn loaded_mapping(attributes: &str) -> Mapping {
+    fn loaded_mapping(attributes: &str) -> CompiledMapping {
         let document = format!(r#"{{ version: "v4", dataModel: "Alert", identity: {{ entityName: "A-{{{{ id }}}}" }}, attributes: {attributes} }}"#);
-        Mapping::from_json5(&document, Path::new("alert.json5"), &mut TemplateRunner::new()).unwrap()
+        compile(&document, Path::new("alert.json5"), &mut TemplateRunner::new()).unwrap().0
     }
 
     #[test]

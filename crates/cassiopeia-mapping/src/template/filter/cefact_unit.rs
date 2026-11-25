@@ -71,7 +71,14 @@ fn kind_noun(value: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use crate::{
-        template::{TemplateSource, compile_error::TemplateCompileError, filter::cefact_unit::register, registrar::Registrar, runner::TemplateRunner},
+        template::{
+            TemplateSource,
+            compile_error::TemplateCompileError,
+            filter::cefact_unit::register,
+            registrar::Registrar,
+            runner::TemplateRunner,
+            template_namespaces::TemplateNamespaces,
+        },
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
@@ -176,7 +183,7 @@ mod tests {
     fn a_misspelt_filter_is_answered_with_cefact_unit() {
         let location = TemplateLocation::new(Arc::from(Path::new("air-quality.json5")), TemplateSite::EntityName);
         let error = *TemplateRunner::new()
-            .compile(&TemplateSource::new("{{ u | cefact_units }}"), &location)
+            .compile(&TemplateSource::new("{{ u | cefact_units }}"), &location, TemplateNamespaces::V4)
             .unwrap_err();
 
         assert!(

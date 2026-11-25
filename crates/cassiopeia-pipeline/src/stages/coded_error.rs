@@ -6,10 +6,7 @@ use cassiopeia_diagnostic::code::{
     geometry_code::GeometryCode,
     transform_code::TransformCode,
 };
-use cassiopeia_expander::{
-    error::ExpanderError,
-    urn::{error::UrnError, scope_error::ScopeError},
-};
+use cassiopeia_expander::{error::ExpanderError, id_error::IdError, scope_error::ScopeError};
 use cassiopeia_extractor::error::ExtractionError;
 use cassiopeia_geometry::error::GeometryError;
 use cassiopeia_transformer::error::TransformationError;
@@ -36,11 +33,9 @@ impl CodedError for ExpanderError {
 
     fn code(&self) -> DiagnosticCode {
         let (template, place) = match self {
-            ExpanderError::Urn(UrnError::GeneratedIdEmpty { .. }) => (None, ExpanderCode::IdAbsent),
-            ExpanderError::Urn(UrnError::Template(template)) => (Some(template), ExpanderCode::IdUnresolvable),
-            ExpanderError::Urn(UrnError::BuildUrn { .. } | UrnError::RelationshipMissingSource | UrnError::NoRelationshipTarget) => {
-                (None, ExpanderCode::IdUnresolvable)
-            }
+            ExpanderError::Id(IdError::Absent { .. }) => (None, ExpanderCode::IdAbsent),
+            ExpanderError::Id(IdError::Template(template)) => (Some(template), ExpanderCode::IdUnresolvable),
+            ExpanderError::Id(IdError::Uri(_) | IdError::NotUrn { .. }) => (None, ExpanderCode::IdUnresolvable),
             ExpanderError::Scope(ScopeError::Template(template)) => (Some(template), ExpanderCode::ScopeUnresolvable),
             ExpanderError::Scope(
                 ScopeError::Invalid { .. } | ScopeError::FieldNotText { .. } | ScopeError::ValueNotText { .. } | ScopeError::ItemNotText { .. },
@@ -105,20 +100,11 @@ mod tests {
         geometry_code::GeometryCode,
         transform_code::TransformCode,
     };
-    use cassiopeia_expander::{
-        compiler::ExpanderCompiler,
-        error::ExpanderError,
-        expander::Expander,
-        expansion_losses::ExpansionLosses,
-        generic::GenericExpander,
-        router::MappingRouter,
-    };
+    use cassiopeia_expander::{error::ExpanderError, expander::Expander, expansion_losses::ExpansionLosses, generic::GenericExpander, router::MappingRouter};
     use cassiopeia_geometry::{error::GeometryError, geometry::GeometryKind};
     use cassiopeia_ir::{record::Record, source_position::SourcePosition};
-    use cassiopeia_mapping::{
-        mapping::Mapping,
-        template::{run_variables::RunVariables, runner::TemplateRunner},
-    };
+    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::error::{MandatoryMember, NgsiLdError};
     use cassiopeia_transformer::error::TransformationError;
     use pretty_assertions::assert_eq;
@@ -129,8 +115,7 @@ mod tests {
     /// fails to expand.
     fn expansion_code(document: &str, data: Value) -> DiagnosticCode {
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("sites.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("sites.json5"), &mut runner).unwrap();
+        let mapping = compile(document, Path::new("sites.json5"), &mut runner).unwrap().0;
         let expander = GenericExpander::new(MappingRouter::Single(Arc::new(mapping)), runner.resolver(), RunVariables::none());
         let Value::Object(data) = data else {
             panic!("test record must be a JSON object");
@@ -162,17 +147,6 @@ mod tests {
     /// The code a `Site` entity named by `{{ site }}` is not written under for its `scope`.
     fn scope_code(scope: &str, data: Value) -> DiagnosticCode {
         expansion_code(&site_mapping("{{ site }}", Some(scope)), data)
-    }
-
-    /// A `Site` mapping whose `owner` Relationship declares its target and the members `owner`.
-    fn owner_mapping(owner: &str) -> String {
-        r#"{
-            version: "v4",
-            dataModel: "Site",
-            identity: { entityName: "{{ site }}" },
-            attributes: { owner: { type: "Relationship", target: { entity: "Organization" }, OWNER } },
-        }"#
-        .replace("OWNER", owner)
     }
 
     #[test]
@@ -207,27 +181,6 @@ mod tests {
 
         assert_eq!(
             expansion_code(&document, json!({"site": "A", "a": 1})),
-            DiagnosticCode::Expander(ExpanderCode::IdUnresolvable)
-        );
-    }
-
-    #[test]
-    fn a_relationship_with_a_target_and_no_source_is_unresolvable() {
-        assert_eq!(
-            expansion_code(&owner_mapping(""), json!({"site": "A"})),
-            DiagnosticCode::Expander(ExpanderCode::IdUnresolvable)
-        );
-    }
-
-    #[test]
-    fn a_relationship_instance_with_no_source_is_unresolvable() {
-        let owner = r#"instances: [
-            { source: "{{ owner }}" },
-            { properties: { datasetId: { source: "urn:ngsi-ld:dataset:role:former" } } },
-        ]"#;
-
-        assert_eq!(
-            expansion_code(&owner_mapping(owner), json!({"site": "A", "owner": "O1"})),
             DiagnosticCode::Expander(ExpanderCode::IdUnresolvable)
         );
     }

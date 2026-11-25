@@ -1,4 +1,10 @@
-use crate::template::{field_reference::FieldReference, resolver::RECORD_VARIABLE, run_variables::VARIABLES};
+use crate::template::{
+    field_path::{IDS, ITEM},
+    field_reference::FieldReference,
+    resolver::RECORD_VARIABLE,
+    run_variables::VARIABLES,
+    template_namespaces::TemplateNamespaces,
+};
 use derive_more::Display;
 use lazy_regex::regex;
 use std::collections::BTreeSet;
@@ -66,21 +72,23 @@ impl SourceReads {
     /// assigned inside a branch that does not run falls back to the record's field of that name, so
     /// every assigned name is counted as read too. Reading `this` or an engine variable reaches the
     /// whole record. `vars` always names the run variables, which are not part of the record, so it
-    /// is never a key read.
+    /// is never a key read; nor are `ids` and `item` in a template compiled under `namespaces` that
+    /// reads them.
     #[must_use]
-    pub fn of_engine_template<'a>(variables: impl IntoIterator<Item = &'a str>, source: &str) -> SourceReads {
+    pub fn of_engine_template<'a>(variables: impl IntoIterator<Item = &'a str>, source: &str, namespaces: TemplateNamespaces) -> SourceReads {
         if source.contains(ENGINE_VARIABLE_PREFIX) {
             return SourceReads::Everything;
         }
+        let is_namespace = |variable: &str| variable == VARIABLES || (namespaces.reads_entities() && (variable == IDS || variable == ITEM));
         let mut keys = BTreeSet::new();
-        for variable in variables.into_iter().filter(|&variable| variable != VARIABLES) {
+        for variable in variables.into_iter().filter(|&variable| !is_namespace(variable)) {
             if variable == RECORD_VARIABLE {
                 return SourceReads::Everything;
             }
             keys.insert(SourceKey::new(variable));
         }
         for assigned in regex!(r"\{%-?\s*set(?:_global)?\s+([A-Za-z_][A-Za-z0-9_]*)").captures_iter(source) {
-            if let Some(name) = assigned.get(1).filter(|name| name.as_str() != VARIABLES) {
+            if let Some(name) = assigned.get(1).filter(|name| !is_namespace(name.as_str())) {
                 keys.insert(SourceKey::new(name.as_str()));
             }
         }
@@ -110,7 +118,7 @@ impl SourceReads {
 mod tests {
     use crate::{
         source_reads::{SourceKey, SourceReads},
-        template::{field_path::FieldPath, field_reference::FieldReference, filter::direct_filter::DirectFilter},
+        template::{field_path::FieldPath, field_reference::FieldReference, filter::direct_filter::DirectFilter, template_namespaces::TemplateNamespaces},
     };
     use pretty_assertions::assert_eq;
     use std::collections::BTreeSet;
@@ -126,39 +134,51 @@ mod tests {
 
     #[test]
     fn a_field_reference_reads_its_first_segment() {
-        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("properties.name"))), keys(&["properties"]));
-        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("3"))), keys(&["3"]));
+        assert_eq!(
+            SourceReads::of_reference(&plain(FieldPath::new("properties.name", TemplateNamespaces::V4))),
+            keys(&["properties"])
+        );
+        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("3", TemplateNamespaces::V4))), keys(&["3"]));
     }
 
     #[test]
     fn a_filtered_reference_reads_the_first_segment_of_its_path() {
-        let filtered = FieldReference::new(FieldPath::new("properties.code"), vec![DirectFilter::AsciiId]);
+        let filtered = FieldReference::new(FieldPath::new("properties.code", TemplateNamespaces::V4), vec![DirectFilter::AsciiId]);
 
         assert_eq!(SourceReads::of_reference(&filtered), keys(&["properties"]));
     }
 
     #[test]
     fn a_filtered_context_reference_reads_only_the_context_key() {
-        let filtered = FieldReference::new(FieldPath::new("context"), vec![DirectFilter::Tokens]);
+        let filtered = FieldReference::new(FieldPath::new("context", TemplateNamespaces::V4), vec![DirectFilter::Tokens]);
 
         assert_eq!(SourceReads::of_reference(&filtered), keys(&["context"]));
     }
 
     #[test]
     fn the_whole_record_reference_reads_everything() {
-        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("context"))), SourceReads::Everything);
+        assert_eq!(
+            SourceReads::of_reference(&plain(FieldPath::new("context", TemplateNamespaces::V4))),
+            SourceReads::Everything
+        );
     }
 
     #[test]
     fn a_run_variable_reads_no_key_and_a_record_field_called_vars_reads_its_key() {
-        assert_eq!(SourceReads::of_reference(&plain(FieldPath::new("vars.network"))), SourceReads::nothing());
-        assert_eq!(SourceReads::of_reference(&plain(FieldPath::in_record("vars"))), keys(&["vars"]));
+        assert_eq!(
+            SourceReads::of_reference(&plain(FieldPath::new("vars.network", TemplateNamespaces::V4))),
+            SourceReads::nothing()
+        );
+        assert_eq!(
+            SourceReads::of_reference(&plain(FieldPath::in_record("vars", TemplateNamespaces::V4))),
+            keys(&["vars"])
+        );
     }
 
     #[test]
     fn an_engine_template_reading_or_assigning_vars_reads_no_key_for_it() {
         assert_eq!(
-            SourceReads::of_engine_template(["vars", "id"], "{% set vars = 1 %}{{ vars.network ~ id }}"),
+            SourceReads::of_engine_template(["vars", "id"], "{% set vars = 1 %}{{ vars.network ~ id }}", TemplateNamespaces::V4),
             keys(&["id"])
         );
     }
@@ -166,15 +186,21 @@ mod tests {
     #[test]
     fn an_engine_template_reads_its_reported_variables_and_every_name_it_assigns() {
         assert_eq!(
-            SourceReads::of_engine_template(["a", "b"], "{% if a %}{% set c = b %}{% endif %}{{ c }}"),
+            SourceReads::of_engine_template(["a", "b"], "{% if a %}{% set c = b %}{% endif %}{{ c }}", TemplateNamespaces::V4),
             keys(&["a", "b", "c"])
         );
     }
 
     #[test]
     fn an_engine_template_reading_the_record_or_an_engine_variable_reads_everything() {
-        assert_eq!(SourceReads::of_engine_template(["this"], "{{ this['CO(GT)'] }}"), SourceReads::Everything);
-        assert_eq!(SourceReads::of_engine_template([], "{{ __tera_context }}"), SourceReads::Everything);
+        assert_eq!(
+            SourceReads::of_engine_template(["this"], "{{ this['CO(GT)'] }}", TemplateNamespaces::V4),
+            SourceReads::Everything
+        );
+        assert_eq!(
+            SourceReads::of_engine_template([], "{{ __tera_context }}", TemplateNamespaces::V4),
+            SourceReads::Everything
+        );
     }
 
     #[test]
@@ -193,5 +219,17 @@ mod tests {
     #[test]
     fn nothing_reads_no_key() {
         assert!(!SourceReads::nothing().reads("a"));
+    }
+
+    #[test]
+    fn an_entities_template_reading_ids_or_item_reads_no_key_for_them() {
+        assert_eq!(
+            SourceReads::of_engine_template(["ids", "item", "code"], "{{ ids.owner ~ item ~ code }}", TemplateNamespaces::Entities),
+            keys(&["code"])
+        );
+        assert_eq!(
+            SourceReads::of_engine_template(["ids", "item"], "{{ ids ~ item }}", TemplateNamespaces::V4),
+            keys(&["ids", "item"])
+        );
     }
 }

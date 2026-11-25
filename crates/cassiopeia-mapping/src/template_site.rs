@@ -8,6 +8,9 @@ use derive_more::Display;
 #[derive(Debug, Clone, PartialEq, Eq, Display)]
 pub enum TemplateSite {
     /// The `identity.entityName` template.
+    ///
+    /// Exists for mapping format v4 only, whose identifier templates are reported under the key v4
+    /// declares them with, and is removed with it.
     #[display("identity.entityName")]
     EntityName,
 
@@ -18,6 +21,10 @@ pub enum TemplateSite {
     /// The entity `expiresAt` template.
     #[display("expiresAt")]
     ExpiresAt,
+
+    /// The `each` template of an entity template, the list it produces one entity per item of.
+    #[display("each")]
+    Each,
 
     /// The `observedAt` template the mapping reads its temporality from, compiled when the document
     /// is loaded.
@@ -43,6 +50,7 @@ mod tests {
         assert_eq!(TemplateSite::EntityName.to_string(), "identity.entityName");
         assert_eq!(TemplateSite::Scope.to_string(), "scope");
         assert_eq!(TemplateSite::ExpiresAt.to_string(), "expiresAt");
+        assert_eq!(TemplateSite::Each.to_string(), "each");
         assert_eq!(TemplateSite::ObservedAt.to_string(), "observedAt");
         assert_eq!(
             TemplateSite::Attribute(AttributePath::top_level(NameBuf::new("temperature").unwrap())).to_string(),

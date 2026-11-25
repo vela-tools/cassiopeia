@@ -5,8 +5,11 @@ use cassiopeia_ir::{
     metadata::EntityMetadata,
     resolved_attribute::ResolvedAttribute,
 };
-use cassiopeia_mapping::{attribute::Attribute, mapping::Mapping};
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf};
+use cassiopeia_mapping::{
+    compiled::compiled_entity_template::CompiledEntityTemplate,
+    document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled},
+};
+use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use std::sync::Arc;
 
 /// What resolving one declaration did to the attribute it names, in an entity several mappings
@@ -27,15 +30,27 @@ impl Claim {
     /// objects are joined across every mapping that names them and travel on the entity rather than
     /// on one fragment, so a relationship declaration gives its attribute a value whenever the entity
     /// carries objects for it and the declaration's own properties resolved.
-    pub(crate) fn of(resolved: &ResolutionResult<Option<ResolvedAttribute>>, name: &NameBuf, config: &Attribute, relationships: &EntityRelationships) -> Claim {
-        match resolved {
-            Ok(Some(_)) => Claim::Takes,
-            Ok(None)
-                if matches!(config.kind(), NgsiLdAttributeKind::Relationship | NgsiLdAttributeKind::ListRelationship) && relationships.has_objects(name) =>
-            {
-                Claim::Takes
-            }
-            Ok(None) | Err(_) => Claim::Yields,
+    pub(crate) fn of(
+        resolved: &ResolutionResult<Option<ResolvedAttribute>>,
+        name: &NameBuf,
+        config: &AttributeInstances<Compiled>,
+        relationships: &EntityRelationships,
+    ) -> Claim {
+        match (resolved, config.first()) {
+            (Ok(Some(_)), _) => Claim::Takes,
+            (Ok(None), AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_)) if relationships.has_objects(name) => Claim::Takes,
+            (
+                Ok(None),
+                AttributeDeclaration::Property(_)
+                | AttributeDeclaration::GeoProperty(_)
+                | AttributeDeclaration::LanguageProperty(_)
+                | AttributeDeclaration::VocabProperty(_)
+                | AttributeDeclaration::ListProperty(_)
+                | AttributeDeclaration::JsonProperty(_)
+                | AttributeDeclaration::Relationship(_)
+                | AttributeDeclaration::ListRelationship(_),
+            )
+            | (Err(_), _) => Claim::Yields,
         }
     }
 }
@@ -50,7 +65,7 @@ impl Claim {
 /// nothing of it behind, not even the metadata it recorded.
 pub(crate) struct AttributeClaims<'m> {
     /// The mappings carrying the entity, in carried order.
-    mappings: &'m [Arc<Mapping>],
+    mappings: &'m [Arc<CompiledEntityTemplate>],
     /// Which declaration each attribute taken so far is taken from.
     owners: AttributeOwners,
 }
@@ -58,7 +73,7 @@ pub(crate) struct AttributeClaims<'m> {
 impl<'m> AttributeClaims<'m> {
     /// The claims of an entity carried by `mappings`, or `None` when one mapping carries it and every
     /// declaration is the only one of its name.
-    pub(crate) fn of(mappings: &'m [Arc<Mapping>]) -> Option<AttributeClaims<'m>> {
+    pub(crate) fn of(mappings: &'m [Arc<CompiledEntityTemplate>]) -> Option<AttributeClaims<'m>> {
         (mappings.len() > 1).then(|| AttributeClaims {
             mappings,
             owners: AttributeOwners::new(mappings),
@@ -69,14 +84,17 @@ impl<'m> AttributeClaims<'m> {
     pub(crate) fn taken_before(&self, at: CarriedDeclaration, name: &NameBuf) -> bool {
         self.mappings
             .iter()
-            .take(at.mapping)
+            .take(at.template)
             .enumerate()
-            .any(|(mapping, carried)| self.owned_by(mapping, carried, name))
+            .any(|(template, carried)| self.owned_by(template, carried, name))
     }
 
     /// Whether any carried mapping took `name`.
     pub(crate) fn taken(&self, name: &NameBuf) -> bool {
-        self.mappings.iter().enumerate().any(|(mapping, carried)| self.owned_by(mapping, carried, name))
+        self.mappings
+            .iter()
+            .enumerate()
+            .any(|(template, carried)| self.owned_by(template, carried, name))
     }
 
     /// Settles the declaration of `name` at `at` by its `claim`: a declaration that takes the
@@ -95,20 +113,19 @@ impl<'m> AttributeClaims<'m> {
         self.owners
     }
 
-    /// Whether `carried`, the mapping carried at `mapping`, declares `name` and took it.
-    fn owned_by(&self, mapping: usize, carried: &Mapping, name: &NameBuf) -> bool {
+    /// Whether `carried`, the entity template carried at `template`, declares `name` and took it.
+    fn owned_by(&self, template: usize, carried: &CompiledEntityTemplate, name: &NameBuf) -> bool {
         carried
             .attributes()
             .get_index_of(name)
-            .is_some_and(|declaration| self.owners.owns(CarriedDeclaration { mapping, declaration }))
+            .is_some_and(|declaration| self.owners.owns(CarriedDeclaration { template, declaration }))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{dropped_attributes::DroppedAttributes, entity_extractor::EntityExtractor, extractor::Extractor};
+    use crate::{dropped_attributes::DroppedAttributes, entity_extractor::EntityExtractor, extractor::Extractor, metadata_entries::entry_names};
     use cassiopeia_batch_sink::batch_sink::BatchSink;
-    use cassiopeia_expander::compiler::ExpanderCompiler;
     use cassiopeia_ir::{
         assembled_entity::{AssembledEntity, AssembledFragment, AssembledFragments},
         attribute_content::AttributeContent,
@@ -119,10 +136,8 @@ mod tests {
         relationships::Relationships,
         resolved_attribute::ResolvedAttribute,
     };
-    use cassiopeia_mapping::{
-        mapping::Mapping,
-        template::{run_variables::RunVariables, runner::TemplateRunner},
-    };
+    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
@@ -213,9 +228,8 @@ mod tests {
         let fragments: AssembledFragments = fragments
             .into_iter()
             .map(|(document, record)| {
-                let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-                ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
-                AssembledFragment::new(record, None, Arc::new(mapping), RunVariables::none())
+                let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
+                AssembledFragment::new(record, None, Arc::clone(mapping.entities().last().unwrap()), RunVariables::none())
             })
             .collect();
         let assembled = AssembledEntity::new(urn("urn:ngsi-ld:Station:S1"), None, None, relationships, fragments);
@@ -239,17 +253,19 @@ mod tests {
             .as_ref()
             .and_then(|metadata| metadata.get(&name(attribute)))
             .and_then(MetadataStorage::as_shared)
-            .map(|shared| shared.keys().map(ToString::to_string).collect())
+            .map(entry_names)
             .unwrap_or_default()
     }
 
     /// Whether the declaration at index `declaration` of the mapping carried at `mapping` owns its
     /// attribute in `entity`.
     fn owns(entity: &Entity, mapping: usize, declaration: usize) -> bool {
-        entity
-            .attribute_owners()
-            .as_ref()
-            .is_some_and(|owners| owners.owns(CarriedDeclaration { mapping, declaration }))
+        entity.attribute_owners().as_ref().is_some_and(|owners| {
+            owners.owns(CarriedDeclaration {
+                template: mapping,
+                declaration,
+            })
+        })
     }
 
     #[test]

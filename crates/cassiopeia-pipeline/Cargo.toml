@@ -22,6 +22,7 @@ cassiopeia-ingestor.workspace = true
 cassiopeia-ir.workspace = true
 cassiopeia-manifest.workspace = true
 cassiopeia-mapping.workspace = true
+cassiopeia-mapping-v4.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-profiler.workspace = true
 cassiopeia-reporter.workspace = true

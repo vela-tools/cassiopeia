@@ -9,14 +9,17 @@ repository.workspace = true
 
 [dependencies]
 cassiopeia-common.workspace = true
+cassiopeia-diagnostic.workspace = true
 cassiopeia-geometry.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-sensorthings.workspace = true
 cassiopeia-unit-notation.workspace = true
+cassiopeia-uri-template.workspace = true
 cassiopeia-value-type-expansion.workspace = true
 cefact-units = "1.0.0"
 chrono = { version = "0.4.45", features = ["serde"] }
 compact_str = "0.10.0"
+derive-where = "1.7.0"
 derive_more = { version = "2.1.1", features = ["deref", "display", "into"] }
 deunicode = "1.6.2"
 geohash = "0.13.2"
@@ -40,6 +43,7 @@ typed-builder = "0.23.2"
 unicode-ident = "1.0.27"
 unicode-normalization = "0.1.26"
 urn-rs = "1.0.0"
+vec1 = "1.12.1"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

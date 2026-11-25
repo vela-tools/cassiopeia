@@ -1,0 +1,109 @@
+//! A v4 attribute compiled and resolved against one record, which the tests of attribute
+//! resolution share.
+
+use crate::{
+    attribute::{declared_value::DeclaredValue, resolution_context::ResolutionContext},
+    dropped_attributes::DroppedAttributes,
+};
+use cassiopeia_batch_sink::batch_sink::BatchSink;
+use cassiopeia_ir::entity_relationships::EntityRelationships;
+use cassiopeia_mapping::{
+    compiled::compiled_entity_template::CompiledEntityTemplate,
+    document::{attribute_declaration::AttributeDeclaration, template_form::Compiled, value_declaration::ValueDeclaration},
+    template::{resolver::TemplateResolver, run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+};
+use cassiopeia_mapping_v4::read::compile;
+use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
+use serde_json::Value as JsonValue;
+use std::{path::Path, sync::Arc};
+
+/// The attribute or sub-attribute name `value`.
+pub(crate) fn name(value: &str) -> NameBuf {
+    NameBuf::new(value).unwrap()
+}
+
+/// One mapping format v4 attribute named `value`, compiled, with the record it is read from and
+/// the sinks its losses are recorded in.
+pub(crate) struct Resolution {
+    resolver: TemplateResolver,
+    template: Arc<CompiledEntityTemplate>,
+    record: JsonValue,
+    variables: RunVariables,
+    relationships: EntityRelationships,
+    pub(crate) dropped: DroppedAttributes,
+}
+
+impl Resolution {
+    /// The attribute `value`, declared as `attribute` in a mapping format v4 document, read
+    /// from `record` without run variables.
+    pub(crate) fn new(attribute: &str, record: JsonValue) -> Resolution {
+        let document = format!(r#"{{ version: "v4", dataModel: "Thing", identity: {{ entityName: "thing" }}, attributes: {{ value: {attribute} }} }}"#);
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = compile(&document, Path::new("resolution.json5"), &mut runner).unwrap();
+
+        Resolution {
+            resolver: runner.resolver(),
+            template: Arc::clone(mapping.entities().last().unwrap()),
+            record,
+            variables: RunVariables::none(),
+            relationships: EntityRelationships::default(),
+            dropped: DroppedAttributes::new(),
+        }
+    }
+
+    /// The same resolution, read with the run variables `variables`, a JSON object.
+    pub(crate) fn with_variables(self, variables: JsonValue) -> Resolution {
+        let JsonValue::Object(variables) = variables else {
+            panic!("run variables are a JSON object");
+        };
+
+        Resolution {
+            variables: RunVariables::new(variables),
+            ..self
+        }
+    }
+
+    /// The declaration of the attribute, or of its first instance.
+    pub(crate) fn declaration(&self) -> &AttributeDeclaration<Compiled> {
+        self.template.attributes()[0].first()
+    }
+
+    /// The declarations of every instance of the attribute.
+    pub(crate) fn declarations(&self) -> &[AttributeDeclaration<Compiled>] {
+        self.template.attributes()[0].declarations()
+    }
+
+    /// The value the attribute declares, which is read whole.
+    pub(crate) fn declared(&self) -> DeclaredValue<'_> {
+        DeclaredValue::of_declaration(self.declaration()).unwrap()
+    }
+
+    /// What the attribute's value is read from.
+    pub(crate) fn value(&self) -> &ValueDeclaration<Compiled> {
+        match self.declared() {
+            DeclaredValue::Read { value, .. } => value,
+            other @ DeclaredValue::LanguageMap(_) => panic!("expected a value read whole, got {other:?}"),
+        }
+    }
+
+    /// The top-level context the attribute resolves in.
+    pub(crate) fn context(&self) -> ResolutionContext<'_> {
+        ResolutionContext::new(
+            TemplateInput::new(&self.record, &self.variables),
+            &self.resolver,
+            &self.relationships,
+            &self.dropped,
+            None,
+        )
+    }
+
+    /// Every timestamp loss recorded, as its kind, the attribute it is filed under, its example
+    /// text and how many records carried it.
+    pub(crate) fn timestamp_losses(self) -> Vec<(TimestampLoss, String, String, u64)> {
+        BatchSink::from(self.dropped.timestamps)
+            .into_entries()
+            .map(|(key, lost)| (key.loss, key.attribute.to_string(), lost.example.to_string(), lost.occurrences.get()))
+            .collect()
+    }
+}

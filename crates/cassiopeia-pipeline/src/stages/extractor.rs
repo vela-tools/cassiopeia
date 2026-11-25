@@ -167,12 +167,12 @@ mod tests {
         telemetry::run::RunTelemetry,
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode, geometry_code::GeometryCode};
-    use cassiopeia_expander::compiler::ExpanderCompiler;
     use cassiopeia_ir::{assembled_entity::AssembledEntity, entity::Entity, relationships::Relationships};
     use cassiopeia_mapping::{
-        mapping::Mapping,
+        compiled::compiled_entity_template::CompiledEntityTemplate,
         template::{resolver::TemplateResolver, runner::TemplateRunner},
     };
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_reporter::reporter::Reporter;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
@@ -190,7 +190,7 @@ mod tests {
 
     /// A mapping asking for a `Polygon` `location`, with or without a conversion that authorises the
     /// loss a `MultiPolygon` source would otherwise cause.
-    fn mapping(geometry_block: &str) -> (TemplateResolver, Arc<Mapping>) {
+    fn mapping(geometry_block: &str) -> (TemplateResolver, Arc<CompiledEntityTemplate>) {
         let document = format!(
             r#"{{
                 version: "v4",
@@ -202,10 +202,9 @@ mod tests {
             }}"#
         );
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(&document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let mapping = compile(&document, Path::new("test.json5"), &mut runner).unwrap().0;
 
-        (runner.resolver(), Arc::new(mapping))
+        (runner.resolver(), Arc::clone(mapping.entities().last().unwrap()))
     }
 
     /// A source record whose geometry is a `MultiPolygon` of two surfaces.
@@ -223,7 +222,7 @@ mod tests {
     }
 
     /// A mapping asking for a `datetime` `dateObserved`.
-    fn timestamp_mapping() -> (TemplateResolver, Arc<Mapping>) {
+    fn timestamp_mapping() -> (TemplateResolver, Arc<CompiledEntityTemplate>) {
         let document = r#"{
                 version: "v4",
                 dataModel: "Sensor",
@@ -233,15 +232,14 @@ mod tests {
                 },
             }"#;
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let mapping = compile(document, Path::new("test.json5"), &mut runner).unwrap().0;
 
-        (runner.resolver(), Arc::new(mapping))
+        (runner.resolver(), Arc::clone(mapping.entities().last().unwrap()))
     }
 
     /// A headerless country mapping whose `dafifCode` splits the third column with no guard, so a
     /// null column fails the template.
-    fn country_mapping() -> (TemplateResolver, Arc<Mapping>) {
+    fn country_mapping() -> (TemplateResolver, Arc<CompiledEntityTemplate>) {
         let document = r#"{
                 version: "v4",
                 dataModel: "Country",
@@ -251,14 +249,13 @@ mod tests {
                 },
             }"#;
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let mapping = compile(document, Path::new("test.json5"), &mut runner).unwrap().0;
 
-        (runner.resolver(), Arc::new(mapping))
+        (runner.resolver(), Arc::clone(mapping.entities().last().unwrap()))
     }
 
     /// A mapping whose `tags` is a `ListProperty` read from the record's `tags` array.
-    fn tags_mapping() -> (TemplateResolver, Arc<Mapping>) {
+    fn tags_mapping() -> (TemplateResolver, Arc<CompiledEntityTemplate>) {
         let document = r#"{
                 version: "v4",
                 dataModel: "Sensor",
@@ -268,15 +265,14 @@ mod tests {
                 },
             }"#;
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let mapping = compile(document, Path::new("test.json5"), &mut runner).unwrap().0;
 
-        (runner.resolver(), Arc::new(mapping))
+        (runner.resolver(), Arc::clone(mapping.entities().last().unwrap()))
     }
 
     /// The mapping from issue 65: a `VocabProperty` and a `LanguageProperty` at the top level, and
     /// the same two as sub-attributes of `temperature`.
-    fn vocab_and_language_mapping() -> (TemplateResolver, Arc<Mapping>) {
+    fn vocab_and_language_mapping() -> (TemplateResolver, Arc<CompiledEntityTemplate>) {
         let document = r#"{
                 version: "v4",
                 dataModel: "Thing",
@@ -294,10 +290,9 @@ mod tests {
                 },
             }"#;
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let mapping = compile(document, Path::new("test.json5"), &mut runner).unwrap().0;
 
-        (runner.resolver(), Arc::new(mapping))
+        (runner.resolver(), Arc::clone(mapping.entities().last().unwrap()))
     }
 
     /// Runs one batch of two Sensor entities carrying `ts` through the extractor stage.
@@ -322,7 +317,12 @@ mod tests {
 
     /// Runs one batch of `records` through the extractor stage and returns how many entities reached
     /// the output and how many warnings the run counted.
-    fn run_stage(resolver: TemplateResolver, mapping: &Arc<Mapping>, records: Vec<(String, JsonValue)>, reporter: &'static dyn Reporter) -> (usize, u64) {
+    fn run_stage(
+        resolver: TemplateResolver,
+        mapping: &Arc<CompiledEntityTemplate>,
+        records: Vec<(String, JsonValue)>,
+        reporter: &'static dyn Reporter,
+    ) -> (usize, u64) {
         let telemetry = Arc::new(RunTelemetry::new());
         let env = StageEnv {
             channel_policy: ChannelPolicy::Unbounded,

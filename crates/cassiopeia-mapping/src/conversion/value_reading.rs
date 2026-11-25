@@ -1,4 +1,3 @@
-use crate::transformation::Transformation;
 use cassiopeia_geometry::target::GeometryTarget;
 use cassiopeia_ngsi_ld::value::types::TemporalValueType;
 
@@ -37,35 +36,6 @@ pub enum ValueReading {
 }
 
 impl ValueReading {
-    /// The reading a transformation names, or `None` for `array`, which reads no single value.
-    #[must_use]
-    pub const fn of(transformation: Transformation) -> Option<ValueReading> {
-        match transformation {
-            Transformation::Boolean => Some(ValueReading::Boolean),
-            Transformation::Integer => Some(ValueReading::Integer),
-            Transformation::Float => Some(ValueReading::Float),
-            Transformation::String => Some(ValueReading::Text),
-            Transformation::Iri => Some(ValueReading::Identifier(IdentifierReading::Iri)),
-            Transformation::Urn => Some(ValueReading::Identifier(IdentifierReading::Urn)),
-            Transformation::Object => Some(ValueReading::Object),
-            Transformation::Json => Some(ValueReading::Json),
-            Transformation::DateTime => Some(ValueReading::Temporal(TemporalValueType::DateTime)),
-            Transformation::Date => Some(ValueReading::Temporal(TemporalValueType::Date)),
-            Transformation::Time => Some(ValueReading::Temporal(TemporalValueType::Time)),
-            Transformation::Array => None,
-            Transformation::Geometry
-            | Transformation::Point
-            | Transformation::MultiPoint
-            | Transformation::LineString
-            | Transformation::MultiLineString
-            | Transformation::Polygon
-            | Transformation::MultiPolygon => match transformation.geometry_target() {
-                Some(target) => Some(ValueReading::Geometry(target)),
-                None => None,
-            },
-        }
-    }
-
     /// Whether this reading can turn a JSON object into a value.
     ///
     /// An object keeps itself under `object` and `json`, becomes its compact JSON text under
@@ -116,63 +86,27 @@ impl ValueReading {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        conversion::value_reading::{IdentifierReading, ValueReading},
-        transformation::Transformation,
-    };
+    use crate::conversion::value_reading::{IdentifierReading, ValueReading};
     use cassiopeia_geometry::{geometry::GeometryKind, target::GeometryTarget};
     use cassiopeia_ngsi_ld::value::types::TemporalValueType;
     use pretty_assertions::assert_eq;
-    use strum::IntoEnumIterator;
-
-    #[test]
-    fn each_transformation_but_array_names_its_reading() {
-        assert_eq!(ValueReading::of(Transformation::String), Some(ValueReading::Text));
-        assert_eq!(ValueReading::of(Transformation::Date), Some(ValueReading::Temporal(TemporalValueType::Date)));
-        assert_eq!(
-            ValueReading::of(Transformation::Geometry),
-            Some(ValueReading::Geometry(GeometryTarget::Preserve))
-        );
-        assert_eq!(
-            ValueReading::of(Transformation::Polygon),
-            Some(ValueReading::Geometry(GeometryTarget::Coerce(GeometryKind::Polygon)))
-        );
-        assert_eq!(ValueReading::of(Transformation::Iri), Some(ValueReading::Identifier(IdentifierReading::Iri)));
-        assert_eq!(ValueReading::of(Transformation::Urn), Some(ValueReading::Identifier(IdentifierReading::Urn)));
-        assert_eq!(ValueReading::of(Transformation::Array), None);
-    }
-
-    #[test]
-    fn a_reading_targets_the_geometry_its_transformation_names() {
-        for transformation in Transformation::iter().filter(|transformation| *transformation != Transformation::Array) {
-            assert_eq!(
-                ValueReading::of(transformation).and_then(ValueReading::geometry_target),
-                transformation.geometry_target(),
-                "{transformation}"
-            );
-        }
-    }
 
     #[test]
     fn only_the_text_container_and_geometry_readings_apply_to_an_object() {
-        for (transformation, applies) in [
-            (Transformation::String, true),
-            (Transformation::Object, true),
-            (Transformation::Json, true),
-            (Transformation::Point, true),
-            (Transformation::Boolean, false),
-            (Transformation::Integer, false),
-            (Transformation::Float, false),
-            (Transformation::DateTime, false),
-            (Transformation::Time, false),
-            (Transformation::Iri, false),
-            (Transformation::Urn, false),
+        for (reading, applies) in [
+            (ValueReading::Text, true),
+            (ValueReading::Object, true),
+            (ValueReading::Json, true),
+            (ValueReading::Geometry(GeometryTarget::Coerce(GeometryKind::Point)), true),
+            (ValueReading::Boolean, false),
+            (ValueReading::Integer, false),
+            (ValueReading::Float, false),
+            (ValueReading::Temporal(TemporalValueType::DateTime), false),
+            (ValueReading::Temporal(TemporalValueType::Time), false),
+            (ValueReading::Identifier(IdentifierReading::Iri), false),
+            (ValueReading::Identifier(IdentifierReading::Urn), false),
         ] {
-            assert_eq!(
-                ValueReading::of(transformation).map(ValueReading::applies_to_object),
-                Some(applies),
-                "{transformation}"
-            );
+            assert_eq!(reading.applies_to_object(), applies, "{reading:?}");
         }
     }
 }

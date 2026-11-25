@@ -13,10 +13,10 @@ use crate::{
     },
 };
 use cassiopeia_ir::{attribute_content::AttributeContent, entity::AttributeValues, metadata::EntityMetadata, resolved_attribute::ResolvedAttribute};
-use cassiopeia_mapping::attribute::Attribute;
+use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled};
 use cassiopeia_ngsi_ld::{
     entity::{
-        attribute::{NgsiLdAttributeKind, NgsiLdAttributeWrapper, language_property::LanguageMap},
+        attribute::{NgsiLdAttributeWrapper, language_property::LanguageMap},
         name::NameBuf,
     },
     value::{json_payload::JsonPayload, types::Value},
@@ -30,7 +30,7 @@ use iri_rs::IriBuf;
 /// attribute whose value or objects are absent, or whose `datasetId` is no URI, yields no attribute.
 pub(crate) fn build_attribute(
     name: &NameBuf,
-    config: &Attribute,
+    instances: &AttributeInstances<Compiled>,
     store: &mut AttributeStore<'_>,
     cache: &mut QualifierCache<'_>,
     losses: &QualifierLosses,
@@ -42,51 +42,66 @@ pub(crate) fn build_attribute(
         metadata,
     } = store;
     let metadata = *metadata;
-    let key = name.as_str();
     // Multi-attribute instances (ETSI GS CIM 009 v1.9.1 clause 4.5.5) are valid on every reified
-    // attribute kind; each family reads its instances from the store populated for it: values for a
-    // Property, per-instance objects for a Relationship or a `ListRelationship`.
-    if config.instances().is_some() {
-        return match config.kind() {
-            NgsiLdAttributeKind::Property
-            | NgsiLdAttributeKind::GeoProperty
-            | NgsiLdAttributeKind::LanguageProperty
-            | NgsiLdAttributeKind::VocabProperty
-            | NgsiLdAttributeKind::ListProperty
-            | NgsiLdAttributeKind::JsonProperty => build_multi_instance_attribute(name, config, values, metadata, cache, losses),
-            NgsiLdAttributeKind::Relationship => build_multi_instance_relationship(name, config, instance_relationships, metadata, cache, losses),
-            NgsiLdAttributeKind::ListRelationship => build_multi_instance_list_relationship(name, config, instance_relationships, metadata, cache, losses),
-        };
-    }
-    match config.kind() {
-        NgsiLdAttributeKind::Property => {
-            let value = take_value(values, key)?;
-            Some(build_property(value, property_metadata(name, config, metadata, cache, losses)?))
+    // attribute kind, and every instance shares its type with the first; each family reads its
+    // instances from the store populated for it: values for a Property, per-instance objects for a
+    // Relationship or a `ListRelationship`.
+    let declaration = match instances {
+        AttributeInstances::Single(declaration) => declaration.as_ref(),
+        AttributeInstances::Multiple(declarations) => {
+            return match declarations.first() {
+                AttributeDeclaration::Property(_)
+                | AttributeDeclaration::GeoProperty(_)
+                | AttributeDeclaration::LanguageProperty(_)
+                | AttributeDeclaration::VocabProperty(_)
+                | AttributeDeclaration::ListProperty(_)
+                | AttributeDeclaration::JsonProperty(_) => build_multi_instance_attribute(name, instances, values, metadata, cache, losses),
+                AttributeDeclaration::Relationship(relationship) => {
+                    build_multi_instance_relationship(name, relationship.object_type().as_ref(), instance_relationships, metadata, cache, losses)
+                }
+                AttributeDeclaration::ListRelationship(list) => {
+                    build_multi_instance_list_relationship(name, list.object_type().as_ref(), instance_relationships, metadata, cache, losses)
+                }
+            };
         }
-        NgsiLdAttributeKind::GeoProperty => {
+    };
+    let key = name.as_str();
+    match declaration {
+        AttributeDeclaration::Property(_) => {
+            let value = take_value(values, key)?;
+            Some(build_property(value, property_metadata(name, declaration, metadata, cache, losses)?))
+        }
+        AttributeDeclaration::GeoProperty(_) => {
             // Extraction leaves a GeoProperty's value as the geometry it typed under the declaration's
             // own `geometry` policy, or no value at all, so there is nothing to parse here.
             let geometry = take_value(values, key)?.into_geometry()?;
-            Some(build_geo_property(geometry, property_metadata(name, config, metadata, cache, losses)?))
+            Some(build_geo_property(geometry, property_metadata(name, declaration, metadata, cache, losses)?))
         }
-        NgsiLdAttributeKind::VocabProperty => {
+        AttributeDeclaration::VocabProperty(_) => {
             let iri = take_vocab(values, key)?;
-            Some(build_vocab_property(iri, property_metadata(name, config, metadata, cache, losses)?))
+            Some(build_vocab_property(iri, property_metadata(name, declaration, metadata, cache, losses)?))
         }
-        NgsiLdAttributeKind::ListProperty => {
+        AttributeDeclaration::ListProperty(_) => {
             let value = take_value(values, key)?;
-            Some(build_list_property(value, property_metadata(name, config, metadata, cache, losses)?))
+            Some(build_list_property(value, property_metadata(name, declaration, metadata, cache, losses)?))
         }
-        NgsiLdAttributeKind::JsonProperty => {
+        AttributeDeclaration::JsonProperty(_) => {
             let payload = take_json(values, key)?;
-            Some(build_json_property(payload, property_metadata(name, config, metadata, cache, losses)?))
+            Some(build_json_property(payload, property_metadata(name, declaration, metadata, cache, losses)?))
         }
-        NgsiLdAttributeKind::LanguageProperty => {
+        AttributeDeclaration::LanguageProperty(_) => {
             let language_map = take_language_map(values, key)?;
-            Some(build_language_property(language_map, property_metadata(name, config, metadata, cache, losses)?))
+            Some(build_language_property(
+                language_map,
+                property_metadata(name, declaration, metadata, cache, losses)?,
+            ))
         }
-        NgsiLdAttributeKind::Relationship => build_single_relationship(name, config, relationships, metadata, cache, losses),
-        NgsiLdAttributeKind::ListRelationship => build_list_relationship_attribute(name, config, relationships, metadata, cache, losses),
+        AttributeDeclaration::Relationship(relationship) => {
+            build_single_relationship(name, relationship.object_type().as_ref(), relationships, metadata, cache, losses)
+        }
+        AttributeDeclaration::ListRelationship(list) => {
+            build_list_relationship_attribute(name, list.object_type().as_ref(), relationships, metadata, cache, losses)
+        }
     }
 }
 
@@ -94,14 +109,14 @@ pub(crate) fn build_attribute(
 /// declaration names, or `None` when its `datasetId` is no URI and the attribute is lost.
 fn property_metadata(
     name: &NameBuf,
-    config: &Attribute,
+    declaration: &AttributeDeclaration<Compiled>,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
     losses: &QualifierLosses,
 ) -> Option<MetadataSummary> {
     // The declaration answers for every entity it produces, so each attribute takes its own copy of
     // the datatype it names.
-    transform_metadata(metadata, name, None, cache, losses).map(|summary| summary.with_value_type(config.value_type().clone()))
+    transform_metadata(metadata, name, None, cache, losses).map(|summary| summary.with_value_type(declaration.value_type().cloned()))
 }
 
 /// Takes the single content a single-instance declaration resolved to.

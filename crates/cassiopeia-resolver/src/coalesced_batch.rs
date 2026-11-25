@@ -11,7 +11,7 @@ use crate::{
 };
 use cassiopeia_common::parallelism::Parallelism;
 use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, source_position::SourcePosition};
-use cassiopeia_mapping::mapping::Mapping;
+use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
@@ -39,9 +39,9 @@ impl FragmentResolver {
     /// fragments in the order of the batch with the time preparing them took.
     pub(crate) fn prepare_fragments(&self, fragments: Vec<Mapped<Fragment>>) -> (Vec<PreparedFragment>, Duration) {
         let prepare_started = Instant::now();
-        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.mapping(), fragment.inner().variables())));
+        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.template(), fragment.inner().variables())));
         let prepare = |fragment: Mapped<Fragment>| {
-            let mapping_id = self.interned_id(&interned, fragment.mapping(), fragment.inner().variables());
+            let mapping_id = self.interned_id(&interned, fragment.template(), fragment.inner().variables());
             self.prepare(fragment, mapping_id)
         };
 
@@ -80,7 +80,7 @@ impl FragmentResolver {
     /// and kept alive for the whole store call. The `observedAt` failures are kept in the order of
     /// the batch, so the failure reported for a mapping is the first one in the source.
     pub(crate) fn write_entity_fragments(&self, prepared: Vec<PreparedFragment>, batch: WriteBatch) -> (Option<EntityStoreError>, Duration) {
-        let (owned, mappings): (Vec<OwnedWrite>, Vec<Arc<Mapping>>) = prepared
+        let (owned, mappings): (Vec<OwnedWrite>, Vec<Arc<CompiledEntityTemplate>>) = prepared
             .into_iter()
             .map(|prepared| {
                 let PreparedFragment {
@@ -144,28 +144,31 @@ mod tests {
     };
     use cassiopeia_ir::{fragment::Fragment, mapped::Mapped};
     use cassiopeia_mapping::{
-        mapping::Mapping,
         source_reads::{SourceKey, SourceReads},
         template::runner::TemplateRunner,
     };
+    use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
     use urn_rs::Urn;
 
-    const STATION: &str = r#"{
+    /// A mapping that reads nothing of a record but its `temperature`.
+    const READING_TEMPERATURE: &str = r#"{
         version: "v4",
         dataModel: "Station",
-        identity: { entityName: "{{ id }}" },
+        identity: { entityName: "{{ temperature }}" },
         attributes: { temperature: { source: "{{ temperature }}" } },
     }"#;
 
     #[test]
     fn a_coalesced_batch_merges_each_record_under_its_own_mapping_s_read_set() {
         let mut runner = TemplateRunner::new();
-        let mut reading = Mapping::from_json5(STATION, Path::new("test.json5"), &mut runner).unwrap();
-        reading.set_source_reads(SourceReads::Keys([SourceKey::new("temperature")].into_iter().collect()));
-        let reading = Arc::new(reading);
+        let reading = Arc::clone(&compile(READING_TEMPERATURE, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]);
+        assert_eq!(
+            reading.source_reads(),
+            &SourceReads::Keys([SourceKey::new("temperature")].into_iter().collect())
+        );
         let resolver = FragmentResolver::new(
             Box::new(RedbLatestEntityStore::new().unwrap()),
             Box::new(RedbRelationshipStore::new().unwrap()),

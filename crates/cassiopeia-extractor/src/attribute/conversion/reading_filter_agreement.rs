@@ -10,7 +10,14 @@
 use crate::attribute::conversion::fixtures::{applied_counting, member, property};
 use cassiopeia_mapping::{
     reading::value_refusal::ValueRefusal,
-    template::{TemplateSource, error::ResolutionFailure, run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+    template::{
+        TemplateSource,
+        error::ResolutionFailure,
+        run_variables::RunVariables,
+        runner::TemplateRunner,
+        template_input::TemplateInput,
+        template_namespaces::TemplateNamespaces,
+    },
     template_location::TemplateLocation,
     template_site::TemplateSite,
     transformation::Transformation,
@@ -29,7 +36,9 @@ type Reading = (Result<JsonValue, ValueRefusal>, OmittedNulls);
 fn through_filter(filter: &str, value: &JsonValue) -> Reading {
     let mut runner = TemplateRunner::new();
     let location = TemplateLocation::new(Arc::from(Path::new("gate.json5")), TemplateSite::EntityName);
-    let compiled = runner.compile(&TemplateSource::new(format!("{{{{ t | {filter} }}}}")), &location).unwrap();
+    let compiled = runner
+        .compile(&TemplateSource::new(format!("{{{{ t | {filter} }}}}")), &location, TemplateNamespaces::V4)
+        .unwrap();
     let record = json!({ "t": value });
     let mut omitted = OmittedNulls::default();
 

@@ -66,6 +66,8 @@ pub enum MappingError {
     /// An attribute declaration is internally inconsistent: its `geometry` conversion cannot
     /// produce the geometry type its `transformation`, or its type's default, names, so no record
     /// could ever satisfy it.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error("Attribute `{attribute}` declares a geometry conversion that cannot run")]
     InvalidAttribute {
         /// The attribute whose declaration is inconsistent.
@@ -80,6 +82,8 @@ pub enum MappingError {
     ///
     /// The conversion is the declared `transformation`, or the default of the attribute's type when
     /// none is declared: only a `GeoProperty` defaults to reading a geometry.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error(
         "Attribute `{attribute}` declares a `geometry` block, but its value is not converted to a geometry; name a geometry `transformation` or remove the block"
     )]
@@ -96,6 +100,8 @@ pub enum MappingError {
     /// no boolean, number, or date-time. A transformation that can never produce that value would
     /// fail or vanish on every record, so the mapping is refused naming the transformations the
     /// declaration does admit.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error("Attribute `{attribute}` ({kind}, {shape}) cannot take `transformation: \"{transformation}\"`; {admitted}")]
     TransformationNotAdmitted {
         /// The declaration whose transformation cannot apply.
@@ -117,6 +123,8 @@ pub enum MappingError {
     /// relationship's object is built from its `source` and `target`, not from nested `mappings`;
     /// and only a `LanguageProperty` reads a `languageMap` (clause 4.5.18), so any other type
     /// declaring one would ignore it.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error("Attribute `{attribute}` is a {kind}, which cannot be {shape}")]
     ShapeNotAdmitted {
         /// The declaration whose shape its type cannot take.
@@ -133,6 +141,8 @@ pub enum MappingError {
     /// An attribute named after a member of the entity itself would be written as a second member of
     /// that name, and a reader keeps one or the other (RFC 8259 section 4). The same clause keeps the
     /// terms the core context defines as non-reified Properties from naming an attribute.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error("Attribute `{attribute}`{entity} takes a name NGSI-LD reserves: {reserved} (ETSI GS CIM 009 v1.9.1 clause 4.5.1), so rename the attribute")]
     ReservedAttributeName {
         /// The attribute's name.
@@ -149,6 +159,8 @@ pub enum MappingError {
     /// 4.5.1 and 4.5.5): a sub-attribute is one serialized Property or Relationship (clauses 4.5.2.2
     /// and 4.5.3.2), and a member is one JSON member of the value holding it, so the instances would
     /// be folded into one value or lost.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error(
         "Attribute `{attribute}` declares `instances`, which only a top-level attribute can: several instances of one attribute exist only on an entity (ETSI GS CIM 009 v1.9.1 clause 4.5.5), so declare one `source` instead"
     )]
@@ -161,6 +173,8 @@ pub enum MappingError {
     ///
     /// Each entry of a `languageMap` is the one localized string for its language (ETSI GS CIM 009
     /// v1.9.1 clause 4.5.18), so it has nowhere to put a second instance.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error(
         "Attribute `{attribute}` declares `instances` in its `languageMap` entry `{language}`, which holds one localized string (ETSI GS CIM 009 v1.9.1 clause 4.5.18); only a top-level attribute can declare instances"
     )]
@@ -176,6 +190,8 @@ pub enum MappingError {
     /// Neither kind has a `valueType` member (ETSI GS CIM 009 v1.9.1 tables 5.2.6-1 and 5.2.33-1):
     /// the type of what a relationship points at is its `objectType`, which Cassiopeia writes from
     /// `target.entity`.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error(
         "Attribute `{attribute}` is a `{kind}`, which has no `valueType`; the type of its target is `objectType`, written from `target.entity`, so remove the `valueType`"
     )]
@@ -191,6 +207,8 @@ pub enum MappingError {
     ///
     /// `valueType` is a member of the attribute itself (ETSI GS CIM 009 v1.9.1 clause 4.5.2), so a
     /// sub-attribute of that name would be written as a nested Property, which a broker refuses.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error("Attribute `{attribute}` declares `valueType` under `properties`, where it would become a sub-attribute; move it up a level, next to `type`")]
     ValueTypeUnderProperties {
         /// Where the attribute whose `properties` declare it sits, from its top-level attribute down.
@@ -202,6 +220,8 @@ pub enum MappingError {
     ///
     /// Those entries build parts of one value, not attributes, so there is no member to write a
     /// `valueType` in.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error(
         "Attribute `{attribute}` declares a `valueType` on an entry of its `mappings` or `languageMap`, which builds part of its value and has no `valueType`; declare it on the attribute"
     )]

@@ -25,6 +25,6 @@ impl RegisteredMappings {
 
 impl MappingReads for RegisteredMappings {
     fn reads(&self, mapping_id: MappingId) -> Option<&SourceReads> {
-        self.get(mapping_id).map(|bound| bound.mapping().source_reads())
+        self.get(mapping_id).map(|bound| bound.template().source_reads())
     }
 }

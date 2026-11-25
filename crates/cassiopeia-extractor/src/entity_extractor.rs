@@ -16,7 +16,7 @@ use cassiopeia_ir::{
     attribute_owners::CarriedDeclaration,
     entity::{AttributeValues, Entity},
     entity_relationships::EntityRelationshipsParts,
-    mapped::{Mapped, Mappings},
+    mapped::{EntityTemplates, Mapped},
     metadata::EntityMetadata,
     resolved_attribute::ResolvedAttribute,
 };
@@ -65,8 +65,8 @@ impl Extractor for EntityExtractor {
         } = assembled.into_parts();
         let mut values = AttributeValues::default();
         let mut metadata = EntityMetadata::default();
-        let mappings: Mappings = fragments.iter().map(|fragment| Arc::clone(fragment.mapping())).collect();
-        let mut claims = AttributeClaims::of(&mappings);
+        let templates: EntityTemplates = fragments.iter().map(|fragment| Arc::clone(fragment.template())).collect();
+        let mut claims = AttributeClaims::of(&templates);
         let mut unresolved = Vec::new();
 
         // Each fragment resolves through its own mapping against its own record, in the order of the
@@ -83,9 +83,9 @@ impl Extractor for EntityExtractor {
                 relationships: &relationships,
                 dropped,
             });
-            for (index, (name, config)) in fragment.mapping().attributes().iter().enumerate() {
+            for (index, (name, config)) in fragment.template().attributes().iter().enumerate() {
                 let at = CarriedDeclaration {
-                    mapping: carried,
+                    template: carried,
                     declaration: index,
                 };
                 if claims.as_ref().is_some_and(|claims| claims.taken_before(at, name)) {
@@ -131,7 +131,7 @@ impl Extractor for EntityExtractor {
         entity.set_instance_relationships(instance_relationships.filter(|instances| !instances.is_empty()));
         entity.set_attribute_owners(attribute_owners);
 
-        Ok(Mapped::with_mappings(entity, mappings))
+        Ok(Mapped::with_templates(entity, templates))
     }
 
     fn extract_batch(&self, entities: Vec<AssembledEntity>, dropped: &DroppedAttributes) -> Vec<Result<Mapped<Entity>>> {
@@ -164,6 +164,7 @@ fn file<'m>(
     match resolved {
         Ok(None) => {}
         Ok(Some(resolved)) => {
+            // The map owns its key, which is only borrowed from the mapping's declaration.
             values.insert(name.clone(), resolved);
         }
         Err(ResolutionError::Template { source }) => {
@@ -182,10 +183,10 @@ mod tests {
         dropped_null::{DroppedNull, NullSite},
         entity_extractor::EntityExtractor,
         extractor::Extractor,
+        metadata_entries::entry_names,
     };
     use cassiopeia_batch_sink::{batch_sink::BatchSink, recurring::Recurring};
     use cassiopeia_common::parallelism::Parallelism;
-    use cassiopeia_expander::compiler::ExpanderCompiler;
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ir::{
         assembled_entity::{AssembledEntity, AssembledFragment},
@@ -200,7 +201,7 @@ mod tests {
         sub_attribute::SubAttribute,
     };
     use cassiopeia_mapping::{
-        mapping::Mapping,
+        compiled::compiled_entity_template::CompiledEntityTemplate,
         reading::required_value::RequiredValue,
         template::{
             error::{ResolutionFailure, TemplateError},
@@ -210,6 +211,7 @@ mod tests {
         },
         template_site::TemplateSite,
     };
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::{
         entity::{attribute::NgsiLdAttributeKind, attribute_path::AttributePath, name::NameBuf},
         value::{
@@ -225,15 +227,15 @@ mod tests {
     use std::{path::Path, sync::Arc};
     use urn_rs::Urn;
 
-    /// Parses a mapping document and compiles its templates, returning both the shared resolver and
-    /// the loaded mapping: the same preparation the pipeline performs before extraction.
-    fn prepare(document: &str) -> (TemplateResolver, Arc<Mapping>) {
+    /// Reads and compiles a mapping format v4 document, returning both the shared resolver and the
+    /// template of the mapping's own entity: the same preparation the pipeline performs before
+    /// extraction.
+    fn prepare(document: &str) -> (TemplateResolver, Arc<CompiledEntityTemplate>) {
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
         let resolver = runner.resolver();
 
-        (resolver, Arc::new(mapping))
+        (resolver, Arc::clone(mapping.entities().last().unwrap()))
     }
 
     /// A single-instance attribute that resolved to `value`.
@@ -297,11 +299,7 @@ mod tests {
             .as_per_item()
             .unwrap()
             .iter()
-            .map(|item| {
-                item.get(&name("datasetId"))
-                    .and_then(|sub| sub.value().as_value())
-                    .map(|value| serde_json::to_value(value).unwrap())
-            })
+            .map(|item| item.qualifiers().dataset_id().as_ref().map(|value| serde_json::to_value(value).unwrap()))
             .collect()
     }
 
@@ -408,6 +406,56 @@ mod tests {
         (result, losses)
     }
 
+    #[test]
+    fn properties_shared_by_every_instance_are_read_once_for_the_record_and_carried_by_each_instance() {
+        let (result, losses) = extract_unreadable_observed_at(
+            r#"{
+                temperature: {
+                    transformation: "float",
+                    properties: {
+                        observedAt: { source: "{{ t }}", transformation: "datetime" },
+                        accuracy: { source: "{{ accuracy }}" },
+                        note: { source: "{{ t }}", transformation: "datetime" },
+                    },
+                    instances: [
+                        { source: "{{ temperature }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:a" } } },
+                        { source: "{{ temperature }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:b" } } },
+                    ],
+                },
+            }"#,
+        );
+
+        assert_eq!(
+            losses,
+            [
+                (
+                    AttributeLoss {
+                        loss: TimestampLoss::ObservedAt,
+                        attribute: name("temperature")
+                    },
+                    "soon".to_owned(),
+                    1
+                ),
+                (
+                    AttributeLoss {
+                        loss: TimestampLoss::AttributeValue,
+                        attribute: name("note")
+                    },
+                    "soon".to_owned(),
+                    1
+                ),
+            ]
+        );
+        let per_item = result.metadata().as_ref().unwrap().get(&name("temperature")).unwrap().as_per_item().unwrap();
+        assert_eq!(
+            per_item.iter().map(entry_names).collect::<Vec<_>>(),
+            [
+                vec!["datasetId".to_owned(), "accuracy".to_owned()],
+                vec!["datasetId".to_owned(), "accuracy".to_owned()]
+            ]
+        );
+    }
+
     /// The names of the sub-attributes `attribute` carries as shared metadata, none when it carries
     /// no metadata at all.
     fn shared_metadata_names(result: &Entity, attribute: &str) -> Vec<String> {
@@ -416,7 +464,7 @@ mod tests {
             .as_ref()
             .and_then(|metadata| metadata.get(&name(attribute)))
             .and_then(MetadataStorage::as_shared)
-            .map(|shared| shared.keys().map(ToString::to_string).collect())
+            .map(entry_names)
             .unwrap_or_default()
     }
 
@@ -607,10 +655,7 @@ mod tests {
             .as_shared()
             .expect("shared metadata");
 
-        assert_eq!(
-            shared.get(&name("unitCode")).map(SubAttribute::value),
-            Some(&AttributeContent::Value(Value::try_from(json!("CEL")).unwrap()))
-        );
+        assert_eq!(shared.qualifiers().unit_code().as_ref(), Some(&Value::try_from(json!("CEL")).unwrap()));
     }
 
     #[test]
@@ -637,7 +682,7 @@ mod tests {
         let (result, _) = extractor.extract(mapped, &DroppedAttributes::new()).unwrap().into_parts();
         let metadata = result.metadata().as_ref().expect("metadata set");
         let shared = metadata.get(&name("sugars")).expect("sugars metadata").as_shared().expect("shared metadata");
-        let level = shared.get(&name("level")).expect("level sub-attribute");
+        let level = shared.sub_attributes().get(&name("level")).expect("level sub-attribute");
 
         assert_eq!(*level.kind(), NgsiLdAttributeKind::VocabProperty);
         assert_eq!(
@@ -894,8 +939,8 @@ mod tests {
         let (result, _) = extractor.extract(mapped, &DroppedAttributes::new()).unwrap().into_parts();
         let metadata = result.metadata().as_ref().expect("metadata set");
         let shared = metadata.get(&name("sugars")).expect("sugars metadata").as_shared().expect("shared metadata");
-        let level = shared.get(&name("level")).expect("level sub-attribute");
-        let inner = level.metadata().get(&name("source")).expect("nested sub-attribute");
+        let level = shared.sub_attributes().get(&name("level")).expect("level sub-attribute");
+        let inner = level.metadata().sub_attributes().get(&name("source")).expect("nested sub-attribute");
 
         assert_eq!(*level.kind(), NgsiLdAttributeKind::VocabProperty);
         assert_eq!(inner.value(), &AttributeContent::Value(Value::try_from(json!("measured")).unwrap()));
@@ -943,17 +988,14 @@ mod tests {
             .expect("per-item metadata");
         assert_eq!(per_item.len(), 2);
         // Each instance carries the shared unitCode plus its own datasetId.
+        assert_eq!(per_item[0].qualifiers().unit_code().as_ref(), Some(&Value::try_from(json!("CEL")).unwrap()));
         assert_eq!(
-            per_item[0].get(&name("unitCode")).map(SubAttribute::value),
-            Some(&AttributeContent::Value(Value::try_from(json!("CEL")).unwrap()))
+            per_item[0].qualifiers().dataset_id().as_ref(),
+            Some(&Value::try_from(json!("urn:ngsi-ld:dataset:model:a")).unwrap())
         );
         assert_eq!(
-            per_item[0].get(&name("datasetId")).map(SubAttribute::value),
-            Some(&AttributeContent::Value(Value::try_from(json!("urn:ngsi-ld:dataset:model:a")).unwrap()))
-        );
-        assert_eq!(
-            per_item[1].get(&name("datasetId")).map(SubAttribute::value),
-            Some(&AttributeContent::Value(Value::try_from(json!("urn:ngsi-ld:dataset:model:b")).unwrap()))
+            per_item[1].qualifiers().dataset_id().as_ref(),
+            Some(&Value::try_from(json!("urn:ngsi-ld:dataset:model:b")).unwrap())
         );
     }
 
@@ -1305,7 +1347,7 @@ mod tests {
             .into_parts();
 
         let shared = result.metadata().as_ref().unwrap().get(&name("hasLeadActor")).unwrap().as_shared().unwrap();
-        let plays = shared.get(&name("playsCharacter")).expect("nested relationship sub-attribute");
+        let plays = shared.sub_attributes().get(&name("playsCharacter")).expect("nested relationship sub-attribute");
         assert_eq!(*plays.kind(), NgsiLdAttributeKind::Relationship);
         assert_eq!(
             plays.value(),
@@ -1313,7 +1355,7 @@ mod tests {
         );
         assert_eq!(plays.object_type().as_ref().map(NameBuf::as_str), Some("Character"));
         // The sibling Property sub-attribute is resolved as before.
-        assert!(shared.contains_key(&name("billingOrder")));
+        assert!(shared.sub_attributes().contains_key(&name("billingOrder")));
     }
 
     #[test]
@@ -1363,8 +1405,8 @@ mod tests {
             .into_parts();
 
         let shared = result.metadata().as_ref().unwrap().get(&name("hasLeadActor")).unwrap().as_shared().unwrap();
-        let plays = shared.get(&name("playsCharacter")).expect("nested relationship");
-        let located = plays.metadata().get(&name("locatedIn")).expect("doubly nested relationship");
+        let plays = shared.sub_attributes().get(&name("playsCharacter")).expect("nested relationship");
+        let located = plays.metadata().sub_attributes().get(&name("locatedIn")).expect("doubly nested relationship");
         assert_eq!(*located.kind(), NgsiLdAttributeKind::Relationship);
         assert_eq!(
             located.value(),
@@ -1415,7 +1457,7 @@ mod tests {
             .into_parts();
 
         let shared = result.metadata().as_ref().unwrap().get(&name("directedBy")).unwrap().as_shared().unwrap();
-        let known = shared.get(&name("knownFor")).expect("nested list relationship");
+        let known = shared.sub_attributes().get(&name("knownFor")).expect("nested list relationship");
         assert_eq!(*known.kind(), NgsiLdAttributeKind::ListRelationship);
         assert_eq!(
             known.value(),
@@ -1448,8 +1490,8 @@ mod tests {
             .into_parts();
 
         let shared = result.metadata().as_ref().unwrap().get(&name("hasLeadActor")).unwrap().as_shared().unwrap();
-        assert!(!shared.contains_key(&name("playsCharacter")));
-        assert!(shared.contains_key(&name("billingOrder")));
+        assert!(!shared.sub_attributes().contains_key(&name("playsCharacter")));
+        assert!(shared.sub_attributes().contains_key(&name("billingOrder")));
     }
 
     #[test]
@@ -1495,7 +1537,7 @@ mod tests {
             .unwrap()
             .as_shared()
             .expect("shared metadata");
-        assert!(shared.contains_key(&name("castSize")));
+        assert!(shared.sub_attributes().contains_key(&name("castSize")));
     }
 
     #[test]
@@ -1543,7 +1585,7 @@ mod tests {
     }
 
     /// A headerless country mapping whose `dafifCode` is built by `source` under `transformation`.
-    fn country_mapping(source: &str, transformation: &str) -> (TemplateResolver, Arc<Mapping>) {
+    fn country_mapping(source: &str, transformation: &str) -> (TemplateResolver, Arc<CompiledEntityTemplate>) {
         prepare(&format!(
             r#"{{
                 version: "v4",
@@ -2077,7 +2119,7 @@ mod tests {
             .as_ref()
             .and_then(|metadata| metadata.get(&name("name")))
             .and_then(MetadataStorage::as_shared)
-            .and_then(|shared| shared.get(&name("footprint")))
+            .and_then(|shared| shared.sub_attributes().get(&name("footprint")))
             .cloned()
     }
 
@@ -2267,7 +2309,7 @@ mod tests {
         let (result, _) = extractor.extract(mapped, &DroppedAttributes::new()).unwrap().into_parts();
         let metadata = result.metadata().as_ref().expect("metadata set");
         let shared = metadata.get(&name("sugars")).expect("sugars metadata").as_shared().expect("shared metadata");
-        let codes = shared.get(&name("codes")).expect("codes sub-attribute");
+        let codes = shared.sub_attributes().get(&name("codes")).expect("codes sub-attribute");
 
         assert_eq!(*codes.kind(), NgsiLdAttributeKind::ListProperty);
         assert_eq!(codes.value(), &AttributeContent::Value(Value::try_from(json!(["BS", "IN"])).unwrap()));

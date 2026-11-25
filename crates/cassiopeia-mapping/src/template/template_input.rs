@@ -1,23 +1,36 @@
-use crate::template::run_variables::RunVariables;
+use crate::template::{entity_ids::EntityIds, run_variables::RunVariables};
 use serde_json::Value as JsonValue;
 
-/// What one template reads: a source record, and the run variables of the input it came from.
+/// What one template reads: a source record, the run variables of the input it came from, and, for a
+/// template compiled under [`TemplateNamespaces::Entities`](crate::template::template_namespaces::TemplateNamespaces::Entities),
+/// the identifiers of the record's entities and the item the template is rendered for.
 ///
-/// The two are held apart so that the record stays exactly what the source gave. A path that starts
-/// at `vars` reads the variables; every other path, and `this`, reads the record.
+/// They are held apart so that the record stays exactly what the source gave. A path that starts at
+/// `vars` reads the variables, one that starts at `ids` or `item` in a template that reads them
+/// reads those; every other path, and `this`, reads the record.
 #[derive(Debug, Clone, Copy)]
 pub struct TemplateInput<'a> {
     /// The source record.
     record: &'a JsonValue,
     /// The run variables the record is read with.
     variables: &'a RunVariables,
+    /// The identifiers of the entities the record produces, once they are known.
+    ids: Option<&'a EntityIds>,
+    /// The item an entity, or a list element, is rendered for, when there is one.
+    item: Option<&'a JsonValue>,
 }
 
 impl<'a> TemplateInput<'a> {
-    /// Pairs a source record with the run variables it is read with.
+    /// Pairs a source record with the run variables it is read with, binding no identifiers and no
+    /// item.
     #[must_use]
     pub const fn new(record: &'a JsonValue, variables: &'a RunVariables) -> TemplateInput<'a> {
-        TemplateInput { record, variables }
+        TemplateInput {
+            record,
+            variables,
+            ids: None,
+            item: None,
+        }
     }
 
     /// The source record.
@@ -32,14 +45,35 @@ impl<'a> TemplateInput<'a> {
         self.variables
     }
 
-    /// Reads another record with the same run variables, such as a nested object an attribute builds
-    /// its members from, or the token a synthetic entity is minted from.
+    /// The identifiers of the entities the record produces, when they are bound.
+    #[must_use]
+    pub const fn ids(&self) -> Option<&'a EntityIds> {
+        self.ids
+    }
+
+    /// The item the template is rendered for, when there is one.
+    #[must_use]
+    pub const fn item(&self) -> Option<&'a JsonValue> {
+        self.item
+    }
+
+    /// Reads another record with the same run variables, identifiers and item, such as a nested
+    /// object an attribute builds its members from.
     #[must_use]
     pub const fn with_record(self, record: &'a JsonValue) -> TemplateInput<'a> {
-        TemplateInput {
-            record,
-            variables: self.variables,
-        }
+        TemplateInput { record, ..self }
+    }
+
+    /// Binds the identifiers of the entities the record produces.
+    #[must_use]
+    pub const fn with_ids(self, ids: &'a EntityIds) -> TemplateInput<'a> {
+        TemplateInput { ids: Some(ids), ..self }
+    }
+
+    /// Binds the item the template is rendered for.
+    #[must_use]
+    pub const fn with_item(self, item: &'a JsonValue) -> TemplateInput<'a> {
+        TemplateInput { item: Some(item), ..self }
     }
 }
 

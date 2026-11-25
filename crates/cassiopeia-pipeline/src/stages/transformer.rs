@@ -155,17 +155,17 @@ mod tests {
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, transform_code::TransformCode};
     use cassiopeia_ir::{
         attribute_content::AttributeContent,
+        attribute_metadata::AttributeMetadata,
         entity::Entity,
         mapped::Mapped,
         metadata::MetadataStorage,
+        qualifier_values::QualifierValues,
         resolved_attribute::ResolvedAttribute,
-        sub_attribute::SubAttribute,
+        sub_attribute::SubAttributes,
     };
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
-    use cassiopeia_ngsi_ld::{
-        entity::{attribute::NgsiLdAttributeKind, name::NameBuf},
-        value::types::Value,
-    };
+    use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value};
     use cassiopeia_reporter::reporter::Reporter;
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
@@ -187,7 +187,7 @@ mod tests {
     }
 
     /// A mapping whose `temperature` carries an `observedAt` qualifier.
-    fn mapping() -> Arc<Mapping> {
+    fn mapping() -> Arc<CompiledEntityTemplate> {
         let document = r#"{
                 version: "v4",
                 dataModel: "Sensor",
@@ -198,24 +198,22 @@ mod tests {
             }"#;
         let mut runner = TemplateRunner::new();
 
-        Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap())
+        Arc::clone(compile(document, Path::new("test.json5"), &mut runner).unwrap().0.entities().last().unwrap())
     }
 
     /// One extracted entity whose `temperature` carries `observed_at` as its `observedAt` text.
-    fn entity(id: &str, observed_at: &str, mapping: &Arc<Mapping>) -> Mapped<Entity> {
+    fn entity(id: &str, observed_at: &str, mapping: &Arc<CompiledEntityTemplate>) -> Mapped<Entity> {
         let urn: Urn = format!("urn:ngsi-ld:Sensor:{id}").parse().unwrap();
         let values = IndexMap::from_iter([(
             name("temperature"),
             ResolvedAttribute::Single(AttributeContent::Value(Value::try_from(20.0).unwrap())),
         )]);
-        let shared = IndexMap::from_iter([(
-            name("observedAt"),
-            SubAttribute::new(
-                NgsiLdAttributeKind::Property,
-                AttributeContent::Value(Value::try_from(json!(observed_at)).unwrap()),
-                IndexMap::default(),
-            ),
-        )]);
+        let shared = AttributeMetadata::new(
+            QualifierValues::builder()
+                .observed_at(Some(Value::try_from(json!(observed_at)).unwrap()))
+                .build(),
+            SubAttributes::default(),
+        );
         let metadata = IndexMap::from_iter([(name("temperature"), MetadataStorage::shared(shared))]);
 
         let mut entity = Entity::new(urn, json!({}), None, None, IndexMap::default(), Some(values));

@@ -1,51 +1,50 @@
-use crate::attribute::{resolution_context::ResolutionContext, resolution_error::Result, resolver::resolve_content};
+use crate::attribute::{
+    earlier_instance::EarlierInstance,
+    qualifier_resolution::resolve_qualifiers,
+    resolution_context::ResolutionContext,
+    resolution_error::Result,
+    resolver::resolve_content,
+};
 use cassiopeia_ir::{
+    attribute_metadata::AttributeMetadata,
     metadata::MetadataStorage,
     relationship_path::RelationshipPath,
     sub_attribute::{SubAttribute, SubAttributes},
 };
-use cassiopeia_mapping::attribute::{
-    Attribute,
-    Attributes,
+use cassiopeia_mapping::{
     declaration_trail::{DeclarationTrail, Nesting},
-    instance::AttributeInstance,
+    document::{
+        attribute_declaration::{AttributeDeclaration, SubAttributes as DeclaredSubAttributes},
+        attribute_instances::AttributeInstances,
+        template_form::Compiled,
+    },
 };
-use cassiopeia_ngsi_ld::{
-    entity::{attribute::NgsiLdAttributeKind, name::NameBuf},
-    value::types::Value,
-};
+use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value};
 use compact_str::CompactString;
+use smallvec::SmallVec;
 
-/// Extracts an attribute's properties (such as `observedAt` or `unitCode`) into metadata storage.
+/// Extracts an attribute's qualifiers and sub-attributes into metadata storage.
 pub(crate) struct MetadataExtractor;
 
 impl MetadataExtractor {
-    /// Extracts metadata for one attribute, choosing shared or per-instance storage by its shape.
+    /// Extracts metadata for one top-level attribute, choosing shared or per-instance storage by
+    /// its shape.
     ///
     /// A multi-instance attribute carries one metadata entry per `datasetId`-tagged instance (ETSI GS
-    /// CIM 009 v1.9.1 clause 4.5.5); every other kind, a `ListRelationship` included, shares one
+    /// CIM 009 v1.9.1 clause 4.5.5); every other attribute, a `ListRelationship` included, shares one
     /// metadata entry across the attribute: its sub-attributes qualify the attribute as a whole
-    /// (clause 4.5.2.2). Its sub-attributes resolve beneath it, so a loss among them is named by its
-    /// path.
-    pub(crate) fn extract(ctx: &ResolutionContext, attr_name: &NameBuf, config: &Attribute) -> Result<Option<MetadataStorage>> {
+    /// (clause 4.5.2.2). Its qualifiers and sub-attributes resolve beneath it, so a loss among them
+    /// is named by its path.
+    pub(crate) fn extract(ctx: &ResolutionContext, attr_name: &NameBuf, instances: &AttributeInstances<Compiled>) -> Result<Option<MetadataStorage>> {
         let owner = DeclarationTrail::below(attr_name, Nesting::SubAttribute, ctx.owners);
         let ctx = &ctx.beneath(&owner);
-        if let Some(instances) = config.instances() {
-            Self::extract_instances(ctx, attr_name, config, instances)
-        } else {
-            Self::extract_shared(ctx, attr_name, config)
-        }
-    }
-
-    /// Resolves the attribute's properties once, as metadata shared across the whole attribute.
-    fn extract_shared(ctx: &ResolutionContext, attr_name: &NameBuf, config: &Attribute) -> Result<Option<MetadataStorage>> {
         let base = Self::base_path(ctx, attr_name);
-        let metadata = Self::resolve_property_map(ctx, &base, config.properties().as_ref())?;
-
-        if metadata.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(MetadataStorage::shared(metadata)))
+        match instances {
+            AttributeInstances::Single(declaration) => {
+                let metadata = Self::metadata_of(ctx, &base, declaration, &[])?;
+                Ok((!metadata.is_empty()).then(|| MetadataStorage::shared(metadata)))
+            }
+            AttributeInstances::Multiple(declarations) => Self::extract_instances(ctx, &base, declarations.as_slice()).map(Some),
         }
     }
 
@@ -53,6 +52,7 @@ impl MetadataExtractor {
     /// the entity has no nested relationships, so the common case allocates nothing.
     fn base_path(ctx: &ResolutionContext, attr_name: &NameBuf) -> Vec<NameBuf> {
         if ctx.relationships.nested().is_some() {
+            // The map owns its key, which is only borrowed from the mapping's declaration.
             vec![attr_name.clone()]
         } else {
             Vec::new()
@@ -61,86 +61,128 @@ impl MetadataExtractor {
 
     /// Resolves per-instance metadata for a multi-instance attribute.
     ///
-    /// Each instance's metadata is the attribute's shared properties (such as `unitCode` or
-    /// `observedAt`) overlaid with the instance's own (notably its `datasetId`), so an instance's key
-    /// of the same name wins. Entry `i` of the result belongs to declared instance `i`, whatever that
-    /// instance resolves to: a Property-family instance's value sits at the same index in its value
-    /// array, and a relationship instance's objects were minted under the same
+    /// Each instance declares its own qualifiers and sub-attributes, notably its `datasetId`. Entry
+    /// `i` of the result belongs to declared instance `i`, whatever that instance resolves to: a
+    /// Property-family instance's value sits at the same index in its value array, and a
+    /// relationship instance's objects were minted under the same
     /// [`InstanceIndex`](cassiopeia_ir::instance_index::InstanceIndex), so an instance that resolved
     /// to nothing cannot move another onto the wrong metadata (ETSI GS CIM 009 v1.9.1 clause 4.5.5).
-    /// An instance the context does not select is not read and holds no metadata.
-    fn extract_instances(ctx: &ResolutionContext, attr_name: &NameBuf, config: &Attribute, instances: &[AttributeInstance]) -> Result<Option<MetadataStorage>> {
-        let base = Self::base_path(ctx, attr_name);
-        let shared = Self::resolve_property_map(ctx, &base, config.properties().as_ref())?;
-
-        let mut per_item = Vec::with_capacity(instances.len());
-        for (index, instance) in instances.iter().enumerate() {
-            if !ctx.instances.selects(index) {
-                per_item.push(SubAttributes::default());
-                continue;
-            }
-            // Each instance owns its merged metadata, so the shared base is cloned per instance.
-            let mut metadata = shared.clone();
-            let own = Self::resolve_property_map(ctx, &base, instance.properties().as_ref())?;
-            metadata.extend(own);
+    /// An instance the context does not select is not read and holds no metadata. A qualifier or
+    /// sub-attribute an instance declares exactly as an earlier one did takes what that one
+    /// resolved to (see [`EarlierInstance`]).
+    fn extract_instances(ctx: &ResolutionContext, base: &[NameBuf], declarations: &[AttributeDeclaration<Compiled>]) -> Result<MetadataStorage> {
+        let mut per_item: Vec<AttributeMetadata> = Vec::with_capacity(declarations.len());
+        for (index, declaration) in declarations.iter().enumerate() {
+            let metadata = if ctx.instances.selects(index) {
+                let earlier: SmallVec<[EarlierInstance<'_>; 4]> = declarations
+                    .iter()
+                    .zip(&per_item)
+                    .enumerate()
+                    .filter(|(earlier, _)| ctx.instances.selects(*earlier))
+                    .map(|(_, (declaration, metadata))| EarlierInstance { declaration, metadata })
+                    .collect();
+                Self::metadata_of(ctx, base, declaration, &earlier)?
+            } else {
+                AttributeMetadata::default()
+            };
             per_item.push(metadata);
         }
-
-        if per_item.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(MetadataStorage::per_item(per_item)))
-        }
+        Ok(MetadataStorage::per_item(per_item))
     }
 
-    /// Resolves a set of sub-attribute declarations against the record into a metadata map, dropping
-    /// any that resolve to nothing.
+    /// Resolves what `declaration` is qualified by: its qualifiers, then its sub-attributes.
     ///
-    /// `path` is the path to the attribute owning these sub-attributes, used only to key nested
-    /// relationships; it is empty (and never grown) when the entity has no nested relationships, so
-    /// the common metadata path allocates nothing extra.
-    ///
-    /// Each sub-attribute keeps the NGSI-LD kind it declared and, recursively, its own
-    /// sub-attributes, so a nested Property subclass survives to arbitrary depth (ETSI GS CIM 009
-    /// v1.9.1 clause 4.5.2.2). Its value is resolved through its own declaration, so a `GeoProperty`
-    /// sub-attribute is converted under its own `geometry` policy, with a refusal recorded in the same
-    /// sink as a top-level one, and is stored exactly as resolved. A nested Relationship or `ListRelationship` reads its pre-minted
-    /// object(s) by path rather than being resolved as a value (clause 4.5.3); one absent from the
-    /// entity's nested relationships is dropped, in lockstep with the expander's minting.
-    fn resolve_property_map(ctx: &ResolutionContext, path: &[NameBuf], properties: Option<&Attributes>) -> Result<SubAttributes> {
-        let mut metadata = SubAttributes::default();
-        let Some(properties) = properties else {
-            return Ok(metadata);
-        };
+    /// `path` is the path to the declaration, used only to key nested relationships; it is empty
+    /// when the entity has no nested relationships. `earlier` holds the instances of the same
+    /// attribute already resolved, when the declaration is one of its instances.
+    fn metadata_of(
+        ctx: &ResolutionContext,
+        path: &[NameBuf],
+        declaration: &AttributeDeclaration<Compiled>,
+        earlier: &[EarlierInstance<'_>],
+    ) -> Result<AttributeMetadata> {
+        let qualifiers = resolve_qualifiers(ctx, declaration, earlier)?;
+        let sub_attributes = Self::resolve_sub_attributes(ctx, path, declaration.sub_attributes(), earlier)?;
+        Ok(AttributeMetadata::new(qualifiers, sub_attributes))
+    }
 
-        for (name, property) in properties {
-            if ctx.relationships.nested().is_some() && matches!(property.kind(), NgsiLdAttributeKind::Relationship | NgsiLdAttributeKind::ListRelationship) {
-                if let Some(sub) = Self::resolve_nested_relationship(ctx, path, name, property)? {
-                    metadata.insert(name.clone(), sub);
+    /// Resolves a set of sub-attribute declarations against the record, dropping any that resolve
+    /// to nothing.
+    ///
+    /// `path` grows only when nested relationships exist, so the common metadata path allocates
+    /// nothing extra.
+    ///
+    /// Each sub-attribute keeps the NGSI-LD kind it declared and, recursively, its own qualifiers
+    /// and sub-attributes, so a nested Property subclass survives to arbitrary depth (ETSI GS CIM
+    /// 009 v1.9.1 clause 4.5.2.2). Its value is resolved through its own declaration, so a
+    /// `GeoProperty` sub-attribute is converted under its own `geometry` policy, with a refusal
+    /// recorded in the same sink as a top-level one, and is stored exactly as resolved. A nested
+    /// Relationship or `ListRelationship` reads its pre-minted object(s) by path rather than being
+    /// resolved as a value (clause 4.5.3); one absent from the entity's nested relationships is
+    /// dropped, in lockstep with the expander's minting. A sub-attribute one of the `earlier`
+    /// instances of the same attribute declares alike takes what it resolved to (see
+    /// [`EarlierInstance`]).
+    fn resolve_sub_attributes(
+        ctx: &ResolutionContext,
+        path: &[NameBuf],
+        declared: &DeclaredSubAttributes<Compiled>,
+        earlier: &[EarlierInstance<'_>],
+    ) -> Result<SubAttributes> {
+        let mut sub_attributes = SubAttributes::default();
+        for (name, sub) in declared {
+            let alike = earlier.iter().find(|instance| instance.declaration.sub_attributes().get(name) == Some(sub));
+            if let Some(instance) = alike {
+                // Each instance owns its metadata, so what an identical declaration resolved is copied
+                // into it rather than resolved again; one that resolved to nothing stays absent.
+                if let Some(resolved) = instance.metadata.sub_attributes().get(name) {
+                    // The map owns its key, which is only borrowed from the mapping's declaration.
+                    sub_attributes.insert(name.clone(), resolved.clone());
                 }
                 continue;
             }
-
-            if let Some(content) = resolve_content(ctx, name, property)? {
-                let owner = DeclarationTrail::below(name, Nesting::SubAttribute, ctx.owners);
-                let child = ctx.beneath(&owner).child(ctx.input.record());
-                // Grow the path only when nested relationships exist, so a deeper one under this
-                // Property sub-attribute can still be keyed; otherwise recurse with an empty path.
-                let nested = if ctx.relationships.nested().is_some() {
-                    let mut deeper = path.to_vec();
-                    deeper.push(name.clone());
-                    Self::resolve_property_map(&child, &deeper, property.properties().as_ref())?
-                } else {
-                    Self::resolve_property_map(&child, &[], property.properties().as_ref())?
-                };
-                // The declaration is shared by every record, and each sub-attribute owns its copy of
-                // the datatype it names.
-                let sub = SubAttribute::new(*property.kind(), content, nested).with_value_type(property.value_type().clone());
-                metadata.insert(name.clone(), sub);
+            let resolved = match sub {
+                AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) if ctx.relationships.nested().is_some() => {
+                    Self::resolve_nested_relationship(ctx, path, name, sub)?
+                }
+                AttributeDeclaration::Property(_)
+                | AttributeDeclaration::GeoProperty(_)
+                | AttributeDeclaration::LanguageProperty(_)
+                | AttributeDeclaration::VocabProperty(_)
+                | AttributeDeclaration::ListProperty(_)
+                | AttributeDeclaration::JsonProperty(_)
+                | AttributeDeclaration::Relationship(_)
+                | AttributeDeclaration::ListRelationship(_) => Self::resolve_valued(ctx, path, name, sub)?,
+            };
+            if let Some(resolved) = resolved {
+                // The map owns its key, which is only borrowed from the mapping's declaration.
+                sub_attributes.insert(name.clone(), resolved);
             }
         }
+        Ok(sub_attributes)
+    }
 
-        Ok(metadata)
+    /// Resolves a sub-attribute that holds a value of its own, with its own metadata beneath it, or
+    /// `None` when it resolves to nothing, which loses its metadata with it.
+    fn resolve_valued(ctx: &ResolutionContext, path: &[NameBuf], name: &NameBuf, sub: &AttributeDeclaration<Compiled>) -> Result<Option<SubAttribute>> {
+        let Some(content) = resolve_content(ctx, name, sub)? else {
+            return Ok(None);
+        };
+        let owner = DeclarationTrail::below(name, Nesting::SubAttribute, ctx.owners);
+        let child = ctx.beneath(&owner).child(ctx.input.record());
+        // Grow the path only when nested relationships exist, so a deeper one under this Property
+        // sub-attribute can still be keyed; otherwise recurse with an empty path.
+        let metadata = if ctx.relationships.nested().is_some() {
+            let mut deeper = path.to_vec();
+            deeper.push(name.clone());
+            Self::metadata_of(&child, &deeper, sub, &[])?
+        } else {
+            Self::metadata_of(&child, &[], sub, &[])?
+        };
+        // The declaration is shared by every record, and each sub-attribute owns its copy of the
+        // datatype it names.
+        Ok(Some(
+            SubAttribute::new(sub.kind(), content, metadata).with_value_type(sub.value_type().cloned()),
+        ))
     }
 
     /// Builds a nested Relationship/`ListRelationship` sub-attribute from its pre-minted object(s).
@@ -149,13 +191,19 @@ impl MetadataExtractor {
     /// [`RelationshipPath`] rebuilt here (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3). A path
     /// absent from the entity's nested relationships (an optional foreign key missing from this
     /// record) yields `None`, dropping the sub-attribute exactly as the expander minted no object for
-    /// it. The relationship's own sub-attributes recurse under its full path.
-    fn resolve_nested_relationship(ctx: &ResolutionContext, path: &[NameBuf], name: &NameBuf, property: &Attribute) -> Result<Option<SubAttribute>> {
+    /// it. The relationship's own qualifiers and sub-attributes resolve under its full path.
+    fn resolve_nested_relationship(
+        ctx: &ResolutionContext,
+        path: &[NameBuf],
+        name: &NameBuf,
+        sub: &AttributeDeclaration<Compiled>,
+    ) -> Result<Option<SubAttribute>> {
         let Some(nested_map) = ctx.relationships.nested() else {
             return Ok(None);
         };
 
         let mut segments = path.to_vec();
+        // The map owns its key, which is only borrowed from the mapping's declaration.
         segments.push(name.clone());
         let rel_path = RelationshipPath::from_segments(segments);
 
@@ -163,31 +211,24 @@ impl MetadataExtractor {
             return Ok(None);
         };
 
-        let kind = *property.kind();
-        let value = match kind {
-            NgsiLdAttributeKind::Relationship => Value::String(CompactString::from(objects[0].to_string())),
-            NgsiLdAttributeKind::ListRelationship => {
-                Value::Array(objects.iter().map(|object| Value::String(CompactString::from(object.to_string()))).collect())
-            }
-            NgsiLdAttributeKind::Property
-            | NgsiLdAttributeKind::GeoProperty
-            | NgsiLdAttributeKind::LanguageProperty
-            | NgsiLdAttributeKind::VocabProperty
-            | NgsiLdAttributeKind::ListProperty
-            | NgsiLdAttributeKind::JsonProperty => return Ok(None),
+        let (value, object_type) = match sub {
+            AttributeDeclaration::Relationship(relationship) => (Value::String(CompactString::from(objects[0].to_string())), relationship.object_type()),
+            AttributeDeclaration::ListRelationship(relationship) => (
+                Value::Array(objects.iter().map(|object| Value::String(CompactString::from(object.to_string()))).collect()),
+                relationship.object_type(),
+            ),
+            AttributeDeclaration::Property(_)
+            | AttributeDeclaration::GeoProperty(_)
+            | AttributeDeclaration::LanguageProperty(_)
+            | AttributeDeclaration::VocabProperty(_)
+            | AttributeDeclaration::ListProperty(_)
+            | AttributeDeclaration::JsonProperty(_) => return Ok(None),
         };
 
-        let object_type = property
-            .target()
-            .as_ref()
-            .and_then(|target| NameBuf::new(target.entity().entity_type().as_str()).ok());
         let owner = DeclarationTrail::below(name, Nesting::SubAttribute, ctx.owners);
-        let nested = Self::resolve_property_map(
-            &ctx.beneath(&owner).child(ctx.input.record()),
-            rel_path.segments(),
-            property.properties().as_ref(),
-        )?;
+        let metadata = Self::metadata_of(&ctx.beneath(&owner).child(ctx.input.record()), rel_path.segments(), sub, &[])?;
 
-        Ok(Some(SubAttribute::new_relationship(kind, value, object_type, nested)))
+        // The sub-attribute owns the target type its declaration names for every record.
+        Ok(Some(SubAttribute::new_relationship(sub.kind(), value, object_type.clone(), metadata)))
     }
 }

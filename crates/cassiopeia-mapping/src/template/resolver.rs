@@ -4,6 +4,7 @@ use crate::{
         CompiledTemplate,
         TemplatePart,
         error::{ResolutionFailure, Result},
+        field_path::{IDS, ITEM},
         filter::tokens::collect_tokens,
         reading_log,
         registered_template::RegisteredTemplate,
@@ -233,7 +234,8 @@ impl TemplateResolver {
     /// Top-level fields are inserted as bare names and the whole record is also bound to `this`, so a
     /// field whose name is not a valid Tera identifier stays reachable as `this['CO(GT)']`. The run
     /// variables are bound to `vars` after the fields, so `vars` always names them, even in a record
-    /// with a field of that name, which stays reachable as `this.vars`. A positional (headerless)
+    /// with a field of that name, which stays reachable as `this.vars`; so are `ids` and `item` for a
+    /// template that reads them (see [`bind_namespaces`](Self::bind_namespaces)). A positional (headerless)
     /// record is bound to `this` as an array instead, so a Tera expression can index it as `this[0]`;
     /// object key access, which the direct-lookup path uses, cannot be written inside a Tera
     /// expression.
@@ -242,7 +244,7 @@ impl TemplateResolver {
     /// refused is what failed the render, so the failure is that refusal, whatever Tera made of it.
     /// The nulls left out are counted only when the render succeeds, since a failed one gives no
     /// value to have lost them from.
-    fn render(&self, template: &RegisteredTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<String> {
+    pub(crate) fn render(&self, template: &RegisteredTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<String> {
         let mut context = Context::new();
         let record = input.record();
 
@@ -252,7 +254,7 @@ impl TemplateResolver {
                 // be cloned into it; the value is serialised in place and need not be owned.
                 context.insert(key.clone(), value);
             }
-            context.insert(VARIABLES, input.variables().as_value());
+            Self::bind_namespaces(&mut context, template, input);
 
             if let Some(positional) = Self::positional_array(fields) {
                 context.insert(RECORD_VARIABLE, &positional);
@@ -260,7 +262,7 @@ impl TemplateResolver {
                 context.insert(RECORD_VARIABLE, record);
             }
         } else {
-            context.insert(VARIABLES, input.variables().as_value());
+            Self::bind_namespaces(&mut context, template, input);
             context.insert(RECORD_VARIABLE, record);
         }
 
@@ -272,6 +274,23 @@ impl TemplateResolver {
             }
             (Err(_), Some(refusal)) => Err(template.origin.unreadable(refusal)),
             (Err(engine), None) => Err(template.origin.fail(diagnose(&self.tera, template, input, engine))),
+        }
+    }
+
+    /// Binds the namespaces `template` reads beside the record's fields, after them, so each name
+    /// always reads its namespace: `vars` for every template, and `ids` and `item` for one compiled
+    /// under namespaces that read them. A record with no identifiers bound reads an empty `ids`, and
+    /// `item` is bound only when there is one.
+    fn bind_namespaces(context: &mut Context, template: &RegisteredTemplate, input: TemplateInput<'_>) {
+        context.insert(VARIABLES, input.variables().as_value());
+        if template.namespaces.reads_entities() {
+            match input.ids() {
+                Some(ids) => context.insert(IDS, ids.as_value()),
+                None => context.insert(IDS, &JsonValue::Object(Map::new())),
+            }
+            if let Some(item) = input.item() {
+                context.insert(ITEM, item);
+            }
         }
     }
 
@@ -379,6 +398,7 @@ mod tests {
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_name::TemplateName,
+            template_namespaces::TemplateNamespaces,
             template_origin::TemplateOrigin,
         },
         template_location::TemplateLocation,
@@ -397,7 +417,7 @@ mod tests {
 
     /// A plain reference to `path`, with no filter.
     fn field(path: &str) -> FieldReference {
-        FieldReference::new(FieldPath::new(path), Vec::new())
+        FieldReference::new(FieldPath::new(path, TemplateNamespaces::V4), Vec::new())
     }
 
     /// Where every template a test builds by hand is declared.
@@ -437,7 +457,7 @@ mod tests {
     /// Compiles `source` and resolves it against `record` read with `variables`.
     fn resolve_with(source: &str, record: &JsonValue, variables: &RunVariables) -> JsonValue {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
+        let compiled = runner.compile(&TemplateSource::new(source), &location(), TemplateNamespaces::V4).unwrap();
         runner
             .resolver()
             .resolve(&compiled, TemplateInput::new(record, variables), &mut OmittedNulls::default())
@@ -634,6 +654,7 @@ mod tests {
         let compiled = CompiledTemplate::Complex(RegisteredTemplate {
             name: TemplateName::for_source("{{ missing | upper }}"),
             origin: TemplateOrigin::new(TemplateSource::new("{{ missing | upper }}"), location()),
+            namespaces: TemplateNamespaces::V4,
         });
 
         assert!(resolver.resolve(&compiled, input(&json!({})), &mut OmittedNulls::default()).is_err());
@@ -642,7 +663,9 @@ mod tests {
     #[test]
     fn a_failure_to_render_names_the_declaration_and_the_field_the_record_lacks() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("{{ n + 1 }}"), &location()).unwrap();
+        let compiled = runner
+            .compile(&TemplateSource::new("{{ n + 1 }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
 
         let error = runner
             .resolver()
@@ -656,7 +679,9 @@ mod tests {
     #[test]
     fn a_failure_to_render_a_printed_field_the_record_lacks_gives_the_missing_field_hint() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("{{ nothere }}-{{ id | lower }}"), &location()).unwrap();
+        let compiled = runner
+            .compile(&TemplateSource::new("{{ nothere }}-{{ id | lower }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
 
         let error = runner
             .resolver()
@@ -673,7 +698,7 @@ mod tests {
     fn a_failure_to_render_a_printed_nested_field_the_record_lacks_gives_the_missing_field_hint() {
         let mut runner = TemplateRunner::new();
         let compiled = runner
-            .compile(&TemplateSource::new("{{ address.city }}-{{ id | lower }}"), &location())
+            .compile(&TemplateSource::new("{{ address.city }}-{{ id | lower }}"), &location(), TemplateNamespaces::V4)
             .unwrap();
 
         let error = runner
@@ -695,18 +720,24 @@ mod tests {
     fn the_default_a_missing_nested_field_hint_suggests_resolves_on_the_same_record() {
         let mut runner = TemplateRunner::new();
         let failing = runner
-            .compile(&TemplateSource::new("{{ address.street.name }}-{{ id | lower }}"), &location())
+            .compile(
+                &TemplateSource::new("{{ address.street.name }}-{{ id | lower }}"),
+                &location(),
+                TemplateNamespaces::V4,
+            )
             .unwrap();
         let defaulted = runner
             .compile(
                 &TemplateSource::new("{{ address.street | default(value='none') }}-{{ id | lower }}"),
                 &location(),
+                TemplateNamespaces::V4,
             )
             .unwrap();
         let guarded = runner
             .compile(
                 &TemplateSource::new("{% if address.street %}{{ address.street.name }}{% endif %}-{{ id | lower }}"),
                 &location(),
+                TemplateNamespaces::V4,
             )
             .unwrap();
         let record = json!({"id": "A", "address": {}});
@@ -725,7 +756,9 @@ mod tests {
     #[test]
     fn a_failure_on_a_null_nested_field_names_its_whole_path() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("{{ address.city | upper }}"), &location()).unwrap();
+        let compiled = runner
+            .compile(&TemplateSource::new("{{ address.city | upper }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
 
         let error = runner
             .resolver()
@@ -738,7 +771,9 @@ mod tests {
     #[test]
     fn a_failure_on_a_null_field_names_that_field() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("{{ code | split(pat=' ') }}"), &location()).unwrap();
+        let compiled = runner
+            .compile(&TemplateSource::new("{{ code | split(pat=' ') }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
 
         let error = runner
             .resolver()
@@ -751,7 +786,9 @@ mod tests {
     #[test]
     fn a_guard_keeps_a_missing_field_from_failing_the_template() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("{% if n %}{{ n + 1 }}{% endif %}"), &location()).unwrap();
+        let compiled = runner
+            .compile(&TemplateSource::new("{% if n %}{{ n + 1 }}{% endif %}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
 
         assert_eq!(
             runner
@@ -847,7 +884,7 @@ mod tests {
     fn resolve_parts_counts_a_template_that_renders_its_own_fallback_as_present() {
         let mut runner = TemplateRunner::new();
         let source = TemplateSource::new("{% if street %}{{ street }}{% else %}unknown{% endif %}");
-        let fallback = runner.compile(&source, &location()).unwrap();
+        let fallback = runner.compile(&source, &location(), TemplateNamespaces::V4).unwrap();
         let resolver = runner.resolver();
         let templates = vec![fallback, CompiledTemplate::Static(" ".to_string()), simple("no")];
 
@@ -896,7 +933,11 @@ mod tests {
     fn a_suppressed_expression_is_incomplete() {
         let mut runner = TemplateRunner::new();
         let compiled = runner
-            .compile(&TemplateSource::new("{% if city %}{{ city | upper }}{% endif %}"), &location())
+            .compile(
+                &TemplateSource::new("{% if city %}{{ city | upper }}{% endif %}"),
+                &location(),
+                TemplateNamespaces::V4,
+            )
             .unwrap();
         let resolver = runner.resolver();
 
@@ -907,7 +948,11 @@ mod tests {
     #[test]
     fn resolve_tokens_yields_one_token_per_element_of_a_split_expression() {
         let mut runner = TemplateRunner::new();
-        let templates = vec![runner.compile(&TemplateSource::new("{{ equipment | split(pat=';') }}"), &location()).unwrap()];
+        let templates = vec![
+            runner
+                .compile(&TemplateSource::new("{{ equipment | split(pat=';') }}"), &location(), TemplateNamespaces::V4)
+                .unwrap(),
+        ];
         let resolver = runner.resolver();
 
         assert_eq!(
@@ -919,7 +964,11 @@ mod tests {
     #[test]
     fn resolve_joined_writes_an_expression_array_as_compact_json() {
         let mut runner = TemplateRunner::new();
-        let templates = vec![runner.compile(&TemplateSource::new("{{ codes | split(pat=' ') }}"), &location()).unwrap()];
+        let templates = vec![
+            runner
+                .compile(&TemplateSource::new("{{ codes | split(pat=' ') }}"), &location(), TemplateNamespaces::V4)
+                .unwrap(),
+        ];
         let resolver = runner.resolver();
 
         assert_eq!(
@@ -931,7 +980,11 @@ mod tests {
     #[test]
     fn resolve_tokens_splits_a_source_read_through_the_tokens_filter_as_it_splits_the_field() {
         let mut runner = TemplateRunner::new();
-        let filtered = vec![runner.compile(&TemplateSource::new("{{ equipment | tokens }}"), &location()).unwrap()];
+        let filtered = vec![
+            runner
+                .compile(&TemplateSource::new("{{ equipment | tokens }}"), &location(), TemplateNamespaces::V4)
+                .unwrap(),
+        ];
         let resolver = runner.resolver();
         let record = json!({"equipment": "744,  ,777 320"});
 
@@ -945,7 +998,7 @@ mod tests {
     fn a_filtered_reference_over_a_missing_null_or_empty_field_resolves_to_nothing_without_tera() {
         let mut runner = TemplateRunner::new();
         for source in ["{{ code | ascii_id }}", "{{ code | tokens }}", "Gate-{{ code | ascii_id }}"] {
-            let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
+            let compiled = runner.compile(&TemplateSource::new(source), &location(), TemplateNamespaces::V4).unwrap();
             assert!(
                 matches!(compiled, CompiledTemplate::Simple { .. } | CompiledTemplate::Composite { .. }),
                 "{source}"
@@ -965,7 +1018,11 @@ mod tests {
     fn a_composite_with_a_filtered_reference_joins_the_filtered_text() {
         let mut runner = TemplateRunner::new();
         let compiled = runner
-            .compile(&TemplateSource::new("urn:ngsi-ld:Dataset:{{ name | ascii_id }}"), &location())
+            .compile(
+                &TemplateSource::new("urn:ngsi-ld:Dataset:{{ name | ascii_id }}"),
+                &location(),
+                TemplateNamespaces::V4,
+            )
             .unwrap();
 
         assert_eq!(
@@ -980,7 +1037,9 @@ mod tests {
     #[test]
     fn a_composite_whose_filtered_reference_cleans_to_nothing_is_absent() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("Gate-{{ code | ascii_id }}"), &location()).unwrap();
+        let compiled = runner
+            .compile(&TemplateSource::new("Gate-{{ code | ascii_id }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
 
         assert_eq!(
             runner
@@ -1003,7 +1062,7 @@ mod tests {
     /// left out.
     fn reading(source: &str, record: &JsonValue) -> (Result<JsonValue, TemplateError>, OmittedNulls) {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
+        let compiled = runner.compile(&TemplateSource::new(source), &location(), TemplateNamespaces::V4).unwrap();
         let mut omitted = OmittedNulls::default();
         let resolved = runner.resolver().resolve(&compiled, input(record), &mut omitted);
         (resolved, omitted)
@@ -1198,7 +1257,11 @@ mod tests {
     #[test]
     fn the_empty_text_as_string_gives_is_a_value_of_a_list_form_source() {
         let mut runner = TemplateRunner::new();
-        let templates = vec![runner.compile(&TemplateSource::new("{{ t | as_string }}"), &location()).unwrap()];
+        let templates = vec![
+            runner
+                .compile(&TemplateSource::new("{{ t | as_string }}"), &location(), TemplateNamespaces::V4)
+                .unwrap(),
+        ];
         let resolver = runner.resolver();
 
         assert_eq!(
