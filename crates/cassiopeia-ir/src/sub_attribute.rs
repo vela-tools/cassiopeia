@@ -1,4 +1,4 @@
-use crate::attribute_content::AttributeContent;
+use crate::{attribute_content::AttributeContent, attribute_metadata::AttributeMetadata};
 use cassiopeia_ngsi_ld::{
     entity::{attribute::NgsiLdAttributeKind, name::NameBuf, value_type::ValueType},
     value::types::Value,
@@ -30,7 +30,7 @@ pub type SubAttributes = IndexMap<NameBuf, SubAttribute, RandomState>;
 ///
 /// A sub-attribute is single-instance: unlike a top-level attribute it has no `datasetId`-keyed
 /// instances (ETSI GS CIM 009 v1.9.1 clause 4.5.5 admits multiple instances only on top-level
-/// attributes), so its own sub-attributes are a flat map rather than a
+/// attributes), so its own qualifiers and sub-attributes are one [`AttributeMetadata`] rather than a
 /// [`MetadataStorage`](crate::metadata::MetadataStorage).
 ///
 /// A sub-attribute may also be a Relationship or `ListRelationship` (a relationship carried by
@@ -53,15 +53,16 @@ pub struct SubAttribute {
     /// The datatype the declaration named for a Property-family sub-attribute's value (its
     /// `valueType`, ETSI GS CIM 009 v1.9.1 clause 4.5.2); `None` for a relationship, which has none.
     value_type: Option<ValueType>,
-    /// This sub-attribute's own sub-attributes, keyed by name and nested to arbitrary depth.
-    metadata: SubAttributes,
+    /// This sub-attribute's own qualifiers, and its own sub-attributes, keyed by name and nested to
+    /// arbitrary depth.
+    metadata: AttributeMetadata,
 }
 
 impl SubAttribute {
-    /// Builds a Property-family sub-attribute from its declared kind, resolved content, and nested
-    /// sub-attributes. The target type is `None`, since only a relationship carries one.
+    /// Builds a Property-family sub-attribute from its declared kind, resolved content, and own
+    /// metadata. The target type is `None`, since only a relationship carries one.
     #[must_use]
-    pub const fn new(kind: NgsiLdAttributeKind, value: AttributeContent, metadata: SubAttributes) -> SubAttribute {
+    pub const fn new(kind: NgsiLdAttributeKind, value: AttributeContent, metadata: AttributeMetadata) -> SubAttribute {
         SubAttribute {
             kind,
             value,
@@ -80,7 +81,7 @@ impl SubAttribute {
     /// Builds a relationship sub-attribute, carrying the target entity type its `objectType`
     /// serializes to (ETSI GS CIM 009 v1.9.1 clause 4.5.3).
     #[must_use]
-    pub const fn new_relationship(kind: NgsiLdAttributeKind, value: Value, object_type: Option<NameBuf>, metadata: SubAttributes) -> SubAttribute {
+    pub const fn new_relationship(kind: NgsiLdAttributeKind, value: Value, object_type: Option<NameBuf>, metadata: AttributeMetadata) -> SubAttribute {
         SubAttribute {
             kind,
             value: AttributeContent::Value(value),
@@ -93,13 +94,17 @@ impl SubAttribute {
 
 #[cfg(test)]
 mod tests {
-    use crate::{attribute_content::AttributeContent, sub_attribute::SubAttribute};
+    use crate::{
+        attribute_content::AttributeContent,
+        attribute_metadata::AttributeMetadata,
+        qualifier_values::QualifierValues,
+        sub_attribute::{SubAttribute, SubAttributes},
+    };
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ngsi_ld::{
         entity::{attribute::NgsiLdAttributeKind, name::NameBuf, value_type::ValueType},
         value::{json_payload::JsonPayload, types::Value},
     };
-    use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -112,10 +117,11 @@ mod tests {
         let inner = SubAttribute::new(
             NgsiLdAttributeKind::Property,
             AttributeContent::Value(Value::try_from(json!("2026-08-26T00:00:00Z")).unwrap()),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
-        let mut nested = IndexMap::default();
-        nested.insert(name("observedAt"), inner);
+        let mut subs = SubAttributes::default();
+        subs.insert(name("accuracy"), inner);
+        let nested = AttributeMetadata::new(QualifierValues::default(), subs);
         let outer = SubAttribute::new(
             NgsiLdAttributeKind::VocabProperty,
             AttributeContent::Value(Value::try_from(json!("https://example.org/level/high")).unwrap()),
@@ -128,7 +134,7 @@ mod tests {
             &AttributeContent::Value(Value::try_from(json!("https://example.org/level/high")).unwrap())
         );
         assert_eq!(
-            *outer.metadata().get(&name("observedAt")).expect("nested sub-attribute").kind(),
+            *outer.metadata().sub_attributes().get(&name("accuracy")).expect("nested sub-attribute").kind(),
             NgsiLdAttributeKind::Property
         );
     }
@@ -141,7 +147,7 @@ mod tests {
         let sub = SubAttribute::new(
             NgsiLdAttributeKind::GeoProperty,
             AttributeContent::Value(Value::Geospatial(Box::new(geometry.clone()))),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
 
         assert_eq!(sub.value(), &AttributeContent::Value(Value::Geospatial(Box::new(geometry))));
@@ -152,7 +158,7 @@ mod tests {
         let sub = SubAttribute::new(
             NgsiLdAttributeKind::Property,
             AttributeContent::Value(Value::try_from(0.5).unwrap()),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
 
         assert_eq!(sub.object_type(), &None);
@@ -164,7 +170,7 @@ mod tests {
             NgsiLdAttributeKind::Relationship,
             Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap(),
             Some(name("Character")),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
 
         assert_eq!(*sub.kind(), NgsiLdAttributeKind::Relationship);
@@ -180,7 +186,7 @@ mod tests {
         let sub = SubAttribute::new(
             NgsiLdAttributeKind::ListProperty,
             AttributeContent::Value(Value::try_from(json!([1, 2, 3])).unwrap()),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
         let encoded = serde_json::to_string(&sub).expect("serializes");
         let decoded: SubAttribute = serde_json::from_str(&encoded).expect("deserializes");
@@ -191,7 +197,7 @@ mod tests {
     #[test]
     fn a_json_property_sub_attribute_round_trips_through_json_keeping_its_nested_null() {
         let payload = JsonPayload::try_from(json!({"maybe": null})).unwrap();
-        let sub = SubAttribute::new(NgsiLdAttributeKind::JsonProperty, AttributeContent::Json(payload), IndexMap::default());
+        let sub = SubAttribute::new(NgsiLdAttributeKind::JsonProperty, AttributeContent::Json(payload), AttributeMetadata::default());
         let encoded = serde_json::to_string(&sub).expect("serializes");
         let decoded: SubAttribute = serde_json::from_str(&encoded).expect("deserializes");
 
@@ -206,7 +212,7 @@ mod tests {
         let sub = SubAttribute::new(
             NgsiLdAttributeKind::GeoProperty,
             AttributeContent::Value(Value::Geospatial(Box::new(polygon))),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
         let encoded = serde_json::to_string(&sub).expect("serializes");
         let decoded: SubAttribute = serde_json::from_str(&encoded).expect("deserializes");
@@ -220,7 +226,7 @@ mod tests {
             NgsiLdAttributeKind::ListRelationship,
             Value::try_from(json!(["urn:ngsi-ld:Person:1", "urn:ngsi-ld:Person:2"])).unwrap(),
             Some(name("Person")),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
         let encoded = serde_json::to_string(&sub).expect("serializes");
         let decoded: SubAttribute = serde_json::from_str(&encoded).expect("deserializes");
@@ -234,7 +240,7 @@ mod tests {
         let sub = SubAttribute::new(
             NgsiLdAttributeKind::Property,
             AttributeContent::Value(Value::try_from(json!("Pariser Platz")).unwrap()),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         )
         .with_value_type(Some(value_type.clone()));
         let decoded: SubAttribute = serde_json::from_str(&serde_json::to_string(&sub).unwrap()).unwrap();
@@ -248,7 +254,7 @@ mod tests {
         let sub = SubAttribute::new(
             NgsiLdAttributeKind::Property,
             AttributeContent::Value(Value::try_from(json!(1)).unwrap()),
-            IndexMap::default(),
+            AttributeMetadata::default(),
         );
 
         assert_eq!(sub.value_type(), &None);

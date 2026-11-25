@@ -1,5 +1,5 @@
 use crate::error::{CliError, IoAction};
-use cassiopeia_mapping::mapping::Mapping;
+use cassiopeia_mapping_v4::mapping::Mapping;
 use cassiopeia_ngsi_ld::data_model::DataModel;
 use cassiopeia_smart_data_models::{
     catalog::{Caching, Catalog},

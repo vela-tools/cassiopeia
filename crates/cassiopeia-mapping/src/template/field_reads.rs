@@ -12,6 +12,7 @@ use crate::template::{
     field_path::FieldPath,
     lexer::{Lexeme, LexemeKind, Lexer},
     resolver::RECORD_VARIABLE,
+    template_namespaces::TemplateNamespaces,
 };
 
 /// The dotted paths `source` reads from the record, in the order they first appear, each once.
@@ -19,8 +20,9 @@ use crate::template::{
 /// `variables` are the top-level variables Tera reports the template reading. A path read through
 /// the record variable, such as `this.address.city`, is the path beneath it, `address.city`; the
 /// record variable alone, or followed by a bracketed key, reads no path this can name. A path stops
-/// at a bracket, so `codes[0].name` reads `codes`.
-pub(crate) fn field_reads(source: &str, variables: &[&str]) -> Vec<FieldPath> {
+/// at a bracket, so `codes[0].name` reads `codes`. Each path is read under the `namespaces` the
+/// template was compiled under.
+pub(crate) fn field_reads(source: &str, variables: &[&str], namespaces: TemplateNamespaces) -> Vec<FieldPath> {
     let lexemes = Lexer::new(source).map_while(Result::ok).collect::<Vec<Lexeme<'_>>>();
     let mut paths: Vec<FieldPath> = Vec::new();
 
@@ -28,9 +30,9 @@ pub(crate) fn field_reads(source: &str, variables: &[&str]) -> Vec<FieldPath> {
         let last = path_end(&lexemes, start);
         let written = &source[lexemes[start].offset..lexemes[last].end()];
         let path = match written.split_once('.') {
-            Some((RECORD_VARIABLE, beneath)) => FieldPath::in_record(beneath),
-            Some((head, _)) if variables.contains(&head) => FieldPath::new(written),
-            None if written != RECORD_VARIABLE && variables.contains(&written) => FieldPath::new(written),
+            Some((RECORD_VARIABLE, beneath)) => FieldPath::in_record(beneath, namespaces),
+            Some((head, _)) if variables.contains(&head) => FieldPath::new(written, namespaces),
+            None if written != RECORD_VARIABLE && variables.contains(&written) => FieldPath::new(written, namespaces),
             Some(_) | None => continue,
         };
         if !paths.contains(&path) {
@@ -65,11 +67,14 @@ fn path_end(lexemes: &[Lexeme<'_>], start: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use crate::template::{field_path::FieldPath, field_reads::field_reads};
+    use crate::template::{field_path::FieldPath, field_reads::field_reads, template_namespaces::TemplateNamespaces};
     use pretty_assertions::assert_eq;
 
     fn reads(source: &str, variables: &[&str]) -> Vec<String> {
-        field_reads(source, variables).iter().map(FieldPath::to_string).collect()
+        field_reads(source, variables, TemplateNamespaces::V4)
+            .iter()
+            .map(FieldPath::to_string)
+            .collect()
     }
 
     #[test]
@@ -107,7 +112,7 @@ mod tests {
 
     #[test]
     fn a_vars_path_through_the_record_variable_stays_on_the_record() {
-        let paths = field_reads("{{ this.vars.network }}-{{ vars.network }}", &["this", "vars"]);
+        let paths = field_reads("{{ this.vars.network }}-{{ vars.network }}", &["this", "vars"], TemplateNamespaces::V4);
 
         assert_eq!(paths.iter().map(FieldPath::record_key).collect::<Vec<_>>(), [Some("vars"), None]);
     }

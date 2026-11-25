@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-/// Compact identifier for a [`Mapping`](cassiopeia_mapping::mapping::Mapping)
-/// used during resolution.
+/// Compact identifier for a
+/// [`CompiledEntityTemplate`](cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate)
+/// read with one set of run variables, used during resolution.
 ///
-/// The resolver interns each distinct mapping configuration (deduped by
-/// `Arc::as_ptr`) into a [`MappingRegistry`](crate::mapping_registry::MappingRegistry)
-/// and stores its `MappingId` alongside each fragment instead of a per-URN
-/// reference to the full mapping. This cuts the per-entity heap footprint from
-/// O(N) fragments back down to O(M) distinct mappings.
+/// The resolver interns each distinct entity template (deduped by `Arc::as_ptr`) into a
+/// [`MappingRegistry`](crate::mapping_registry::MappingRegistry) and stores its `MappingId` alongside
+/// each fragment instead of a per-URN reference to the full template. This cuts the per-entity heap
+/// footprint from O(N) fragments back down to O(M) distinct templates.
 ///
 /// `MappingId(0)` is reserved as a sentinel for "no fragment stored", returned
 /// by [`EntityStore::assemble_entity`](crate::entity_store::store::EntityStore::assemble_entity)

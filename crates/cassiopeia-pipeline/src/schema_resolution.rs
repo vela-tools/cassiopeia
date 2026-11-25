@@ -60,8 +60,8 @@ pub(crate) fn resolve_custom_schemas(
             continue;
         };
         let base = input_schema_base(&input.mapping_binding);
-        for mapping in router.mappings() {
-            let entity_type = mapping.data_model().entity_type();
+        for template in router.mappings().into_iter().flat_map(|mapping| mapping.own_entities()) {
+            let entity_type = template.entity_type();
             let path = downloader.resolve(source, base, entity_type)?;
             // The map key must own the type name; cloning it once per bound type is unavoidable.
             by_type.insert(entity_type.clone(), path);
@@ -72,8 +72,8 @@ pub(crate) fn resolve_custom_schemas(
     if let Some(source) = global {
         let base = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         for (_, router) in loaded {
-            for mapping in router.mappings() {
-                let entity_type = mapping.data_model().entity_type();
+            for template in router.mappings().into_iter().flat_map(|mapping| mapping.own_entities()) {
+                let entity_type = template.entity_type();
                 if by_type.contains_key(entity_type) {
                     continue;
                 }
@@ -193,7 +193,8 @@ mod tests {
     use cassiopeia_common::{input::Input, schema_source::SchemaSource, user_agent::UserAgent};
     use cassiopeia_expander::router::MappingRouter;
     use cassiopeia_manifest::{input::ManifestInput, mapping_binding::MappingBinding};
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping::template::runner::TemplateRunner;
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use pretty_assertions::assert_eq;
@@ -227,7 +228,7 @@ mod tests {
             r#"{{ version: "v4", dataModel: "{data_model}", identity: {{ entityName: "E-{{{{ id }}}}" }}, attributes: {{ v: {{ source: "{{{{ v }}}}" }} }} }}"#
         );
         let mut runner = TemplateRunner::new();
-        let mapping = Mapping::from_json5(&document, Path::new(mapping_path), &mut runner).unwrap();
+        let mapping = compile(&document, Path::new(mapping_path), &mut runner).unwrap().0;
         (config, MappingRouter::Single(Arc::new(mapping)))
     }
 

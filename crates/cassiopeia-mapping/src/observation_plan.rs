@@ -1,13 +1,28 @@
 use crate::{
-    attribute::{Attribute, Attributes},
+    document::{
+        attribute_declaration::AttributeDeclaration,
+        attribute_instances::AttributeInstances,
+        qualifiers::QualifierDeclaration,
+        template_form::Written,
+        value_declaration::ValueDeclaration,
+        value_part::ValuePart,
+    },
     error::{MappingError, Result},
     observation_slot::{AttributeSlots, SlotIndex},
     observed_template::{ObservedTemplate, ObservedTemplateIndex},
-    template::{TemplateSource, error::TemplateError, resolver::TemplateResolver, runner::TemplateRunner, template_input::TemplateInput},
+    template::{
+        TemplateSource,
+        error::TemplateError,
+        resolver::TemplateResolver,
+        runner::TemplateRunner,
+        template_input::TemplateInput,
+        template_namespaces::TemplateNamespaces,
+    },
     template_location::TemplateLocation,
     template_site::TemplateSite,
 };
 use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::omitted_nulls::OmittedNulls};
+use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use smallvec::SmallVec;
 use std::{path::Path, result, sync::Arc};
@@ -59,11 +74,9 @@ struct TemplateTable {
 }
 
 impl TemplateTable {
-    /// Notes that the `observedAt` sub-attribute `observed_at`, qualifying the top-level attribute
-    /// `attribute`, reads its template, and returns the template's index, or `None` when the
-    /// sub-attribute declares no template.
-    fn note(&mut self, attribute: &NameBuf, observed_at: &Attribute) -> Option<ObservedTemplateIndex> {
-        let source = observed_at.declared_source()?;
+    /// Notes that an `observedAt` qualifying the top-level attribute `attribute` reads `source`, and
+    /// returns the template's index.
+    fn note_source(&mut self, attribute: &NameBuf, source: TemplateSource) -> ObservedTemplateIndex {
         let index = if let Some(index) = self.entries.iter().position(|(known, _)| *known == source) {
             index
         } else {
@@ -74,72 +87,115 @@ impl TemplateTable {
             // The table owns the name past the walk that borrows the mapping's attributes.
             attributes.push(attribute.clone());
         }
-        Some(ObservedTemplateIndex::new(index))
+        ObservedTemplateIndex::new(index)
     }
 
-    /// Notes every `observedAt` declared on `declaration` or anything nested beneath it, all of
+    /// Notes the `observedAt` the qualifier `observed_at`, qualifying the top-level attribute
+    /// `attribute`, reads, and returns the template's index, or `None` when it reads none.
+    fn note_qualifier(&mut self, attribute: &NameBuf, observed_at: Option<&QualifierDeclaration<Written>>) -> Option<ObservedTemplateIndex> {
+        Some(self.note_source(attribute, observed_template(observed_at?.value())?))
+    }
+
+    /// Notes every `observedAt` the sub-attributes of `declaration` declare, to any depth, all of
     /// which qualify the top-level attribute `attribute`.
-    fn note_beneath(&mut self, attribute: &NameBuf, declaration: &Attribute) {
-        for nested in declaration.iter_recursive() {
-            if let Some((_, observed_at)) = nested.observed_at() {
-                self.note(attribute, observed_at);
-            }
+    fn note_sub_attributes(&mut self, attribute: &NameBuf, declaration: &AttributeDeclaration<Written>) {
+        for sub in declaration.sub_attributes().values() {
+            self.note_qualifier(attribute, sub.qualifiers().observed_at().as_ref());
+            self.note_sub_attributes(attribute, sub);
         }
     }
 
-    /// Notes every `observedAt` the top-level attribute `name` declares, and returns the templates it
-    /// and its instances carry as their own.
-    fn note_attribute(&mut self, name: &NameBuf, attribute: &Attribute) -> AttributeTemplates {
-        let shared = attribute.observed_at().and_then(|(_, observed_at)| self.note(name, observed_at));
-        // The attribute's own `observedAt` was noted above; the walk notes what is nested beneath it.
-        for nested in attribute.iter_recursive().skip(1) {
-            if let Some((_, observed_at)) = nested.observed_at() {
-                self.note(name, observed_at);
+    /// Notes every `observedAt` the top-level attribute `name` declares, and returns the templates
+    /// its declaration, or each of its instances, carries as its own.
+    fn note_declarations(&mut self, name: &NameBuf, instances: &AttributeInstances<Written>) -> AttributeTemplates {
+        match instances {
+            AttributeInstances::Single(declaration) => {
+                let own = self.note_qualifier(name, declaration.qualifiers().observed_at().as_ref());
+                self.note_sub_attributes(name, declaration);
+                AttributeTemplates {
+                    declaration: own,
+                    instances: Vec::new(),
+                }
+            }
+            AttributeInstances::Multiple(instances) => {
+                let instances = instances
+                    .iter()
+                    .map(|instance| {
+                        let own = self.note_qualifier(name, instance.qualifiers().observed_at().as_ref());
+                        self.note_sub_attributes(name, instance);
+                        own
+                    })
+                    .collect();
+                AttributeTemplates { declaration: None, instances }
             }
         }
-        let Some(instances) = attribute.instances() else {
-            return AttributeTemplates {
-                declaration: shared,
-                instances: Vec::new(),
-            };
-        };
-        let instances = instances
-            .iter()
-            .map(|instance| {
-                let properties = instance.properties().as_ref();
-                let own = properties
-                    .and_then(|properties| properties.get("observedAt"))
-                    .and_then(|observed_at| self.note(name, observed_at));
-                for property in properties.into_iter().flat_map(Attributes::values) {
-                    self.note_beneath(name, property);
-                }
-                own.or(shared)
-            })
-            .collect();
-        AttributeTemplates { declaration: None, instances }
+    }
+}
+
+/// The template an `observedAt` reads its instant with: its template, or the JSON text of any other
+/// value it declares, so an epoch written as a number reads as one; one built member by member reads
+/// none.
+fn observed_template(value: &ValueDeclaration<Written>) -> Option<TemplateSource> {
+    match value {
+        ValueDeclaration::Template(template) => Some(template.clone()),
+        ValueDeclaration::Literal(literal) => Some(TemplateSource::new(literal.to_string())),
+        ValueDeclaration::Parts(parts) => {
+            let parts = parts
+                .iter()
+                .map(|part| match part {
+                    ValuePart::Template(template) => JsonValue::String(template.as_str().to_owned()),
+                    // The JSON text is built from the parts the declaration owns.
+                    ValuePart::Literal(literal) => literal.clone(),
+                })
+                .collect();
+            Some(TemplateSource::new(JsonValue::Array(parts).to_string()))
+        }
+        ValueDeclaration::Members(_) => None,
     }
 }
 
 impl ObservationPlan {
-    /// The plan of a mapping declaring `attributes`, compiling each distinct `observedAt` template
-    /// once against `runner`. `origin` names the mapping document in a compile error.
+    /// The plan of an entity template declaring `attributes`, compiling each distinct `observedAt`
+    /// template once against `runner`, under `namespaces`. `origin` names the mapping document in a
+    /// compile error.
+    ///
+    /// An attribute's own `observedAt` ranks it, and each instance's ranks that instance; every
+    /// `observedAt` its sub-attributes declare, to any depth, is a template of the plan.
     ///
     /// # Errors
     /// Returns [`MappingError::UncompilableTemplate`] when an `observedAt` template cannot be
     /// compiled.
-    pub fn new(attributes: &Attributes, origin: &Path, runner: &mut TemplateRunner) -> Result<ObservationPlan> {
+    pub fn of_declarations(
+        attributes: &IndexMap<NameBuf, AttributeInstances<Written>>,
+        namespaces: TemplateNamespaces,
+        origin: &Path,
+        runner: &mut TemplateRunner,
+    ) -> Result<ObservationPlan> {
         let mut table = TemplateTable::default();
-        let per_attribute: Vec<AttributeTemplates> = attributes.iter().map(|(name, attribute)| table.note_attribute(name, attribute)).collect();
+        let per_attribute = attributes.iter().map(|(name, instances)| table.note_declarations(name, instances)).collect();
+        ObservationPlan::compiled(table, per_attribute, namespaces, origin, runner)
+    }
 
+    /// The plan compiling the templates `table` noted under `namespaces` and numbering the slots of
+    /// `per_attribute`.
+    fn compiled(
+        table: TemplateTable,
+        per_attribute: Vec<AttributeTemplates>,
+        namespaces: TemplateNamespaces,
+        origin: &Path,
+        runner: &mut TemplateRunner,
+    ) -> Result<ObservationPlan> {
         let location = TemplateLocation::new(Arc::from(origin), TemplateSite::ObservedAt);
         let templates = table
             .entries
             .into_iter()
             .map(|(source, attributes)| {
-                let compiled = runner.compile(&source, &location).map_err(|error| MappingError::UncompilableTemplate {
-                    location: location.clone(),
-                    source: error,
-                })?;
+                let compiled = runner
+                    .compile(&source, &location, namespaces)
+                    .map_err(|error| MappingError::UncompilableTemplate {
+                        location: location.clone(),
+                        source: error,
+                    })?;
                 Ok(ObservedTemplate::new(source, compiled, attributes))
             })
             .collect::<Result<Vec<ObservedTemplate>>>()?;
@@ -214,164 +270,5 @@ impl ObservationPlan {
             .iter()
             .map(|template| resolver.resolve(template.compiled(), input, &mut OmittedNulls::default()))
             .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{
-        attribute::Attributes,
-        observation_plan::ObservationPlan,
-        observation_slot::{AttributeSlots, SlotIndex},
-        observed_template::ObservedTemplateIndex,
-        template::{TemplateSource, run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
-        template_site::TemplateSite,
-    };
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
-    use pretty_assertions::assert_eq;
-    use serde_json::json;
-    use std::path::Path;
-
-    fn name(value: &str) -> NameBuf {
-        NameBuf::new(value).unwrap()
-    }
-
-    fn plan(attributes: &str) -> (ObservationPlan, TemplateRunner) {
-        let attributes: Attributes = serde_json5::from_str(attributes).unwrap();
-        let mut runner = TemplateRunner::new();
-        (ObservationPlan::new(&attributes, Path::new("sensor.json5"), &mut runner).unwrap(), runner)
-    }
-
-    fn sources(plan: &ObservationPlan) -> Vec<String> {
-        plan.templates().iter().map(|template| template.source().to_string()).collect()
-    }
-
-    #[test]
-    fn a_template_shared_by_two_attributes_is_one_template_and_no_slot() {
-        let (plan, _) = plan(
-            r#"{
-                reading: { source: "{{ r }}", properties: { observedAt: { source: "{{ time }}" } } },
-                status: { source: "{{ s }}", properties: { observedAt: { source: "{{ time }}" } } },
-            }"#,
-        );
-
-        assert!(plan.is_temporal());
-        assert_eq!(sources(&plan), ["{{ time }}"]);
-        assert_eq!(plan.templates()[0].attributes(), [name("reading"), name("status")]);
-        assert_eq!(plan.slot_templates(), &[]);
-        assert_eq!(plan.slots_of(0), None);
-    }
-
-    #[test]
-    fn two_distinct_templates_rank_their_attributes_in_a_slot_each_and_leave_the_rest_unranked() {
-        let (plan, _) = plan(
-            r#"{
-                reading: { source: "{{ r }}", properties: { observedAt: { source: "{{ read_time }}" } } },
-                status: { source: "{{ s }}", properties: { observedAt: { source: "{{ status_time }}" } } },
-                name: { source: "{{ name }}" },
-            }"#,
-        );
-
-        assert_eq!(sources(&plan), ["{{ read_time }}", "{{ status_time }}"]);
-        assert_eq!(plan.slot_templates(), &[ObservedTemplateIndex::new(0), ObservedTemplateIndex::new(1)]);
-        assert_eq!(plan.slots_of(0), Some(&AttributeSlots::new(Some(SlotIndex::new(0)), Vec::new())));
-        assert_eq!(plan.slots_of(1), Some(&AttributeSlots::new(Some(SlotIndex::new(1)), Vec::new())));
-        assert_eq!(plan.slots_of(2), Some(&AttributeSlots::new(None, Vec::new())));
-    }
-
-    #[test]
-    fn each_instance_is_ranked_by_its_own_template_or_else_the_attribute_s() {
-        let (plan, _) = plan(
-            r#"{
-                forecast: {
-                    properties: { observedAt: { source: "{{ tc }}" } },
-                    instances: [
-                        { source: "{{ a }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:a" }, observedAt: { source: "{{ ta }}" } } },
-                        { source: "{{ b }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:b" }, observedAt: { source: "{{ tb }}" } } },
-                        { source: "{{ c }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:c" } } },
-                    ],
-                },
-            }"#,
-        );
-
-        assert_eq!(sources(&plan), ["{{ tc }}", "{{ ta }}", "{{ tb }}"]);
-        assert_eq!(
-            plan.slot_templates(),
-            &[ObservedTemplateIndex::new(1), ObservedTemplateIndex::new(2), ObservedTemplateIndex::new(0)]
-        );
-        assert_eq!(
-            plan.slots_of(0),
-            Some(&AttributeSlots::new(
-                None,
-                vec![Some(SlotIndex::new(0)), Some(SlotIndex::new(1)), Some(SlotIndex::new(2))]
-            ))
-        );
-    }
-
-    #[test]
-    fn an_observed_at_declared_only_on_an_instance_makes_the_mapping_temporal() {
-        let (plan, _) = plan(r#"{ reading: { instances: [{ source: "{{ a }}", properties: { observedAt: { source: "{{ ta }}" } } }] } }"#);
-
-        assert!(plan.is_temporal());
-        assert_eq!(sources(&plan), ["{{ ta }}"]);
-        assert_eq!(plan.templates()[0].attributes(), [name("reading")]);
-    }
-
-    #[test]
-    fn an_observed_at_declared_only_on_a_sub_attribute_is_one_template_and_no_slot() {
-        let (plan, _) =
-            plan(r#"{ reading: { source: "{{ r }}", properties: { accuracy: { source: "{{ a }}", properties: { observedAt: { source: "{{ ta }}" } } } } } }"#);
-
-        assert!(plan.is_temporal());
-        assert_eq!(sources(&plan), ["{{ ta }}"]);
-        assert_eq!(plan.slot_templates(), &[]);
-    }
-
-    #[test]
-    fn a_mapping_without_observed_at_is_not_temporal() {
-        let (plan, _) = plan(r#"{ reading: { source: "{{ r }}" } }"#);
-
-        assert!(!plan.is_temporal());
-        assert_eq!(plan.templates().len(), 0);
-    }
-
-    #[test]
-    fn one_template_written_twice_is_one_template() {
-        let (plan, _) = plan(
-            r#"{
-                reading: { source: "{{ r }}", properties: { observedAt: { source: "{{ time }}" } } },
-                status: { instances: [{ source: "{{ s }}", properties: { observedAt: { source: "{{ time }}" } } }] },
-            }"#,
-        );
-
-        assert_eq!(sources(&plan), ["{{ time }}"]);
-        assert_eq!(plan.templates()[0].source(), &TemplateSource::new("{{ time }}"));
-    }
-
-    #[test]
-    fn every_template_renders_once_per_record_and_a_failing_one_leaves_the_others_rendered() {
-        let (plan, runner) = plan(
-            r#"{
-                reading: { source: "{{ r }}", properties: { observedAt: { source: "{{ read_time }}" } } },
-                status: { source: "{{ s }}", properties: { observedAt: { source: "{{ status_time | trim }}" } } },
-            }"#,
-        );
-        let record = json!({"read_time": "2026-03-01T11:00:00Z", "status_time": null});
-
-        let rendered = plan.observe(&runner.resolver(), TemplateInput::new(&record, &RunVariables::none()));
-
-        assert_eq!(rendered.len(), 2);
-        assert_eq!(rendered[0].as_ref().ok(), Some(&json!("2026-03-01T11:00:00Z")));
-        assert!(matches!(&rendered[1], Err(error) if error.location.site == TemplateSite::ObservedAt));
-    }
-
-    #[test]
-    fn an_uncompilable_template_is_refused_naming_the_document() {
-        let attributes: Attributes =
-            serde_json5::from_str(r#"{ reading: { source: "{{ r }}", properties: { observedAt: { source: "{{ ts | upper " } } } }"#).unwrap();
-
-        let error = ObservationPlan::new(&attributes, Path::new("sensor.json5"), &mut TemplateRunner::new()).unwrap_err();
-
-        assert!(error.to_string().contains("sensor.json5"), "{error}");
     }
 }

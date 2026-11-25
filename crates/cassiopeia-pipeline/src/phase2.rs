@@ -99,19 +99,11 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use cassiopeia_common::representation::NgsiLdRepresentation;
-    use cassiopeia_expander::{
-        compiler::ExpanderCompiler,
-        expander::Expander,
-        expansion_losses::ExpansionLosses,
-        generic::GenericExpander,
-        router::MappingRouter,
-    };
+    use cassiopeia_expander::{expander::Expander, expansion_losses::ExpansionLosses, generic::GenericExpander, router::MappingRouter};
     use cassiopeia_extractor::{dropped_attributes::DroppedAttributes, entity_extractor::EntityExtractor, extractor::Extractor};
     use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, record::Record, source_position::SourcePosition};
-    use cassiopeia_mapping::{
-        mapping::Mapping,
-        template::{run_variables::RunVariables, runner::TemplateRunner},
-    };
+    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::{
         NgsiLdEntity,
         attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper},
@@ -141,7 +133,7 @@ mod tests {
         // via `drive_assembly`, the way `spawn_assembler_thread` consumes it.
         let mut runner = TemplateRunner::new();
         let document = r#"{ version: "v4", dataModel: "AirQualityObserved", identity: { entityName: "Station-{{ id }}" }, attributes: { temperature: { source: "{{ temperature }}" } } }"#;
-        let mapping = Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap());
+        let mapping = Arc::clone(compile(document, Path::new("test.json5"), &mut runner).unwrap().0.entities().last().unwrap());
         let resolver = runner.resolver();
         let fragment_resolver = FragmentResolver::new(Box::new(DashMapLatestEntityStore::new()), Box::new(DashMapRelationshipStore::new()), resolver);
 
@@ -195,8 +187,7 @@ mod tests {
     /// metadata, and the transformer builds the NGSI-LD attribute.
     fn route_through_the_stages(document: &str, record: Value) -> NgsiLdEntity {
         let mut runner = TemplateRunner::new();
-        let mut mapping = Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap();
-        ExpanderCompiler::compile(&mut mapping, Path::new("test.json5"), &mut runner).unwrap();
+        let mapping = compile(document, Path::new("test.json5"), &mut runner).unwrap().0;
         let mapping = Arc::new(mapping);
         let resolver = runner.resolver();
         let Value::Object(data) = record else {

@@ -1,13 +1,16 @@
 use crate::{
-    conversion::value_reading::ValueReading,
+    conversion::{
+        property_conversion::PropertyConversion,
+        value_reading::{IdentifierReading, ValueReading},
+    },
     reading::value_refusal::ValueRefusal,
     template::{
         filter::{ascii_id::ascii_id_of, reading::read_as, tokens::collect_tokens},
         reading_log,
         registrar::Registrar,
     },
-    transformation::Transformation,
 };
+use cassiopeia_geometry::target::GeometryTarget;
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
 use std::borrow::Cow;
@@ -64,35 +67,35 @@ enum FilterWork {
     Clean,
     /// Splits the value into identifiers.
     Split,
-    /// Reads the value as the transformation does.
-    Read(Transformation),
+    /// Reads the value as a `Property` declaring this reading reads its value.
+    Read(PropertyConversion),
 }
 
 impl DirectFilter {
-    /// What this filter does, the one place each reading filter is tied to its transformation.
+    /// What this filter does, the one place each reading filter is tied to its reading.
     const fn work(self) -> FilterWork {
         match self {
             DirectFilter::AsciiId => FilterWork::Clean,
             DirectFilter::Tokens => FilterWork::Split,
-            DirectFilter::AsString => FilterWork::Read(Transformation::String),
-            DirectFilter::AsNumber => FilterWork::Read(Transformation::Float),
-            DirectFilter::AsInteger => FilterWork::Read(Transformation::Integer),
-            DirectFilter::AsBoolean => FilterWork::Read(Transformation::Boolean),
-            DirectFilter::AsJson => FilterWork::Read(Transformation::Json),
-            DirectFilter::AsArray => FilterWork::Read(Transformation::Array),
-            DirectFilter::AsObject => FilterWork::Read(Transformation::Object),
-            DirectFilter::AsIri => FilterWork::Read(Transformation::Iri),
-            DirectFilter::AsUrn => FilterWork::Read(Transformation::Urn),
-            DirectFilter::AsGeometry => FilterWork::Read(Transformation::Geometry),
+            DirectFilter::AsString => FilterWork::Read(PropertyConversion::One(ValueReading::Text)),
+            DirectFilter::AsNumber => FilterWork::Read(PropertyConversion::One(ValueReading::Float)),
+            DirectFilter::AsInteger => FilterWork::Read(PropertyConversion::One(ValueReading::Integer)),
+            DirectFilter::AsBoolean => FilterWork::Read(PropertyConversion::One(ValueReading::Boolean)),
+            DirectFilter::AsJson => FilterWork::Read(PropertyConversion::One(ValueReading::Json)),
+            DirectFilter::AsArray => FilterWork::Read(PropertyConversion::Array),
+            DirectFilter::AsObject => FilterWork::Read(PropertyConversion::One(ValueReading::Object)),
+            DirectFilter::AsIri => FilterWork::Read(PropertyConversion::One(ValueReading::Identifier(IdentifierReading::Iri))),
+            DirectFilter::AsUrn => FilterWork::Read(PropertyConversion::One(ValueReading::Identifier(IdentifierReading::Urn))),
+            DirectFilter::AsGeometry => FilterWork::Read(PropertyConversion::One(ValueReading::Geometry(GeometryTarget::Preserve))),
         }
     }
 
-    /// The transformation a reading filter reads like, or `None` for `ascii_id` and `tokens`, which
-    /// read no value the way a transformation does.
+    /// The reading a reading filter reads its value with, as a `Property` declaring it reads its
+    /// value, or `None` for `ascii_id` and `tokens`, which read no value that way.
     #[must_use]
-    pub const fn transformation(self) -> Option<Transformation> {
+    pub const fn reading(self) -> Option<PropertyConversion> {
         match self.work() {
-            FilterWork::Read(transformation) => Some(transformation),
+            FilterWork::Read(reading) => Some(reading),
             FilterWork::Clean | FilterWork::Split => None,
         }
     }
@@ -113,7 +116,7 @@ impl DirectFilter {
                 Ok(JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect()))
             }
             // A reading consumes the value it reads, and the record keeps its own.
-            FilterWork::Read(transformation) => read_as(transformation, value.into_owned(), omitted),
+            FilterWork::Read(reading) => read_as(reading, value.into_owned(), omitted),
         }
     }
 
@@ -124,7 +127,7 @@ impl DirectFilter {
     #[must_use]
     pub const fn keeps_empty_text(self) -> bool {
         match self.work() {
-            FilterWork::Read(transformation) => matches!(ValueReading::of(transformation), Some(ValueReading::Text)),
+            FilterWork::Read(reading) => matches!(reading, PropertyConversion::One(ValueReading::Text)),
             FilterWork::Clean | FilterWork::Split => false,
         }
     }
@@ -167,14 +170,18 @@ pub fn register(registrar: &mut Registrar) {
 #[cfg(test)]
 mod tests {
     use crate::{
+        conversion::{
+            property_conversion::PropertyConversion,
+            value_reading::{IdentifierReading, ValueReading},
+        },
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         template::{
             filter::direct_filter::{DirectFilter, register},
             reading_log::during,
             registrar::Registrar,
         },
-        transformation::Transformation,
     };
+    use cassiopeia_geometry::target::GeometryTarget;
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
@@ -270,22 +277,31 @@ mod tests {
     }
 
     #[test]
-    fn each_reading_filter_reads_like_one_transformation() {
-        for (filter, transformation) in [
+    fn each_reading_filter_reads_like_one_property_reading() {
+        for (filter, reading) in [
             (DirectFilter::AsciiId, None),
             (DirectFilter::Tokens, None),
-            (DirectFilter::AsString, Some(Transformation::String)),
-            (DirectFilter::AsNumber, Some(Transformation::Float)),
-            (DirectFilter::AsInteger, Some(Transformation::Integer)),
-            (DirectFilter::AsBoolean, Some(Transformation::Boolean)),
-            (DirectFilter::AsJson, Some(Transformation::Json)),
-            (DirectFilter::AsArray, Some(Transformation::Array)),
-            (DirectFilter::AsObject, Some(Transformation::Object)),
-            (DirectFilter::AsIri, Some(Transformation::Iri)),
-            (DirectFilter::AsUrn, Some(Transformation::Urn)),
-            (DirectFilter::AsGeometry, Some(Transformation::Geometry)),
+            (DirectFilter::AsString, Some(PropertyConversion::One(ValueReading::Text))),
+            (DirectFilter::AsNumber, Some(PropertyConversion::One(ValueReading::Float))),
+            (DirectFilter::AsInteger, Some(PropertyConversion::One(ValueReading::Integer))),
+            (DirectFilter::AsBoolean, Some(PropertyConversion::One(ValueReading::Boolean))),
+            (DirectFilter::AsJson, Some(PropertyConversion::One(ValueReading::Json))),
+            (DirectFilter::AsArray, Some(PropertyConversion::Array)),
+            (DirectFilter::AsObject, Some(PropertyConversion::One(ValueReading::Object))),
+            (
+                DirectFilter::AsIri,
+                Some(PropertyConversion::One(ValueReading::Identifier(IdentifierReading::Iri))),
+            ),
+            (
+                DirectFilter::AsUrn,
+                Some(PropertyConversion::One(ValueReading::Identifier(IdentifierReading::Urn))),
+            ),
+            (
+                DirectFilter::AsGeometry,
+                Some(PropertyConversion::One(ValueReading::Geometry(GeometryTarget::Preserve))),
+            ),
         ] {
-            assert_eq!(filter.transformation(), transformation, "{filter}");
+            assert_eq!(filter.reading(), reading, "{filter}");
         }
     }
 

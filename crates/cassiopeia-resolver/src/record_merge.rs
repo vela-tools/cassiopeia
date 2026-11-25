@@ -1,5 +1,5 @@
 use crate::field_path::FieldPath;
-use cassiopeia_mapping::{mapping::Mapping, mapping_role::MappingRole};
+use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use std::num::NonZeroU64;
 use urn_rs::Urn;
@@ -25,19 +25,19 @@ pub struct RecordMerge {
 }
 
 impl RecordMerge {
-    /// Finds the record merge among the contributions to one id: each a mapping, how many of its
-    /// records resolved to the id, and the earliest field those records disagreed on.
+    /// Finds the record merge among the contributions to one id: each an entity template, how many
+    /// of its records resolved to the id, and the earliest field those records disagreed on.
     ///
-    /// Only the records of a mapping that [merges records](RecordMerge::counts_records_of) count, and
-    /// only when they disagreed: several mappings contributing to one id are a join, deliberate by
-    /// construction, and each mapping's records are compared only with one another. The merge stands
-    /// for every record of the disagreeing mappings, under the entity type of the first of them, and
-    /// names the earliest field any of them disagreed on.
+    /// Only the records of a template that [merges records](RecordMerge::counts_records_of) count,
+    /// and only when they disagreed: several templates contributing to one id are a join, deliberate
+    /// by construction, and each template's records are compared only with one another. The merge
+    /// stands for every record of the disagreeing templates, under the entity type of the first of
+    /// them, and names the earliest field any of them disagreed on.
     #[must_use]
-    pub fn among<'a>(id: &Urn, contributions: impl IntoIterator<Item = (&'a Mapping, NonZeroU64, Option<FieldPath>)>) -> Option<RecordMerge> {
+    pub fn among<'a>(id: &Urn, contributions: impl IntoIterator<Item = (&'a CompiledEntityTemplate, NonZeroU64, Option<FieldPath>)>) -> Option<RecordMerge> {
         let mut merge: Option<RecordMerge> = None;
-        for (mapping, records, conflict) in contributions {
-            let Some(field) = conflict.filter(|_| RecordMerge::counts_records_of(mapping)) else {
+        for (template, records, conflict) in contributions {
+            let Some(field) = conflict.filter(|_| RecordMerge::counts_records_of(template)) else {
                 continue;
             };
             match &mut merge {
@@ -49,9 +49,9 @@ impl RecordMerge {
                 }
                 None => {
                     merge = Some(RecordMerge {
-                        // The merge outlives the borrowed id and mapping the assembly scan holds.
+                        // The merge outlives the borrowed id and template the assembly scan holds.
                         id: id.clone(),
-                        entity_type: mapping.data_model().entity_type().clone(),
+                        entity_type: template.entity_type().clone(),
                         records,
                         field,
                     });
@@ -61,29 +61,31 @@ impl RecordMerge {
         merge
     }
 
-    /// Whether several of `mapping`'s records resolving to one id is a merge worth reporting.
+    /// Whether several of `template`'s records resolving to one id is a merge worth reporting.
     ///
-    /// Two kinds of mapping fold many records into one entity on purpose. A temporal mapping (one
-    /// declaring `observedAt`) reads each record as one observation of the entity: the current-state
-    /// store keeps each attribute from the record observed last and the series store keeps them all
-    /// (ETSI GS CIM 009 v1.9.1 clause 4.5.5 with 5.2.20). A `syntheticEntity` emits the entity a record names, which every record
-    /// naming the same target names too. Every other mapping's records each describe an entity of
-    /// their own, so a second record disagreeing on the same id is reported.
+    /// Two kinds of entity template fold many records into one entity on purpose. A temporal
+    /// template (one declaring `observedAt`) reads each record as one observation of the entity: the
+    /// current-state store keeps each attribute from the record observed last and the series store
+    /// keeps them all (ETSI GS CIM 009 v1.9.1 clause 4.5.5 with 5.2.20). A mapping format v4
+    /// `syntheticEntity`, a template with a declarer, emits the entity a record names, which every
+    /// record naming the same target names too. Every other template's records each describe an
+    /// entity of their own, so a second record disagreeing on the same id is reported.
     #[must_use]
-    pub fn counts_records_of(mapping: &Mapping) -> bool {
-        match mapping.role() {
-            MappingRole::Document => !mapping.is_temporal(),
-            MappingRole::Synthetic => false,
-        }
+    pub fn counts_records_of(template: &CompiledEntityTemplate) -> bool {
+        template.declarer().is_none() && !template.is_temporal()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{field_path::FieldPath, record_merge::RecordMerge};
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping::{
+        compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping},
+        template::runner::TemplateRunner,
+    };
+    use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
-    use std::{num::NonZeroU64, path::Path};
+    use std::{num::NonZeroU64, path::Path, sync::Arc};
     use urn_rs::Urn;
 
     const STATIC: &str = r#"{
@@ -114,8 +116,13 @@ mod tests {
         },
     }"#;
 
-    fn mapping(document: &str) -> Mapping {
-        Mapping::from_json5(document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap()
+    fn compiled(document: &str) -> CompiledMapping {
+        compile(document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap().0
+    }
+
+    /// The template a mapping's own entity is produced by, which comes after every synthetic one.
+    fn main_template(document: &str) -> Arc<CompiledEntityTemplate> {
+        Arc::clone(compiled(document).entities().last().unwrap())
     }
 
     fn records(count: u64) -> NonZeroU64 {
@@ -132,9 +139,9 @@ mod tests {
 
     #[test]
     fn disagreeing_records_of_one_static_mapping_are_a_merge_naming_the_field() {
-        let static_mapping = mapping(STATIC);
+        let static_mapping = main_template(STATIC);
 
-        let merge = RecordMerge::among(&station(), [(&static_mapping, records(2), Some(field("temperature")))]).unwrap();
+        let merge = RecordMerge::among(&station(), [(&*static_mapping, records(2), Some(field("temperature")))]).unwrap();
 
         assert_eq!(merge.id, station());
         assert_eq!(merge.entity_type.as_str(), "Station");
@@ -144,19 +151,19 @@ mod tests {
 
     #[test]
     fn records_of_one_static_mapping_that_never_disagreed_are_no_merge() {
-        let static_mapping = mapping(STATIC);
+        let static_mapping = main_template(STATIC);
 
-        assert_eq!(RecordMerge::among(&station(), [(&static_mapping, records(5), None)]), None);
+        assert_eq!(RecordMerge::among(&station(), [(&*static_mapping, records(5), None)]), None);
     }
 
     #[test]
     fn a_join_whose_one_side_disagrees_counts_only_that_side() {
-        let joined = mapping(STATIC);
-        let disagreeing = mapping(STATIC);
+        let joined = main_template(STATIC);
+        let disagreeing = main_template(STATIC);
 
         let merge = RecordMerge::among(
             &station(),
-            [(&joined, records(1), None), (&disagreeing, records(3), Some(field("temperature")))],
+            [(&*joined, records(1), None), (&*disagreeing, records(3), Some(field("temperature")))],
         )
         .unwrap();
 
@@ -165,10 +172,10 @@ mod tests {
 
     #[test]
     fn two_disagreeing_mappings_name_the_earliest_field_either_disagreed_on() {
-        let first = mapping(STATIC);
-        let second = mapping(STATIC);
+        let first = main_template(STATIC);
+        let second = main_template(STATIC);
 
-        let merge = RecordMerge::among(&station(), [(&first, records(2), Some(field("z"))), (&second, records(2), Some(field("a")))]).unwrap();
+        let merge = RecordMerge::among(&station(), [(&*first, records(2), Some(field("z"))), (&*second, records(2), Some(field("a")))]).unwrap();
 
         assert_eq!(merge.records.get(), 4);
         assert_eq!(merge.field.to_string(), "a");
@@ -176,21 +183,28 @@ mod tests {
 
     #[test]
     fn a_temporal_mapping_folding_many_observations_is_no_merge() {
-        let temporal = mapping(TEMPORAL);
+        let temporal = main_template(TEMPORAL);
 
-        assert_eq!(RecordMerge::among(&station(), [(&temporal, records(12), Some(field("temperature")))]), None);
+        assert_eq!(RecordMerge::among(&station(), [(&*temporal, records(12), Some(field("temperature")))]), None);
     }
 
     #[test]
     fn a_synthetic_entity_named_by_many_records_is_no_merge() {
-        let mountain = mapping(WITH_SYNTHETIC);
-        let country = mountain
-            .attributes()
-            .values()
-            .find_map(|attribute| attribute.synthetic_entity().as_deref())
-            .unwrap();
+        let mountain = compiled(WITH_SYNTHETIC);
+        let country = mountain.entities().iter().find(|template| template.declarer().is_some()).unwrap();
         let nepal: Urn = "urn:ngsi-ld:Country:Nepal".parse().unwrap();
 
-        assert_eq!(RecordMerge::among(&nepal, [(country, records(14), Some(field("name")))]), None);
+        assert_eq!(RecordMerge::among(&nepal, [(&**country, records(14), Some(field("name")))]), None);
+    }
+
+    #[test]
+    fn the_entity_declaring_a_synthetic_entity_still_counts_its_disagreeing_records() {
+        let mountain = main_template(WITH_SYNTHETIC);
+        let everest: Urn = "urn:ngsi-ld:Mountain:Everest".parse().unwrap();
+
+        let merge = RecordMerge::among(&everest, [(&*mountain, records(2), Some(field("country")))]).unwrap();
+
+        assert_eq!(merge.entity_type.as_str(), "Mountain");
+        assert_eq!(merge.records.get(), 2);
     }
 }

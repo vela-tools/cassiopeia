@@ -29,7 +29,8 @@ pub(crate) fn report_unreadable_observations(sink: &dyn DiagnosticSink, unreadab
 mod tests {
     use crate::{stages::unreadable_observation_report::report_unreadable_observations, test_reporter::RecordingReporter};
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, transform_code::TransformCode};
-    use cassiopeia_mapping::{mapping::Mapping, observed_at::ObservedAt, observed_template::ObservedTemplateIndex, template::runner::TemplateRunner};
+    use cassiopeia_mapping::{observed_at::ObservedAt, observed_template::ObservedTemplateIndex, template::runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_resolver::{entity_store::discarded_timestamps::UnreadableDiscards, mapping_id::MappingId, unreadable_observations::UnreadableObservations};
     use pretty_assertions::assert_eq;
     use std::{num::NonZeroU64, path::Path, sync::Arc};
@@ -47,7 +48,14 @@ mod tests {
     }"#;
 
     fn unreadable(records: u64) -> UnreadableObservations {
-        let mapping = Arc::new(Mapping::from_json5(SENSOR, Path::new("sensor.json5"), &mut TemplateRunner::new()).unwrap());
+        let mapping = Arc::clone(
+            compile(SENSOR, Path::new("sensor.json5"), &mut TemplateRunner::new())
+                .unwrap()
+                .0
+                .entities()
+                .last()
+                .unwrap(),
+        );
         let mut unreadable = UnreadableObservations::new();
         unreadable.record(
             MappingId::new(1),

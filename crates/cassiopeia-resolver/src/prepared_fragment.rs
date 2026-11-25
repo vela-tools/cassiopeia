@@ -13,7 +13,11 @@ use cassiopeia_ir::{
     mapped::Mapped,
     source_position::SourcePosition,
 };
-use cassiopeia_mapping::{mapping::Mapping, observation_plan::RenderedObservations, template::template_input::TemplateInput};
+use cassiopeia_mapping::{
+    compiled::compiled_entity_template::CompiledEntityTemplate,
+    observation_plan::RenderedObservations,
+    template::template_input::TemplateInput,
+};
 use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -37,7 +41,7 @@ pub(crate) struct PreparedFragment {
     /// The entity's `expiresAt`, when one was resolved.
     pub(crate) expires_at: Option<DateTime<Utc>>,
     /// The mapping that produced the fragment, whose read set the entity write borrows.
-    pub(crate) mapping: Arc<Mapping>,
+    pub(crate) mapping: Arc<CompiledEntityTemplate>,
     /// The interned id of the mapping read with the fragment's run variables.
     pub(crate) mapping_id: MappingId,
     /// What each of the mapping's `observedAt` templates rendered, `None` when the record is not
@@ -71,10 +75,10 @@ impl FragmentResolver {
             position,
             scope,
             expires_at,
-            parent_context,
+            objects,
             variables: _,
         } = fragment.into_parts();
-        let edges = self.build_edges(&base_id, parent_context.as_ref(), temporal, position);
+        let edges = self.build_edges(&base_id, objects, temporal, position);
 
         PreparedFragment {
             base_id,
@@ -136,7 +140,8 @@ mod tests {
         test_order::next_position,
     };
     use cassiopeia_ir::{fragment::Fragment, mapped::Mapped};
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping::template::runner::TemplateRunner;
+    use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
@@ -157,7 +162,7 @@ mod tests {
     /// when it rendered none.
     fn rendered(store: Box<dyn EntityStore>, document: &str) -> Option<usize> {
         let mut runner = TemplateRunner::new();
-        let mapping = Arc::new(Mapping::from_json5(document, Path::new("sensor.json5"), &mut runner).unwrap());
+        let mapping = Arc::clone(&compile(document, Path::new("sensor.json5"), &mut runner).unwrap().0.entities()[0]);
         let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
         let fragment = Fragment::builder()
             .source_data(json!({"id": "S1", "r": 1, "s": "ok", "read_time": "2026-03-01T11:00:00Z", "status_time": "2026-03-01T12:00:00Z"}))

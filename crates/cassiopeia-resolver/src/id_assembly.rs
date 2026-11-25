@@ -1,6 +1,6 @@
 use crate::{entity_store::discarded_timestamps::DiscardedTimestamps, mapping_id::MappingId, record_merge::RecordMerge};
 use cassiopeia_ir::assembled_entity::AssembledEntity;
-use cassiopeia_mapping::mapping::Mapping;
+use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ pub struct MappingDiscards {
     /// The interned id of the mapping.
     pub mapping_id: MappingId,
     /// The mapping, which names the declarations a discarded record's unreadable text cost.
-    pub mapping: Arc<Mapping>,
+    pub mapping: Arc<CompiledEntityTemplate>,
     /// The records discarded, by why they had no instant to rank by.
     pub discarded: DiscardedTimestamps,
 }

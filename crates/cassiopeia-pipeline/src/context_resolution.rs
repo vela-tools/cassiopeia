@@ -6,7 +6,7 @@ use cassiopeia_diagnostic::{
     severity::Severity,
 };
 use cassiopeia_expander::router::MappingRouter;
-use cassiopeia_mapping::mapping::Mapping;
+use cassiopeia_mapping::compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping};
 use cassiopeia_ngsi_ld::entity::context::{ContextSource, NgsiLdContext};
 use cassiopeia_reporter::reporter::DiagnosticSink;
 use cassiopeia_smart_data_models::{
@@ -14,7 +14,7 @@ use cassiopeia_smart_data_models::{
     schema_id::SchemaId,
     store::file_system::FileSystemStore,
 };
-use std::{collections::HashMap, error::Error, fs, path::Path};
+use std::{collections::HashMap, error::Error, fs, path::Path, sync::Arc};
 
 /// Resolves the `@context` to attach to a run's entities from its loaded mappings.
 ///
@@ -39,14 +39,12 @@ pub(crate) fn resolve_context_source(
     let needs_per_input = has_per_input || (matches!(global_mode, AtContextMode::Default) && total_mappings > 1);
 
     if !needs_per_input {
-        return match loaded.first().and_then(|(_, router)| router.mappings().into_iter().next()) {
-            Some(mapping) => {
-                let mapping: &Mapping = mapping;
-                Ok(match resolve_for_mode(global_mode, mapping, schemas_folder, sink)? {
-                    Some(context) => ContextSource::Static(context),
-                    None => ContextSource::None,
-                })
-            }
+        let first = loaded.first().and_then(|(_, router)| router.mappings().into_iter().next());
+        return match first.and_then(|mapping| mapping.own_entities().next()) {
+            Some(template) => Ok(match resolve_for_mode(global_mode, template, schemas_folder, sink)? {
+                Some(context) => ContextSource::Static(context),
+                None => ContextSource::None,
+            }),
             None => Ok(ContextSource::None),
         };
     }
@@ -54,10 +52,9 @@ pub(crate) fn resolve_context_source(
     let mut map = HashMap::new();
     for (input, router) in loaded {
         let mode = input.context_mode.as_ref().unwrap_or(global_mode);
-        for mapping in router.mappings() {
-            let mapping: &Mapping = mapping;
-            if let Some(context) = resolve_for_mode(mode, mapping, schemas_folder, sink)? {
-                map.insert(mapping.data_model().entity_type().clone(), context);
+        for template in router.mappings().into_iter().flat_map(|mapping: &Arc<CompiledMapping>| mapping.own_entities()) {
+            if let Some(context) = resolve_for_mode(mode, template, schemas_folder, sink)? {
+                map.insert(template.entity_type().clone(), context);
             }
         }
     }
@@ -72,14 +69,14 @@ pub(crate) fn resolve_context_source(
 /// Resolves one input's `@context` according to its mode.
 fn resolve_for_mode(
     mode: &AtContextMode,
-    mapping: &Mapping,
+    template: &CompiledEntityTemplate,
     schemas_folder: &Path,
     sink: &dyn DiagnosticSink,
 ) -> Result<Option<NgsiLdContext>, LocalContextError> {
     match mode {
         AtContextMode::None => Ok(None),
         AtContextMode::Explicit(url) => Ok(Some(NgsiLdContext::remote(url.clone()))),
-        AtContextMode::Default => Ok(resolve_from_catalog(mapping, schemas_folder, sink)),
+        AtContextMode::Default => Ok(resolve_from_catalog(template, schemas_folder, sink)),
         AtContextMode::Local(path) => resolve_local(path).map(Some),
     }
 }
@@ -94,9 +91,10 @@ fn degraded(sink: &dyn DiagnosticSink, code: ContextCode, headline: String, erro
     );
 }
 
-/// Looks up the context URL a mapping's data model publishes in the Smart Data Models catalog.
-fn resolve_from_catalog(mapping: &Mapping, schemas_folder: &Path, sink: &dyn DiagnosticSink) -> Option<NgsiLdContext> {
-    let data_model = mapping.data_model();
+/// Looks up the context URL an entity template's data model publishes in the Smart Data Models
+/// catalog.
+fn resolve_from_catalog(template: &CompiledEntityTemplate, schemas_folder: &Path, sink: &dyn DiagnosticSink) -> Option<NgsiLdContext> {
+    let data_model = template.data_model();
     let id = match SchemaId::try_from(data_model) {
         Ok(id) => id,
         Err(error) => {

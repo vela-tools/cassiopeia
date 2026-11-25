@@ -30,6 +30,7 @@ urn-rs = { version = "1.0.0", features = ["serde"] }
 
 [dev-dependencies]
 cassiopeia-geometry.workspace = true
+cassiopeia-mapping-v4.workspace = true
 langtag = "1.1.0"
 mediatype = "0.23.0"
 pretty_assertions = "1.4.1"

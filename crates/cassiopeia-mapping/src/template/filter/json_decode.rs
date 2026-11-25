@@ -2,7 +2,14 @@ use crate::template::registrar::Registrar;
 use serde_json::Value as JsonValue;
 use tera::{Error, Kwargs, State, TeraResult, Value};
 
+/// The name the filter is registered under, which only a template compiled under
+/// [`TemplateNamespaces::V4`](crate::template::template_namespaces::TemplateNamespaces::V4) may call.
+pub(crate) const JSON_DECODE: &str = "json_decode";
+
 /// Registers the `json_decode` filter on a Tera engine.
+///
+/// Exists for mapping format v4 only, and is removed with it: a template of any other format reads
+/// JSON text with `as_json`.
 ///
 /// A text-shaped source (a CSV cell, an XML text node) often carries a whole JSON document as a
 /// string: a movie's cast list, a device's raw payload. `json_decode` parses that string into a
@@ -15,7 +22,7 @@ use tera::{Error, Kwargs, State, TeraResult, Value};
 /// drops. Only a non-empty string that is not valid JSON is an error, since that is malformed source
 /// data worth surfacing rather than silently discarding.
 pub fn register(registrar: &mut Registrar) {
-    registrar.filter("json_decode", |value: &Value, _kwargs: Kwargs, _state: &State| -> TeraResult<Value> {
+    registrar.filter(JSON_DECODE, |value: &Value, _kwargs: Kwargs, _state: &State| -> TeraResult<Value> {
         decode(value)
     });
 }

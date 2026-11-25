@@ -47,9 +47,11 @@ impl AttributeConversion for JsonConversion {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::conversion::fixtures::{applied_counting, apply, assembled, declared, default_of, member, payload, street};
+    use crate::attribute::conversion::{
+        fixtures::{applied_counting, apply, assembled, declared, default_of, member, payload, street},
+        value_conversion::ValueConversion,
+    };
     use cassiopeia_mapping::{
-        conversion::Conversion,
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         transformation::Transformation,
     };
@@ -231,7 +233,7 @@ mod tests {
     }
 
     /// The conversion a `JsonProperty` read from a source under `transformation` loads with.
-    fn json_property(transformation: Transformation) -> Conversion {
+    fn json_property(transformation: Transformation) -> ValueConversion {
         declared(NgsiLdAttributeKind::JsonProperty, transformation)
     }
 

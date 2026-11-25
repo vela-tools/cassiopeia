@@ -1,7 +1,7 @@
 use crate::{entity_store::discarded_timestamps::UnreadableDiscards, mapping_id::MappingId};
 use ahash::AHashMap;
 use cassiopeia_mapping::{
-    mapping::Mapping,
+    compiled::compiled_entity_template::CompiledEntityTemplate,
     observed_at::ObservedAt,
     observed_template::{ObservedTemplate, ObservedTemplateIndex},
 };
@@ -18,7 +18,7 @@ use std::{num::NonZeroU64, sync::Arc};
 pub struct UnreadableObservation {
     /// The mapping whose records were released, which names the attributes whose `observedAt` reads
     /// the text.
-    mapping: Arc<Mapping>,
+    mapping: Arc<CompiledEntityTemplate>,
     /// The template that rendered the text.
     template: ObservedTemplateIndex,
     /// The first text that read as no instant.
@@ -56,7 +56,7 @@ impl UnreadableObservations {
 
     /// Records the records of `mapping`, interned as `mapping_id`, that a slot released for
     /// unreadable `observedAt` text.
-    pub fn record(&mut self, mapping_id: MappingId, mapping: &Arc<Mapping>, discarded: &UnreadableDiscards) {
+    pub fn record(&mut self, mapping_id: MappingId, mapping: &Arc<CompiledEntityTemplate>, discarded: &UnreadableDiscards) {
         let key = (mapping_id, discarded.template);
         if let Some(unreadable) = self.by_template.get_mut(&key) {
             unreadable.records = unreadable.records.saturating_add(discarded.records.get());
@@ -94,12 +94,18 @@ impl UnreadableObservations {
 #[cfg(test)]
 mod tests {
     use crate::{entity_store::discarded_timestamps::UnreadableDiscards, mapping_id::MappingId, unreadable_observations::UnreadableObservations};
-    use cassiopeia_mapping::{mapping::Mapping, observed_at::ObservedAt, observed_template::ObservedTemplateIndex, template::runner::TemplateRunner};
+    use cassiopeia_mapping::{
+        compiled::compiled_entity_template::CompiledEntityTemplate,
+        observed_at::ObservedAt,
+        observed_template::ObservedTemplateIndex,
+        template::runner::TemplateRunner,
+    };
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
     use std::{num::NonZeroU64, path::Path, sync::Arc};
 
-    fn mapping(time: &str) -> Arc<Mapping> {
+    fn mapping(time: &str) -> Arc<CompiledEntityTemplate> {
         let document = format!(
             r#"{{
                 version: "v4",
@@ -108,7 +114,7 @@ mod tests {
                 attributes: {{ reading: {{ source: "{{{{ r }}}}", properties: {{ observedAt: {{ source: "{{{{ {time} }}}}" }} }} }} }},
             }}"#
         );
-        Arc::new(Mapping::from_json5(&document, Path::new("sensor.json5"), &mut TemplateRunner::new()).unwrap())
+        Arc::clone(&compile(&document, Path::new("sensor.json5"), &mut TemplateRunner::new()).unwrap().0.entities()[0])
     }
 
     fn discards(text: &str, records: u64) -> UnreadableDiscards {

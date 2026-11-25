@@ -1,4 +1,7 @@
-use crate::entity::error::{NgsiLdError, Result};
+use crate::entity::{
+    attribute_qualifier::AttributeQualifier,
+    error::{NgsiLdError, Result},
+};
 use compact_str::CompactString;
 use derive_more::Display;
 use lazy_regex::regex_is_match;
@@ -48,6 +51,14 @@ impl FromStr for NameBuf {
 
     fn from_str(s: &str) -> Result<NameBuf> {
         NameBuf::new(s)
+    }
+}
+
+// Manual because the name is the qualifier's camelCase text, a legal name for every variant (as a
+// test confirms), which no derive builds without validating it at run time.
+impl From<AttributeQualifier> for NameBuf {
+    fn from(qualifier: AttributeQualifier) -> NameBuf {
+        NameBuf(CompactString::const_new(qualifier.into()))
     }
 }
 

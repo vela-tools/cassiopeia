@@ -1,4 +1,4 @@
-use crate::template::{template_name::TemplateName, template_origin::TemplateOrigin};
+use crate::template::{template_name::TemplateName, template_namespaces::TemplateNamespaces, template_origin::TemplateOrigin};
 
 /// A template registered with the Tera engine, with what a failure to resolve it is reported
 /// against.
@@ -13,4 +13,6 @@ pub struct RegisteredTemplate {
     pub name: TemplateName,
     /// The template as the mapping document wrote it, and where it is declared.
     pub origin: TemplateOrigin,
+    /// The namespaces the template was compiled under, which decide what it is rendered with.
+    pub namespaces: TemplateNamespaces,
 }

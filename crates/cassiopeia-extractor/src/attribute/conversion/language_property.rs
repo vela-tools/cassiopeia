@@ -87,10 +87,9 @@ fn language_map(entries: JsonObject) -> Result<LanguageMap, ValueRefusal> {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::conversion::fixtures::{apply, converted, declared, default_of};
+    use crate::attribute::conversion::fixtures::{apply, converted, declared, default_of, language_entry};
     use cassiopeia_ir::attribute_content::AttributeContent;
     use cassiopeia_mapping::{
-        conversion::{Conversion, declaration_shape::DeclarationShape},
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         transformation::Transformation,
     };
@@ -167,7 +166,7 @@ mod tests {
 
     #[test]
     fn a_language_map_entry_reads_its_value_as_text() {
-        let entry = Conversion::resolve(NgsiLdAttributeKind::LanguageProperty, None, DeclarationShape::LanguageEntry).unwrap();
+        let entry = language_entry();
 
         assert_eq!(converted(smallvec![json!(12)], entry, None), Some(Value::String("12".into())));
     }

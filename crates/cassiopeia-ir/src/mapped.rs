@@ -1,39 +1,39 @@
-use cassiopeia_mapping::mapping::Mapping;
+use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
 
-/// The mappings that govern one payload.
+/// The entity templates that govern one payload.
 ///
 /// A [`Record`](crate::record::Record) or [`Fragment`](crate::fragment::Fragment) always carries
-/// exactly one; an extracted [`Entity`](crate::entity::Entity) may carry several, one per mapping
-/// that contributed to the same entity id (the current-state join of, say, a static geometry mapping
-/// and a temporal state mapping). The inline capacity of one keeps the common single-mapping case
-/// off the heap.
-pub type Mappings = SmallVec<[Arc<Mapping>; 1]>;
+/// exactly one; an extracted [`Entity`](crate::entity::Entity) may carry several, one per entity
+/// template that contributed to the same entity id (the current-state join of, say, a static
+/// geometry mapping and a temporal state mapping). The inline capacity of one keeps the common
+/// single-template case off the heap.
+pub type EntityTemplates = SmallVec<[Arc<CompiledEntityTemplate>; 1]>;
 
-/// A wrapper that pairs a data payload with the mapping configuration(s) that produced or will
-/// consume it. A [`Mapped`] always carries at least one mapping.
+/// A wrapper that pairs a data payload with the entity template(s) that produced or will consume
+/// it. A [`Mapped`] always carries at least one entity template.
 #[derive(Debug, Clone)]
 pub struct Mapped<T> {
     /// The data payload (Record, Fragment, or Entity).
     inner: T,
-    /// The mapping configuration(s) associated with the data; never empty.
-    mappings: Mappings,
+    /// The entity template(s) associated with the data; never empty.
+    templates: EntityTemplates,
 }
 
 impl<T> Mapped<T> {
-    /// Pairs a data payload with the single mapping that governs it, the common case.
-    pub fn new(inner: T, mapping: Arc<Mapping>) -> Mapped<T> {
+    /// Pairs a data payload with the single entity template that governs it, the common case.
+    pub fn new(inner: T, template: Arc<CompiledEntityTemplate>) -> Mapped<T> {
         Mapped {
             inner,
-            mappings: smallvec![mapping],
+            templates: smallvec![template],
         }
     }
 
-    /// Pairs a data payload with several mappings, for an entity assembled from more than one
-    /// mapping under a shared id. The caller guarantees `mappings` is non-empty.
-    pub const fn with_mappings(inner: T, mappings: Mappings) -> Mapped<T> {
-        Mapped { inner, mappings }
+    /// Pairs a data payload with several entity templates, for an entity assembled from more than
+    /// one template under a shared id. The caller guarantees `templates` is non-empty.
+    pub const fn with_templates(inner: T, templates: EntityTemplates) -> Mapped<T> {
+        Mapped { inner, templates }
     }
 
     /// The wrapped data payload.
@@ -41,14 +41,14 @@ impl<T> Mapped<T> {
         &self.inner
     }
 
-    /// The first mapping governing the payload, for single-mapping consumers.
-    pub fn mapping(&self) -> &Arc<Mapping> {
-        &self.mappings[0]
+    /// The first entity template governing the payload, for single-template consumers.
+    pub fn template(&self) -> &Arc<CompiledEntityTemplate> {
+        &self.templates[0]
     }
 
-    /// Every mapping governing the payload, in first-seen order.
-    pub fn mappings(&self) -> &[Arc<Mapping>] {
-        &self.mappings
+    /// Every entity template governing the payload, in first-seen order.
+    pub fn templates(&self) -> &[Arc<CompiledEntityTemplate>] {
+        &self.templates
     }
 
     /// Consumes the wrapper and returns the inner data.
@@ -56,27 +56,27 @@ impl<T> Mapped<T> {
         self.inner
     }
 
-    /// Consumes the wrapper and returns the data with its first mapping, for single-mapping
-    /// consumers such as fragment resolution.
-    pub fn into_parts(self) -> (T, Arc<Mapping>) {
-        let mut mappings = self.mappings;
-        let mapping = mappings.swap_remove(0);
-        (self.inner, mapping)
+    /// Consumes the wrapper and returns the data with its first entity template, for
+    /// single-template consumers such as fragment resolution.
+    pub fn into_parts(self) -> (T, Arc<CompiledEntityTemplate>) {
+        let mut templates = self.templates;
+        let template = templates.swap_remove(0);
+        (self.inner, template)
     }
 
-    /// Consumes the wrapper and returns the data with every mapping governing it.
-    pub fn into_mappings(self) -> (T, Mappings) {
-        (self.inner, self.mappings)
+    /// Consumes the wrapper and returns the data with every entity template governing it.
+    pub fn into_templates(self) -> (T, EntityTemplates) {
+        (self.inner, self.templates)
     }
 
-    /// Transforms the inner data while preserving the mapping configuration(s).
+    /// Transforms the inner data while preserving the entity template(s).
     pub fn map<U, F>(self, f: F) -> Mapped<U>
     where
         F: FnOnce(T) -> U,
     {
         Mapped {
             inner: f(self.inner),
-            mappings: self.mappings,
+            templates: self.templates,
         }
     }
 }
@@ -89,8 +89,9 @@ impl<T> AsRef<T> for Mapped<T> {
 
 #[cfg(test)]
 mod tests {
-    use crate::mapped::{Mapped, Mappings};
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use crate::mapped::{EntityTemplates, Mapped};
+    use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
     use std::{path::Path, sync::Arc};
 
@@ -101,34 +102,34 @@ mod tests {
         attributes: { temperature: { source: "{{ temperature }}" } },
     }"#;
 
-    fn mapping() -> Arc<Mapping> {
-        let mut runner = TemplateRunner::new();
-        Arc::new(Mapping::from_json5(DOCUMENT, Path::new("test.json5"), &mut runner).expect("valid mapping"))
+    fn template() -> Arc<CompiledEntityTemplate> {
+        let (mapping, _) = compile(DOCUMENT, Path::new("test.json5"), &mut TemplateRunner::new()).expect("valid mapping");
+        Arc::clone(&mapping.entities()[0])
     }
 
     #[test]
-    fn map_transforms_the_inner_value_and_keeps_the_same_mapping() {
-        let mapped = Mapped::new(2_u32, mapping());
-        let original = Arc::clone(mapped.mapping());
+    fn map_transforms_the_inner_value_and_keeps_the_same_template() {
+        let mapped = Mapped::new(2_u32, template());
+        let original = Arc::clone(mapped.template());
         let mapped = mapped.map(|value| value * 10);
         assert_eq!(*mapped.inner(), 20);
-        assert!(Arc::ptr_eq(&original, mapped.mapping()));
+        assert!(Arc::ptr_eq(&original, mapped.template()));
     }
 
     #[test]
     fn into_parts_and_as_ref_expose_the_wrapped_data() {
-        let mapped = Mapped::new("payload".to_string(), mapping());
+        let mapped = Mapped::new("payload".to_string(), template());
         assert_eq!(AsRef::<String>::as_ref(&mapped), "payload");
-        let (inner, _mapping) = mapped.into_parts();
+        let (inner, _template) = mapped.into_parts();
         assert_eq!(inner, "payload");
     }
 
     #[test]
-    fn with_mappings_carries_every_mapping_and_names_the_first() {
-        let mappings = Mappings::from_iter([mapping(), mapping()]);
-        let mapped = Mapped::with_mappings(0_u32, mappings);
-        assert_eq!(mapped.mappings().len(), 2);
-        let (inner, carried) = mapped.into_mappings();
+    fn with_templates_carries_every_template_and_names_the_first() {
+        let templates = EntityTemplates::from_iter([template(), template()]);
+        let mapped = Mapped::with_templates(0_u32, templates);
+        assert_eq!(mapped.templates().len(), 2);
+        let (inner, carried) = mapped.into_templates();
         assert_eq!(inner, 0);
         assert_eq!(carried.len(), 2);
     }

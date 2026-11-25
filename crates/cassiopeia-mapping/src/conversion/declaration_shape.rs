@@ -1,6 +1,8 @@
 use derive_more::Display;
 
 /// Where a declaration that converts one value takes that value from.
+///
+/// Exists for mapping format v4 only, whose load errors it spells, and is removed with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display)]
 pub enum ValueOrigin {
     /// Its `source`, one template or several.
@@ -12,6 +14,8 @@ pub enum ValueOrigin {
 }
 
 /// What a declaration is built from, which narrows the transformations it can take.
+///
+/// Exists for mapping format v4 only, whose load errors it spells, and is removed with it.
 ///
 /// A `languageMap` is read only by a `LanguageProperty`, whose `languageMap` entries each convert
 /// one localized string (ETSI GS CIM 009 v1.9.1 clause 4.5.18), so both the declaration holding the

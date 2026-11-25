@@ -127,6 +127,7 @@ cassiopeia-ingestor = { path = "crates/cassiopeia-ingestor", default-features = 
 cassiopeia-ir = { path = "crates/cassiopeia-ir" }
 cassiopeia-manifest = { path = "crates/cassiopeia-manifest" }
 cassiopeia-mapping = { path = "crates/cassiopeia-mapping" }
+cassiopeia-mapping-v4 = { path = "crates/cassiopeia-mapping-v4" }
 cassiopeia-ngsi-ld = { path = "crates/cassiopeia-ngsi-ld" }
 cassiopeia-pipeline = { path = "crates/cassiopeia-pipeline", default-features = false }
 cassiopeia-profiler = { path = "crates/cassiopeia-profiler" }
@@ -142,6 +143,7 @@ cassiopeia-tui = { path = "crates/cassiopeia-tui" }
 cassiopeia-unit-notation = { path = "crates/cassiopeia-unit-notation" }
 cassiopeia-unreadable-timestamps = { path = "crates/cassiopeia-unreadable-timestamps" }
 cassiopeia-unresolved-templates = { path = "crates/cassiopeia-unresolved-templates" }
+cassiopeia-uri-template = { path = "crates/cassiopeia-uri-template" }
 cassiopeia-validator = { path = "crates/cassiopeia-validator" }
 cassiopeia-value-type-expansion = { path = "crates/cassiopeia-value-type-expansion" }
 cassiopeia-writer = { path = "crates/cassiopeia-writer" }

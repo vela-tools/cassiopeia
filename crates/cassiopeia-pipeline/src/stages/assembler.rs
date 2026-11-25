@@ -160,7 +160,8 @@ mod tests {
     };
     use cassiopeia_common::{batch::Batch, channel::ChannelPolicy, signal::Signal, telemetry::run::RunTelemetry};
     use cassiopeia_ir::{assembled_entity::AssembledEntity, fragment::Fragment, mapped::Mapped, source_position::SourcePosition};
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping::template::runner::TemplateRunner;
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_reporter::{backend::noop::NoopReporter, reporter::Reporter};
     use cassiopeia_resolver::{
         entity_store::dashmap_latest_store::DashMapLatestEntityStore,
@@ -196,7 +197,7 @@ mod tests {
     fn resolver_with(ids: &[&str]) -> FragmentResolver {
         let mut runner = TemplateRunner::new();
         let document = r#"{ version: "v4", dataModel: "AirQualityObserved", identity: { entityName: "Station-{{ id }}" }, attributes: { temperature: { source: "{{ temperature }}" } } }"#;
-        let mapping = Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap());
+        let mapping = Arc::clone(compile(document, Path::new("test.json5"), &mut runner).unwrap().0.entities().last().unwrap());
         let resolver = runner.resolver();
         let fragment_resolver = FragmentResolver::new(Box::new(DashMapLatestEntityStore::new()), Box::new(DashMapRelationshipStore::new()), resolver);
 

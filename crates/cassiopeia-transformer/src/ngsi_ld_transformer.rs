@@ -46,7 +46,7 @@ impl NgsiLdTransformer {
 /// mapping literal drawn from a fixed set, so resolving it once per entity still paid a full
 /// UN/CEFACT list match on the first attribute of every record. The result is identical either way.
 fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, losses: &QualifierLosses) -> NgsiLdEntity {
-    let (entity, mappings) = mapped.into_mappings();
+    let (entity, templates) = mapped.into_templates();
     // Nested relationships were folded into `metadata` as sub-attributes by the extractor, so the
     // transformer reads them from there and ignores the raw nested-relationship map here.
     let EntityParts {
@@ -65,9 +65,9 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
     // entity with no instance list relationships pays no allocation here.
     let mut instance_relationships = instance_relationships.unwrap_or_default();
 
-    // Every carried mapping targets the same id, so their data models agree on the entity type (it
+    // Every carried template targets the same id, so their data models agree on the entity type (it
     // is embedded in the URN); the first names it.
-    let entity_type = mappings[0].data_model().entity_type().clone();
+    let entity_type = templates[0].entity_type().clone();
 
     // One instant memo per entity: a mapping repeats the same `observedAt` and `expiresAt`
     // templates across its attributes, so each distinct text is parsed once per entity instead of
@@ -84,18 +84,18 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
         metadata: metadata.as_ref(),
     };
 
-    // A joined entity carries one mapping per contributing fragment, and an attribute name several of
-    // them declare is built only from the declaration the extractor took it from, with that
-    // declaration's value or objects. An entity one mapping carries records no owners and builds
+    // A joined entity carries one template per contributing fragment, and an attribute name several
+    // of them declare is built only from the declaration the extractor took it from, with that
+    // declaration's value or objects. An entity one template carries records no owners and builds
     // every declaration it makes.
-    let attributes = mappings
+    let attributes = templates
         .iter()
         .enumerate()
-        .flat_map(|(carried, mapping)| {
-            mapping.attributes().iter().enumerate().map(move |(index, attribute)| {
+        .flat_map(|(carried, template)| {
+            template.attributes().iter().enumerate().map(move |(index, attribute)| {
                 (
                     CarriedDeclaration {
-                        mapping: carried,
+                        template: carried,
                         declaration: index,
                     },
                     attribute,
@@ -103,7 +103,8 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
             })
         })
         .filter(|(at, _)| attribute_owners.as_ref().is_none_or(|owners| owners.owns(*at)))
-        .filter_map(|(_, (name, config))| Some((name.clone(), build_attribute(name, config, &mut store, &mut cache, losses)?)))
+        // The map owns its key, which is only borrowed from the mapping's declaration.
+        .filter_map(|(_, (name, instances))| Some((name.clone(), build_attribute(name, instances, &mut store, &mut cache, losses)?)))
         .collect();
 
     NgsiLdEntity::builder()
@@ -147,16 +148,19 @@ mod tests {
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ir::{
         attribute_content::AttributeContent,
+        attribute_metadata::AttributeMetadata,
         attribute_owners::{AttributeOwners, CarriedDeclaration},
         entity::{AttributeValues, Entity},
         instance_index::InstanceIndex,
-        mapped::{Mapped, Mappings},
+        mapped::{EntityTemplates, Mapped},
         metadata::MetadataStorage,
+        qualifier_values::QualifierValues,
         relationships::{InstanceObjects, InstanceRelationships},
         resolved_attribute::ResolvedAttribute,
         sub_attribute::{SubAttribute, SubAttributes},
     };
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::{
         entity::{
             NgsiLdEntity,
@@ -199,8 +203,8 @@ mod tests {
     }
 
     /// A per-instance metadata entry carrying only a `datasetId`.
-    fn dataset_entry(dataset_id: &str) -> SubAttributes {
-        SubAttributes::from_iter([(name("datasetId"), qualifier(json!(dataset_id)))])
+    fn dataset_entry(dataset_id: &str) -> AttributeMetadata {
+        qualified(QualifierValues::builder().dataset_id(Some(qualifier(json!(dataset_id)))).build())
     }
 
     /// Every instance's `datasetId`, in order, for a `Multi` of relationships.
@@ -216,9 +220,10 @@ mod tests {
             .collect()
     }
 
-    fn mapping(document: &str) -> Arc<Mapping> {
-        let mut runner = TemplateRunner::new();
-        Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap())
+    /// The entity template a v4 mapping `document` compiles to.
+    fn mapping(document: &str) -> Arc<CompiledEntityTemplate> {
+        let (compiled, _) = compile(document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap();
+        Arc::clone(&compiled.entities()[0])
     }
 
     fn urn(value: &str) -> Urn {
@@ -243,12 +248,14 @@ mod tests {
         ResolvedAttribute::Instances(values.into_iter().map(|value| value.map(AttributeContent::Value)).collect())
     }
 
-    fn qualifier(value: serde_json::Value) -> SubAttribute {
-        SubAttribute::new(
-            NgsiLdAttributeKind::Property,
-            AttributeContent::Value(Value::try_from(value).unwrap()),
-            IndexMap::default(),
-        )
+    /// The value a qualifier declaration read, as the extractor stores it.
+    fn qualifier(value: serde_json::Value) -> Value {
+        Value::try_from(value).unwrap()
+    }
+
+    /// Metadata carrying only the given `qualifiers`.
+    fn qualified(qualifiers: QualifierValues) -> AttributeMetadata {
+        AttributeMetadata::new(qualifiers, SubAttributes::default())
     }
 
     #[test]
@@ -374,14 +381,14 @@ mod tests {
         assert_eq!(value_types, [Some("String"), Some("PostalAddress")]);
     }
 
-    /// Transforms `entity`, carried by `mappings` in their order, after recording that the declaration
+    /// Transforms `entity`, carried by `templates` in their order, after recording that the declaration
     /// at `owner` owns the attribute it names.
-    fn transform_joined(mut entity: Entity, mappings: Mappings, owner: CarriedDeclaration) -> NgsiLdEntity {
-        let mut owners = AttributeOwners::new(&mappings);
+    fn transform_joined(mut entity: Entity, templates: EntityTemplates, owner: CarriedDeclaration) -> NgsiLdEntity {
+        let mut owners = AttributeOwners::new(&templates);
         owners.claim(owner);
         entity.set_attribute_owners(Some(owners));
         NgsiLdTransformer::new()
-            .transform(Mapped::with_mappings(entity, mappings), &QualifierLosses::new())
+            .transform(Mapped::with_templates(entity, templates), &QualifierLosses::new())
             .unwrap()
     }
 
@@ -397,7 +404,11 @@ mod tests {
         let value_map = values(vec![("label", single(Value::String("North".into())))]);
         let entity = Entity::new(urn("urn:ngsi-ld:Sensor:1"), json!({}), None, None, IndexMap::default(), Some(value_map));
 
-        let result = transform_joined(entity, Mappings::from_iter([first, second]), CarriedDeclaration { mapping: 1, declaration: 0 });
+        let result = transform_joined(
+            entity,
+            EntityTemplates::from_iter([first, second]),
+            CarriedDeclaration { template: 1, declaration: 0 },
+        );
 
         let Some(NgsiLdAttributeWrapper::Single(attr)) = result.attributes.get(&name("label")) else {
             panic!("expected a single attribute");
@@ -420,7 +431,11 @@ mod tests {
         let value_map = values(vec![("owner", single(Value::String("Ada".into())))]);
         let entity = Entity::new(urn("urn:ngsi-ld:Device:1"), json!({}), None, None, relationships, Some(value_map));
 
-        let result = transform_joined(entity, Mappings::from_iter([first, second]), CarriedDeclaration { mapping: 0, declaration: 0 });
+        let result = transform_joined(
+            entity,
+            EntityTemplates::from_iter([first, second]),
+            CarriedDeclaration { template: 0, declaration: 0 },
+        );
 
         let Some(NgsiLdAttributeWrapper::Single(attr)) = result.attributes.get(&name("owner")) else {
             panic!("expected a single attribute");
@@ -447,7 +462,7 @@ mod tests {
     #[test]
     fn a_relationship_points_at_its_object_and_carries_the_object_type() {
         let mapping = mapping(
-            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { controlledAsset: { type: "Relationship", target: { entity: "Building" } } } }"#,
+            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { controlledAsset: { type: "Relationship", source: "{{ asset }}", target: { entity: "Building" } } } }"#,
         );
         let mut relationships = IndexMap::default();
         relationships.insert(name("controlledAsset"), vec![urn("urn:ngsi-ld:Building:9")]);
@@ -470,7 +485,7 @@ mod tests {
     #[test]
     fn a_list_relationship_collects_every_object() {
         let mapping = mapping(
-            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { assets: { type: "ListRelationship", target: { entity: "Building" } } } }"#,
+            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { assets: { type: "ListRelationship", source: "{{ assets }}", target: { entity: "Building" } } } }"#,
         );
         let mut relationships = IndexMap::default();
         relationships.insert(name("assets"), vec![urn("urn:ngsi-ld:Building:1"), urn("urn:ngsi-ld:Building:2")]);
@@ -497,8 +512,7 @@ mod tests {
         );
         let value_map = values(vec![("temperature", single(Value::try_from(20.0).unwrap()))]);
         let mut metadata = IndexMap::default();
-        let mut shared = IndexMap::default();
-        shared.insert(name("observedAt"), qualifier(json!("2026-04-03T22:00:20Z")));
+        let shared = qualified(QualifierValues::builder().observed_at(Some(qualifier(json!("2026-04-03T22:00:20Z")))).build());
         metadata.insert(name("temperature"), MetadataStorage::shared(shared));
         let mut entity = Entity::new(urn("urn:ngsi-ld:Sensor:1"), json!({}), None, None, IndexMap::default(), Some(value_map));
         entity.set_metadata(Some(metadata));
@@ -531,14 +545,13 @@ mod tests {
     }
 
     /// An entity whose `temperature` carries `expires_at` as its `expiresAt` text.
-    fn entity_expires_at(expires_at: &str) -> (Entity, Arc<Mapping>) {
+    fn entity_expires_at(expires_at: &str) -> (Entity, Arc<CompiledEntityTemplate>) {
         let mapping = mapping(
             r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "S-{{ id }}" }, attributes: { temperature: { source: "{{ t }}", transformation: "float", properties: { expiresAt: { source: "{{ until }}" } } } } }"#,
         );
         let value_map = values(vec![("temperature", single(Value::try_from(20.0).unwrap()))]);
         let mut metadata = IndexMap::default();
-        let mut shared = IndexMap::default();
-        shared.insert(name("expiresAt"), qualifier(json!(expires_at)));
+        let shared = qualified(QualifierValues::builder().expires_at(Some(qualifier(json!(expires_at)))).build());
         metadata.insert(name("temperature"), MetadataStorage::shared(shared));
         let mut entity = Entity::new(urn("urn:ngsi-ld:Sensor:1"), json!({}), None, None, IndexMap::default(), Some(value_map));
         entity.set_metadata(Some(metadata));
@@ -557,14 +570,13 @@ mod tests {
     }
 
     /// A sensor entity whose temperature carries `observed_at` as its `observedAt` qualifier.
-    fn entity_observed_at(observed_at: &str) -> (Entity, Arc<Mapping>) {
+    fn entity_observed_at(observed_at: &str) -> (Entity, Arc<CompiledEntityTemplate>) {
         let mapping = mapping(
             r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "S-{{ id }}" }, attributes: { temperature: { source: "{{ t }}", transformation: "float", properties: { observedAt: { source: "{{ ts }}" } } } } }"#,
         );
         let value_map = values(vec![("temperature", single(Value::try_from(20.0).unwrap()))]);
         let mut metadata = IndexMap::default();
-        let mut shared = IndexMap::default();
-        shared.insert(name("observedAt"), qualifier(json!(observed_at)));
+        let shared = qualified(QualifierValues::builder().observed_at(Some(qualifier(json!(observed_at)))).build());
         metadata.insert(name("temperature"), MetadataStorage::shared(shared));
         let mut entity = Entity::new(urn("urn:ngsi-ld:Sensor:1"), json!({}), None, None, IndexMap::default(), Some(value_map));
         entity.set_metadata(Some(metadata));
@@ -702,13 +714,12 @@ mod tests {
             instances(vec![Some(Value::try_from(1.0).unwrap()), None, Some(Value::try_from(3.0).unwrap())]),
         )]);
         let mut per_item = IndexMap::default();
-        let entry = |urn: &str| SubAttributes::from_iter([(name("datasetId"), qualifier(json!(urn)))]);
         per_item.insert(
             name("temperature"),
             MetadataStorage::per_item(vec![
-                entry("urn:ngsi-ld:dataset:model:a"),
-                entry("urn:ngsi-ld:dataset:model:b"),
-                entry("urn:ngsi-ld:dataset:model:c"),
+                dataset_entry("urn:ngsi-ld:dataset:model:a"),
+                dataset_entry("urn:ngsi-ld:dataset:model:b"),
+                dataset_entry("urn:ngsi-ld:dataset:model:c"),
             ]),
         );
         let mut entity = Entity::new(
@@ -983,7 +994,7 @@ mod tests {
 
     /// A `WeatherForecast` whose two `temperature` instances read 21.5 and 22.0, under the
     /// `datasetId`s `ecmwf` and `gfs`.
-    fn forecast(ecmwf: &str, gfs: &str) -> (Entity, Arc<Mapping>) {
+    fn forecast(ecmwf: &str, gfs: &str) -> (Entity, Arc<CompiledEntityTemplate>) {
         let mapping = mapping(
             r#"{
                 version: "v4",
@@ -1125,7 +1136,7 @@ mod tests {
     #[test]
     fn a_single_relationship_whose_dataset_id_is_no_uri_is_dropped() {
         let mapping = mapping(
-            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { controlledAsset: { type: "Relationship", target: { entity: "Building" } } } }"#,
+            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { controlledAsset: { type: "Relationship", source: "{{ asset }}", target: { entity: "Building" } } } }"#,
         );
         let relationships = IndexMap::from_iter([(name("controlledAsset"), vec![urn("urn:ngsi-ld:Building:9")])]);
         let metadata = IndexMap::from_iter([(name("controlledAsset"), MetadataStorage::shared(dataset_entry("not a uri")))]);
@@ -1142,7 +1153,7 @@ mod tests {
     #[test]
     fn a_plain_list_relationship_carries_its_dataset_id() {
         let mapping = mapping(
-            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { assets: { type: "ListRelationship", target: { entity: "Building" } } } }"#,
+            r#"{ version: "v4", dataModel: "Device", identity: { entityName: "D-{{ id }}" }, attributes: { assets: { type: "ListRelationship", source: "{{ assets }}", target: { entity: "Building" } } } }"#,
         );
         let relationships = IndexMap::from_iter([(name("assets"), vec![urn("urn:ngsi-ld:Building:1"), urn("urn:ngsi-ld:Building:2")])]);
         let metadata = IndexMap::from_iter([(name("assets"), MetadataStorage::shared(dataset_entry("urn:ngsi-ld:Dataset:a")))]);
@@ -1355,19 +1366,21 @@ mod tests {
     #[test]
     fn a_relationship_carrying_a_nested_relationship_holds_it_in_its_attributes() {
         let mapping = mapping(
-            r#"{ version: "v4", dataModel: "Movie", identity: { entityName: "M-{{ id }}" }, attributes: { hasLeadActor: { type: "Relationship", target: { entity: "Person" } } } }"#,
+            r#"{ version: "v4", dataModel: "Movie", identity: { entityName: "M-{{ id }}" }, attributes: { hasLeadActor: { type: "Relationship", source: "{{ actor }}", target: { entity: "Person" } } } }"#,
         );
         let mut relationships = IndexMap::default();
         relationships.insert(name("hasLeadActor"), vec![urn("urn:ngsi-ld:Person:31")]);
-        let mut shared = IndexMap::default();
-        shared.insert(
-            name("playsCharacter"),
-            SubAttribute::new_relationship(
-                NgsiLdAttributeKind::Relationship,
-                Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap(),
-                Some(name("Character")),
-                IndexMap::default(),
-            ),
+        let shared = AttributeMetadata::new(
+            QualifierValues::default(),
+            SubAttributes::from_iter([(
+                name("playsCharacter"),
+                SubAttribute::new_relationship(
+                    NgsiLdAttributeKind::Relationship,
+                    Value::try_from(json!("urn:ngsi-ld:Character:JackSparrow")).unwrap(),
+                    Some(name("Character")),
+                    AttributeMetadata::default(),
+                ),
+            )]),
         );
         let mut metadata = IndexMap::default();
         metadata.insert(name("hasLeadActor"), MetadataStorage::shared(shared));
@@ -1398,12 +1411,21 @@ mod tests {
     #[test]
     fn a_list_relationship_carries_its_shared_sub_attributes() {
         let mapping = mapping(
-            r#"{ version: "v4", dataModel: "Movie", identity: { entityName: "M-{{ id }}" }, attributes: { hasCast: { type: "ListRelationship", target: { entity: "Person" } } } }"#,
+            r#"{ version: "v4", dataModel: "Movie", identity: { entityName: "M-{{ id }}" }, attributes: { hasCast: { type: "ListRelationship", source: "{{ cast }}", target: { entity: "Person" } } } }"#,
         );
         let mut relationships = IndexMap::default();
         relationships.insert(name("hasCast"), vec![urn("urn:ngsi-ld:Person:1"), urn("urn:ngsi-ld:Person:2")]);
-        let mut shared = IndexMap::default();
-        shared.insert(name("castSize"), qualifier(json!(2)));
+        let shared = AttributeMetadata::new(
+            QualifierValues::default(),
+            SubAttributes::from_iter([(
+                name("castSize"),
+                SubAttribute::new(
+                    NgsiLdAttributeKind::Property,
+                    AttributeContent::Value(Value::try_from(json!(2)).unwrap()),
+                    AttributeMetadata::default(),
+                ),
+            )]),
+        );
         let mut metadata = IndexMap::default();
         metadata.insert(name("hasCast"), MetadataStorage::shared(shared));
         let mut entity = Entity::new(urn("urn:ngsi-ld:Movie:1"), json!({}), None, None, relationships, None);
@@ -1468,7 +1490,7 @@ mod tests {
     }
 
     /// A sensor mapping whose temperature attribute declares both qualifiers.
-    fn qualified_mapping() -> Arc<Mapping> {
+    fn qualified_mapping() -> Arc<CompiledEntityTemplate> {
         mapping(
             r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "S-{{ id }}" }, attributes: { temperature: { source: "{{ t }}", transformation: "float", properties: { observedAt: { source: "{{ ts }}" }, unitCode: { source: "{{ u }}" } } } } }"#,
         )
@@ -1477,9 +1499,12 @@ mod tests {
     /// A sensor entity whose temperature carries the given `observedAt` and `unitCode`.
     fn qualified_entity(id: &str, observed_at: &str, unit_code: &str) -> Entity {
         let value_map = values(vec![("temperature", single(Value::try_from(20.0).unwrap()))]);
-        let mut shared = IndexMap::default();
-        shared.insert(name("observedAt"), qualifier(json!(observed_at)));
-        shared.insert(name("unitCode"), qualifier(json!(unit_code)));
+        let shared = qualified(
+            QualifierValues::builder()
+                .observed_at(Some(qualifier(json!(observed_at))))
+                .unit_code(Some(qualifier(json!(unit_code))))
+                .build(),
+        );
         let mut metadata = IndexMap::default();
         metadata.insert(name("temperature"), MetadataStorage::shared(shared));
         let mut entity = Entity::new(urn(id), json!({}), None, None, IndexMap::default(), Some(value_map));
@@ -1563,6 +1588,23 @@ mod tests {
             .map(|(key, record)| (key.attribute.to_string(), key.text.into_string(), record.occurrences().get()))
             .collect::<Vec<(String, String, u64)>>();
         assert_eq!(entries, [("temperature".to_owned(), "ug/m3x".to_owned(), 3)]);
+    }
+
+    #[test]
+    fn an_unknown_unit_code_on_one_entity_is_recorded_once_and_the_attribute_publishes_without_it() {
+        let losses = QualifierLosses::new();
+        let entity = qualified_entity("urn:ngsi-ld:Sensor:1", "2026-04-03T22:00:20Z", "ug/m3x");
+
+        let result = NgsiLdTransformer::new().transform(Mapped::new(entity, qualified_mapping()), &losses).unwrap();
+
+        let property = temperature(&result);
+        assert_eq!(property.unit_code, None);
+        assert_eq!(property.value, Value::try_from(20.0).unwrap());
+        let entries = BatchSink::from(losses.unit_codes)
+            .into_entries()
+            .map(|(key, record)| (key.attribute.to_string(), key.text.into_string(), record.occurrences().get()))
+            .collect::<Vec<(String, String, u64)>>();
+        assert_eq!(entries, [("temperature".to_owned(), "ug/m3x".to_owned(), 1)]);
     }
 
     #[test]

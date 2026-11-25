@@ -17,14 +17,9 @@ use crate::{
 };
 use ahash::RandomState;
 use cassiopeia_common::parallelism::Parallelism;
-use cassiopeia_ir::{
-    fragment::Fragment,
-    mapped::Mapped,
-    parent_context::{ParentContext, ParentContextType},
-    source_position::SourcePosition,
-};
+use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, relationship_object::RelationshipObject, source_position::SourcePosition};
 use cassiopeia_mapping::{
-    mapping::Mapping,
+    compiled::compiled_entity_template::CompiledEntityTemplate,
     observation_plan::{ObservationPlan, RenderedObservations},
     template::{resolver::TemplateResolver, run_variables::RunVariables},
 };
@@ -41,7 +36,7 @@ use urn_rs::Urn;
 ///
 /// # Mapping tracking
 ///
-/// Instead of a per-URN map of `Arc<Mapping>`, the resolver keeps a compact [`MappingRegistry`] of
+/// Instead of a per-URN map of `Arc<CompiledEntityTemplate>`, the resolver keeps a compact [`MappingRegistry`] of
 /// O(M) entries and stores the resulting [`MappingId`] alongside each fragment. This handles the
 /// multi-input case where two inputs produce fragments of the same NGSI-LD entity type under
 /// different mappings: each mapping gets its own id, read back during assembly.
@@ -125,7 +120,7 @@ impl FragmentResolver {
     /// are ordered by id. The inputs of a run stream their fragments in concurrently, so the run
     /// registers every input's mappings up front, in the order of the manifest, to give them ids, and
     /// the joined entities their order, in that order on every run.
-    pub fn register(&self, mapping: &Arc<Mapping>, variables: &RunVariables) {
+    pub fn register(&self, mapping: &Arc<CompiledEntityTemplate>, variables: &RunVariables) {
         self.mapping_registry.intern(mapping, variables);
     }
 
@@ -145,28 +140,18 @@ impl FragmentResolver {
     /// earlier in the source than the repeat written before it writes the edge again, so the store
     /// reads the target back at its earliest place. A non-temporal mapping writes every edge, and the
     /// store reads each target back once.
-    pub(crate) fn build_edges(
-        &self,
-        base_urn: &Urn,
-        parent_contexts: Option<&Vec<ParentContext>>,
-        temporal: bool,
-        position: SourcePosition,
-    ) -> Vec<RelationshipEdge> {
-        let Some(parent_contexts) = parent_contexts else {
-            return Vec::new();
-        };
-
-        let mut edges = Vec::with_capacity(parent_contexts.len());
-        for parent_context in parent_contexts {
+    pub(crate) fn build_edges(&self, base_urn: &Urn, objects: Vec<RelationshipObject>, temporal: bool, position: SourcePosition) -> Vec<RelationshipEdge> {
+        let mut edges = Vec::with_capacity(objects.len());
+        for object in objects {
             // The store key is the relationship key's text form: a bare name for a top-level
             // relationship, dotted segments for a nested one, and `name#index` for one instance of a
             // multi-attribute relationship, so the store groups each instance's objects apart.
-            let property = parent_context.key().to_string();
-            let (parent, child) = match parent_context.urn() {
-                ParentContextType::Parent(parent) => (parent.clone(), base_urn.clone()),
-                ParentContextType::Child(child) => (base_urn.clone(), child.clone()),
+            let edge = RelationshipEdge {
+                // Every edge of the fragment owns its own copy of the entity holding it.
+                parent: base_urn.clone(),
+                property: object.key().to_string(),
+                child: object.into_object(),
             };
-            let edge = RelationshipEdge { parent, property, child };
 
             if temporal && !self.is_earliest_repeat(&edge, position) {
                 continue;
@@ -274,11 +259,14 @@ impl FragmentResolver {
     /// Interns every distinct pair of mapping and run variables in `readings`, keyed by the
     /// addresses of both, and returns the resulting table.
     ///
-    /// A run wires one `Arc<Mapping>` per mapping file and one set of variables per input, and clones
+    /// A run wires one `Arc<CompiledEntityTemplate>` per mapping file and one set of variables per input, and clones
     /// both onto every fragment an input produces, so the table holds a single entry in practice and
     /// a linear scan beats any map. Interning once per batch instead of once per fragment is what
     /// keeps every worker off the registry's one matching shard.
-    pub(crate) fn intern_distinct<'a>(&self, readings: impl Iterator<Item = (&'a Arc<Mapping>, &'a RunVariables)>) -> Vec<((usize, usize), MappingId)> {
+    pub(crate) fn intern_distinct<'a>(
+        &self,
+        readings: impl Iterator<Item = (&'a Arc<CompiledEntityTemplate>, &'a RunVariables)>,
+    ) -> Vec<((usize, usize), MappingId)> {
         let mut interned: Vec<((usize, usize), MappingId)> = Vec::new();
         for (mapping, variables) in readings {
             let key = Self::reading_key(mapping, variables);
@@ -293,7 +281,7 @@ impl FragmentResolver {
     /// Reads the id of a mapping read with `variables` out of a table built by
     /// [`intern_distinct`](FragmentResolver::intern_distinct), interning through the registry for a
     /// pair the table does not cover.
-    pub(crate) fn interned_id(&self, interned: &[((usize, usize), MappingId)], mapping: &Arc<Mapping>, variables: &RunVariables) -> MappingId {
+    pub(crate) fn interned_id(&self, interned: &[((usize, usize), MappingId)], mapping: &Arc<CompiledEntityTemplate>, variables: &RunVariables) -> MappingId {
         let key = Self::reading_key(mapping, variables);
         interned
             .iter()
@@ -302,14 +290,14 @@ impl FragmentResolver {
     }
 
     /// The addresses a mapping and the run variables it reads a fragment with are told apart by.
-    fn reading_key(mapping: &Arc<Mapping>, variables: &RunVariables) -> (usize, usize) {
+    fn reading_key(mapping: &Arc<CompiledEntityTemplate>, variables: &RunVariables) -> (usize, usize) {
         (Arc::as_ptr(mapping) as usize, variables.address())
     }
 }
 
 impl FragmentSink for FragmentResolver {
     fn resolve(&self, fragment: Mapped<Fragment>) -> Result<()> {
-        let mapping_id = self.mapping_registry.intern(fragment.mapping(), fragment.inner().variables());
+        let mapping_id = self.mapping_registry.intern(fragment.template(), fragment.inner().variables());
         self.write_prepared(self.prepare(fragment, mapping_id), self.write_batches.next())
     }
 
@@ -340,17 +328,18 @@ mod tests {
         fragment::Fragment,
         instance_index::InstanceIndex,
         mapped::Mapped,
-        parent_context::{ParentContext, ParentContextType},
         relationship_key::RelationshipKey,
+        relationship_object::RelationshipObject,
         relationship_path::RelationshipPath,
         relationships::InstanceObjects,
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::{
-        mapping::Mapping,
+        compiled::compiled_entity_template::CompiledEntityTemplate,
         observed_at::ObservedAt,
         template::{run_variables::RunVariables, runner::TemplateRunner},
     };
+    use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Map, json};
@@ -386,11 +375,11 @@ mod tests {
 
     /// Loads every mapping into one runner so a single resolver serves them all, over a
     /// current-state store.
-    fn latest_resolver(documents: &[&str]) -> (FragmentResolver, Vec<Arc<Mapping>>) {
+    fn latest_resolver(documents: &[&str]) -> (FragmentResolver, Vec<Arc<CompiledEntityTemplate>>) {
         let mut runner = TemplateRunner::new();
-        let mappings: Vec<Arc<Mapping>> = documents
+        let mappings: Vec<Arc<CompiledEntityTemplate>> = documents
             .iter()
-            .map(|document| Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap()))
+            .map(|document| Arc::clone(&compile(document, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]))
             .collect();
         let resolver = runner.resolver();
         let fragment_resolver = FragmentResolver::new(Box::new(DashMapLatestEntityStore::new()), Box::new(DashMapRelationshipStore::new()), resolver);
@@ -414,17 +403,14 @@ mod tests {
         let site = urn("urn:ngsi-ld:Site:9");
 
         for timestamp in ["2026-04-03T22:00:20Z", "2026-04-03T22:05:20Z", "2026-04-03T22:10:20Z"] {
-            let context = ParentContext::new(
-                ParentContextType::Child(site.clone()),
-                RelationshipKey::Path(RelationshipPath::flat(name("hasSite"))),
-            );
+            let context = RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name("hasSite"))), site.clone());
             resolver
                 .resolve(Mapped::new(
                     Fragment::builder()
                         .source_data(json!({"temperature": 20, "timestamp": timestamp}))
                         .target_urn(station.clone())
                         .position(next_position())
-                        .parent_context(Some(vec![context]))
+                        .objects(vec![context])
                         .build(),
                     Arc::clone(&mappings[0]),
                 ))
@@ -465,10 +451,10 @@ mod tests {
     fn resolve_interleaved(
         stores: (Box<dyn EntityStore>, Box<dyn RelationshipStore>),
         document: &str,
-        links: impl Fn(usize) -> Vec<ParentContext>,
+        links: impl Fn(usize) -> Vec<RelationshipObject>,
     ) -> FragmentResolver {
         let mut runner = TemplateRunner::new();
-        let mapping = Arc::new(Mapping::from_json5(document, Path::new("test.json5"), &mut runner).unwrap());
+        let mapping = Arc::clone(&compile(document, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]);
         let (entity_store, relationship_store) = stores;
         let resolver = FragmentResolver::new(entity_store, relationship_store, runner.resolver());
         let first = SourcePosition::first_of(0);
@@ -483,7 +469,7 @@ mod tests {
                     .source_data(json!({"temperature": record, "timestamp": "2026-04-03T22:00:20Z"}))
                     .target_urn(target)
                     .position(first.advanced(record))
-                    .parent_context(Some(links(record / 3)))
+                    .objects(links(record / 3))
                     .build();
                 Mapped::new(fragment, Arc::clone(&mapping))
             })
@@ -493,11 +479,8 @@ mod tests {
     }
 
     /// The child links `targets` under `key`, in the order given.
-    fn links_to(key: &RelationshipKey, targets: impl IntoIterator<Item = String>) -> Vec<ParentContext> {
-        targets
-            .into_iter()
-            .map(|target| ParentContext::new(ParentContextType::Child(urn(&target)), key.clone()))
-            .collect()
+    fn links_to(key: &RelationshipKey, targets: impl IntoIterator<Item = String>) -> Vec<RelationshipObject> {
+        targets.into_iter().map(|target| RelationshipObject::new(key.clone(), urn(&target))).collect()
     }
 
     /// Every target `targets` gives the records of [`station`], in the order of the source, each once
@@ -583,23 +566,53 @@ mod tests {
     }
 
     #[test]
+    fn every_edge_a_fragment_records_is_held_by_the_fragment_s_own_entity() {
+        let (resolver, _) = latest_resolver(&[TEMPORAL]);
+        let station = station();
+        let objects = vec![
+            RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name("hasSite"))), urn("urn:ngsi-ld:Site:9")),
+            RelationshipObject::new(
+                RelationshipKey::Instance {
+                    attribute: name("operatedBy"),
+                    index: InstanceIndex::from(1),
+                },
+                urn("urn:ngsi-ld:Operator:O1"),
+            ),
+        ];
+
+        let edges = resolver.build_edges(&station, objects, false, SourcePosition::first_of(0));
+
+        assert_eq!(
+            edges
+                .iter()
+                .map(|edge| (edge.parent.to_string(), edge.property.clone(), edge.child.to_string()))
+                .collect::<Vec<_>>(),
+            [
+                (station.to_string(), "hasSite".to_owned(), "urn:ngsi-ld:Site:9".to_owned()),
+                (station.to_string(), "operatedBy#1".to_owned(), "urn:ngsi-ld:Operator:O1".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
     fn a_temporal_repeat_earlier_in_the_source_than_the_one_written_is_written_again_and_a_later_one_is_not() {
         let (resolver, _) = latest_resolver(&[TEMPORAL]);
-        let site = vec![ParentContext::new(
-            ParentContextType::Child(urn("urn:ngsi-ld:Site:9")),
+        let site = vec![RelationshipObject::new(
             RelationshipKey::Path(RelationshipPath::flat(name("hasSite"))),
+            urn("urn:ngsi-ld:Site:9"),
         )];
         let station = station();
         let first = SourcePosition::first_of(0);
 
-        let edges_at = |record: usize| resolver.build_edges(&station, Some(&site), true, first.advanced(record)).len();
+        // Each call takes the fragment's objects, so every one is handed its own copy.
+        let edges_at = |record: usize| resolver.build_edges(&station, site.clone(), true, first.advanced(record)).len();
 
         assert_eq!(
             [edges_at(5), edges_at(7), edges_at(2), edges_at(3), edges_at(0), edges_at(2)],
             [1, 0, 1, 0, 1, 0]
         );
         // A mapping without `observedAt` writes every repeat, and the store collapses them.
-        assert_eq!(resolver.build_edges(&station, Some(&site), false, first.advanced(9)).len(), 1);
+        assert_eq!(resolver.build_edges(&station, site, false, first.advanced(9)).len(), 1);
     }
 
     #[test]
@@ -672,7 +685,7 @@ mod tests {
         // Interning the same `Arc` again must return the id the batch already assigned it.
         let id = resolver.mapping_registry.intern(&mappings[0], &RunVariables::none());
         assert_eq!(resolver.mapping_registry.len(), 1);
-        assert!(Arc::ptr_eq(resolver.mapping_registry.resolve(id).unwrap().mapping(), &mappings[0]));
+        assert!(Arc::ptr_eq(resolver.mapping_registry.resolve(id).unwrap().template(), &mappings[0]));
     }
 
     #[test]
@@ -715,9 +728,9 @@ mod tests {
         let second = resolver.mapping_registry.intern(&mappings[1], &RunVariables::none());
         assert_ne!(first, second);
         // Each id reads back through the mapping its own fragments were resolved under.
-        assert!(Arc::ptr_eq(resolver.assemble(&air).unwrap().units[0].fragments()[0].mapping(), &mappings[0]));
+        assert!(Arc::ptr_eq(resolver.assemble(&air).unwrap().units[0].fragments()[0].template(), &mappings[0]));
         assert!(Arc::ptr_eq(
-            resolver.assemble(&weather).unwrap().units[0].fragments()[0].mapping(),
+            resolver.assemble(&weather).unwrap().units[0].fragments()[0].template(),
             &mappings[1]
         ));
     }
@@ -730,7 +743,7 @@ mod tests {
     }
 
     /// One fragment of the station `id`, read with `variables`, under `mapping`.
-    fn station_fragment(id: &Urn, record: serde_json::Value, variables: RunVariables, mapping: &Arc<Mapping>) -> Mapped<Fragment> {
+    fn station_fragment(id: &Urn, record: serde_json::Value, variables: RunVariables, mapping: &Arc<CompiledEntityTemplate>) -> Mapped<Fragment> {
         let fragment = Fragment::builder()
             .source_data(record)
             // Every fragment owns its target id, while the test keeps it to assemble the entity.

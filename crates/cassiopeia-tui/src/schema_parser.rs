@@ -6,12 +6,10 @@ use crate::{
     screen::wizard::{editor_key::EditorKey, node_path::NodePath},
 };
 use cassiopeia_mapping::{
-    conversion::{
-        Conversion,
-        declaration_shape::{DeclarationShape, ValueOrigin},
-    },
+    conversion::declaration_shape::{DeclarationShape, ValueOrigin},
     transformation::Transformation,
 };
+use cassiopeia_mapping_v4::conversion::Conversion;
 use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, reserved_member::is_reserved_member};
 use indexmap::IndexMap;
 use serde_json::Value;

@@ -17,13 +17,8 @@ use crate::{
         step::WizardStep,
     },
 };
-use cassiopeia_mapping::{
-    entity_members::EntityMembers,
-    identity::Identity,
-    mapping::Mapping,
-    template::{TemplateSource, runner::TemplateRunner},
-    version::Version,
-};
+use cassiopeia_mapping::template::TemplateSource;
+use cassiopeia_mapping_v4::{entity_members::EntityMembers, identity::Identity, mapping::Mapping, version::Version};
 use cassiopeia_ngsi_ld::{data_model::DataModel, entity::attribute::NgsiLdAttributeKind};
 use indexmap::IndexMap;
 use ratatui::{style::Color, widgets::ListState};
@@ -31,7 +26,6 @@ use serde_json::Value;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
-    path::Path,
 };
 
 /// Everything the mapping wizard keeps between frames: the model picker, the attribute tree being
@@ -371,21 +365,13 @@ impl WizardState {
     ///
     /// # Errors
     /// Returns a [`ConversionError`] when an attribute name or a relationship target model in the
-    /// editing tree is not valid, or when the mapping's `observedAt` template cannot be compiled. The
-    /// mapping is named in that error by the file it is about to be saved as.
-    pub fn build_mapping(&self, data_model: &DataModel, runner: &mut TemplateRunner) -> Result<Mapping, ConversionError> {
+    /// editing tree is not valid, or when the mapping refuses one of its declarations, such as a
+    /// reserved attribute name or a transformation the attribute's type does not admit.
+    pub fn build_mapping(&self, data_model: &DataModel) -> Result<Mapping, ConversionError> {
         let attributes = to_domain_attributes(&filter_mapped(&self.root_attributes))?;
         let identity = Identity::new(TemplateSource::new(self.identity_form.entity_id_template.clone()));
 
-        Ok(Mapping::new(
-            Version::V4,
-            data_model.clone(),
-            identity,
-            EntityMembers::default(),
-            attributes,
-            Path::new(&self.save_filename),
-            runner,
-        )?)
+        Ok(Mapping::new(Version::V4, data_model.clone(), identity, EntityMembers::default(), attributes)?)
     }
 }
 
@@ -395,7 +381,7 @@ mod tests {
         editor::{EditorAttribute, conversion::ConversionError},
         screen::wizard::{attribute_editor::AttributeEditorState, editor_key::EditorKey, state::WizardState},
     };
-    use cassiopeia_mapping::{error::MappingError, template::runner::TemplateRunner, transformation::Transformation};
+    use cassiopeia_mapping::{error::MappingError, transformation::Transformation};
     use cassiopeia_ngsi_ld::{data_model::DataModel, entity::attribute::NgsiLdAttributeKind};
     use pretty_assertions::assert_eq;
     use serde_json::Value;
@@ -494,8 +480,7 @@ mod tests {
         state.root_attributes.insert(field("temperature"), mapped_leaf());
 
         let model = DataModel::from_str("Sensor").unwrap();
-        let mut runner = TemplateRunner::new();
-        let mapping = state.build_mapping(&model, &mut runner).unwrap();
+        let mapping = state.build_mapping(&model).unwrap();
         let json = serde_json::to_string(&mapping).unwrap();
 
         assert_eq!(
@@ -513,8 +498,7 @@ mod tests {
         state.root_attributes.insert(field("location"), location);
 
         let model = DataModel::from_str("Sensor").unwrap();
-        let mut runner = TemplateRunner::new();
-        let refusal = state.build_mapping(&model, &mut runner).unwrap_err();
+        let refusal = state.build_mapping(&model).unwrap_err();
 
         assert!(matches!(
             refusal,

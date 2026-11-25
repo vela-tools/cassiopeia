@@ -1,11 +1,11 @@
 //! How a reading filter, such as `as_number`, reads the value it is given.
 //!
-//! Each runs the reader of the transformation it reads like (see [`read_value`]), under the default
-//! geometry policy since a template declares none, so it gives what that transformation reads and
+//! Each runs the reader of the `Property` reading it reads like (see [`read_value`]), under the
+//! default geometry policy since a template declares none, so it gives what that reading reads and
 //! refuses what it refuses.
 
 use crate::{
-    conversion::value_reading::ValueReading,
+    conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
     reading::{
         aggregate::aggregate,
         item_reading::read_each,
@@ -14,24 +14,22 @@ use crate::{
         value_reader::read_value,
         value_refusal::ValueRefusal,
     },
-    transformation::Transformation,
 };
 use cassiopeia_geometry::policy::GeometryPolicy;
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
 
-/// Reads `value` as `transformation` reads it: the reading `transformation` names (see
-/// [`ValueReading::of`]), item by item over an array for a reading that finds no value in a whole
-/// array (see [`reads_each_item`]), and as the `array` transformation gathers parts for `array`,
-/// which names no reading of one value.
+/// Reads `value` as a `Property` declaring `reading` reads it: one value item by item over an array
+/// for a reading that finds no value in a whole array (see [`reads_each_item`]), and every part
+/// gathered into one list for [`PropertyConversion::Array`].
 ///
 /// # Errors
 /// Returns the [`ValueRefusal`] of the value, or of the first item the reading refuses.
-pub(crate) fn read_as(transformation: Transformation, value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
-    match ValueReading::of(transformation) {
-        Some(reading) if reads_each_item(reading) => read_items(value, reading, omitted),
-        Some(reading) => read_one(value, reading, omitted),
-        None => gather(value, omitted),
+pub(crate) fn read_as(reading: PropertyConversion, value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+    match reading {
+        PropertyConversion::One(reading) if reads_each_item(reading) => read_items(value, reading, omitted),
+        PropertyConversion::One(reading) => read_one(value, reading, omitted),
+        PropertyConversion::Array => gather(value, omitted),
     }
 }
 

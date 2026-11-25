@@ -101,6 +101,7 @@ mod tests {
             engine_report::EngineReport,
             error::{ResolutionFailure, TemplateError},
             field_path::FieldPath,
+            template_namespaces::TemplateNamespaces,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -126,7 +127,7 @@ mod tests {
             location: location(),
             failure: Box::new(ResolutionFailure::NullField {
                 template: TemplateSource::new("{{ code | split(pat=' ') }}"),
-                field: FieldPath::new("code"),
+                field: FieldPath::new("code", TemplateNamespaces::V4),
                 source: report("Invalid type for the value, expected `&str` but got `none`"),
             }),
         };
@@ -150,7 +151,7 @@ mod tests {
     fn a_missing_field_is_named_with_a_guard_and_a_default() {
         let failure = ResolutionFailure::MissingField {
             template: TemplateSource::new("{{ n + 1 }}"),
-            field: FieldPath::new("n"),
+            field: FieldPath::new("n", TemplateNamespaces::V4),
             source: report("`+` requires both operands to be numbers, found `undefined` and `i64`"),
         };
 

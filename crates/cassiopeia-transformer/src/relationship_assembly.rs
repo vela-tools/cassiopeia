@@ -8,25 +8,16 @@ use cassiopeia_ir::{
     metadata::EntityMetadata,
     relationships::{InstanceRelationships, Relationships},
 };
-use cassiopeia_mapping::attribute::Attribute;
 use cassiopeia_ngsi_ld::entity::{
     attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper},
     name::NameBuf,
 };
 
-/// The entity type a relationship's target points at, when the declaration names one.
-fn object_type(config: &Attribute) -> Option<NameBuf> {
-    config
-        .target()
-        .as_ref()
-        .and_then(|target| NameBuf::new(target.entity().entity_type().as_str()).ok())
-}
-
 /// Builds a single-object Relationship from the first target URN, if any, and unless its `datasetId`
 /// is no URI.
 pub(crate) fn build_single_relationship(
     name: &NameBuf,
-    config: &Attribute,
+    object_type: Option<&NameBuf>,
     relationships: &mut Relationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
@@ -35,7 +26,7 @@ pub(crate) fn build_single_relationship(
     let object = relationships.swap_remove(name.as_str())?.into_iter().next()?;
     let meta = transform_metadata(metadata, name, None, cache, losses)?;
 
-    Some(build_relationship(object, object_type(config), meta))
+    Some(build_relationship(object, object_type.cloned(), meta))
 }
 
 /// Builds a single `ListRelationship` over every target URN, carrying the attribute's shared
@@ -47,7 +38,7 @@ pub(crate) fn build_single_relationship(
 /// one instance here.
 pub(crate) fn build_list_relationship_attribute(
     name: &NameBuf,
-    config: &Attribute,
+    object_type: Option<&NameBuf>,
     relationships: &mut Relationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
@@ -59,7 +50,7 @@ pub(crate) fn build_list_relationship_attribute(
     }
     let meta = transform_metadata(metadata, name, None, cache, losses)?;
 
-    Some(build_list_relationship(objects, object_type(config), meta))
+    Some(build_list_relationship(objects, object_type.cloned(), meta))
 }
 
 /// Builds a multi-attribute Relationship: one `Relationship` instance per `datasetId`, each with its
@@ -73,21 +64,20 @@ pub(crate) fn build_list_relationship_attribute(
 /// default instance (clause 4.5.5.1). When no instance survives, the attribute is omitted.
 pub(crate) fn build_multi_instance_relationship(
     name: &NameBuf,
-    config: &Attribute,
+    object_type: Option<&NameBuf>,
     instance_relationships: &mut InstanceRelationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
     losses: &QualifierLosses,
 ) -> Option<NgsiLdAttributeWrapper> {
     let per_instance = instance_relationships.swap_remove(name.as_str())?;
-    let object_type = object_type(config);
     let instances = per_instance
         .into_iter()
         .filter_map(|(index, objects)| {
             let object = objects.into_iter().next()?;
             let meta = transform_metadata(metadata, name, Some(usize::from(index)), cache, losses)?;
             // The declaration names one object type for every instance, so each takes its own copy.
-            Some(relationship_instance(object, object_type.clone(), meta))
+            Some(relationship_instance(object, object_type.cloned(), meta))
         })
         .collect::<Vec<NgsiLdAttribute>>();
 
@@ -108,21 +98,20 @@ pub(crate) fn build_multi_instance_relationship(
 /// (clause 4.5.5.1). When no instance survives, the attribute is omitted.
 pub(crate) fn build_multi_instance_list_relationship(
     name: &NameBuf,
-    config: &Attribute,
+    object_type: Option<&NameBuf>,
     instance_relationships: &mut InstanceRelationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
     losses: &QualifierLosses,
 ) -> Option<NgsiLdAttributeWrapper> {
     let per_instance = instance_relationships.swap_remove(name.as_str())?;
-    let object_type = object_type(config);
     let instances = per_instance
         .into_iter()
         .filter(|(_, object_list)| !object_list.is_empty())
         .filter_map(|(index, object_list)| {
             let meta = transform_metadata(metadata, name, Some(usize::from(index)), cache, losses)?;
             // The declaration names one object type for every instance, so each takes its own copy.
-            Some(list_relationship_instance(object_list, object_type.clone(), meta))
+            Some(list_relationship_instance(object_list, object_type.cloned(), meta))
         })
         .collect::<Vec<NgsiLdAttribute>>();
 

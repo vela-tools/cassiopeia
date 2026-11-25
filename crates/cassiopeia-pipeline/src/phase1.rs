@@ -94,9 +94,10 @@ impl Pipeline {
         // resolver first.
         for lane in &lanes {
             for mapping in lane.router.mappings() {
-                fragment_resolver.register(mapping, &lane.input.variables);
-                for synthetic in mapping.attributes().values().filter_map(|attribute| attribute.synthetic_entity().as_ref()) {
-                    fragment_resolver.register(synthetic, &lane.input.variables);
+                let own = mapping.own_entities();
+                let synthetic = mapping.entities().iter().filter(|template| template.declarer().is_some());
+                for template in own.chain(synthetic) {
+                    fragment_resolver.register(template, &lane.input.variables);
                 }
             }
         }

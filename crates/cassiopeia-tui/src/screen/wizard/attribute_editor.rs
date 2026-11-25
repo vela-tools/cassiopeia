@@ -1,11 +1,9 @@
 use crate::{editor::EditorAttribute, screen::wizard::editor_key::EditorKey};
 use cassiopeia_mapping::{
-    conversion::{
-        Conversion,
-        declaration_shape::{DeclarationShape, ValueOrigin},
-    },
+    conversion::declaration_shape::{DeclarationShape, ValueOrigin},
     transformation::Transformation,
 };
+use cassiopeia_mapping_v4::conversion::Conversion;
 use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
 use serde_json::Value;
 use std::iter::successors;

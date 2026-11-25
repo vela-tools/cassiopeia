@@ -1,9 +1,8 @@
 use crate::{editor::EditorAttribute, screen::wizard::editor_key::EditorKey};
-use cassiopeia_mapping::{
+use cassiopeia_mapping::{error::MappingError, transformation::Transformation};
+use cassiopeia_mapping_v4::{
     attribute::{Attribute, Attributes, LanguageMap},
-    error::MappingError,
     target::Target,
-    transformation::Transformation,
 };
 use cassiopeia_ngsi_ld::{
     data_model::DataModel,

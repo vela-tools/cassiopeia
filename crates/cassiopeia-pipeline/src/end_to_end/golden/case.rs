@@ -1,6 +1,9 @@
-use crate::end_to_end::golden::view::{History, View};
+use crate::{
+    end_to_end::golden::view::{History, View},
+    mapping_loading::load_mapping,
+};
 use cassiopeia_manifest::{manifest::Manifest, mapping_binding::MappingBinding};
-use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+use cassiopeia_mapping::template::runner::TemplateRunner;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
@@ -106,5 +109,5 @@ fn mappings_declare_observed_at(manifest: &Path) -> bool {
             MappingBinding::Single { mapping } => vec![mapping.as_path()],
             MappingBinding::Collections { mappings } => mappings.iter().map(|collection| collection.mapping().as_path()).collect(),
         })
-        .any(|mapping| Mapping::from_file(mapping, &mut runner).is_ok_and(|mapping| mapping.is_temporal()))
+        .any(|mapping| load_mapping(mapping, &mut runner).is_ok_and(|(mapping, _)| mapping.is_temporal()))
 }

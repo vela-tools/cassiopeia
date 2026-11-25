@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// One attribute as the wizard edits it, before it becomes a mapping document.
 ///
-/// This is deliberately not `cassiopeia_mapping::attribute::Attribute`. A mapping's attributes are
+/// This is deliberately not `cassiopeia_mapping_v4::attribute::Attribute`. A mapping's attributes are
 /// keyed by validated NGSI-LD names, but the wizard's editing tree carries synthetic keys for
 /// `oneOf` choices such as `Option 1 - GeoJSON Point`; those keys are not valid attribute names.
 /// The editing tree therefore keys nodes by [`EditorKey`] and only turns into the domain

@@ -15,7 +15,9 @@ use crate::{
         registrar::Registrar,
         resolver::TemplateResolver,
         template_name::TemplateName,
+        template_namespaces::TemplateNamespaces,
         template_origin::TemplateOrigin,
+        uri::uri_escape,
         value_expression,
         vocabulary::Vocabulary,
     },
@@ -44,19 +46,32 @@ impl Default for TemplateRunner {
 }
 
 impl TemplateRunner {
-    /// Builds a runner with every Cassiopeia filter registered.
+    /// Builds a runner with every Cassiopeia filter registered, and the encoding rule of URI templates
+    /// installed as the escape of every template registered as one (see [`uri_escape`]).
     #[must_use]
     pub fn new() -> TemplateRunner {
         let mut registrar = Registrar::with_engine_builtins();
         filter::register(&mut registrar);
         function::register(&mut registrar);
         contrib::register(&mut registrar);
-        let (tera, vocabulary) = registrar.finish();
+        let (mut tera, vocabulary) = registrar.finish();
+        uri_escape::install(&mut tera);
 
         TemplateRunner {
             tera: Arc::new(tera),
             vocabulary: Arc::new(vocabulary),
         }
+    }
+
+    /// The engine every template that needs Tera is registered with, for a compile step of this crate
+    /// that registers a template of its own kind.
+    pub(crate) const fn engine(&mut self) -> &mut Arc<Tera> {
+        &mut self.tera
+    }
+
+    /// The names registered with the engine, which a misspelt name is matched against.
+    pub(crate) const fn vocabulary(&self) -> &Arc<Vocabulary> {
+        &self.vocabulary
     }
 
     /// Hands out a lock-free resolver sharing this runner's engine.
@@ -69,35 +84,35 @@ impl TemplateRunner {
     }
 
     /// Classifies one template expression declared at `location` and, when it needs Tera, registers
-    /// it with the engine.
+    /// it with the engine, to be read under `namespaces`.
     ///
     /// # Errors
     /// Returns a [`TemplateCompileError`], boxed so the `Result` every template passes through stays
     /// small, when the expression needs Tera and either joins two names with an unspaced hyphen,
-    /// which Tera would silently read as a subtraction, or Tera will not register it as written: a
-    /// syntax error, such as an unclosed `{{`, `{%`, or `{#`, a name Tera cannot read, or a filter,
-    /// function, or test that is not registered.
-    pub fn compile(&mut self, source: &TemplateSource, location: &TemplateLocation) -> Result<CompiledTemplate, Box<TemplateCompileError>> {
+    /// which Tera would silently read as a subtraction, calls a filter `namespaces` does not hold, or
+    /// Tera will not register it as written: a syntax error, such as an unclosed `{{`, `{%`, or `{#`,
+    /// a name Tera cannot read, or a filter, function, or test that is not registered.
+    pub fn compile(
+        &mut self,
+        source: &TemplateSource,
+        location: &TemplateLocation,
+        namespaces: TemplateNamespaces,
+    ) -> Result<CompiledTemplate, Box<TemplateCompileError>> {
         let text = source.as_str();
 
         // Literals, lone field references, and concatenations of the two resolve without Tera on
         // the per-record path; only what that grammar rejects is registered with the engine.
-        if let Some(direct) = direct_form::compile(source, location) {
+        if let Some(direct) = direct_form::compile(source, location, namespaces) {
             return Ok(direct);
         }
-        if let Some(reference) = ambiguous_hyphen(text) {
-            return Err(Box::new(TemplateCompileError::AmbiguousHyphen {
-                // The error outlives the mapping the expression is borrowed from.
-                template: source.clone(),
-                reference,
-            }));
-        }
+        Self::check_engine_template(source, namespaces)?;
 
         // The registered template outlives the mapping the expression and its location are
         // borrowed from.
         let registered = |name| RegisteredTemplate {
             name,
             origin: TemplateOrigin::new(source.clone(), location.clone()),
+            namespaces,
         };
         let name = TemplateName::for_source(text);
         let tera = Arc::make_mut(&mut self.tera);
@@ -118,6 +133,30 @@ impl TemplateRunner {
             Ok(()) => Ok(CompiledTemplate::Complex(registered(name))),
             Err(engine) => Err(Box::new(diagnose(source, engine, &self.vocabulary))),
         }
+    }
+
+    /// Refuses a template the engine would render that joins two names with an unspaced hyphen, or
+    /// calls a filter `namespaces` does not hold, before the engine sees it.
+    ///
+    /// # Errors
+    /// Returns [`TemplateCompileError::AmbiguousHyphen`] or [`TemplateCompileError::V4OnlyFilter`].
+    pub(crate) fn check_engine_template(source: &TemplateSource, namespaces: TemplateNamespaces) -> Result<(), Box<TemplateCompileError>> {
+        let text = source.as_str();
+        if let Some(reference) = ambiguous_hyphen(text) {
+            return Err(Box::new(TemplateCompileError::AmbiguousHyphen {
+                // The error outlives the mapping the expression is borrowed from.
+                template: source.clone(),
+                reference,
+            }));
+        }
+        if let Some(filter) = namespaces.refused_filter(text) {
+            return Err(Box::new(TemplateCompileError::V4OnlyFilter {
+                // The error outlives the mapping the expression is borrowed from.
+                template: source.clone(),
+                filter,
+            }));
+        }
+        Ok(())
     }
 
     /// The top-level source keys a template this runner compiled reads (see [`SourceReads`]).
@@ -141,13 +180,18 @@ impl TemplateRunner {
                 }
                 reads
             }
-            CompiledTemplate::Expression(registered) | CompiledTemplate::Complex(registered) => self
-                .tera
-                .get_template_variables(registered.name.as_str())
-                .map_or(SourceReads::Everything, |variables| {
-                    SourceReads::of_engine_template(variables, registered.origin.source.as_str())
-                }),
+            CompiledTemplate::Expression(registered) | CompiledTemplate::Complex(registered) => self.registered_source_reads(registered),
         }
+    }
+
+    /// The top-level source keys a template this runner registered with the engine reads, from the
+    /// variables the engine reports for it, or every key when the engine does not hold it.
+    pub(crate) fn registered_source_reads(&self, registered: &RegisteredTemplate) -> SourceReads {
+        self.tera
+            .get_template_variables(registered.name.as_str())
+            .map_or(SourceReads::Everything, |variables| {
+                SourceReads::of_engine_template(variables, registered.origin.source.as_str(), registered.namespaces)
+            })
     }
 }
 
@@ -163,6 +207,7 @@ mod tests {
             run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
+            template_namespaces::TemplateNamespaces,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -178,13 +223,15 @@ mod tests {
 
     fn compile(source: &str) -> (TemplateRunner, CompiledTemplate) {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new(source), &location()).unwrap();
+        let compiled = runner.compile(&TemplateSource::new(source), &location(), TemplateNamespaces::V4).unwrap();
 
         (runner, compiled)
     }
 
     fn compile_error(source: &str) -> TemplateCompileError {
-        *TemplateRunner::new().compile(&TemplateSource::new(source), &location()).unwrap_err()
+        *TemplateRunner::new()
+            .compile(&TemplateSource::new(source), &location(), TemplateNamespaces::V4)
+            .unwrap_err()
     }
 
     /// An expression wrapped in `depth` pairs of parentheses, filtered so it takes the Tera path.
@@ -409,8 +456,12 @@ mod tests {
     #[test]
     fn compiling_the_same_expression_twice_yields_the_same_template_name() {
         let mut runner = TemplateRunner::new();
-        let first = runner.compile(&TemplateSource::new("{{ name | upper }}"), &location()).unwrap();
-        let second = runner.compile(&TemplateSource::new("{{ name | upper }}"), &location()).unwrap();
+        let first = runner
+            .compile(&TemplateSource::new("{{ name | upper }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
+        let second = runner
+            .compile(&TemplateSource::new("{{ name | upper }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
 
         match (first, second) {
             (CompiledTemplate::Expression(first), CompiledTemplate::Expression(second)) => assert_eq!(first, second),
@@ -421,7 +472,9 @@ mod tests {
     #[test]
     fn a_resolver_taken_after_compilation_can_render_the_registered_template() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("{{ value | upper }}"), &location()).unwrap();
+        let compiled = runner
+            .compile(&TemplateSource::new("{{ value | upper }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
         let resolver = runner.resolver();
 
         assert_eq!(
@@ -721,8 +774,14 @@ mod tests {
     #[test]
     fn a_failed_compilation_leaves_earlier_templates_renderable() {
         let mut runner = TemplateRunner::new();
-        let compiled = runner.compile(&TemplateSource::new("{{ value | upper }}"), &location()).unwrap();
-        assert!(runner.compile(&TemplateSource::new("{{ value | upper "), &location()).is_err());
+        let compiled = runner
+            .compile(&TemplateSource::new("{{ value | upper }}"), &location(), TemplateNamespaces::V4)
+            .unwrap();
+        assert!(
+            runner
+                .compile(&TemplateSource::new("{{ value | upper "), &location(), TemplateNamespaces::V4)
+                .is_err()
+        );
 
         assert_eq!(
             runner
@@ -769,7 +828,10 @@ mod tests {
             "{% raw %}{{ a-b }}{% endraw %}",
         ] {
             let mut runner = TemplateRunner::new();
-            assert!(runner.compile(&TemplateSource::new(source), &location()).is_ok(), "{source}");
+            assert!(
+                runner.compile(&TemplateSource::new(source), &location(), TemplateNamespaces::V4).is_ok(),
+                "{source}"
+            );
         }
     }
 

@@ -43,10 +43,12 @@ impl AttributeConversion for ListConversion {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::conversion::fixtures::{apply, converted, declared, default_of, member, omitted};
+    use crate::attribute::conversion::{
+        fixtures::{apply, converted, declared, default_of, member, omitted},
+        value_conversion::ValueConversion,
+    };
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_mapping::{
-        conversion::Conversion,
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         transformation::Transformation,
     };
@@ -159,7 +161,7 @@ mod tests {
     }
 
     /// The conversion a `ListProperty` read from a source under `transformation` loads with.
-    fn list(transformation: Transformation) -> Conversion {
+    fn list(transformation: Transformation) -> ValueConversion {
         declared(NgsiLdAttributeKind::ListProperty, transformation)
     }
 

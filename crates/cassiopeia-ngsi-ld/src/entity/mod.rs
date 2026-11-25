@@ -1,5 +1,6 @@
 pub mod attribute;
 pub mod attribute_path;
+pub mod attribute_qualifier;
 pub mod context;
 pub mod context_document_error;
 pub mod dataset_id;

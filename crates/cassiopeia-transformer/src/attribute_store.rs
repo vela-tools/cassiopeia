@@ -6,7 +6,7 @@ use cassiopeia_ir::{
 
 /// The resolved data one entity's attributes are built from.
 ///
-/// The three maps are drained as attributes are built, so whatever is left when the mappings are
+/// The three maps are drained as attributes are built, so whatever is left when the templates are
 /// exhausted is what no declaration claimed; the metadata is read repeatedly and never consumed.
 /// They travel together only as far as the dispatch that picks an attribute kind: each builder is
 /// handed the one map it draws from, so no builder can reach a store its kind has no business

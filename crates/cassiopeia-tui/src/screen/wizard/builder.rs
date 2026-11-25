@@ -10,7 +10,7 @@ use crate::{
         ui::ui,
     },
 };
-use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+use cassiopeia_mapping_v4::mapping::Mapping;
 use cassiopeia_ngsi_ld::data_model::DataModel;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use serde_json::Value;
@@ -95,8 +95,7 @@ impl<P, S> WizardBuilder<P, S> {
                             WizardStep::SavePreview => {
                                 // Clone the target so the state can be borrowed mutably while building.
                                 if let Some(model) = state.target_model.clone() {
-                                    let mut template_runner = TemplateRunner::new();
-                                    match state.build_mapping(&model, &mut template_runner) {
+                                    match state.build_mapping(&model) {
                                         Ok(mapping) => match saver(mapping) {
                                             Ok(()) => state.should_quit = true,
                                             Err(error) => state.notification = Some(Notification::new(format!("Save Error: {error}"), theme.error, 60)),

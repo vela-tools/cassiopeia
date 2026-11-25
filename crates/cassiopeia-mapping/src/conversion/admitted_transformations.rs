@@ -3,6 +3,8 @@ use std::fmt;
 
 /// The transformations one declaration admits, in declaration order, rendered as the fix a load
 /// error offers.
+///
+/// Exists for mapping format v4 only, whose load errors it spells, and is removed with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedTransformations(Vec<Transformation>);
 

@@ -8,6 +8,9 @@ use strum::{Display, EnumIter};
 /// The geometry variants name `GeoJSON` geometry types (RFC 7946 clause 3.1) and produce values
 /// consumed by the corresponding NGSI-LD `GeoProperty` constructors. A transformation displays as
 /// the canonical token a mapping writes for it, so a load error can quote it back.
+///
+/// Exists for mapping format v4, whose `transformation` key and load errors it spells; its geometry
+/// tokens are also the `to` vocabulary of the `geo_*` template functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Display, EnumIter)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -144,9 +147,8 @@ impl Transformation {
 
 #[cfg(test)]
 mod tests {
-    use crate::{conversion::value_reading::ValueReading, transformation::Transformation};
+    use crate::transformation::Transformation;
     use cassiopeia_geometry::{geometry::GeometryKind, target::GeometryTarget};
-    use cassiopeia_ngsi_ld::value::types::TemporalValueType;
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -231,12 +233,5 @@ mod tests {
     #[test]
     fn an_unrecognised_transformation_is_rejected() {
         assert!(serde_json::from_str::<Transformation>(r#""geohash""#).is_err());
-    }
-
-    #[test]
-    fn the_transformation_reading_a_time_data_type_reads_that_data_type() {
-        for value_type in [TemporalValueType::DateTime, TemporalValueType::Date, TemporalValueType::Time] {
-            assert_eq!(ValueReading::of(Transformation::reading(value_type)), Some(ValueReading::Temporal(value_type)));
-        }
     }
 }

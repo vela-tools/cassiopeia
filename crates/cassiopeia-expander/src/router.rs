@@ -1,7 +1,7 @@
 use crate::error::ExpanderError;
 use ahash::RandomState;
 use cassiopeia_common::collection::CollectionName;
-use cassiopeia_mapping::mapping::Mapping;
+use cassiopeia_mapping::compiled::compiled_mapping::CompiledMapping;
 use indexmap::IndexMap;
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// the standard library's `SipHash`: it resists a hostile key distribution at a fraction of the cost,
 /// and every record probes it. It keeps the manifest's order, so the router lists its mappings in the
 /// same order on every run.
-pub type CollectionRoutes = IndexMap<CollectionName, Arc<Mapping>, RandomState>;
+pub type CollectionRoutes = IndexMap<CollectionName, Arc<CompiledMapping>, RandomState>;
 
 /// Selects the compiled mapping that governs a record, given its source collection label.
 ///
@@ -22,7 +22,7 @@ pub type CollectionRoutes = IndexMap<CollectionName, Arc<Mapping>, RandomState>;
 /// verbatim label the ingestor tagged it with, so one multi-collection source yields several types.
 pub enum MappingRouter {
     /// One mapping for every record, regardless of collection.
-    Single(Arc<Mapping>),
+    Single(Arc<CompiledMapping>),
     /// One mapping per source collection label.
     Collections(CollectionRoutes),
 }
@@ -34,10 +34,11 @@ impl MappingRouter {
     /// Returns [`ExpanderError::UnmatchedCollection`] when a `Collections` router has no mapping for
     /// the label, and [`ExpanderError::CollectionMissing`] when a `Collections` router is handed a
     /// record with no label at all. A `Single` router never fails.
-    pub fn select(&self, collection: Option<&CollectionName>) -> Result<&Arc<Mapping>, ExpanderError> {
+    pub fn select(&self, collection: Option<&CollectionName>) -> Result<&Arc<CompiledMapping>, ExpanderError> {
         match self {
             MappingRouter::Single(mapping) => Ok(mapping),
             MappingRouter::Collections(mappings) => match collection {
+                // The error owns what it names, since it outlives the mapping it is met on.
                 Some(name) => mappings.get(name).ok_or_else(|| ExpanderError::UnmatchedCollection(name.clone())),
                 None => Err(ExpanderError::CollectionMissing),
             },
@@ -47,7 +48,7 @@ impl MappingRouter {
     /// The distinct mappings this router can select, in the order the manifest binds them, for stages
     /// that inspect every mapping a lane carries (such as `@context` resolution).
     #[must_use]
-    pub fn mappings(&self) -> Vec<&Arc<Mapping>> {
+    pub fn mappings(&self) -> Vec<&Arc<CompiledMapping>> {
         match self {
             MappingRouter::Single(mapping) => vec![mapping],
             MappingRouter::Collections(mappings) => mappings.values().collect(),
@@ -62,16 +63,17 @@ mod tests {
         router::{CollectionRoutes, MappingRouter},
     };
     use cassiopeia_common::collection::CollectionName;
-    use cassiopeia_mapping::{mapping::Mapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping::{compiled::compiled_mapping::CompiledMapping, template::runner::TemplateRunner};
+    use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
     use std::{path::Path, sync::Arc};
 
-    fn mapping(data_model: &str) -> Arc<Mapping> {
+    fn mapping(data_model: &str) -> Arc<CompiledMapping> {
         let document = format!(
             r#"{{ version: "v4", dataModel: "{data_model}", identity: {{ entityName: "E-{{{{ id }}}}" }}, attributes: {{ v: {{ source: "{{{{ v }}}}" }} }} }}"#
         );
-        let mut runner = TemplateRunner::new();
-        Arc::new(Mapping::from_json5(&document, Path::new("test.json5"), &mut runner).unwrap())
+        let (mapping, _) = compile(&document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap();
+        Arc::new(mapping)
     }
 
     #[test]

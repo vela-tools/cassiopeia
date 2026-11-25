@@ -111,6 +111,7 @@ mod tests {
             filter::direct_filter::DirectFilter,
             run_variables::RunVariables,
             template_input::TemplateInput,
+            template_namespaces::TemplateNamespaces,
         },
     };
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
@@ -120,7 +121,7 @@ mod tests {
 
     /// A reference to `path` applying `filters`.
     fn reference(path: &str, filters: &[DirectFilter]) -> FieldReference {
-        FieldReference::new(FieldPath::new(path), filters.to_vec())
+        FieldReference::new(FieldPath::new(path, TemplateNamespaces::V4), filters.to_vec())
     }
 
     /// What `reference` reads from `record`, with the nulls its filters left out.

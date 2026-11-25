@@ -8,6 +8,7 @@ use crate::{
         filter::direct_filter::DirectFilter,
         identifier::is_identifier,
         resolver::RECORD_VARIABLE,
+        template_namespaces::TemplateNamespaces,
         template_origin::TemplateOrigin,
     },
     template_location::TemplateLocation,
@@ -48,8 +49,8 @@ const BOOLEAN_SEGMENTS: [&str; 4] = ["true", "True", "false", "False"];
 /// disagree.
 ///
 /// A plain reference keeps `source` and `location` as its origin, since a reading filter it applies
-/// can fail for one record.
-pub(crate) fn compile(source: &TemplateSource, location: &TemplateLocation) -> Option<CompiledTemplate> {
+/// can fail for one record, and reads its path under `namespaces`.
+pub(crate) fn compile(source: &TemplateSource, location: &TemplateLocation, namespaces: TemplateNamespaces) -> Option<CompiledTemplate> {
     let text = source.as_str();
     if text.contains("{%") || text.contains("{#") {
         return None;
@@ -64,7 +65,7 @@ pub(crate) fn compile(source: &TemplateSource, location: &TemplateLocation) -> O
         if !literal.is_empty() {
             parts.push(TemplatePart::Static(literal.to_string()));
         }
-        parts.push(TemplatePart::Dynamic(field_reference(body)?));
+        parts.push(TemplatePart::Dynamic(field_reference(body, namespaces)?));
         rest = closed;
     }
     if !rest.is_empty() {
@@ -86,7 +87,7 @@ pub(crate) fn compile(source: &TemplateSource, location: &TemplateLocation) -> O
 /// [`DirectFilter`]s, each written as `|` and the filter's name with no arguments, with the ASCII
 /// whitespace Tera skips around them: `code | ascii_id`, `codes|tokens`. The filters are read from
 /// the end of the body, so a `|` inside a quoted `this['a|b']` key is never taken for one.
-fn field_reference(body: &str) -> Option<FieldReference> {
+fn field_reference(body: &str, namespaces: TemplateNamespaces) -> Option<FieldReference> {
     let mut filters = Vec::new();
     let mut rest = body;
     while let Some((head, name)) = rest.rsplit_once('|')
@@ -97,7 +98,7 @@ fn field_reference(body: &str) -> Option<FieldReference> {
     }
     filters.reverse();
 
-    Some(FieldReference::new(field_path(rest)?, filters))
+    Some(FieldReference::new(field_path(rest, namespaces)?, filters))
 }
 
 /// Reads a field path, or returns `None` when the text is any other expression.
@@ -115,17 +116,17 @@ fn field_reference(body: &str) -> Option<FieldReference> {
 ///
 /// A `-` whitespace-control marker, an operator, a filter, a call, or a literal makes the text
 /// something else, as does whitespace between the tokens of a path.
-fn field_path(body: &str) -> Option<FieldPath> {
+fn field_path(body: &str, namespaces: TemplateNamespaces) -> Option<FieldPath> {
     let reference = body.trim_matches(|character: char| character.is_ascii_whitespace());
 
     if let Some(captures) = regex!(r"^this\[(?:'([^'.\\]*)'|([0-9]+))\]$").captures(reference) {
         if let Some(key) = captures.get(1) {
-            return Some(FieldPath::in_record(key.as_str()));
+            return Some(FieldPath::in_record(key.as_str(), namespaces));
         }
         // Tera reads the digits as an `i64`, so `this[007]` indexes column 7 and an index past the
         // `i64` range does not parse at all.
         let index: i64 = captures.get(2)?.as_str().parse().ok()?;
-        return Some(FieldPath::in_record(index.to_string()));
+        return Some(FieldPath::in_record(index.to_string(), namespaces));
     }
 
     let mut segments = reference.split('.');
@@ -133,7 +134,7 @@ fn field_path(body: &str) -> Option<FieldPath> {
     let is_path =
         is_identifier(head) && !ENGINE_HEADS.contains(&head) && segments.all(|segment| is_identifier(segment) && !BOOLEAN_SEGMENTS.contains(&segment));
 
-    is_path.then(|| FieldPath::new(reference))
+    is_path.then(|| FieldPath::new(reference, namespaces))
 }
 
 #[cfg(test)]
@@ -147,6 +148,7 @@ mod tests {
             filter::direct_filter::DirectFilter,
             run_variables::RunVariables,
             template_input::TemplateInput,
+            template_namespaces::TemplateNamespaces,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -161,12 +163,13 @@ mod tests {
         direct_form::compile(
             &TemplateSource::new(source),
             &TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::EntityName),
+            TemplateNamespaces::V4,
         )
     }
 
     /// The plain reference a body holds, as text, or `None` when it is not a plain reference.
     fn reference(body: &str) -> Option<String> {
-        field_reference(body).map(|reference| reference.to_string())
+        field_reference(body, TemplateNamespaces::V4).map(|reference| reference.to_string())
     }
 
     #[test]
@@ -253,8 +256,11 @@ mod tests {
 
     #[test]
     fn a_vars_key_on_this_reads_the_record_while_a_bare_vars_path_reads_the_run_variables() {
-        assert_eq!(field_reference("this['vars']").unwrap().path().record_key(), Some("vars"));
-        assert_eq!(field_reference("vars.network").unwrap().path().record_key(), None);
+        assert_eq!(
+            field_reference("this['vars']", TemplateNamespaces::V4).unwrap().path().record_key(),
+            Some("vars")
+        );
+        assert_eq!(field_reference("vars.network", TemplateNamespaces::V4).unwrap().path().record_key(), None);
     }
 
     #[test]
@@ -411,21 +417,24 @@ mod tests {
 
     #[test]
     fn a_bar_inside_a_quoted_key_is_part_of_the_key() {
-        assert_eq!(field_reference("this['a|ascii_id']").unwrap().path().as_str(), "a|ascii_id");
+        assert_eq!(
+            field_reference("this['a|ascii_id']", TemplateNamespaces::V4).unwrap().path().as_str(),
+            "a|ascii_id"
+        );
 
-        let filtered = field_reference("this['a|b'] | tokens").unwrap();
+        let filtered = field_reference("this['a|b'] | tokens", TemplateNamespaces::V4).unwrap();
         assert_eq!(filtered.path().as_str(), "a|b");
-        assert_eq!(filtered, field_reference("this['a|b']|tokens").unwrap());
+        assert_eq!(filtered, field_reference("this['a|b']|tokens", TemplateNamespaces::V4).unwrap());
     }
 
     #[test]
     fn a_filtered_reference_holds_its_filters_in_written_order() {
-        let reference = field_reference("codes | tokens | ascii_id").unwrap();
+        let reference = field_reference("codes | tokens | ascii_id", TemplateNamespaces::V4).unwrap();
 
         assert_eq!(reference.to_string(), "codes | tokens | ascii_id");
-        assert_ne!(reference, field_reference("codes | ascii_id | tokens").unwrap());
+        assert_ne!(reference, field_reference("codes | ascii_id | tokens", TemplateNamespaces::V4).unwrap());
         assert_eq!(
-            field_reference("code | ascii_id").unwrap().to_string(),
+            field_reference("code | ascii_id", TemplateNamespaces::V4).unwrap().to_string(),
             format!("code | {}", DirectFilter::AsciiId)
         );
     }
