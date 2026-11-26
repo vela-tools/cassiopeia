@@ -1,4 +1,4 @@
-use crate::template::{entity_ids::EntityIds, run_variables::RunVariables};
+use crate::template::{entity_ids::EntityIds, record_bindings::RecordBindings, run_variables::RunVariables};
 use serde_json::Value as JsonValue;
 
 /// What one template reads: a source record, the run variables of the input it came from, and, for a
@@ -14,8 +14,8 @@ pub struct TemplateInput<'a> {
     record: &'a JsonValue,
     /// The run variables the record is read with.
     variables: &'a RunVariables,
-    /// The identifiers of the entities the record produces, once they are known.
-    ids: Option<&'a EntityIds>,
+    /// The identifiers of the entities the record produces, keyed by label, once they are known.
+    ids: Option<&'a JsonValue>,
     /// The item an entity, or a list element, is rendered for, when there is one.
     item: Option<&'a JsonValue>,
 }
@@ -45,9 +45,9 @@ impl<'a> TemplateInput<'a> {
         self.variables
     }
 
-    /// The identifiers of the entities the record produces, when they are bound.
+    /// The identifiers of the entities the record produces, keyed by label, when they are bound.
     #[must_use]
-    pub const fn ids(&self) -> Option<&'a EntityIds> {
+    pub const fn ids(&self) -> Option<&'a JsonValue> {
         self.ids
     }
 
@@ -67,7 +67,21 @@ impl<'a> TemplateInput<'a> {
     /// Binds the identifiers of the entities the record produces.
     #[must_use]
     pub const fn with_ids(self, ids: &'a EntityIds) -> TemplateInput<'a> {
-        TemplateInput { ids: Some(ids), ..self }
+        TemplateInput {
+            ids: Some(ids.as_value()),
+            ..self
+        }
+    }
+
+    /// Binds what a record kept for the entity's templates to read beside it: the identifiers and
+    /// the item it bound, when it bound them.
+    #[must_use]
+    pub fn with_bindings(self, bindings: &'a RecordBindings) -> TemplateInput<'a> {
+        TemplateInput {
+            ids: bindings.ids().or(self.ids),
+            item: bindings.item().or(self.item),
+            ..self
+        }
     }
 
     /// Binds the item the template is rendered for.

@@ -1,15 +1,9 @@
-use crate::{
-    attribute_builder::build_sub_attribute,
-    distinct_instances::distinct_instances,
-    qualifier_cache::QualifierCache,
-    qualifier_losses::QualifierLosses,
-    unknown_unit_codes::UnknownUnitCodes,
-    unusable_dataset_ids::UnusableDatasetIds,
-};
+use crate::{attribute_builder::build_sub_attribute, distinct_instances::distinct_instances, entity_losses::EntityLosses, qualifier_cache::QualifierCache};
 use cassiopeia_ir::{
     attribute_metadata::AttributeMetadata,
     dataset_id_value::DatasetIdValue,
     metadata::EntityMetadata,
+    sited_ref::SitedRef,
     sub_attribute::{SubAttribute, SubAttributeInstances},
 };
 use cassiopeia_ngsi_ld::{
@@ -22,7 +16,7 @@ use cassiopeia_ngsi_ld::{
     },
     value::types::Value,
 };
-use cassiopeia_unreadable_timestamps::{timestamp_loss::TimestampLoss, unreadable_timestamps::UnreadableTimestamps};
+use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
 
@@ -69,7 +63,8 @@ impl MetadataSummary {
 /// when it is `None`, the attribute's shared metadata is read.
 ///
 /// `cache` carries the already-parsed `observedAt` texts and unit codes a mapping repeats across
-/// attributes, and `losses` gathers the qualifiers that could not be used: an `observedAt` or
+/// attributes, and `losses` gathers, beneath the entity the attribute belongs to, the qualifiers
+/// that could not be used: an `observedAt` or
 /// `expiresAt` that would not read at all, and a `unitCode` that is no UN/CEFACT code, each left off,
 /// and a `datasetId` that is no URI.
 ///
@@ -82,7 +77,7 @@ pub fn transform_metadata(
     attr_name: &NameBuf,
     index: Option<usize>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<MetadataSummary> {
     let declared = metadata.and_then(|metadata| metadata.get(attr_name.as_str())).and_then(|storage| match index {
         Some(index) => storage.get_for_index(index),
@@ -112,7 +107,7 @@ enum DatasetIdQualifier {
 /// a value the record does not carry, like `@none`, names the default instance, so only text that
 /// names a dataset is judged. Written without its `datasetId`, a refused instance would become the
 /// default instance, so the declaration is lost rather than left without the qualifier.
-fn dataset_id(value: &Value, attribute: &NameBuf, refused: &UnusableDatasetIds) -> DatasetIdQualifier {
+fn dataset_id(value: &Value, attribute: &NameBuf, losses: EntityLosses<'_>) -> DatasetIdQualifier {
     let Some(text) = value.reported_text() else {
         return DatasetIdQualifier::Default;
     };
@@ -122,7 +117,7 @@ fn dataset_id(value: &Value, attribute: &NameBuf, refused: &UnusableDatasetIds) 
     if let Ok(dataset_id) = DatasetId::new(&text) {
         DatasetIdQualifier::Named(dataset_id)
     } else {
-        refused.record(attribute, &text);
+        losses.sinks.dataset_ids.record(SitedRef::new(losses.site, attribute), &text);
         DatasetIdQualifier::Refused
     }
 }
@@ -135,9 +130,9 @@ fn dataset_id(value: &Value, attribute: &NameBuf, refused: &UnusableDatasetIds) 
 /// value's validity is gone (clause 4.22). Which values are "not carried" rather than unreadable is
 /// the shared rule in
 /// [`Value::reported_text`].
-fn record_unreadable(loss: TimestampLoss, attribute: &NameBuf, value: &Value, unreadable: &UnreadableTimestamps) {
+fn record_unreadable(loss: TimestampLoss, attribute: &NameBuf, value: &Value, losses: EntityLosses<'_>) {
     if let Some(text) = value.reported_text() {
-        unreadable.record(loss, attribute, text.as_ref());
+        losses.sinks.timestamps.record(loss, SitedRef::new(losses.site, attribute), text.as_ref());
     }
 }
 
@@ -150,11 +145,11 @@ fn record_unreadable(loss: TimestampLoss, attribute: &NameBuf, value: &Value, un
 /// as the run would quote it, by the rule that tells a value "not carried" from one that is present
 /// ([`Value::reported_text`]): text without the whitespace around it, and any other value by its JSON
 /// rendering, so a source that holds the code `59` as a number still yields it.
-fn unit_code(value: &Value, attribute: &NameBuf, cache: &mut QualifierCache<'_>, unknown: &UnknownUnitCodes) -> Option<UnitCode> {
+fn unit_code(value: &Value, attribute: &NameBuf, cache: &mut QualifierCache<'_>, losses: EntityLosses<'_>) -> Option<UnitCode> {
     let text = value.reported_text()?;
     let code = cache.unit_code(&text);
     if code.is_none() {
-        unknown.record(attribute, &text);
+        losses.sinks.unit_codes.record(SitedRef::new(losses.site, attribute), &text);
     }
     code
 }
@@ -191,7 +186,7 @@ fn summary_from(
     attribute: &NameBuf,
     beneath: &[&NameBuf],
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<MetadataSummary> {
     let mut summary = empty_summary();
     let qualifiers = metadata.qualifiers();
@@ -200,7 +195,7 @@ fn summary_from(
         None => {}
         // The loss was recorded where the `datasetId` was rendered.
         Some(DatasetIdValue::Lost) => return None,
-        Some(DatasetIdValue::Value(declared)) => match dataset_id(declared, attribute, &losses.dataset_ids) {
+        Some(DatasetIdValue::Value(declared)) => match dataset_id(declared, attribute, losses) {
             DatasetIdQualifier::Default => {}
             DatasetIdQualifier::Named(dataset_id) => summary.dataset_id = Some(dataset_id),
             DatasetIdQualifier::Refused => return None,
@@ -209,17 +204,17 @@ fn summary_from(
     if let Some(observed_at) = qualifiers.observed_at() {
         match cache.instant(observed_at) {
             Some(datetime) => summary.observed_at = Some(datetime),
-            None => record_unreadable(TimestampLoss::ObservedAt, attribute, observed_at, &losses.timestamps),
+            None => record_unreadable(TimestampLoss::ObservedAt, attribute, observed_at, losses),
         }
     }
     if let Some(expires_at) = qualifiers.expires_at() {
         match cache.instant(expires_at) {
             Some(datetime) => summary.expires_at = Some(datetime),
-            None => record_unreadable(TimestampLoss::ExpiresAt, attribute, expires_at, &losses.timestamps),
+            None => record_unreadable(TimestampLoss::ExpiresAt, attribute, expires_at, losses),
         }
     }
     if let Some(declared) = qualifiers.unit_code() {
-        summary.unit_code = unit_code(declared, attribute, cache, &losses.unit_codes);
+        summary.unit_code = unit_code(declared, attribute, cache, losses);
     }
 
     for (name, instances) in metadata.sub_attributes() {
@@ -261,7 +256,7 @@ fn sub_attribute(
     attribute: &NameBuf,
     beneath: &[&NameBuf],
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<NgsiLdAttributeWrapper> {
     let sub_meta = summary_from(sub.metadata(), attribute, beneath, cache, losses)?;
     // Shared metadata answers for every instance, so each sub-attribute takes its own copy of the
@@ -289,6 +284,7 @@ mod tests {
         dataset_id_value::DatasetIdValue,
         metadata::{EntityMetadata, MetadataStorage},
         qualifier_values::QualifierValues,
+        sited::Sited,
         sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
     };
     use cassiopeia_ngsi_ld::{
@@ -376,7 +372,7 @@ mod tests {
             &name("address"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -394,7 +390,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -425,7 +421,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -444,7 +440,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            losses,
+            losses.of_entity(None),
         )
         .unwrap()
     }
@@ -472,7 +468,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ObservedAt,
-                attribute: name("temperature")
+                attribute: Sited::new(None, name("temperature"))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "2026");
@@ -508,7 +504,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            losses,
+            losses.of_entity(None),
         )
         .unwrap()
     }
@@ -549,7 +545,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ExpiresAt,
-                attribute: name("temperature")
+                attribute: Sited::new(None, name("temperature"))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "tomorrow");
@@ -583,7 +579,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &losses,
+            losses.of_entity(None),
         )
         .unwrap();
 
@@ -595,14 +591,14 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ObservedAt,
-                attribute: name("temperature")
+                attribute: Sited::new(None, name("temperature"))
             }
         );
         assert_eq!(
             entries[1].0,
             AttributeLoss {
                 loss: TimestampLoss::ExpiresAt,
-                attribute: name("temperature")
+                attribute: Sited::new(None, name("temperature"))
             }
         );
     }
@@ -616,7 +612,7 @@ mod tests {
             &name("pm10"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            losses,
+            losses.of_entity(None),
         )
         .unwrap()
     }
@@ -710,7 +706,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &losses,
+            losses.of_entity(None),
         )
         .unwrap();
 
@@ -731,7 +727,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            losses,
+            losses.of_entity(None),
         )
     }
 
@@ -867,14 +863,14 @@ mod tests {
         let mut observed_at = InstantCache::new();
         let mut unit_codes = UnitCodeCache::new();
         let mut cache = QualifierCache::new(&mut observed_at, &mut unit_codes);
-        let first = transform_metadata(Some(&metadata), &name("import"), None, &mut cache, &QualifierLosses::new()).unwrap();
-        let second = transform_metadata(Some(&metadata), &name("export"), None, &mut cache, &QualifierLosses::new()).unwrap();
+        let first = transform_metadata(Some(&metadata), &name("import"), None, &mut cache, QualifierLosses::new().of_entity(None)).unwrap();
+        let second = transform_metadata(Some(&metadata), &name("export"), None, &mut cache, QualifierLosses::new().of_entity(None)).unwrap();
         let fresh = transform_metadata(
             Some(&metadata),
             &name("export"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -905,8 +901,8 @@ mod tests {
         let mut observed_at = InstantCache::new();
         let mut unit_codes = UnitCodeCache::new();
         let mut cache = QualifierCache::new(&mut observed_at, &mut unit_codes);
-        let energy = transform_metadata(Some(&metadata), &name("energy"), None, &mut cache, &QualifierLosses::new()).unwrap();
-        let voltage = transform_metadata(Some(&metadata), &name("voltage"), None, &mut cache, &QualifierLosses::new()).unwrap();
+        let energy = transform_metadata(Some(&metadata), &name("energy"), None, &mut cache, QualifierLosses::new().of_entity(None)).unwrap();
+        let voltage = transform_metadata(Some(&metadata), &name("voltage"), None, &mut cache, QualifierLosses::new().of_entity(None)).unwrap();
 
         assert!(energy.observed_at.is_some());
         assert!(voltage.observed_at.is_some());
@@ -919,7 +915,7 @@ mod tests {
                 &name("energy"),
                 None,
                 &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-                &QualifierLosses::new(),
+                QualifierLosses::new().of_entity(None),
             )
             .unwrap()
             .unit_code
@@ -945,7 +941,7 @@ mod tests {
             &name("sugars"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -982,7 +978,7 @@ mod tests {
             &name("sugars"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -1020,7 +1016,7 @@ mod tests {
             &name("name"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -1042,7 +1038,7 @@ mod tests {
             &name("temperature"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -1065,7 +1061,7 @@ mod tests {
             &name("hasLeadActor"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 
@@ -1093,7 +1089,7 @@ mod tests {
             &name("sugars"),
             None,
             &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
-            &QualifierLosses::new(),
+            QualifierLosses::new().of_entity(None),
         )
         .unwrap();
 

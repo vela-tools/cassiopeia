@@ -22,6 +22,7 @@ use crate::{
     template::{
         CompiledTemplate,
         TemplateSource,
+        binding_reads::BindingReads,
         runner::TemplateRunner,
         template_namespaces::TemplateNamespaces,
         uri::{compiled_uri_template::CompiledUriTemplate, uri_template::UriTemplate},
@@ -31,7 +32,7 @@ use crate::{
 };
 use cassiopeia_ngsi_ld::entity::{attribute_qualifier::AttributeQualifier, name::NameBuf};
 use indexmap::IndexMap;
-use std::{path::Path, sync::Arc};
+use std::{mem, path::Path, sync::Arc};
 
 /// Compiles the templates of one entity template, each at the declaration that holds it, and
 /// gathers the top-level source keys they read.
@@ -47,6 +48,9 @@ pub(crate) struct DeclarationCompiler<'r> {
     namespaces: TemplateNamespaces,
     /// The source keys the templates compiled so far read.
     reads: SourceReads,
+    /// What the templates compiled so far that are resolved once the entity's records are merged
+    /// read of `ids` and `item`.
+    bindings: BindingReads,
 }
 
 impl<'r> DeclarationCompiler<'r> {
@@ -64,12 +68,24 @@ impl<'r> DeclarationCompiler<'r> {
             entity,
             namespaces,
             reads: SourceReads::nothing(),
+            bindings: BindingReads::nothing(),
         }
     }
 
-    /// The source keys every template compiled read.
-    pub(crate) fn into_reads(self) -> SourceReads {
-        self.reads
+    /// The source keys every template compiled read, and what those resolved once the entity's
+    /// records are merged read of `ids` and `item`.
+    pub(crate) fn into_reads(self) -> (SourceReads, BindingReads) {
+        (self.reads, self.bindings)
+    }
+
+    /// What `compile` compiles, as templates rendered while a record is expanded, whose reads of
+    /// `ids` and `item` never travel with the record: an entity's `id`, `scope`, `expiresAt` and
+    /// `each`, and the objects of a relationship.
+    pub(crate) fn rendered_on_expansion<T>(&mut self, compile: impl FnOnce(&mut DeclarationCompiler<'r>) -> Result<T>) -> Result<T> {
+        let kept = mem::replace(&mut self.bindings, BindingReads::nothing());
+        let compiled = compile(self);
+        self.bindings = kept;
+        compiled
     }
 
     /// Where a template declared at `site` of the document is.
@@ -95,6 +111,9 @@ impl<'r> DeclarationCompiler<'r> {
                 source,
             })?;
         self.reads.absorb(self.runner.source_reads(&compiled));
+        if self.namespaces.reads_entities() {
+            self.bindings.absorb(BindingReads::of_source(source.as_str()));
+        }
         Ok(compiled)
     }
 
@@ -113,6 +132,7 @@ impl<'r> DeclarationCompiler<'r> {
                 source,
             })?;
         self.reads.absorb(self.runner.uri_source_reads(&compiled));
+        self.bindings.absorb(template.binding_reads());
         Ok(compiled)
     }
 
@@ -232,10 +252,14 @@ impl<'r> DeclarationCompiler<'r> {
             ),
             AttributeDeclaration::Relationship(declared) => AttributeDeclaration::Relationship(
                 RelationshipDeclaration::builder()
-                    .object(match declared.object() {
-                        RelationshipObjects::One(template) => RelationshipObjects::One(self.uri(template, site())?),
-                        RelationshipObjects::List(templates) => RelationshipObjects::List(templates.try_mapped_ref(|template| self.uri(template, site()))?),
-                    })
+                    .object(self.rendered_on_expansion(|compiler| {
+                        Ok(match declared.object() {
+                            RelationshipObjects::One(template) => RelationshipObjects::One(compiler.uri(template, site())?),
+                            RelationshipObjects::List(templates) => {
+                                RelationshipObjects::List(templates.try_mapped_ref(|template| compiler.uri(template, site()))?)
+                            }
+                        })
+                    })?)
                     // The compiled model owns its names and datatypes, held apart from the document it is compiled from.
                     .object_type(declared.object_type().clone())
                     .qualifiers(self.qualifiers(owners, name, declared.qualifiers())?)
@@ -244,16 +268,18 @@ impl<'r> DeclarationCompiler<'r> {
             ),
             AttributeDeclaration::ListRelationship(declared) => AttributeDeclaration::ListRelationship(
                 ListRelationshipDeclaration::builder()
-                    .object_list(match declared.object_list() {
-                        ObjectListDeclaration::Template(template) => ObjectListDeclaration::Template(self.uri(template, site())?),
-                        ObjectListDeclaration::Elements(templates) => {
-                            ObjectListDeclaration::Elements(templates.try_mapped_ref(|template| self.uri(template, site()))?)
-                        }
-                        ObjectListDeclaration::Each { items, object } => ObjectListDeclaration::Each {
-                            items: self.item_source(items, &site())?,
-                            object: self.uri(object, site())?,
-                        },
-                    })
+                    .object_list(self.rendered_on_expansion(|compiler| {
+                        Ok(match declared.object_list() {
+                            ObjectListDeclaration::Template(template) => ObjectListDeclaration::Template(compiler.uri(template, site())?),
+                            ObjectListDeclaration::Elements(templates) => {
+                                ObjectListDeclaration::Elements(templates.try_mapped_ref(|template| compiler.uri(template, site()))?)
+                            }
+                            ObjectListDeclaration::Each { items, object } => ObjectListDeclaration::Each {
+                                items: compiler.item_source(items, &site())?,
+                                object: compiler.uri(object, site())?,
+                            },
+                        })
+                    })?)
                     // The compiled model owns its names and datatypes, held apart from the document it is compiled from.
                     .object_type(declared.object_type().clone())
                     .qualifiers(self.qualifiers(owners, name, declared.qualifiers())?)
@@ -396,7 +422,7 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let mut compiler = DeclarationCompiler::new(&mut runner, document(), None, NAMESPACES);
         let result = compiler.attributes(attributes);
-        (result, compiler.into_reads())
+        (result, compiler.into_reads().0)
     }
 
     /// What compiling `declaration`, the top-level attribute `temperature`, gives.
@@ -1184,7 +1210,7 @@ mod tests {
 
         assert_eq!(accepted, compiled("{{ a }}", TemplateSite::ExpiresAt));
         assert_refused_at(refused.unwrap_err(), TemplateSite::Each);
-        assert_eq!(compiler.into_reads(), keys(&["a"]));
+        assert_eq!(compiler.into_reads().0, keys(&["a"]));
     }
 
     #[test]
@@ -1200,7 +1226,7 @@ mod tests {
             items,
             ItemSource::V4Tokens(vec1![compiled("{{ a }}", TemplateSite::Each), compiled("{{ b }}", TemplateSite::Each)])
         );
-        assert_eq!(compiler.into_reads(), keys(&["a", "b"]));
+        assert_eq!(compiler.into_reads().0, keys(&["a", "b"]));
     }
 
     #[test]
@@ -1211,6 +1237,6 @@ mod tests {
         let uri = compiler.uri(&uri_template("urn:ngsi-ld:T:{{ code }}"), TemplateSite::EntityName).unwrap();
 
         assert_eq!(uri, compiled_uri("urn:ngsi-ld:T:{{ code }}", TemplateSite::EntityName));
-        assert_eq!(compiler.into_reads(), keys(&["code"]));
+        assert_eq!(compiler.into_reads().0, keys(&["code"]));
     }
 }

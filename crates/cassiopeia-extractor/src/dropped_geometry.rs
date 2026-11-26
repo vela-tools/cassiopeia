@@ -1,4 +1,5 @@
 use cassiopeia_geometry::error::GeometryError;
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use derive_more::Display;
 
@@ -12,8 +13,9 @@ use derive_more::Display;
 #[derive(Clone, Debug, Display, Eq, Hash, PartialEq)]
 #[display("Attribute `{attribute}` dropped: {refusal}")]
 pub struct DroppedGeometry {
-    /// Where the declaration that lost its value sits in the mapping.
-    pub attribute: AttributePath,
+    /// Where the declaration that lost its value sits in the mapping, with the entity it is
+    /// declared in.
+    pub attribute: Sited<AttributePath>,
     /// Why the conversion was refused.
     pub refusal: GeometryError,
 }
@@ -22,13 +24,15 @@ pub struct DroppedGeometry {
 mod tests {
     use crate::dropped_geometry::DroppedGeometry;
     use cassiopeia_geometry::{error::GeometryError, geometry::GeometryKind};
+    use cassiopeia_ir::{entity_site::EntitySite, sited::Sited};
+    use cassiopeia_mapping::{document::entity_label::EntityLabel, template::item_position::ItemPosition};
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::{assert_eq, assert_ne};
 
     fn dropped(root: &str, nested: &[&str]) -> DroppedGeometry {
         let name = |value: &str| NameBuf::new(value).expect("valid name");
         DroppedGeometry {
-            attribute: AttributePath::new(name(root), nested.iter().copied().map(name).collect(), Vec::new()),
+            attribute: Sited::new(None, AttributePath::new(name(root), nested.iter().copied().map(name).collect(), Vec::new())),
             refusal: GeometryError::Uncoercible {
                 origin: GeometryKind::Polygon,
                 target: GeometryKind::Point,
@@ -57,5 +61,16 @@ mod tests {
         assert_eq!(dropped("location", &[]), dropped("location", &[]));
         assert_ne!(dropped("location", &[]), dropped("area", &[]));
         assert_ne!(dropped("temperature", &["footprint"]), dropped("humidity", &["footprint"]));
+    }
+
+    #[test]
+    fn the_message_names_the_entity_an_attribute_of_a_mapping_format_v5_document_is_declared_in() {
+        let mut models = dropped("code", &[]);
+        models.attribute = Sited::new(
+            Some(EntitySite::new(EntityLabel::new("models").unwrap(), Some(ItemPosition::of_index(1)))),
+            AttributePath::top_level(NameBuf::new("code").unwrap()),
+        );
+
+        assert!(models.to_string().starts_with("Attribute `models[2].code` dropped: "), "{models}");
     }
 }

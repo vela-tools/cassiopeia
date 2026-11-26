@@ -285,7 +285,7 @@ impl TemplateResolver {
         context.insert(VARIABLES, input.variables().as_value());
         if template.namespaces.reads_entities() {
             match input.ids() {
-                Some(ids) => context.insert(IDS, ids.as_value()),
+                Some(ids) => context.insert(IDS, ids),
                 None => context.insert(IDS, &JsonValue::Object(Map::new())),
             }
             if let Some(item) = input.item() {

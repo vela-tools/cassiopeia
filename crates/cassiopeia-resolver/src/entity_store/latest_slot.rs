@@ -7,7 +7,7 @@ use crate::entity_store::{
     write_batch::WriteBatch,
 };
 use cassiopeia_ir::source_position::SourcePosition;
-use cassiopeia_mapping::source_reads::SourceReads;
+use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use smallvec::{SmallVec, smallvec};
@@ -17,6 +17,8 @@ use std::num::NonZeroU64;
 pub(crate) struct IncomingRecord {
     /// The source record.
     pub(crate) data: Value,
+    /// What the record bound the entity's templates to read beside it.
+    pub(crate) bindings: RecordBindings,
     /// Where the record stands in the source.
     pub(crate) position: SourcePosition,
     /// The batch of resolver writes the record arrived in.
@@ -93,6 +95,8 @@ struct PendingRecord {
     position: SourcePosition,
     /// The source record.
     data: Value,
+    /// What the record bound the entity's templates to read beside it.
+    bindings: RecordBindings,
     /// The entity `expiresAt` the record declares.
     expires_at: Option<DateTime<Utc>>,
 }
@@ -105,6 +109,7 @@ impl LatestSlot {
         let kept = match incoming.ranking {
             RecordRanking::Ranked(observations) => Kept::Ranked(RankedRecords::first(ObservedRecord {
                 data: incoming.data,
+                bindings: incoming.bindings,
                 position: incoming.position,
                 record: RecordOrdinal::new(records),
                 observations,
@@ -126,6 +131,7 @@ impl LatestSlot {
             // observed last, expiry and all.
             Kept::Ranked(ranked) => ranked.absorb(ObservedRecord {
                 data: incoming.data,
+                bindings: incoming.bindings,
                 position: incoming.position,
                 record: RecordOrdinal::new(self.records),
                 observations: incoming.ranking.into_observations(),
@@ -248,7 +254,8 @@ impl InputRecords {
         }
         for record in self.pending.drain(..) {
             let input = self.merged.input();
-            self.merged.absorb(InputMerge::record(input, record.data, record.expires_at), reads);
+            self.merged
+                .absorb(InputMerge::record(input, record.data, record.bindings, record.expires_at), reads);
         }
     }
 
@@ -264,6 +271,7 @@ impl From<IncomingRecord> for PendingRecord {
         PendingRecord {
             position: incoming.position,
             data: incoming.data,
+            bindings: incoming.bindings,
             expires_at: incoming.expires_at,
         }
     }
@@ -285,7 +293,7 @@ mod tests {
         mapping_id::MappingId,
     };
     use cassiopeia_ir::source_position::SourcePosition;
-    use cassiopeia_mapping::source_reads::SourceReads;
+    use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -308,6 +316,7 @@ mod tests {
     fn incoming(data: Value, position: SourcePosition, batch: WriteBatch) -> IncomingRecord {
         IncomingRecord {
             data,
+            bindings: RecordBindings::none(),
             position,
             batch,
             ranking: RecordRanking::Unranked,
@@ -548,9 +557,15 @@ mod tests {
     fn a_slot_read_back_without_its_inputs_takes_an_input_s_merge_back_before_a_further_record_of_it() {
         let batches = WriteBatches::new();
         let mut north = InputMerge::nothing(0);
-        north.absorb(InputMerge::record(0, json!({"name": "Main", "capacity": 40}), None), &SourceReads::Everything);
+        north.absorb(
+            InputMerge::record(0, json!({"name": "Main", "capacity": 40}), RecordBindings::none(), None),
+            &SourceReads::Everything,
+        );
         let mut south = InputMerge::nothing(1);
-        south.absorb(InputMerge::record(1, json!({"capacity": 42}), None), &SourceReads::Everything);
+        south.absorb(
+            InputMerge::record(1, json!({"capacity": 42}), RecordBindings::none(), None),
+            &SourceReads::Everything,
+        );
         let stored = StoredSlot::Merged {
             records: NonZeroU64::new(2).unwrap(),
             inputs: SmallVec::new(),
@@ -573,11 +588,15 @@ mod tests {
 
     #[test]
     fn keeping_each_input_s_records_apart_costs_a_static_slot_one_word_at_most() {
-        // A static mapping's records as one merge, without their inputs: the merged record, its
-        // earliest conflict and its expiry, the batch held apart, and its records. The input's place
+        // A static mapping's records as one merge, without their inputs: the merged record, what it
+        // bound, its earliest conflict and its expiry, the batch held apart, and its records. The input's place
         // fills the merge's padding, so the list of inputs costs only its length, the word smallvec's
         // `union` layout saves on every `SmallVec`, the held records' among them.
-        type OneMerge = ((Value, Option<FieldPath>, MappingExpiry), WriteBatch, SmallVec<[PendingRecord; 1]>);
+        type OneMerge = (
+            (Value, RecordBindings, Option<FieldPath>, MappingExpiry),
+            WriteBatch,
+            SmallVec<[PendingRecord; 1]>,
+        );
         assert!(mem::size_of::<MergedRecords>() <= mem::size_of::<OneMerge>() + mem::size_of::<usize>());
     }
 }

@@ -6,6 +6,7 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
 
 /// The diagnostic naming one attribute whose declarations were dropped because their `datasetId`
@@ -16,14 +17,14 @@ use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
 /// record. The headline names the attribute and the first text, because the concise form shows
 /// nothing else; the text rides on the headline, which stays outside the diagnostic's identity so it
 /// cannot split one group into a line per batch.
-pub(crate) fn unusable_dataset_id_diagnostic(attribute: NameBuf, record: &CountedExample) -> Diagnostic {
+pub(crate) fn unusable_dataset_id_diagnostic(attribute: Sited<NameBuf>, record: &CountedExample) -> Diagnostic {
     let headline = format!(
         "Attribute `{attribute}` dropped where its `datasetId` is `{}`, which is not an absolute URI",
         record.example
     );
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::DatasetIdNotAUri), headline)
-        .with_context(ContextField::Attribute(AttributePath::top_level(attribute)))
+        .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -38,6 +39,7 @@ mod tests {
         code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
         context_field::ContextField,
     };
+    use cassiopeia_ir::sited_ref::SitedRef;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use cassiopeia_transformer::unusable_dataset_ids::UnusableDatasetIds;
     use pretty_assertions::assert_eq;
@@ -50,8 +52,8 @@ mod tests {
     fn repeats_of_one_attribute_are_one_warning_naming_the_attribute_and_the_first_text() {
         let sink = RecordingReporter::new();
         let unusable = UnusableDatasetIds::new();
-        unusable.record(&name("temperature"), "gfs model");
-        unusable.record(&name("temperature"), "gfs model");
+        unusable.record(SitedRef::new(None, &name("temperature")), "gfs model");
+        unusable.record(SitedRef::new(None, &name("temperature")), "gfs model");
 
         let total = report_sink(&sink, unusable, unusable_dataset_id_diagnostic);
 

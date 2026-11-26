@@ -7,6 +7,7 @@ use cassiopeia_ir::{
     attribute_content::AttributeContent,
     attribute_metadata::AttributeMetadata,
     entity_relationships::EntityRelationships,
+    entity_site::EntitySite,
     metadata::{EntityMetadata, MetadataStorage},
     observed_records::RecordChoice,
     resolved_attribute::ResolvedAttribute,
@@ -14,7 +15,7 @@ use cassiopeia_ir::{
 use cassiopeia_mapping::{
     document::{attribute_instances::AttributeInstances, template_form::Compiled},
     observation_slot::AttributeSlots,
-    template::{resolver::TemplateResolver, template_input::TemplateInput},
+    template::resolver::TemplateResolver,
 };
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use smallvec::SmallVec;
@@ -73,8 +74,9 @@ impl ObservedFragment<'_> {
         config: &AttributeInstances<Compiled>,
         metadata: &mut EntityMetadata,
     ) -> Result<Option<ResolvedAttribute>> {
-        let input = TemplateInput::new(self.fragment.record_of(choice), self.fragment.variables());
-        let mut context = ResolutionContext::new(input, self.resolver, self.relationships, self.dropped, Some(metadata)).selecting(instances);
+        let input = self.fragment.input(choice);
+        let site = EntitySite::of(self.fragment.template(), self.fragment.bindings_of(choice));
+        let mut context = ResolutionContext::new(input, self.resolver, self.relationships, self.dropped, site.as_ref(), Some(metadata)).selecting(instances);
         resolve(&mut context, name, config)
     }
 
@@ -153,10 +155,11 @@ mod tests {
         assembled_entity::{AssembledEntity, AssembledFragment},
         entity::Entity,
         entity_relationships::EntityRelationships,
+        kept_record::KeptRecord,
         observed_records::{ObservedRecords, RecordChoice},
         resolved_attribute::ResolvedAttribute,
     };
-    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping::template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner};
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
@@ -216,9 +219,10 @@ mod tests {
     fn extract(document: &str, newest: JsonValue, kept_for_first: JsonValue, dropped: &DroppedAttributes) -> Entity {
         let mut runner = TemplateRunner::new();
         let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
-        let observed = ObservedRecords::new(vec![kept_for_first], vec![RecordChoice::Observed(0), RecordChoice::Newest]);
+        let observed = ObservedRecords::new(vec![KeptRecord::unbound(kept_for_first)], vec![RecordChoice::Observed(0), RecordChoice::Newest]);
         let fragment = AssembledFragment::new(
             newest,
+            RecordBindings::none(),
             Some(Box::new(observed)),
             Arc::clone(mapping.entities().last().unwrap()),
             RunVariables::none(),

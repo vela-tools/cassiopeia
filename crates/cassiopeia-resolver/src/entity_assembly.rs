@@ -217,6 +217,7 @@ impl FragmentResolver {
                 // reference counts.
                 fragments.push(AssembledFragment::new(
                     stored.data,
+                    stored.bindings,
                     stored.observed,
                     Arc::clone(bound.template()),
                     bound.variables().clone(),
@@ -374,7 +375,7 @@ mod tests {
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
         source_reads::{SourceKey, SourceReads},
-        template::runner::TemplateRunner,
+        template::{record_bindings::RecordBindings, runner::TemplateRunner},
         template_site::TemplateSite,
     };
     use cassiopeia_mapping_v4::read::compile;
@@ -1045,6 +1046,7 @@ mod tests {
             .store_fragment(FragmentWrite {
                 base_id: station.clone(),
                 source_data: json!({"temperature": 1}),
+                bindings: RecordBindings::none(),
                 position: next_position(),
                 batch: next_batch(),
                 mapping_id: MappingId::new(9999),

@@ -154,7 +154,7 @@ impl FieldPath {
         match self.root {
             PathRoot::Record => Some((input.record(), 0)),
             PathRoot::Variables => Some((input.variables().as_value(), 1)),
-            PathRoot::Ids => input.ids().map(|ids| (ids.as_value(), 1)),
+            PathRoot::Ids => input.ids().map(|ids| (ids, 1)),
             PathRoot::Item => input.item().map(|item| (item, 1)),
         }
     }

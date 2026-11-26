@@ -17,6 +17,8 @@
 //! too.
 
 mod entity_head;
+#[cfg(test)]
+mod entity_links;
 pub mod error;
 pub mod expander;
 #[cfg(test)]

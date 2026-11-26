@@ -1,5 +1,5 @@
 use crate::lost_objects::LostObjects;
-use cassiopeia_ir::relationship_path::RelationshipPath;
+use cassiopeia_ir::{relationship_path::RelationshipPath, sited::Sited};
 use cassiopeia_unreadable_timestamps::unreadable_expiries::UnreadableExpiries;
 use cassiopeia_unresolved_templates::unresolved_templates::UnresolvedTemplates;
 
@@ -14,8 +14,9 @@ pub struct ExpansionLosses {
     pub expiries: UnreadableExpiries,
     /// Relationships whose source, or whose synthetic entity's identity, failed to render, so the
     /// entity publishes without the link and without the synthetic entity it would have named. Each
-    /// is keyed by the relationship's path from the entity.
-    pub links: UnresolvedTemplates<RelationshipPath>,
+    /// is keyed by the relationship's path from the entity, with the entity of a mapping format v5
+    /// document it is declared in.
+    pub links: UnresolvedTemplates<Sited<RelationshipPath>>,
     /// Relationship objects that rendered as no URI, or into which a value that is no text was
     /// inserted, so the relationship publishes without them.
     pub objects: LostObjects,

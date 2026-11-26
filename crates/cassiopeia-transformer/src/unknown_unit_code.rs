@@ -1,3 +1,4 @@
+use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use indexmap::Equivalent;
 
@@ -10,8 +11,9 @@ use indexmap::Equivalent;
 /// `ug/m3` wants the `cefact_unit` filter, a typo such as `GQQ` wants correcting.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct UnknownUnitCode {
-    /// The top-level attribute that was emitted without its `unitCode`.
-    pub attribute: NameBuf,
+    /// The top-level attribute that was emitted without its `unitCode`, with the entity it is
+    /// declared in.
+    pub attribute: Sited<NameBuf>,
     /// The text given as the `unitCode`, as the run reports it: text without the whitespace around
     /// it, and any other value as its JSON rendering.
     pub text: Box<str>,
@@ -24,8 +26,9 @@ pub struct UnknownUnitCode {
 /// key, as [`Equivalent`] requires.
 #[derive(Clone, Copy, Debug, Hash)]
 pub(crate) struct UnknownUnitCodeRef<'a> {
-    /// The top-level attribute that was emitted without its `unitCode`.
-    pub(crate) attribute: &'a NameBuf,
+    /// The top-level attribute that was emitted without its `unitCode`, with the entity it is
+    /// declared in.
+    pub(crate) attribute: SitedRef<'a, NameBuf>,
     /// The text given as the `unitCode`.
     pub(crate) text: &'a str,
 }
@@ -34,9 +37,7 @@ impl UnknownUnitCodeRef<'_> {
     /// The owned key a new record is filed under.
     pub(crate) fn to_owned_key(self) -> UnknownUnitCode {
         UnknownUnitCode {
-            // The sink outlives the borrowed attribute name, so the key must own it; only the first
-            // record of an attribute and text pays for this.
-            attribute: self.attribute.clone(),
+            attribute: self.attribute.to_owned_sited(),
             text: Box::from(self.text),
         }
     }
@@ -46,13 +47,14 @@ impl UnknownUnitCodeRef<'_> {
 // record up by a borrowed key.
 impl Equivalent<UnknownUnitCode> for UnknownUnitCodeRef<'_> {
     fn equivalent(&self, key: &UnknownUnitCode) -> bool {
-        *self.attribute == key.attribute && self.text == key.text.as_ref()
+        self.attribute.equivalent(&key.attribute) && self.text == key.text.as_ref()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::unknown_unit_code::{UnknownUnitCode, UnknownUnitCodeRef};
+    use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use indexmap::Equivalent;
     use pretty_assertions::assert_eq;
@@ -66,7 +68,7 @@ mod tests {
     fn a_borrowed_key_is_equivalent_to_and_hashes_like_its_owned_key() {
         let attribute = name("pm10");
         let borrowed = UnknownUnitCodeRef {
-            attribute: &attribute,
+            attribute: SitedRef::new(None, &attribute),
             text: "ug/m3",
         };
         let owned = borrowed.to_owned_key();
@@ -80,16 +82,16 @@ mod tests {
     fn a_borrowed_key_is_not_equivalent_to_another_attribute_or_another_text() {
         let attribute = name("pm10");
         let borrowed = UnknownUnitCodeRef {
-            attribute: &attribute,
+            attribute: SitedRef::new(None, &attribute),
             text: "ug/m3",
         };
 
         assert!(!borrowed.equivalent(&UnknownUnitCode {
-            attribute: name("no2"),
+            attribute: Sited::new(None, name("no2")),
             text: Box::from("ug/m3"),
         }));
         assert!(!borrowed.equivalent(&UnknownUnitCode {
-            attribute: name("pm10"),
+            attribute: Sited::new(None, name("pm10")),
             text: Box::from("GQQ"),
         }));
     }

@@ -7,7 +7,7 @@ use crate::{
     reader::Reader,
     reading_reader::{json_conversion, list_conversion, property_conversion, read_reading, vocab_reading},
     relationship_reader::{read_object, read_object_list},
-    template_text::ItemScope,
+    template_text::TemplateRole,
     time_value_type::time_value_type,
     types_reader::read_types,
     value_reader::read_value,
@@ -110,7 +110,7 @@ fn property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared) -> 
     Ok(AttributeDeclaration::Property(
         PropertyDeclaration::builder()
             .value(PropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, ItemScope::Outside)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
                 property_conversion(declared.reading, declared.time, target),
                 policy,
             ))
@@ -131,7 +131,7 @@ fn geo_property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared)
     Ok(AttributeDeclaration::GeoProperty(
         GeoPropertyDeclaration::builder()
             .value(GeoPropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, ItemScope::Outside)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
                 target,
                 policy,
                 CoordinateReading::FromText,
@@ -178,7 +178,7 @@ fn list_property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared
     Ok(AttributeDeclaration::ListProperty(
         ListPropertyDeclaration::builder()
             .value(ListPropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, ItemScope::Outside)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
                 list_conversion(declared.reading, declared.time, target),
                 policy,
             ))
@@ -194,7 +194,7 @@ fn json_property(reader: &Reader<'_>, declared: Declared) -> Result<AttributeDec
     Ok(AttributeDeclaration::JsonProperty(
         JsonPropertyDeclaration::builder()
             .value(JsonPropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, ItemScope::Outside)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
                 json_conversion(declared.reading),
             ))
             .value_type(declared.read.value_type)

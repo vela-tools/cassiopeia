@@ -1,6 +1,7 @@
 use crate::dropped_geometry::DroppedGeometry;
 use cassiopeia_batch_sink::{batch_sink::BatchSink, occurrences::Occurrences};
 use cassiopeia_geometry::error::GeometryError;
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use derive_more::{Deref, Into};
 
@@ -21,7 +22,7 @@ impl DroppedGeometries {
 
     /// Records that the declaration at `attribute` was refused for `refusal`, counting a repeat of
     /// one already seen.
-    pub fn record(&self, attribute: AttributePath, refusal: GeometryError) {
+    pub fn record(&self, attribute: Sited<AttributePath>, refusal: GeometryError) {
         self.0.tally_owned(DroppedGeometry { attribute, refusal }, Occurrences::first);
     }
 }
@@ -31,6 +32,7 @@ mod tests {
     use crate::{dropped_geometries::DroppedGeometries, dropped_geometry::DroppedGeometry};
     use cassiopeia_batch_sink::{batch_sink::BatchSink, recurring::Recurring};
     use cassiopeia_geometry::{error::GeometryError, geometry::GeometryKind};
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
@@ -38,8 +40,8 @@ mod tests {
         NameBuf::new(value).expect("valid name")
     }
 
-    fn top_level(value: &str) -> AttributePath {
-        AttributePath::top_level(name(value))
+    fn top_level(value: &str) -> Sited<AttributePath> {
+        Sited::new(None, AttributePath::top_level(name(value)))
     }
 
     fn entries(sink: DroppedGeometries) -> Vec<(DroppedGeometry, u64)> {
@@ -88,8 +90,14 @@ mod tests {
     #[test]
     fn one_sub_attribute_name_under_two_attributes_is_two_records() {
         let sink = DroppedGeometries::new();
-        sink.record(AttributePath::new(name("temperature"), vec![name("footprint")], Vec::new()), ambiguous());
-        sink.record(AttributePath::new(name("humidity"), vec![name("footprint")], Vec::new()), ambiguous());
+        sink.record(
+            Sited::new(None, AttributePath::new(name("temperature"), vec![name("footprint")], Vec::new())),
+            ambiguous(),
+        );
+        sink.record(
+            Sited::new(None, AttributePath::new(name("humidity"), vec![name("footprint")], Vec::new())),
+            ambiguous(),
+        );
 
         let entries = entries(sink);
         assert_eq!(entries.len(), 2);

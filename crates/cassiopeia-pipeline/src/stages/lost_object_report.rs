@@ -43,7 +43,7 @@ pub(crate) fn lost_object_diagnostic(key: LostObjectKey, record: &LostObject) ->
         additional: record.occurrences.get() - 1,
     });
     // The top-level attribute is the context, as for every other attribute-level diagnostic.
-    let attribute = ContextField::Attribute(AttributePath::top_level(key.relationship.into_root()));
+    let attribute = ContextField::Attribute(AttributePath::top_level(key.relationship.into_declaration().into_root()));
     DiagnosticBuilder::new(Severity::Warning, code(key.loss), headline)
         .with_context(attribute)
         .with_optional_context(entities)
@@ -59,14 +59,14 @@ mod tests {
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode};
     use cassiopeia_expander::{lost_object::ObjectLoss, lost_objects::LostObjects};
-    use cassiopeia_ir::relationship_path::RelationshipPath;
+    use cassiopeia_ir::{relationship_path::RelationshipPath, sited::Sited};
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
 
     #[test]
     fn each_relationship_and_reason_is_one_diagnostic_naming_the_first_entity_and_object() {
         let sink = LostObjects::new();
-        let owner = RelationshipPath::flat(NameBuf::new("owner").unwrap());
+        let owner = Sited::new(None, RelationshipPath::flat(NameBuf::new("owner").unwrap()));
         let entity = "urn:ngsi-ld:T:1".parse::<NgsiLdUri>().unwrap();
         sink.record(&owner, ObjectLoss::NotAUri, &entity, "B 12");
         sink.record(&owner, ObjectLoss::NotAUri, &entity, "C 3");

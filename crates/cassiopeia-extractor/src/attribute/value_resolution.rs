@@ -10,7 +10,7 @@ use crate::attribute::{
     vocab_resolution::read_vocab,
 };
 use cassiopeia_geometry::refusal::GeometryRefusal;
-use cassiopeia_ir::attribute_content::AttributeContent;
+use cassiopeia_ir::{attribute_content::AttributeContent, sited_ref::SitedRef};
 use cassiopeia_mapping::{
     declaration_trail::{DeclarationTrail, Nesting},
     document::{
@@ -207,7 +207,7 @@ pub(crate) fn convert<C: ConversionOutput>(
     let ReadValue { parts, mut omitted } = read;
     let outcome = conversion.convert(parts, &mut omitted);
     let content = bind_refusal(ctx, name, outcome, timestamps)?;
-    ctx.dropped.nulls.record(name, omitted);
+    ctx.dropped.nulls.record(ctx.site, name, omitted);
     Some(content)
 }
 
@@ -233,13 +233,21 @@ pub(crate) fn bind_refusal<T>(
             None
         }
         Err(ValueRefusal::JsonPayload(refusal)) => {
-            ctx.dropped.json_payloads.record(name, refusal);
+            // The key owns the name, which is only borrowed from the mapping's declaration.
+            ctx.dropped.json_payloads.record(ctx.sited(name.clone()), refusal);
             None
         }
         Err(ValueRefusal::UnreadableTimestamp { text }) => {
             match timestamps {
-                TimestampFiling::ObservedAt(attribute) => ctx.dropped.timestamps.record(TimestampLoss::ObservedAt, attribute, &text),
-                TimestampFiling::Value => ctx.dropped.timestamps.record(TimestampLoss::AttributeValue, name, &text),
+                TimestampFiling::ObservedAt(attribute) => {
+                    ctx.dropped
+                        .timestamps
+                        .record(TimestampLoss::ObservedAt, SitedRef::new(ctx.site, attribute), &text);
+                }
+                TimestampFiling::Value => ctx
+                    .dropped
+                    .timestamps
+                    .record(TimestampLoss::AttributeValue, SitedRef::new(ctx.site, name), &text),
             }
             None
         }
@@ -272,7 +280,7 @@ mod tests {
         refusal::GeometryRefusal,
         wgs84::{OutOfRangePosition, check_range},
     };
-    use cassiopeia_ir::attribute_content::AttributeContent;
+    use cassiopeia_ir::{attribute_content::AttributeContent, sited::Sited};
     use cassiopeia_mapping::{
         conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
         declaration_trail::{DeclarationTrail, Nesting},
@@ -517,14 +525,14 @@ mod tests {
             [
                 (
                     DroppedNull {
-                        attribute: name("value"),
+                        attribute: Sited::new(None, name("value")),
                         site: NullSite::ArrayItem,
                     },
                     1
                 ),
                 (
                     DroppedNull {
-                        attribute: name("value"),
+                        attribute: Sited::new(None, name("value")),
                         site: NullSite::ObjectMember,
                     },
                     1
@@ -638,7 +646,7 @@ mod tests {
             .into_entries()
             .map(|(refused, record)| (refused.attribute, refused.refusal, record.occurrences().get()))
             .collect::<Vec<_>>();
-        assert_eq!(entries, [(name("value"), refusal, 1)]);
+        assert_eq!(entries, [(Sited::new(None, name("value")), refusal, 1)]);
     }
 
     #[test]
@@ -651,7 +659,7 @@ mod tests {
             .map(|(unusable, record)| (unusable.attribute, unusable.required, record.example.to_string()))
             .collect::<Vec<_>>();
         let path = AttributePath::new(name("temperature"), vec![name("value")], Vec::new());
-        assert_eq!(entries, [(path, RequiredValue::Integer, "abc".to_owned())]);
+        assert_eq!(entries, [(Sited::new(None, path), RequiredValue::Integer, "abc".to_owned())]);
     }
 
     #[test]

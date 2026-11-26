@@ -135,8 +135,9 @@ mod tests {
         metadata::MetadataStorage,
         relationships::Relationships,
         resolved_attribute::ResolvedAttribute,
+        sited::Sited,
     };
-    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping::template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner};
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
@@ -228,7 +229,13 @@ mod tests {
             .into_iter()
             .map(|(document, record)| {
                 let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
-                AssembledFragment::new(record, None, Arc::clone(mapping.entities().last().unwrap()), RunVariables::none())
+                AssembledFragment::new(
+                    record,
+                    RecordBindings::none(),
+                    None,
+                    Arc::clone(mapping.entities().last().unwrap()),
+                    RunVariables::none(),
+                )
             })
             .collect();
         let assembled = AssembledEntity::new(urn("urn:ngsi-ld:Station:S1"), None, None, relationships, fragments);
@@ -368,7 +375,7 @@ mod tests {
                 .into_entries()
                 .map(|(unresolved, _)| unresolved.declaration)
                 .collect::<Vec<_>>(),
-            [name("operatedBy")]
+            [Sited::new(None, name("operatedBy"))]
         );
     }
 

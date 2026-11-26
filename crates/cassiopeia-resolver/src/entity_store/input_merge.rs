@@ -1,8 +1,11 @@
 use crate::{
-    entity_store::{mapping_expiry::MappingExpiry, merge::deep_merge},
+    entity_store::{
+        mapping_expiry::MappingExpiry,
+        merge::{deep_merge, merge_bindings},
+    },
     field_path::FieldPath,
 };
-use cassiopeia_mapping::source_reads::SourceReads;
+use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -26,7 +29,10 @@ pub(crate) struct InputMerge {
     input: u32,
     /// The merged record.
     data: Value,
-    /// The earliest field the mapping reads on which the merged records disagreed.
+    /// What the merged records bound the entity's templates to read beside them, merged as their
+    /// data is.
+    bindings: RecordBindings,
+    /// The earliest field the mapping reads, or binding, on which the merged records disagreed.
     conflict: Option<FieldPath>,
     /// The entity `expiresAt` the merged records contribute.
     expires_at: MappingExpiry,
@@ -43,17 +49,19 @@ impl InputMerge {
         InputMerge {
             input,
             data: Value::Object(Map::new()),
+            bindings: RecordBindings::none(),
             conflict: None,
             expires_at: MappingExpiry::first(None),
         }
     }
 
-    /// The record `data` of the input at `input` in the manifest, declaring the entity `expiresAt`
-    /// `expires_at`, merged with nothing.
-    pub(crate) const fn record(input: u32, data: Value, expires_at: Option<DateTime<Utc>>) -> InputMerge {
+    /// The record `data` of the input at `input` in the manifest, which bound `bindings` and
+    /// declares the entity `expiresAt` `expires_at`, merged with nothing.
+    pub(crate) const fn record(input: u32, data: Value, bindings: RecordBindings, expires_at: Option<DateTime<Utc>>) -> InputMerge {
         InputMerge {
             input,
             data,
+            bindings,
             conflict: None,
             expires_at: MappingExpiry::first(expires_at),
         }
@@ -68,10 +76,15 @@ impl InputMerge {
     /// this input or of a later one, into them, counting a disagreement only beneath a key in `reads`.
     ///
     /// The merged records keep the disagreements found among them, and the disagreements between the
-    /// two sides are added to them.
+    /// two sides are added to them. What the records bound is merged after their data, and a
+    /// disagreement between it counts beside the data's.
     pub(crate) fn absorb(&mut self, later: InputMerge, reads: &SourceReads) {
         let InputMerge {
-            data, conflict, expires_at, ..
+            data,
+            bindings,
+            conflict,
+            expires_at,
+            ..
         } = later;
         if self.data.as_object().is_some_and(Map::is_empty) {
             // Merging into nothing yields the later records themselves, so they are moved in rather
@@ -81,15 +94,22 @@ impl InputMerge {
             let between = deep_merge(&mut self.data, &data, reads);
             self.conflict = FieldPath::earliest(self.conflict.take(), between);
         }
+        if self.bindings == RecordBindings::none() {
+            // Merging into nothing bound yields the later bindings themselves, item position included.
+            self.bindings = bindings;
+        } else {
+            let between = merge_bindings(&mut self.bindings, &bindings);
+            self.conflict = FieldPath::earliest(self.conflict.take(), between);
+        }
         self.conflict = FieldPath::earliest(self.conflict.take(), conflict);
         self.expires_at.refine(expires_at);
     }
 }
 
 /// Joins `merges`, which are in the order of their inputs in the manifest, into the one record the
-/// mapping keeps for the id, counting a disagreement only beneath a key in `reads`: the merged record,
-/// the earliest field the mapping reads on which any of the records disagreed, and the expiry they
-/// contribute.
+/// mapping keeps for the id, counting a disagreement in the record only beneath a key in `reads`: the
+/// merged record, what the records bound, the earliest field the mapping reads or binding on which
+/// any of the records disagreed, and the expiry they contribute.
 ///
 /// Each input's merge is merged after the merges of the inputs before it, so a field the inputs
 /// disagree on keeps the value of the first input in the manifest that holds it, and within that
@@ -97,18 +117,22 @@ impl InputMerge {
 /// source. A disagreement between inputs counts as one between the records of one input does, and
 /// the expiry is joined as the records of one input join theirs. No input, which no store keeps a
 /// slot for, joins into an empty record.
-pub(crate) fn join(merges: InputMerges, reads: &SourceReads) -> (Value, Option<FieldPath>, MappingExpiry) {
+pub(crate) fn join(merges: InputMerges, reads: &SourceReads) -> (Value, RecordBindings, Option<FieldPath>, MappingExpiry) {
     let mut merges = merges.into_iter();
     let Some(mut joined) = merges.next() else {
-        return (Value::Object(Map::new()), None, MappingExpiry::first(None));
+        return (Value::Object(Map::new()), RecordBindings::none(), None, MappingExpiry::first(None));
     };
     for later in merges {
         joined.absorb(later, reads);
     }
     let InputMerge {
-        data, conflict, expires_at, ..
+        data,
+        bindings,
+        conflict,
+        expires_at,
+        ..
     } = joined;
-    (data, conflict, expires_at)
+    (data, bindings, conflict, expires_at)
 }
 
 #[cfg(test)]
@@ -117,10 +141,14 @@ mod tests {
         entity_store::{
             input_merge::{InputMerge, InputMerges, join},
             mapping_expiry::MappingExpiry,
+            store::tests::item_bound,
         },
         field_path::FieldPath,
     };
-    use cassiopeia_mapping::source_reads::{SourceKey, SourceReads};
+    use cassiopeia_mapping::{
+        source_reads::{SourceKey, SourceReads},
+        template::record_bindings::RecordBindings,
+    };
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -134,7 +162,10 @@ mod tests {
     fn input_merge(input: u32, records: &[(Value, Option<DateTime<Utc>>)]) -> InputMerge {
         let mut merge = InputMerge::nothing(input);
         for (data, expires_at) in records {
-            merge.absorb(InputMerge::record(input, data.clone(), *expires_at), &SourceReads::Everything);
+            merge.absorb(
+                InputMerge::record(input, data.clone(), RecordBindings::none(), *expires_at),
+                &SourceReads::Everything,
+            );
         }
         merge
     }
@@ -143,7 +174,7 @@ mod tests {
     fn nothing_merged_with_one_record_is_the_record_and_its_expiry() {
         assert_eq!(
             input_merge(0, &[(json!({"capacity": 40}), instant(100))]),
-            InputMerge::record(0, json!({"capacity": 40}), instant(100))
+            InputMerge::record(0, json!({"capacity": 40}), RecordBindings::none(), instant(100))
         );
     }
 
@@ -158,6 +189,7 @@ mod tests {
             join(merges, &SourceReads::Everything),
             (
                 json!({"capacity": 40, "name": "Main", "zone": "B"}),
+                RecordBindings::none(),
                 Some(FieldPath::new(&["capacity"])),
                 MappingExpiry::first(None)
             )
@@ -183,6 +215,7 @@ mod tests {
             joined,
             (
                 json!({"capacity": 40, "zone": "A", "name": "Main", "level": 2}),
+                RecordBindings::none(),
                 Some(FieldPath::new(&["capacity"])),
                 MappingExpiry::first(instant(100))
             )
@@ -201,6 +234,7 @@ mod tests {
             join(merges, &SourceReads::Everything),
             (
                 json!({"name": "Main", "capacity": 40, "zone": "B", "level": 3}),
+                RecordBindings::none(),
                 Some(FieldPath::new(&["capacity"])),
                 MappingExpiry::first(instant(100))
             )
@@ -212,18 +246,18 @@ mod tests {
         let conflicting = |input: u32, field: &str| input_merge(input, &[(json!({ field: 1 }), None), (json!({ field: 2 }), None)]);
 
         assert_eq!(
-            join(smallvec![conflicting(0, "a"), conflicting(1, "z")], &SourceReads::Everything).1,
+            join(smallvec![conflicting(0, "a"), conflicting(1, "z")], &SourceReads::Everything).2,
             Some(FieldPath::new(&["a"]))
         );
         assert_eq!(
-            join(smallvec![conflicting(0, "z"), conflicting(1, "a")], &SourceReads::Everything).1,
+            join(smallvec![conflicting(0, "z"), conflicting(1, "a")], &SourceReads::Everything).2,
             Some(FieldPath::new(&["a"]))
         );
         let across: InputMerges = smallvec![
             input_merge(0, &[(json!({"b": 1, "z": 1}), None), (json!({"z": 2}), None)]),
             input_merge(1, &[(json!({"b": 2, "y": 1}), None), (json!({"y": 2}), None)]),
         ];
-        assert_eq!(join(across, &SourceReads::Everything).1, Some(FieldPath::new(&["b"])));
+        assert_eq!(join(across, &SourceReads::Everything).2, Some(FieldPath::new(&["b"])));
     }
 
     #[test]
@@ -235,7 +269,12 @@ mod tests {
 
         assert_eq!(
             join(merges, &SourceReads::Everything),
-            (json!({"name": "Main", "capacity": 40}), None, MappingExpiry::first(None))
+            (
+                json!({"name": "Main", "capacity": 40}),
+                RecordBindings::none(),
+                None,
+                MappingExpiry::first(None)
+            )
         );
     }
 
@@ -243,18 +282,21 @@ mod tests {
     fn a_disagreement_between_inputs_counts_only_beneath_a_read_key() {
         let reads = SourceReads::Keys([SourceKey::new("capacity")].into_iter().collect());
         let merges: InputMerges = smallvec![
-            InputMerge::record(0, json!({"capacity": 40, "level": 2}), None),
-            InputMerge::record(1, json!({"capacity": 40, "level": 10}), None),
+            InputMerge::record(0, json!({"capacity": 40, "level": 2}), RecordBindings::none(), None),
+            InputMerge::record(1, json!({"capacity": 40, "level": 10}), RecordBindings::none(), None),
         ];
 
-        assert_eq!(join(merges, &reads), (json!({"capacity": 40, "level": 2}), None, MappingExpiry::first(None)));
+        assert_eq!(
+            join(merges, &reads),
+            (json!({"capacity": 40, "level": 2}), RecordBindings::none(), None, MappingExpiry::first(None))
+        );
     }
 
     #[test]
     fn no_input_joins_into_an_empty_record() {
         assert_eq!(
             join(InputMerges::new(), &SourceReads::Everything),
-            (json!({}), None, MappingExpiry::first(None))
+            (json!({}), RecordBindings::none(), None, MappingExpiry::first(None))
         );
     }
 
@@ -266,5 +308,78 @@ mod tests {
 
         assert_eq!(rmp_serde::from_slice::<InputMerge>(&encoded).unwrap(), merge);
         assert_eq!(merge.input(), 3);
+    }
+
+    /// The input at `input` in the manifest, which gave `records`, in order, each binding what it is
+    /// given.
+    fn bound_input(input: u32, records: &[(Value, RecordBindings)]) -> InputMerge {
+        let mut merge = InputMerge::nothing(input);
+        for (data, bindings) in records {
+            merge.absorb(InputMerge::record(input, data.clone(), bindings.clone(), None), &SourceReads::Everything);
+        }
+        merge
+    }
+
+    #[test]
+    fn records_binding_different_values_keep_the_first_and_name_the_binding_as_the_conflict() {
+        let merges: InputMerges = smallvec![bound_input(
+            0,
+            &[(json!({"name": "Main"}), item_bound("a", 0)), (json!({"name": "Main"}), item_bound("b", 1))]
+        )];
+
+        assert_eq!(
+            join(merges, &SourceReads::Everything),
+            (
+                json!({"name": "Main"}),
+                item_bound("a", 0),
+                Some(FieldPath::new(&["item", "code"])),
+                MappingExpiry::first(None)
+            )
+        );
+    }
+
+    #[test]
+    fn records_binding_the_same_values_merge_without_a_conflict() {
+        let merges: InputMerges = smallvec![
+            bound_input(0, &[(json!({"name": "Main"}), item_bound("a", 0))]),
+            bound_input(1, &[(json!({"capacity": 40}), item_bound("a", 2))]),
+        ];
+
+        assert_eq!(
+            join(merges, &SourceReads::Everything),
+            (json!({"name": "Main", "capacity": 40}), item_bound("a", 0), None, MappingExpiry::first(None))
+        );
+    }
+
+    #[test]
+    fn a_record_binding_nothing_first_takes_the_bindings_of_the_record_after_it() {
+        let merges: InputMerges = smallvec![bound_input(
+            0,
+            &[(json!({"a": 1}), RecordBindings::none()), (json!({"a": 1}), item_bound("b", 1))]
+        )];
+
+        assert_eq!(
+            join(merges, &SourceReads::Everything),
+            (json!({"a": 1}), item_bound("b", 1), None, MappingExpiry::first(None))
+        );
+    }
+
+    #[test]
+    fn the_earliest_of_a_data_conflict_and_a_binding_conflict_is_kept() {
+        let merges: InputMerges = smallvec![bound_input(
+            0,
+            &[(json!({"zone": "A"}), item_bound("a", 0)), (json!({"zone": "B"}), item_bound("b", 1))]
+        )];
+
+        assert_eq!(join(merges, &SourceReads::Everything).2, Some(FieldPath::new(&["item", "code"])));
+    }
+
+    #[test]
+    fn an_input_merge_keeps_its_bindings_through_the_store_encoding() {
+        let merge = bound_input(1, &[(json!({"capacity": 40}), item_bound("a", 4))]);
+
+        let encoded = rmp_serde::to_vec(&merge).unwrap();
+
+        assert_eq!(rmp_serde::from_slice::<InputMerge>(&encoded).unwrap(), merge);
     }
 }

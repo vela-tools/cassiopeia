@@ -1,6 +1,6 @@
 use crate::{
     reader::Reader,
-    template_text::{ItemScope, has_template_syntax, uri_template},
+    template_text::{TemplateRole, has_template_syntax, uri_template},
 };
 use cassiopeia_mapping::{
     conversion::value_reading::IdentifierReading,
@@ -45,7 +45,7 @@ pub(crate) fn read_vocab(
 fn read_term(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue, reading: Option<IdentifierReading>) -> Result<VocabTemplate<Written>> {
     let text = reader.text(path, value)?;
     if has_template_syntax(&text) {
-        return Ok(VocabTemplate::Template(uri_template(reader, path, text, ItemScope::Outside)?));
+        return Ok(VocabTemplate::Template(uri_template(reader, path, text, TemplateRole::Member)?));
     }
     match reading {
         None => VocabTerm::new(&text)

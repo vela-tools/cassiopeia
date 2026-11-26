@@ -8,8 +8,8 @@ use strum::{Display, EnumCount, EnumIter};
 #[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ExpanderCode {
-    /// The record's main entity identity resolved to nothing, so the record names no main entity
-    /// and only its synthetic entities were written.
+    /// An entity's identity resolved to nothing for a record, so the record names no entity of that
+    /// template, and only its other entities were written.
     IdAbsent,
     /// An entity's identity could not be minted into a URN, because its template failed to render,
     /// its entity type cannot form a URN, or a relationship it declares has no `source` to mint
@@ -45,6 +45,9 @@ pub enum ExpanderCode {
     /// absolute URI, or as a `urn:` URI that is no URN (ETSI GS CIM 009 v1.9.1 Tables 5.2.6-1 and
     /// 5.2.37-1), so that object was left out, and with none left, the relationship.
     ObjectNotAUri,
+    /// An entity template's `each` failed to render for a record, so the record produced no entity
+    /// of that template, and only its other entities were written.
+    EachUnresolvable,
 }
 
 #[cfg(test)]
@@ -69,6 +72,10 @@ mod tests {
             "expander-uri-value-not-text"
         );
         assert_eq!(DiagnosticCode::Expander(ExpanderCode::ObjectNotAUri).to_string(), "expander-object-not-a-uri");
+        assert_eq!(
+            DiagnosticCode::Expander(ExpanderCode::EachUnresolvable).to_string(),
+            "expander-each-unresolvable"
+        );
         assert_eq!(DiagnosticCode::Expander(ExpanderCode::IdUnresolvable).to_string(), "expander-id-unresolvable");
         assert_eq!(
             DiagnosticCode::Expander(ExpanderCode::ScopeUnresolvable).to_string(),

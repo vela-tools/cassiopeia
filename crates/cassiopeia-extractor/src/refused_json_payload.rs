@@ -1,3 +1,4 @@
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::json_payload_error::JsonPayloadError};
 use derive_more::Display;
 
@@ -9,8 +10,8 @@ use derive_more::Display;
 #[derive(Clone, Debug, Display, Eq, Hash, PartialEq)]
 #[display("Attribute `{attribute}` dropped: {refusal}")]
 pub struct RefusedJsonPayload {
-    /// The attribute that lost its value.
-    pub attribute: NameBuf,
+    /// The attribute that lost its value, with the entity it is declared in.
+    pub attribute: Sited<NameBuf>,
     /// Why its source could not be the `json` member.
     pub refusal: JsonPayloadError,
 }
@@ -18,6 +19,7 @@ pub struct RefusedJsonPayload {
 #[cfg(test)]
 mod tests {
     use crate::refused_json_payload::RefusedJsonPayload;
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_ngsi_ld::{
         entity::name::NameBuf,
         value::json_payload_error::{JsonPayloadError, JsonShape},
@@ -26,7 +28,7 @@ mod tests {
     #[test]
     fn the_message_names_the_attribute_and_the_reason() {
         let refused = RefusedJsonPayload {
-            attribute: NameBuf::new("payload").expect("valid name"),
+            attribute: Sited::new(None, NameBuf::new("payload").expect("valid name")),
             refusal: JsonPayloadError::NotAnObject { found: JsonShape::Number },
         };
         let message = refused.to_string();

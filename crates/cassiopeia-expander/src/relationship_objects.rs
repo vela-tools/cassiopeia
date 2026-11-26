@@ -1,10 +1,12 @@
 use crate::{error::ExpanderError, expansion_losses::ExpansionLosses, id_error::IdError, item_tokens::item_tokens, lost_object::ObjectLoss};
 use cassiopeia_ir::{
+    entity_site::EntitySite,
     instance_index::InstanceIndex,
     path_step::PathStep,
     relationship_key::RelationshipKey,
     relationship_object::RelationshipObject,
     relationship_path::RelationshipPath,
+    sited::Sited,
 };
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
@@ -33,11 +35,21 @@ pub(crate) struct ObjectRendering<'a> {
     pub(crate) input: TemplateInput<'a>,
     /// The entity holding the relationships, which a lost object is recorded against.
     pub(crate) holder: &'a NgsiLdUri,
+    /// The entity template, and the item of its `each`, that produced the holder, for a mapping
+    /// format v5 document: the entity a lost link or object is named beneath.
+    pub(crate) site: Option<EntitySite>,
     /// Where a lost object is recorded.
     pub(crate) losses: &'a ExpansionLosses,
 }
 
 impl ObjectRendering<'_> {
+    /// The relationship at `path`, named beneath the entity holding it.
+    fn sited(&self, path: RelationshipPath) -> Sited<RelationshipPath> {
+        // A lost link or object outlives the template and record the site was read from; this runs
+        // only for a relationship that lost something.
+        Sited::new(self.site.clone(), path)
+    }
+
     /// The objects of every relationship `template` declares, top-level, per instance and nested,
     /// each under the key its relationship stores it by.
     ///
@@ -190,7 +202,7 @@ impl ObjectRendering<'_> {
             ObjectListDeclaration::Elements(templates) => self.objects_in_lists(templates, path),
             ObjectListDeclaration::Each { items, object } => {
                 let mut objects = Vec::new();
-                for item in item_tokens(self.resolver, items, self.input)? {
+                for (_, item) in item_tokens(self.resolver, items, self.input).map_err(IdError::Template)? {
                     objects.extend(self.object(object, self.input.with_item(&item), path)?);
                 }
                 Ok(objects)
@@ -255,11 +267,15 @@ impl ObjectRendering<'_> {
     fn lose(&self, failure: UriFailure, namespaces: TemplateNamespaces, path: &dyn Fn() -> RelationshipPath) -> Result<(), IdError> {
         match (failure, namespaces) {
             (UriFailure::Invalid(invalid), TemplateNamespaces::Entities) => {
-                self.losses.objects.record(&path(), ObjectLoss::NotAUri, self.holder, invalid.text());
+                self.losses
+                    .objects
+                    .record(&self.sited(path()), ObjectLoss::NotAUri, self.holder, invalid.text());
                 Ok(())
             }
             (UriFailure::NotText { shape, .. }, TemplateNamespaces::Entities) => {
-                self.losses.objects.record(&path(), ObjectLoss::NotText, self.holder, &shape.to_string());
+                self.losses
+                    .objects
+                    .record(&self.sited(path()), ObjectLoss::NotText, self.holder, &shape.to_string());
                 Ok(())
             }
             (other @ (UriFailure::Template(_) | UriFailure::SectionRefused { .. }), TemplateNamespaces::Entities)
@@ -276,7 +292,7 @@ impl ObjectRendering<'_> {
         match rendered {
             Ok(rendered) => Ok(Some(rendered)),
             Err(IdError::Template(error)) => {
-                self.losses.links.record(&path(), self.holder, error);
+                self.losses.links.record(&self.sited(path()), self.holder, error);
                 Ok(None)
             }
             Err(other @ (IdError::Absent { .. } | IdError::Uri(_) | IdError::Unminted(_))) => Err(other.into()),
@@ -296,6 +312,7 @@ mod tests {
     use cassiopeia_batch_sink::batch_sink::BatchSink;
     use cassiopeia_ir::{relationship_key::RelationshipKey, relationship_object::RelationshipObject, relationship_path::RelationshipPath};
     use cassiopeia_mapping::{
+        document::entity_label::EntityLabel,
         template::{
             TemplateSource,
             error::{ResolutionFailure, TemplateError},
@@ -952,6 +969,7 @@ mod tests {
             resolver: &resolver,
             input: TemplateInput::new(&record, &variables),
             holder: &holder,
+            site: None,
             losses: &losses,
         };
 
@@ -994,6 +1012,7 @@ mod tests {
     fn a_link_with_an_absent_identifier_fails_the_entity_being_built_without_a_lost_link() {
         let Kept { kept, lost } = keep(Err(IdError::Absent {
             entity_type: name("Owner").into(),
+            label: EntityLabel::new("owner").unwrap(),
             namespaces: TemplateNamespaces::V4,
         }));
 

@@ -188,6 +188,7 @@ mod tests {
         ranked_records::{ObservedRecord, RankedRecords},
         record_timestamp::RecordTimestamp,
         redb_slot_value::{EncodedInput, EncodedSlot, decode_slot, decoded, encode_slot, joined, slot_first, undecoded},
+        store::tests::item_bound,
         stored_slot::StoredSlot,
         supersession::RecordOrdinal,
     };
@@ -201,7 +202,7 @@ mod tests {
     /// The merge of `record` alone, which the input at `input` in the manifest gave.
     fn merge(input: u32, record: Value) -> InputMerge {
         let mut merge = InputMerge::nothing(input);
-        merge.absorb(InputMerge::record(input, record, None), &SourceReads::Everything);
+        merge.absorb(InputMerge::record(input, record, item_bound("main", 0), None), &SourceReads::Everything);
         merge
     }
 
@@ -228,6 +229,7 @@ mod tests {
     fn observed(data: Value, count: u64, [a, b]: [&str; 2]) -> ObservedRecord {
         ObservedRecord {
             data,
+            bindings: item_bound("observed", 1),
             position: SourcePosition::first_of(1).advanced(usize::try_from(count).unwrap()),
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
             observations: Observations::of(

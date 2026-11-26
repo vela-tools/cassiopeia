@@ -1,5 +1,6 @@
 use crate::unknown_unit_code::{UnknownUnitCode, UnknownUnitCodeRef};
 use cassiopeia_batch_sink::{batch_sink::BatchSink, occurrences::Occurrences};
+use cassiopeia_ir::sited_ref::SitedRef;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use derive_more::{Deref, Into};
 
@@ -23,7 +24,7 @@ impl UnknownUnitCodes {
     ///
     /// The first record of an attribute and text opens its entry; every later one is counted against
     /// that same entry.
-    pub fn record(&self, attribute: &NameBuf, text: &str) {
+    pub fn record(&self, attribute: SitedRef<'_, NameBuf>, text: &str) {
         let key = UnknownUnitCodeRef { attribute, text };
         self.0.tally(&key, || (key.to_owned_key(), Occurrences::first()));
     }
@@ -33,6 +34,7 @@ impl UnknownUnitCodes {
 mod tests {
     use crate::unknown_unit_codes::UnknownUnitCodes;
     use cassiopeia_batch_sink::{batch_sink::BatchSink, recurring::Recurring};
+    use cassiopeia_ir::sited_ref::SitedRef;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
 
@@ -60,9 +62,9 @@ mod tests {
     #[test]
     fn entries_keep_the_order_they_were_first_met_in() {
         let sink = UnknownUnitCodes::new();
-        sink.record(&name("pm10"), "x");
-        sink.record(&name("no2"), "y");
-        sink.record(&name("pm10"), "x");
+        sink.record(SitedRef::new(None, &name("pm10")), "x");
+        sink.record(SitedRef::new(None, &name("no2")), "y");
+        sink.record(SitedRef::new(None, &name("pm10")), "x");
 
         assert_eq!(entries(sink), [entry("pm10", "x", 2), entry("no2", "y", 1)]);
     }
@@ -70,8 +72,8 @@ mod tests {
     #[test]
     fn one_attribute_with_two_texts_is_two_entries() {
         let sink = UnknownUnitCodes::new();
-        sink.record(&name("pm10"), "x");
-        sink.record(&name("pm10"), "y");
+        sink.record(SitedRef::new(None, &name("pm10")), "x");
+        sink.record(SitedRef::new(None, &name("pm10")), "y");
 
         assert_eq!(entries(sink), [entry("pm10", "x", 1), entry("pm10", "y", 1)]);
     }

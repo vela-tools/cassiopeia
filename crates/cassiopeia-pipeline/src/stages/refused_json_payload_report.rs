@@ -20,7 +20,7 @@ pub(crate) fn refused_json_payload_diagnostic(refused: RefusedJsonPayload, recor
     let headline = refused.to_string();
 
     DiagnosticBuilder::new(Severity::Warning, REFUSED_PAYLOAD_CODE, headline)
-        .with_context(ContextField::Attribute(AttributePath::top_level(refused.attribute)))
+        .with_context(ContextField::Attribute(AttributePath::top_level(refused.attribute.into_declaration())))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -36,6 +36,7 @@ mod tests {
         context_field::ContextField,
     };
     use cassiopeia_extractor::refused_json_payloads::RefusedJsonPayloads;
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_ngsi_ld::{
         entity::{attribute_path::AttributePath, name::NameBuf},
         value::json_payload_error::{JsonPayloadError, JsonShape},
@@ -50,8 +51,8 @@ mod tests {
     fn repeats_of_one_refusal_on_one_attribute_are_one_diagnostic_naming_the_attribute_and_the_shape() {
         let sink = RecordingReporter::new();
         let refused = RefusedJsonPayloads::new();
-        refused.record(&name("payload"), JsonPayloadError::NotAnObject { found: JsonShape::String });
-        refused.record(&name("payload"), JsonPayloadError::NotAnObject { found: JsonShape::String });
+        refused.record(Sited::new(None, name("payload")), JsonPayloadError::NotAnObject { found: JsonShape::String });
+        refused.record(Sited::new(None, name("payload")), JsonPayloadError::NotAnObject { found: JsonShape::String });
 
         let total = report_sink(&sink, refused, refused_json_payload_diagnostic);
 

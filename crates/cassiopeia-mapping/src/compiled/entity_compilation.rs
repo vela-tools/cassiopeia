@@ -72,15 +72,17 @@ pub(crate) fn compile_entity(
     };
 
     let mut compiler = DeclarationCompiler::new(runner, Arc::clone(document), entity.as_ref().map(Arc::clone), namespaces);
-    let id = compiler.uri(template.id(), id_site)?;
-    let scope = template.scope().as_ref().map(|scope| compile_scope(&mut compiler, scope)).transpose()?;
-    let expires_at = template
-        .expires_at()
-        .as_ref()
-        .map(|expires_at| compiler.template(expires_at, TemplateSite::ExpiresAt))
-        .transpose()?;
+    let id = compiler.rendered_on_expansion(|compiler| compiler.uri(template.id(), id_site))?;
+    let scope = compiler.rendered_on_expansion(|compiler| template.scope().as_ref().map(|scope| compile_scope(compiler, scope)).transpose())?;
+    let expires_at = compiler.rendered_on_expansion(|compiler| {
+        template
+            .expires_at()
+            .as_ref()
+            .map(|expires_at| compiler.template(expires_at, TemplateSite::ExpiresAt))
+            .transpose()
+    })?;
     let attributes = compiler.attributes(template.attributes())?;
-    let source_reads = compiler.into_reads();
+    let (source_reads, binding_reads) = compiler.into_reads();
 
     let mut declaring = DeclarationCompiler::new(runner, Arc::clone(document), entity, namespaces);
     let declared_at = declarer_site(template.declarer().as_ref());
@@ -94,7 +96,9 @@ pub(crate) fn compile_entity(
         .as_ref()
         .map(|declarer| compile_declarer(&mut declaring, declarer, &declared_at))
         .transpose()?;
-    let declarer_reads = declaring.into_reads();
+    // The `each` list and the gate are rendered while the record is expanded, so what they read of
+    // `ids` and `item` never travels with it.
+    let (declarer_reads, _) = declaring.into_reads();
 
     let has_nested_relationships = template
         .attributes()
@@ -115,6 +119,7 @@ pub(crate) fn compile_entity(
             .attributes(attributes)
             .observation_plan(observation_plan)
             .source_reads(source_reads)
+            .binding_reads(binding_reads)
             .has_nested_relationships(has_nested_relationships)
             .build(),
         declarer_reads,

@@ -1,7 +1,7 @@
 use crate::{
     attribute_reader::Partition,
     reader::Reader,
-    template_text::{ItemScope, template, uri_template},
+    template_text::{TemplateRole, template, uri_template},
 };
 use cassiopeia_mapping::{
     conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
@@ -49,7 +49,7 @@ pub(crate) fn read_members(reader: &Reader<'_>, path: &DeclarationPath, partitio
             if text == DEFAULT_INSTANCE {
                 Ok(DatasetIdDeclaration::DefaultInstance)
             } else {
-                uri_template(reader, &member_path, text, ItemScope::Outside).map(DatasetIdDeclaration::Uri)
+                uri_template(reader, &member_path, text, TemplateRole::Member).map(DatasetIdDeclaration::Uri)
             }
         })
         .transpose()?;
@@ -78,7 +78,7 @@ fn text_member(reader: &Reader<'_>, path: &DeclarationPath, partition: &mut Part
         .map(|value| {
             let member_path = path.key(key);
             let text = reader.text(&member_path, value)?;
-            let source = template(reader, &member_path, text, ItemScope::Outside)?;
+            let source = template(reader, &member_path, text, TemplateRole::Member)?;
             Ok(QualifierDeclaration::new(
                 ValueDeclaration::Template(source),
                 PropertyConversion::One(ValueReading::Text),

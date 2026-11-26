@@ -7,6 +7,8 @@ mod tests {
         conversion::{property_conversion::PropertyConversion, reading_name::ReadingName, value_reading::ValueReading},
         document::{
             attribute_declaration::AttributeDeclaration,
+            item_binding::ItemBinding,
+            item_source::ItemSource,
             mapping_document::MappingDocument,
             template_form::Written,
             vocab_property_declaration::VocabPropertyValue,
@@ -15,7 +17,7 @@ mod tests {
         error::MappingError,
         reading::required_value::RequiredValue,
         refusal::{json_shape::JsonShape, refusal_reason::RefusalReason, specification_table::SpecificationTable},
-        template::{compile_error::TemplateCompileError, runner::TemplateRunner},
+        template::{TemplateSource, compile_error::TemplateCompileError, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v5::read::{compile, read};
     use cassiopeia_ngsi_ld::{
@@ -440,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_template_reading_a_reserved_name_or_an_item_outside_an_element_is_refused() {
-        for name in ["ids", "let", "request"] {
+        for name in ["let", "request"] {
             let (path, reason) = refusal(&entity(&format!(r#"p: {{ value: "{{{{ {name}.x }}}}" }}"#)));
             assert_eq!(path, "`s.p.value`");
             assert!(
@@ -458,6 +460,85 @@ mod tests {
             ))
             .is_ok()
         );
+    }
+
+    /// A document of two entity templates, `a` declaring `a_members` beside its `id` and `type`,
+    /// and `b`, the one `a` may link to.
+    fn linked(a_members: &str) -> String {
+        format!(r#"{{ version: "v5", entities: {{ a: {{ type: "A", {a_members} }}, b: {{ id: "urn:ngsi-ld:B:{{{{ b }}}}", type: "B" }} }} }}"#)
+    }
+
+    #[test]
+    fn every_template_but_an_id_and_an_each_reads_the_identifiers_of_any_label_its_own_included() {
+        let document = loaded(&linked(
+            r#"id: "urn:ngsi-ld:A:{{ a }}", scope: "/{{ ids.b | length }}", toB: { type: "Relationship", object: "{{ ids.b }}" }, self: { value: "{{ ids['a'] }}" }, all: { value: "{{ ids }}" }"#,
+        ))
+        .unwrap();
+
+        assert_eq!(document.entities().len(), 2);
+    }
+
+    #[test]
+    fn an_id_or_an_each_reading_ids_is_refused_naming_the_label() {
+        let (path, reason) = refusal(&linked(r#"id: "urn:ngsi-ld:T:{{ ids.b }}""#));
+        assert_eq!(path, "`a.id`");
+        assert_eq!(
+            reason.to_string(),
+            "reads `ids.b`, but the identifiers `ids` holds are known only once every `each` and `id` is resolved, so neither reads them; read a field of that name as `this['ids']`"
+        );
+
+        let (path, reason) = refusal(&linked(r#"each: "{{ ids }}", id: "urn:ngsi-ld:A:{{ item }}""#));
+        assert_eq!(path, "`a.each`");
+        assert!(matches!(reason, RefusalReason::IdsBeforeIdentifiers { label: None }), "{reason:?}");
+    }
+
+    #[test]
+    fn a_label_no_entity_template_is_declared_under_is_refused() {
+        let (path, reason) = refusal(&linked(
+            r#"id: "urn:ngsi-ld:A:{{ a }}", toB: { type: "Relationship", object: "{{ ids.nope }}" }"#,
+        ));
+
+        assert_eq!(path, "`a.toB.object`");
+        assert!(
+            matches!(&reason, RefusalReason::UnknownLabel { label } if label.as_ref() == "nope"),
+            "{reason:?}"
+        );
+        assert_eq!(
+            reason.to_string(),
+            "reads `ids.nope`, but no entity template of the document is labelled `nope`"
+        );
+    }
+
+    #[test]
+    fn an_entity_template_with_each_reads_its_items_as_item_in_every_template_but_its_each() {
+        let document = loaded(
+            r#"{ version: "v5", entities: { m: {
+                each: "{{ equipment | tokens }}",
+                id: "urn:ngsi-ld:M:{{ item }}",
+                type: "M",
+                scope: "/{{ item }}",
+                code: { value: "{{ item }}", observedAt: "{{ item }}" },
+            } } }"#,
+        )
+        .unwrap();
+        let template = &document.entities()[0];
+
+        let each = template.each().as_ref().unwrap();
+        assert_eq!(each.binding(), ItemBinding::Namespace);
+        assert_eq!(each.items(), &ItemSource::Template(TemplateSource::new("{{ equipment | tokens }}")));
+
+        let (path, reason) = refusal(r#"{ version: "v5", entities: { m: { each: "{{ item }}", id: "urn:ngsi-ld:M:1", type: "M" } } }"#);
+        assert_eq!(path, "`m.each`");
+        assert!(matches!(reason, RefusalReason::ItemInEach), "{reason:?}");
+    }
+
+    #[test]
+    fn an_attribute_named_each_is_refused_as_a_directive_of_the_entity_template() {
+        let (path, reason) = refusal(&entity(r#"each: { type: "Property", value: 1 }"#));
+
+        assert_eq!(path, "`s.each`");
+        assert!(matches!(reason, RefusalReason::EntityDirectiveName), "{reason:?}");
+        assert!(matches!(refusal(&entity("each: 7")).1, RefusalReason::NotText { .. }));
     }
 
     #[test]

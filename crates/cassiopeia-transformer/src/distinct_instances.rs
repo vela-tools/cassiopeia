@@ -1,4 +1,5 @@
-use crate::{duplicate_dataset_ids::DEFAULT_INSTANCE, qualifier_losses::QualifierLosses};
+use crate::{duplicate_dataset_ids::DEFAULT_INSTANCE, entity_losses::EntityLosses};
+use cassiopeia_ir::sited_ref::SitedRef;
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, dataset_id_declaration::DatasetIdDeclaration, template_form::Compiled};
 use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttribute, attribute_path::AttributePath, dataset_id::DatasetId};
 
@@ -21,7 +22,7 @@ pub(crate) fn renders_datasets(declarations: &[AttributeDeclaration<Compiled>]) 
 /// in order: an instance whose `datasetId` an earlier one already resolved to, or which is the
 /// default instance beside an earlier default instance, is dropped and recorded under that path
 /// (ETSI GS CIM 009 v1.9.1 clause 4.5.5). The path is built only for a duplicate.
-pub(crate) fn distinct_instances(attribute: &dyn Fn() -> AttributePath, instances: Vec<NgsiLdAttribute>, losses: &QualifierLosses) -> Vec<NgsiLdAttribute> {
+pub(crate) fn distinct_instances(attribute: &dyn Fn() -> AttributePath, instances: Vec<NgsiLdAttribute>, losses: EntityLosses<'_>) -> Vec<NgsiLdAttribute> {
     let mut seen: Vec<Option<DatasetId>> = Vec::with_capacity(instances.len());
     instances
         .into_iter()
@@ -29,8 +30,9 @@ pub(crate) fn distinct_instances(attribute: &dyn Fn() -> AttributePath, instance
             let dataset = instance.dataset_id();
             if seen.iter().any(|earlier| earlier.as_ref() == dataset) {
                 losses
+                    .sinks
                     .duplicate_dataset_ids
-                    .record(&attribute(), dataset.map_or(DEFAULT_INSTANCE, DatasetId::as_str));
+                    .record(SitedRef::new(losses.site, &attribute()), dataset.map_or(DEFAULT_INSTANCE, DatasetId::as_str));
                 return false;
             }
             // The instance keeps its own `datasetId`; the list only remembers which were met.
@@ -73,7 +75,7 @@ mod tests {
                 instance(true, None),
                 instance(true, Some("urn:ngsi-ld:D:b")),
             ],
-            &losses,
+            losses.of_entity(None),
         );
 
         assert_eq!(

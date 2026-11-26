@@ -20,6 +20,7 @@ mod tests {
         stages::{batch_sink_report::report_sink, unreadable_timestamp_report::unreadable_timestamp_diagnostic},
         test_reporter::RecordingReporter,
     };
+    use cassiopeia_ir::sited_ref::SitedRef;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use cassiopeia_unreadable_timestamps::{timestamp_loss::TimestampLoss, unreadable_timestamps::UnreadableTimestamps};
     use pretty_assertions::assert_eq;
@@ -40,9 +41,9 @@ mod tests {
     fn one_diagnostic_is_published_per_record_and_the_total_sums_their_occurrences() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableTimestamps::new();
-        unreadable.record(TimestampLoss::ObservedAt, &name("temperature"), "one");
-        unreadable.record(TimestampLoss::ObservedAt, &name("temperature"), "two");
-        unreadable.record(TimestampLoss::ExpiresAt, &name("humidity"), "three");
+        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "one");
+        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "two");
+        unreadable.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &name("humidity")), "three");
 
         let total = report_sink(&sink, unreadable, unreadable_timestamp_diagnostic);
 

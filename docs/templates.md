@@ -49,8 +49,9 @@ A bare name reads a field of the record, so `{{ name }}` is `{{ this.name }}`. A
 | --- | --- | --- |
 | `this` | The current record. | The current record. |
 | `vars` | The run variables. | The run variables. |
-| `item` | The current item, in the `object` of a `ListRelationship` `objectList` element with `each`. A template that reads it anywhere else does not load. | A field. |
-| `ids`, `let`, `request` | Reserved: a template that reads one does not load. | Fields. |
+| `ids` | The identifiers of the entities the record produces, keyed by the label of their entity template: `{{ ids.operator }}` is one identifier, and `{{ ids.models }}`, for a template with `each`, the list of its items' identifiers. A template reading a label the document does not declare does not load, and neither does an `id` or an `each` that reads `ids`, since every `each` and `id` is resolved before the identifiers are known. See [Link the entities of a record](mapping.md#link-the-entities-of-a-record). | A field. |
+| `item` | The current item: in every template of an entity template with `each` but the `each` itself, and in the `object` of a `ListRelationship` `objectList` element with `each`, where it is that element's item. A template that reads it anywhere else does not load. | A field. |
+| `let`, `request` | Reserved: a template that reads one does not load. | Fields. |
 | `context` | A field. | The whole record, where it is the whole `source`. |
 
 A field whose name is a namespace is read through `this`, as `{{ this['ids'] }}`, `{{ this['item'] }}`, or `{{ this['vars'] }}`. The error that refuses a reserved name says so. A name the template binds itself, as the loop variable of `{% for item in this.rows %}` or the variable of `{% set ids = code | upper %}`, is the template's own variable wherever the template reads it, so it reads no namespace and is never refused.

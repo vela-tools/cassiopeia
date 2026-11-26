@@ -5,6 +5,7 @@ use crate::{
     refused_json_payloads::RefusedJsonPayloads,
     unusable_values::UnusableValues,
 };
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use cassiopeia_unreadable_timestamps::unreadable_timestamps::UnreadableTimestamps;
 use cassiopeia_unresolved_templates::unresolved_templates::UnresolvedTemplates;
@@ -24,7 +25,7 @@ pub struct DroppedAttributes {
     /// Attribute values that read as no supported spelling of a date-time.
     pub timestamps: UnreadableTimestamps,
     /// Attributes whose template could not be resolved against the record.
-    pub templates: UnresolvedTemplates<NameBuf>,
+    pub templates: UnresolvedTemplates<Sited<NameBuf>>,
     /// `JsonProperty` values that are no JSON object or array of objects.
     pub json_payloads: RefusedJsonPayloads,
     /// `VocabProperty` and `LanguageProperty` values their kind cannot hold.

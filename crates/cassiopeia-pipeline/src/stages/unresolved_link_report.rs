@@ -7,7 +7,7 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
-use cassiopeia_ir::relationship_path::RelationshipPath;
+use cassiopeia_ir::{relationship_path::RelationshipPath, sited::Sited};
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use cassiopeia_unresolved_templates::{unresolved_declaration::UnresolvedDeclaration, unresolved_template::UnresolvedTemplate};
 
@@ -18,7 +18,7 @@ use cassiopeia_unresolved_templates::{unresolved_declaration::UnresolvedDeclarat
 /// as a context field, which is only rendered under `-v`, and a reader who cannot see which record
 /// failed has nothing to go and inspect. The relationship is named by its path from the entity,
 /// since a nested relationship costs only itself, not the attribute it is declared under.
-fn headline(relationship: &RelationshipPath, record: &UnresolvedTemplate) -> String {
+fn headline(relationship: &Sited<RelationshipPath>, record: &UnresolvedTemplate) -> String {
     format!(
         "{} for `{}`, so relationship `{relationship}` was left out; the entity itself was kept",
         record.error, record.entity
@@ -34,7 +34,7 @@ fn headline(relationship: &RelationshipPath, record: &UnresolvedTemplate) -> Str
 /// mints relationship objects, or the reader's when a reading filter refused the value (see
 /// [`reading_code`]).
 pub(crate) fn unresolved_link_diagnostic(
-    UnresolvedDeclaration { declaration: relationship, .. }: UnresolvedDeclaration<RelationshipPath>,
+    UnresolvedDeclaration { declaration: relationship, .. }: UnresolvedDeclaration<Sited<RelationshipPath>>,
     record: &UnresolvedTemplate,
 ) -> Diagnostic {
     let entities = entity_iri(&record.entity).map(|first| ContextField::Entities {
@@ -44,7 +44,7 @@ pub(crate) fn unresolved_link_diagnostic(
     let headline = headline(&relationship, record);
     // The top-level attribute is the context, as for every other attribute-level diagnostic; a path
     // always has one, since every path is built from the attribute it starts at.
-    let attribute = ContextField::Attribute(AttributePath::top_level(relationship.into_root()));
+    let attribute = ContextField::Attribute(AttributePath::top_level(relationship.into_declaration().into_root()));
 
     let code = reading_code(&record.error).unwrap_or(DiagnosticCode::Expander(ExpanderCode::RelationshipUnresolvable));
     DiagnosticBuilder::new(Severity::Warning, code, headline)
@@ -65,7 +65,7 @@ mod tests {
         code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
         context_field::ContextField,
     };
-    use cassiopeia_ir::relationship_path::RelationshipPath;
+    use cassiopeia_ir::{relationship_path::RelationshipPath, sited::Sited};
     use cassiopeia_mapping::{
         template::{
             TemplateSource,
@@ -104,8 +104,16 @@ mod tests {
     fn one_relationship_is_named_once_with_its_first_entity_however_many_lost_it() {
         let sink = RecordingReporter::new();
         let unresolved = UnresolvedTemplates::new();
-        unresolved.record(&RelationshipPath::flat(name("refRoad")), &urn("urn:ngsi-ld:Thing:B"), failure());
-        unresolved.record(&RelationshipPath::flat(name("refRoad")), &urn("urn:ngsi-ld:Thing:C"), failure());
+        unresolved.record(
+            &Sited::new(None, RelationshipPath::flat(name("refRoad"))),
+            &urn("urn:ngsi-ld:Thing:B"),
+            failure(),
+        );
+        unresolved.record(
+            &Sited::new(None, RelationshipPath::flat(name("refRoad"))),
+            &urn("urn:ngsi-ld:Thing:C"),
+            failure(),
+        );
 
         let total = report_sink(&sink, unresolved, unresolved_link_diagnostic);
 
@@ -127,7 +135,7 @@ mod tests {
         let sink = RecordingReporter::new();
         let unresolved = UnresolvedTemplates::new();
         unresolved.record(
-            &RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter")),
+            &Sited::new(None, RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter"))),
             &urn("urn:ngsi-ld:Movie:M-1"),
             failure(),
         );

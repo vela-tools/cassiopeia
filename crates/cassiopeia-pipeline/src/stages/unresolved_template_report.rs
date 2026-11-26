@@ -7,6 +7,7 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
 use cassiopeia_unresolved_templates::{unresolved_declaration::UnresolvedDeclaration, unresolved_template::UnresolvedTemplate};
 
@@ -17,7 +18,7 @@ use cassiopeia_unresolved_templates::{unresolved_declaration::UnresolvedDeclarat
 /// as a context field, which is only rendered under `-v`, and a reader who cannot see which record
 /// failed has nothing to go and inspect. The dropped attribute is named separately because a failing
 /// nested property costs the whole attribute it is declared under.
-fn headline(attribute: &NameBuf, record: &UnresolvedTemplate) -> String {
+fn headline(attribute: &Sited<NameBuf>, record: &UnresolvedTemplate) -> String {
     format!(
         "{} for `{}`, so attribute `{attribute}` was dropped; the entity itself was kept",
         record.error, record.entity
@@ -32,7 +33,7 @@ fn headline(attribute: &NameBuf, record: &UnresolvedTemplate) -> String {
 /// with what to change, then what Tera objected to. The code is the reader's when a reading filter
 /// refused the value (see [`reading_code`]).
 pub(crate) fn unresolved_template_diagnostic(
-    UnresolvedDeclaration { declaration: attribute, .. }: UnresolvedDeclaration<NameBuf>,
+    UnresolvedDeclaration { declaration: attribute, .. }: UnresolvedDeclaration<Sited<NameBuf>>,
     record: &UnresolvedTemplate,
 ) -> Diagnostic {
     let entities = entity_iri(&record.entity).map(|first| ContextField::Entities {
@@ -46,7 +47,7 @@ pub(crate) fn unresolved_template_diagnostic(
         headline(&attribute, record),
     )
     .with_causes(causes_of(&record.error))
-    .with_context(ContextField::Attribute(AttributePath::top_level(attribute)))
+    .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
     .with_optional_context(entities)
     .with_occurrences(record.occurrences)
     .build()
@@ -59,6 +60,7 @@ mod tests {
         test_reporter::RecordingReporter,
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_mapping::{
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         template::{
@@ -98,8 +100,8 @@ mod tests {
     fn one_attribute_is_named_once_with_its_first_entity_however_many_lost_it() {
         let sink = RecordingReporter::new();
         let unresolved = UnresolvedTemplates::new();
-        unresolved.record(&name("dafifCode"), &urn("urn:ngsi-ld:Country:Bonaire"), failure());
-        unresolved.record(&name("dafifCode"), &urn("urn:ngsi-ld:Country:Curacao"), failure());
+        unresolved.record(&Sited::new(None, name("dafifCode")), &urn("urn:ngsi-ld:Country:Bonaire"), failure());
+        unresolved.record(&Sited::new(None, name("dafifCode")), &urn("urn:ngsi-ld:Country:Curacao"), failure());
 
         let total = report_sink(&sink, unresolved, unresolved_template_diagnostic);
 
@@ -117,7 +119,7 @@ mod tests {
     fn the_headline_names_the_declaration_the_entity_and_the_dropped_attribute_and_the_causes_carry_the_hint() {
         let sink = RecordingReporter::new();
         let unresolved = UnresolvedTemplates::new();
-        unresolved.record(&name("codes"), &urn("urn:ngsi-ld:Sensor:a"), failure());
+        unresolved.record(&Sited::new(None, name("codes")), &urn("urn:ngsi-ld:Sensor:a"), failure());
 
         report_sink(&sink, unresolved, unresolved_template_diagnostic);
 
@@ -143,7 +145,7 @@ mod tests {
                 source: serde_json::from_str::<serde_json::Value>("[").unwrap_err(),
             }),
         };
-        unresolved.record(&name("hasLeadActor"), &urn("urn:ngsi-ld:Film:A"), error);
+        unresolved.record(&Sited::new(None, name("hasLeadActor")), &urn("urn:ngsi-ld:Film:A"), error);
 
         report_sink(&sink, unresolved, unresolved_template_diagnostic);
 
@@ -164,8 +166,8 @@ mod tests {
                 refusal: ValueRefusal::unusable(RequiredValue::Integer, "x"),
             }),
         };
-        unresolved.record(&name("codes"), &urn("urn:ngsi-ld:Country:Bonaire"), failure());
-        unresolved.record(&name("codes"), &urn("urn:ngsi-ld:Country:Curacao"), refused);
+        unresolved.record(&Sited::new(None, name("codes")), &urn("urn:ngsi-ld:Country:Bonaire"), failure());
+        unresolved.record(&Sited::new(None, name("codes")), &urn("urn:ngsi-ld:Country:Curacao"), refused);
 
         let total = report_sink(&sink, unresolved, unresolved_template_diagnostic);
 

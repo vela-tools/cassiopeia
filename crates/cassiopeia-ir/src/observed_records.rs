@@ -1,4 +1,5 @@
-use cassiopeia_mapping::observation_slot::SlotIndex;
+use crate::kept_record::KeptRecord;
+use cassiopeia_mapping::{observation_slot::SlotIndex, template::record_bindings::RecordBindings};
 use serde_json::Value as JsonValue;
 
 /// Which of a fragment's records one slot of its mapping kept: the newest record the fragment
@@ -19,8 +20,8 @@ pub enum RecordChoice {
 /// clause 4.5.5.3). Each record is held once, however many slots kept it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ObservedRecords {
-    /// The records some slot kept that are not the newest one, each once.
-    records: Vec<JsonValue>,
+    /// The records some slot kept that are not the newest one, each once, with what each binds.
+    records: Vec<KeptRecord>,
     /// The record each slot kept, slot by slot.
     by_slot: Vec<RecordChoice>,
 }
@@ -28,7 +29,7 @@ pub struct ObservedRecords {
 impl ObservedRecords {
     /// The records `records`, chosen by each slot as `by_slot` says.
     #[must_use]
-    pub const fn new(records: Vec<JsonValue>, by_slot: Vec<RecordChoice>) -> ObservedRecords {
+    pub const fn new(records: Vec<KeptRecord>, by_slot: Vec<RecordChoice>) -> ObservedRecords {
         ObservedRecords { records, by_slot }
     }
 
@@ -42,6 +43,18 @@ impl ObservedRecords {
     /// a position past the records held.
     #[must_use]
     pub fn record(&self, choice: RecordChoice) -> Option<&JsonValue> {
+        self.kept(choice).map(KeptRecord::record)
+    }
+
+    /// What the record `choice` names binds, `None` for the newest one, which the fragment holds
+    /// itself, or for a position past the records held.
+    #[must_use]
+    pub fn bindings(&self, choice: RecordChoice) -> Option<&RecordBindings> {
+        self.kept(choice).map(KeptRecord::bindings)
+    }
+
+    /// The record `choice` names, with what it binds.
+    fn kept(&self, choice: RecordChoice) -> Option<&KeptRecord> {
         match choice {
             RecordChoice::Newest => None,
             RecordChoice::Observed(index) => self.records.get(index),
@@ -51,14 +64,20 @@ impl ObservedRecords {
 
 #[cfg(test)]
 mod tests {
-    use crate::observed_records::{ObservedRecords, RecordChoice};
+    use crate::{
+        kept_record::KeptRecord,
+        observed_records::{ObservedRecords, RecordChoice},
+    };
     use cassiopeia_mapping::observation_slot::SlotIndex;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
     #[test]
     fn each_slot_names_the_record_it_kept() {
-        let observed = ObservedRecords::new(vec![json!({"a": 1})], vec![RecordChoice::Observed(0), RecordChoice::Newest]);
+        let observed = ObservedRecords::new(
+            vec![KeptRecord::unbound(json!({"a": 1}))],
+            vec![RecordChoice::Observed(0), RecordChoice::Newest],
+        );
 
         assert_eq!(observed.choice(SlotIndex::new(0)), RecordChoice::Observed(0));
         assert_eq!(observed.record(observed.choice(SlotIndex::new(0))), Some(&json!({"a": 1})));

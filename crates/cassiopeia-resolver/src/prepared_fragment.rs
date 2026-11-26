@@ -16,7 +16,7 @@ use cassiopeia_ir::{
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
     observation_plan::RenderedObservations,
-    template::template_input::TemplateInput,
+    template::{record_bindings::RecordBindings, template_input::TemplateInput},
 };
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
@@ -33,6 +33,8 @@ pub(crate) struct PreparedFragment {
     pub(crate) base_id: NgsiLdUri,
     /// The source record the fragment was expanded from.
     pub(crate) source_data: Value,
+    /// What the record bound the entity's templates to read beside it.
+    pub(crate) bindings: RecordBindings,
     /// Where that record stands in the run's sources.
     pub(crate) position: SourcePosition,
     /// The entity's scope, when one was resolved.
@@ -60,16 +62,16 @@ impl FragmentResolver {
         // Only a store that keeps the current state ranks records, so a series run renders no
         // observation time at all.
         let observed = match self.retention {
-            Retention::CurrentState if temporal => Some(
-                mapping
-                    .observation_plan()
-                    .observe(&self.resolver, TemplateInput::new(fragment.source_data(), fragment.variables())),
-            ),
+            Retention::CurrentState if temporal => Some(mapping.observation_plan().observe(
+                &self.resolver,
+                TemplateInput::new(fragment.source_data(), fragment.variables()).with_bindings(fragment.bindings()),
+            )),
             Retention::CurrentState | Retention::Series => None,
         };
         // The variables were interned into the mapping id, which is what the store keeps.
         let FragmentParts {
             source_data,
+            bindings,
             target_id: base_id,
             position,
             scope,
@@ -82,6 +84,7 @@ impl FragmentResolver {
         PreparedFragment {
             base_id,
             source_data,
+            bindings,
             position,
             scope,
             expires_at,
@@ -102,6 +105,7 @@ impl FragmentResolver {
         let PreparedFragment {
             base_id,
             source_data,
+            bindings,
             position,
             scope,
             expires_at,
@@ -117,6 +121,7 @@ impl FragmentResolver {
         self.entity_store.store_fragment(FragmentWrite {
             base_id,
             source_data,
+            bindings,
             position,
             batch,
             mapping_id,

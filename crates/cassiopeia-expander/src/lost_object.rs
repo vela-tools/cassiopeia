@@ -1,5 +1,5 @@
 use cassiopeia_batch_sink::recurring::Recurring;
-use cassiopeia_ir::relationship_path::RelationshipPath;
+use cassiopeia_ir::{relationship_path::RelationshipPath, sited::Sited};
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use std::num::NonZeroU64;
 
@@ -16,8 +16,9 @@ pub enum ObjectLoss {
 /// The relationship, and the reason, one sink entry gathers the objects it left out under.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LostObjectKey {
-    /// The relationship, by its path from the entity.
-    pub relationship: RelationshipPath,
+    /// The relationship, by its path from the entity, with the entity of a mapping format v5 document
+    /// it is declared in.
+    pub relationship: Sited<RelationshipPath>,
     /// Why its objects were left out.
     pub loss: ObjectLoss,
 }

@@ -6,6 +6,7 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
 /// The diagnostic naming one attribute whose instances were dropped because an earlier instance
@@ -14,14 +15,14 @@ use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 ///
 /// One diagnostic per attribute or sub-attribute, named by its path, however many records dropped
 /// an instance, with the first dataset it met on the headline.
-pub(crate) fn duplicate_dataset_id_diagnostic(attribute: AttributePath, record: &CountedExample) -> Diagnostic {
+pub(crate) fn duplicate_dataset_id_diagnostic(attribute: Sited<AttributePath>, record: &CountedExample) -> Diagnostic {
     let headline = format!(
         "Attribute `{attribute}` resolved two instances to the `datasetId` `{}`, so every instance after the first was dropped",
         record.example
     );
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::DatasetIdDuplicate), headline)
-        .with_context(ContextField::Attribute(attribute))
+        .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -33,6 +34,7 @@ mod tests {
         test_reporter::RecordingReporter,
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
+    use cassiopeia_ir::sited_ref::SitedRef;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use cassiopeia_transformer::duplicate_dataset_ids::DuplicateDatasetIds;
     use pretty_assertions::assert_eq;
@@ -41,8 +43,8 @@ mod tests {
     fn each_attribute_is_one_diagnostic_naming_the_first_dataset_and_counting_every_drop() {
         let sink = DuplicateDatasetIds::new();
         let reading = AttributePath::new(NameBuf::new("forecast").unwrap(), vec![NameBuf::new("reading").unwrap()], Vec::new());
-        sink.record(&reading, "@none");
-        sink.record(&reading, "@none");
+        sink.record(SitedRef::new(None, &reading), "@none");
+        sink.record(SitedRef::new(None, &reading), "@none");
         let reporter = RecordingReporter::new();
 
         assert_eq!(report_sink(&reporter, sink, duplicate_dataset_id_diagnostic), 2);

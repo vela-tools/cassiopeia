@@ -1,3 +1,4 @@
+pub mod binding_reads;
 pub mod block_structure;
 pub(crate) mod compile_diagnosis;
 pub mod compile_error;
@@ -14,10 +15,13 @@ pub mod filter;
 pub mod function;
 pub(crate) mod identifier;
 pub mod identifier_lint;
+pub mod ids_reads;
+pub mod item_position;
 pub mod lexer;
 pub mod numeric_value;
 pub mod produced_identifiers;
 pub(crate) mod reading_log;
+pub mod record_bindings;
 pub mod registered_template;
 pub mod registrar;
 pub(crate) mod render_diagnosis;

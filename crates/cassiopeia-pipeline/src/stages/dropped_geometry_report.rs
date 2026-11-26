@@ -23,7 +23,7 @@ pub(crate) fn dropped_geometry_diagnostic(dropped: DroppedGeometry, record: &Occ
 
     DiagnosticBuilder::new(Severity::Warning, code, dropped.to_string())
         .with_causes(causes)
-        .with_context(ContextField::Attribute(dropped.attribute))
+        .with_context(ContextField::Attribute(dropped.attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -40,6 +40,7 @@ mod tests {
     };
     use cassiopeia_extractor::dropped_geometries::DroppedGeometries;
     use cassiopeia_geometry::{error::GeometryError, geometry::GeometryKind};
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
@@ -60,8 +61,8 @@ mod tests {
     fn repeats_of_one_refusal_on_one_attribute_are_one_diagnostic_under_the_refusal_s_code_naming_the_attribute() {
         let sink = RecordingReporter::new();
         let dropped = DroppedGeometries::new();
-        dropped.record(AttributePath::top_level(name("location")), GeometryError::GeometryCollection);
-        dropped.record(AttributePath::top_level(name("location")), GeometryError::GeometryCollection);
+        dropped.record(Sited::new(None, AttributePath::top_level(name("location"))), GeometryError::GeometryCollection);
+        dropped.record(Sited::new(None, AttributePath::top_level(name("location"))), GeometryError::GeometryCollection);
 
         let total = report_sink(&sink, dropped, dropped_geometry_diagnostic);
 
@@ -84,7 +85,7 @@ mod tests {
     fn a_sub_attribute_is_named_by_its_path_in_the_headline_and_the_context() {
         let sink = RecordingReporter::new();
         let dropped = DroppedGeometries::new();
-        dropped.record(footprint_of("temperature"), POLYGON_TO_POINT);
+        dropped.record(Sited::new(None, footprint_of("temperature")), POLYGON_TO_POINT);
 
         report_sink(&sink, dropped, dropped_geometry_diagnostic);
 
@@ -101,8 +102,8 @@ mod tests {
     fn one_sub_attribute_name_refused_under_two_attributes_is_two_diagnostics() {
         let sink = RecordingReporter::new();
         let dropped = DroppedGeometries::new();
-        dropped.record(footprint_of("temperature"), POLYGON_TO_POINT);
-        dropped.record(footprint_of("humidity"), POLYGON_TO_POINT);
+        dropped.record(Sited::new(None, footprint_of("temperature")), POLYGON_TO_POINT);
+        dropped.record(Sited::new(None, footprint_of("humidity")), POLYGON_TO_POINT);
 
         report_sink(&sink, dropped, dropped_geometry_diagnostic);
 

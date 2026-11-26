@@ -6,6 +6,7 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
 /// The code a geometry with a position outside WGS 84 is published under, wherever it was read.
@@ -18,14 +19,14 @@ pub(crate) const OUT_OF_RANGE_CODE: DiagnosticCode = DiagnosticCode::Geometry(Ge
 /// the usual reasons coordinates leave the range, because the concise form shows nothing else; the
 /// example rides on the headline, which stays outside the diagnostic's identity so it cannot split
 /// one group into a line per batch.
-pub(crate) fn out_of_range_geometry_diagnostic(attribute: AttributePath, record: &CountedExample) -> Diagnostic {
+pub(crate) fn out_of_range_geometry_diagnostic(attribute: Sited<AttributePath>, record: &CountedExample) -> Diagnostic {
     let headline = format!(
         "Attribute `{attribute}` dropped: {}; GeoJSON coordinates are WGS 84 longitude and latitude in decimal degrees (RFC 7946 section 4), so the source may be in a coordinate reference system it does not declare, have longitude and latitude swapped, or need another conversion or scale",
         record.example
     );
 
     DiagnosticBuilder::new(Severity::Warning, OUT_OF_RANGE_CODE, headline)
-        .with_context(ContextField::Attribute(attribute))
+        .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -45,6 +46,7 @@ mod tests {
         geometry::NgsiLdGeometry,
         wgs84::{OutOfRangePosition, check_range},
     };
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
@@ -64,8 +66,14 @@ mod tests {
     fn repeats_on_one_declaration_are_one_diagnostic_naming_the_first_position_and_the_usual_causes() {
         let sink = RecordingReporter::new();
         let geometries = OutOfRangeGeometries::new();
-        geometries.record(AttributePath::new(name("location"), Vec::new(), Vec::new()), &outside([2600.5, 341_870.2]));
-        geometries.record(AttributePath::new(name("location"), Vec::new(), Vec::new()), &outside([16.37, 91.0]));
+        geometries.record(
+            Sited::new(None, AttributePath::new(name("location"), Vec::new(), Vec::new())),
+            &outside([2600.5, 341_870.2]),
+        );
+        geometries.record(
+            Sited::new(None, AttributePath::new(name("location"), Vec::new(), Vec::new())),
+            &outside([16.37, 91.0]),
+        );
 
         let total = report_sink(&sink, geometries, out_of_range_geometry_diagnostic);
 
@@ -86,7 +94,7 @@ mod tests {
         let sink = RecordingReporter::new();
         let geometries = OutOfRangeGeometries::new();
         geometries.record(
-            AttributePath::new(name("observation"), vec![name("location")], Vec::new()),
+            Sited::new(None, AttributePath::new(name("observation"), vec![name("location")], Vec::new())),
             &outside([0.0, -95.0]),
         );
 

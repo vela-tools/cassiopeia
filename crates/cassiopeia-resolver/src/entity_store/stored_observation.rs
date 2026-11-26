@@ -1,4 +1,5 @@
 use crate::{entity_store::mapping_expiry::MappingExpiry, mapping_id::MappingId};
+use cassiopeia_mapping::template::record_bindings::RecordBindings;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -14,6 +15,8 @@ pub(crate) struct StoredObservation {
     pub(crate) mapping_id: MappingId,
     /// The source record the observation was expanded from.
     pub(crate) data: Value,
+    /// What the observation's record bound the entity's templates to read beside it.
+    pub(crate) bindings: RecordBindings,
     /// The entity `expiresAt` the observation's record declares.
     pub(crate) expires_at: MappingExpiry,
 }
@@ -24,6 +27,7 @@ mod tests {
         entity_store::{mapping_expiry::MappingExpiry, stored_observation::StoredObservation},
         mapping_id::MappingId,
     };
+    use cassiopeia_mapping::template::record_bindings::RecordBindings;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -33,6 +37,7 @@ mod tests {
         let observation = StoredObservation {
             mapping_id: MappingId::new(3),
             data: json!({"t": 20.5, "time": "2026-03-01T11:00:00Z"}),
+            bindings: RecordBindings::none(),
             expires_at: MappingExpiry::first(Utc.timestamp_opt(1_800_000_000, 0).single()),
         };
         let encoded = rmp_serde::to_vec(&observation).unwrap();
