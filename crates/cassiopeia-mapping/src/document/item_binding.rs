@@ -8,4 +8,7 @@ pub enum ItemBinding {
     ///
     /// Exists for mapping format v4 only, and is removed with it.
     PositionalRecord,
+    /// Each item is bound as the `item` namespace, beside the record, which every template still
+    /// reads whole as `this`.
+    Namespace,
 }

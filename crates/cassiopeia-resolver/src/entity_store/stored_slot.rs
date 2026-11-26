@@ -47,10 +47,11 @@ impl StoredSlot {
         match self {
             StoredSlot::Ranked { records, ranked } => ranked.into_fragment(mapping_id, records),
             StoredSlot::Merged { records, inputs } => {
-                let (data, conflict, expires_at) = join(inputs, reads);
+                let (data, bindings, conflict, expires_at) = join(inputs, reads);
                 let fragment = AssembledFragment {
                     mapping_id,
                     data,
+                    bindings,
                     observed: None,
                     records,
                     conflict,
@@ -69,7 +70,7 @@ mod tests {
         field_path::FieldPath,
         mapping_id::MappingId,
     };
-    use cassiopeia_mapping::source_reads::SourceReads;
+    use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use smallvec::smallvec;
@@ -79,7 +80,10 @@ mod tests {
     fn input(input: u32, records: &[Value]) -> InputMerge {
         let mut merge = InputMerge::nothing(input);
         for record in records {
-            merge.absorb(InputMerge::record(input, record.clone(), None), &SourceReads::Everything);
+            merge.absorb(
+                InputMerge::record(input, record.clone(), RecordBindings::none(), None),
+                &SourceReads::Everything,
+            );
         }
         merge
     }

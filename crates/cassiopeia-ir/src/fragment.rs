@@ -1,5 +1,5 @@
 use crate::{relationship_object::RelationshipObject, source_position::SourcePosition};
-use cassiopeia_mapping::template::run_variables::RunVariables;
+use cassiopeia_mapping::template::{record_bindings::RecordBindings, run_variables::RunVariables};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use getset::Getters;
@@ -31,6 +31,11 @@ pub struct Fragment {
     /// fragment's mapping reads it with; none for an input that sets no variables.
     #[builder(default = RunVariables::none())]
     variables: RunVariables,
+    /// What the record binds the templates of the fragment's entity that are resolved once its
+    /// records are merged to read beside it: the identifiers of the record's entities and the item
+    /// the entity is produced for.
+    #[builder(default = RecordBindings::none())]
+    bindings: RecordBindings,
 }
 
 /// The owned constituent parts of a [`Fragment`], produced by [`Fragment::into_parts`].
@@ -52,6 +57,8 @@ pub struct FragmentParts {
     pub objects: Vec<RelationshipObject>,
     /// The run variables the source data is read with.
     pub variables: RunVariables,
+    /// What the record binds the entity's templates to read beside it.
+    pub bindings: RecordBindings,
 }
 
 impl Fragment {
@@ -70,6 +77,7 @@ impl Fragment {
             expires_at: self.expires_at,
             objects: self.objects,
             variables: self.variables,
+            bindings: self.bindings,
         }
     }
 }

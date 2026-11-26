@@ -12,7 +12,7 @@ use crate::{
     store_write_strategy::StoreWriteStrategy,
 };
 use cassiopeia_ir::{observed_records::ObservedRecords, source_position::SourcePosition};
-use cassiopeia_mapping::source_reads::SourceReads;
+use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -35,6 +35,9 @@ pub struct FragmentWrite<'a> {
     pub base_id: NgsiLdUri,
     /// The source record the fragment was expanded from.
     pub source_data: Value,
+    /// What the record bound the entity's templates to read beside it, kept with the record the way
+    /// its data is.
+    pub bindings: RecordBindings,
     /// Where that record stands in the run's sources. Writes reach a store in whatever order the
     /// resolver's threads finish them, so a store that keeps records in order keeps them in this one.
     pub position: SourcePosition,
@@ -66,6 +69,9 @@ pub struct AssembledFragment {
     /// The source record the fragment was expanded from: for a temporal mapping in a current-state
     /// store, the record observed last.
     pub data: Value,
+    /// What the record in `data` bound the entity's templates to read beside it, merged with the
+    /// bindings of the records folded into it as their data is.
+    pub bindings: RecordBindings,
     /// The records some slot of a temporal mapping kept besides `data`, or `None` when every
     /// attribute comes from `data`. Always `None` for a series observation.
     pub observed: Option<Box<ObservedRecords>>,
@@ -246,10 +252,15 @@ pub(crate) mod tests {
         test_order::{EVERY_ORDER_OF_THREE, ReadsEverything, next_batch, next_position},
     };
     use cassiopeia_ir::{
+        kept_record::KeptRecord,
         observed_records::{ObservedRecords, RecordChoice},
         source_position::SourcePosition,
     };
-    use cassiopeia_mapping::{observed_template::ObservedTemplateIndex, source_reads::SourceReads};
+    use cassiopeia_mapping::{
+        observed_template::ObservedTemplateIndex,
+        source_reads::SourceReads,
+        template::{binding_reads::BindingReads, entity_ids::EntityIds, item_position::ItemPosition, record_bindings::RecordBindings},
+    };
     use cassiopeia_ngsi_ld::entity::{
         ngsi_ld_uri::NgsiLdUri,
         scope::{NgsiLdScope, ScopeBuf},
@@ -276,10 +287,21 @@ pub(crate) mod tests {
         ))
     }
 
+    /// What a record bound for an entity whose templates read `item.code`, produced for the item at
+    /// the zero-based `index` of its `each`, whose code is `code`.
+    pub(crate) fn item_bound(code: &str, index: usize) -> RecordBindings {
+        RecordBindings::new(
+            &BindingReads::of_source("{{ item.code }}"),
+            &EntityIds::none(),
+            Some((ItemPosition::of_index(index), &json!({ "code": code }))),
+        )
+    }
+
     fn write(base_id: &NgsiLdUri, mapping: u32, scopes: &[&str]) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
             source_data: json!({ "mapping": mapping }),
+            bindings: RecordBindings::none(),
             position: next_position(),
             batch: next_batch(),
             mapping_id: MappingId::new(mapping),
@@ -323,6 +345,32 @@ pub(crate) mod tests {
 
     fn instant(seconds: i64) -> DateTime<Utc> {
         Utc.timestamp_opt(seconds, 0).single().unwrap()
+    }
+
+    /// Cross-backend contract every [`EntityStore`] must honour: what a record bound the entity's
+    /// templates to read beside it comes back on the assembled fragment unchanged, as the record's own
+    /// data does, whether the record is written alone or in a batch.
+    pub(crate) fn assert_hands_bindings_back_with_their_record(store: &dyn EntityStore) {
+        let alone: NgsiLdUri = "urn:ngsi-ld:Camera:1".parse().unwrap();
+        let batched: NgsiLdUri = "urn:ngsi-ld:Camera:2".parse().unwrap();
+
+        store
+            .store_fragment(FragmentWrite {
+                bindings: item_bound("a", 0),
+                ..write(&alone, 1, &[])
+            })
+            .unwrap();
+        store
+            .store_fragment_batch(vec![FragmentWrite {
+                bindings: item_bound("b", 3),
+                ..write(&batched, 1, &[])
+            }])
+            .unwrap();
+
+        let alone = store.assemble_entity(&alone, &ReadsEverything).unwrap();
+        let batched = store.assemble_entity(&batched, &ReadsEverything).unwrap();
+        assert_eq!(alone.units[0][0].bindings, item_bound("a", 0));
+        assert_eq!(batched.units[0][0].bindings, item_bound("b", 3));
     }
 
     /// Cross-backend contract every [`EntityStore`] must honour: the scopes every fragment of one id
@@ -471,7 +519,7 @@ pub(crate) mod tests {
             assert_eq!(
                 units[0][0].observed.as_deref(),
                 Some(&ObservedRecords::new(
-                    vec![json!({ "record": 1 })],
+                    vec![KeptRecord::unbound(json!({ "record": 1 }))],
                     vec![RecordChoice::Observed(0), RecordChoice::Newest]
                 )),
                 "{id}"

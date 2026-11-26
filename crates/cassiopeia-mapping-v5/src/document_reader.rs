@@ -36,11 +36,16 @@ pub(crate) fn read_document(reader: &Reader<'_>, document: JsonValue) -> Result<
     if entities.is_empty() {
         return Err(reader.refuse(&entities_path, RefusalReason::NoEntityTemplate));
     }
+    let labels = entities
+        .keys()
+        .map(|key| EntityLabel::new(key.as_str()).map_err(|source| reader.refuse(&entities_path.key(key), RefusalReason::Label(source))))
+        .collect::<Result<Vec<EntityLabel>>>()?;
+    let reader = reader.with_labels(&labels);
     let mut templates = IndexMap::with_capacity(entities.len());
-    for (key, entity) in entities {
-        let label = EntityLabel::new(key.as_str()).map_err(|source| reader.refuse(&entities_path.key(&key), RefusalReason::Label(source)))?;
-        let template = read_entity(reader, &root.label(&label), entity)?;
-        templates.insert(label, template);
+    for (label, entity) in labels.iter().zip(entities.into_values()) {
+        let template = read_entity(&reader, &root.label(label), entity)?;
+        // The document owns its labels, held apart from the list the reader checks reads against.
+        templates.insert(label.clone(), template);
     }
     Ok(MappingDocument::new(TemplateNamespaces::Entities, templates))
 }

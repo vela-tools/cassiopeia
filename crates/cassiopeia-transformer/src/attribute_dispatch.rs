@@ -1,10 +1,10 @@
 use crate::{
     attribute_builder::{build_geo_property, build_json_property, build_language_property, build_list_property, build_property, build_vocab_property},
     attribute_store::AttributeStore,
+    entity_losses::EntityLosses,
     metadata::{MetadataSummary, transform_metadata},
     property_instances::build_multi_instance_attribute,
     qualifier_cache::QualifierCache,
-    qualifier_losses::QualifierLosses,
     relationship_assembly::{
         build_list_relationship_attribute,
         build_multi_instance_list_relationship,
@@ -33,7 +33,7 @@ pub(crate) fn build_attribute(
     instances: &AttributeInstances<Compiled>,
     store: &mut AttributeStore<'_>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<NgsiLdAttributeWrapper> {
     let AttributeStore {
         values,
@@ -108,7 +108,7 @@ fn property_metadata(
     declaration: &AttributeDeclaration<Compiled>,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<MetadataSummary> {
     // The declaration answers for every entity it produces, so each attribute takes its own copy of
     // the datatype it names.

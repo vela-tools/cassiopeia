@@ -11,7 +11,7 @@ use crate::{
 };
 use cassiopeia_common::parallelism::Parallelism;
 use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, source_position::SourcePosition};
-use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
+use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
@@ -26,6 +26,7 @@ use std::{
 struct OwnedWrite {
     base_id: NgsiLdUri,
     source_data: Value,
+    bindings: RecordBindings,
     position: SourcePosition,
     mapping_id: MappingId,
     ranking: RecordRanking,
@@ -85,6 +86,7 @@ impl FragmentResolver {
                 let PreparedFragment {
                     base_id,
                     source_data,
+                    bindings,
                     position,
                     scope,
                     expires_at,
@@ -97,6 +99,7 @@ impl FragmentResolver {
                     OwnedWrite {
                         base_id,
                         source_data,
+                        bindings,
                         position,
                         mapping_id,
                         ranking: self.record_ranking(mapping_id, mapping.observation_plan(), observed),
@@ -113,6 +116,7 @@ impl FragmentResolver {
             .map(|(write, mapping)| FragmentWrite {
                 base_id: write.base_id,
                 source_data: write.source_data,
+                bindings: write.bindings,
                 position: write.position,
                 batch,
                 mapping_id: write.mapping_id,

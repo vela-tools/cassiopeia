@@ -1,6 +1,6 @@
 use crate::{
     conversion::reading_name::ReadingName,
-    document::invalid_entity_label::InvalidEntityLabel,
+    document::{entity_label::EntityLabel, invalid_entity_label::InvalidEntityLabel},
     reading::required_value::RequiredValue,
     refusal::{json_shape::JsonShape, specification_table::SpecificationTable},
     template::uri::uri_template_error::UriTemplateError,
@@ -268,8 +268,32 @@ pub enum RefusalReason {
     },
 
     /// A template reads `item` where no list gives one.
-    #[error("reads `item`, which only the `object` of an `objectList` element with `each` reads; read a field of that name as `this['item']`")]
+    #[error(
+        "reads `item`, which only the templates of an entity template with `each` and the `object` of an `objectList` element with `each` read; read a field of that name as `this['item']`"
+    )]
     ItemOutsideEach,
+
+    /// An entity's `each` reads `item`, which the items it gives are bound as.
+    #[error("reads `item`, but `each` gives the items, so no item is known yet; read a field of that name as `this['item']`")]
+    ItemInEach,
+
+    /// An entity's `id` or `each` reads `ids`, which holds the identifiers only once every `each`
+    /// and every `id` of the record is resolved.
+    #[error(
+        "reads `{}`, but the identifiers `ids` holds are known only once every `each` and `id` is resolved, so neither reads them; read a field of that name as `this['ids']`",
+        label.as_ref().map_or_else(|| "ids".to_owned(), |label| format!("ids.{label}"))
+    )]
+    IdsBeforeIdentifiers {
+        /// The label read, when the template names one that can label an entity template.
+        label: Option<EntityLabel>,
+    },
+
+    /// A template reads `ids` under a label no entity template of the document is declared under.
+    #[error("reads `ids.{label}`, but no entity template of the document is labelled `{label}`")]
+    UnknownLabel {
+        /// The label as the template writes it.
+        label: Box<str>,
+    },
 
     /// An `objectList` element holds `each` and `object`.
     #[error("is not a key of an `objectList` element, which holds `each` and `object`")]

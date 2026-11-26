@@ -68,7 +68,7 @@ pub fn top_level_names(source: &str) -> Vec<&str> {
 /// The names the template binds itself: the loop variables a `{% for %}` statement names, and the
 /// variable a `{% set %}` or `{% set_global %}` statement assigns. A template reading one of them
 /// reads its own variable, wherever it reads it, not a name of the record or of a namespace.
-fn bound_names<'s>(lexemes: &[Lexeme<'s>]) -> Vec<&'s str> {
+pub(crate) fn bound_names<'s>(lexemes: &[Lexeme<'s>]) -> Vec<&'s str> {
     let mut bound = Vec::new();
     for (index, lexeme) in lexemes.iter().enumerate() {
         let opens_statement = index
@@ -99,7 +99,7 @@ fn bound_names<'s>(lexemes: &[Lexeme<'s>]) -> Vec<&'s str> {
 
 /// Whether the identifier at `index` is a name read at the top level rather than a segment beneath
 /// another name, a filter, a test, a function called, or a keyword argument.
-fn reads_name(lexemes: &[Lexeme<'_>], index: usize) -> bool {
+pub(crate) fn reads_name(lexemes: &[Lexeme<'_>], index: usize) -> bool {
     let previous = index.checked_sub(1).and_then(|previous| lexemes.get(previous));
     let next = lexemes.get(index + 1);
     let after_next = lexemes.get(index + 2);

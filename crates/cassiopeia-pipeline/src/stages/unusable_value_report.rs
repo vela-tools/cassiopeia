@@ -37,15 +37,16 @@ pub(crate) const fn code(required: RequiredValue) -> DiagnosticCode {
 /// could not read.
 ///
 /// One diagnostic per declaration and requirement, however many records lost their value and
-/// however many distinct values they carried. The headline names the declaration by its path, the
-/// first value, and what the value had to be, because the concise form shows nothing else; the
+/// however many distinct values they carried. The headline names the declaration by its path, beneath
+/// the entity of a mapping format v5 document it belongs to, the first value, and what the value had
+/// to be, because the concise form shows nothing else; the
 /// example rides on the headline, which stays outside the diagnostic's identity so it cannot split
 /// one group into a line per batch.
 pub(crate) fn unusable_value_diagnostic(UnusableValue { attribute, required }: UnusableValue, record: &CountedExample) -> Diagnostic {
     let headline = format!("Attribute `{attribute}` dropped: `{}` is not {required}", record.example);
 
     DiagnosticBuilder::new(Severity::Warning, code(required), headline)
-        .with_context(ContextField::Attribute(attribute))
+        .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -61,7 +62,8 @@ mod tests {
         context_field::ContextField,
     };
     use cassiopeia_extractor::unusable_values::UnusableValues;
-    use cassiopeia_mapping::reading::required_value::RequiredValue;
+    use cassiopeia_ir::{entity_site::EntitySite, sited::Sited};
+    use cassiopeia_mapping::{document::entity_label::EntityLabel, reading::required_value::RequiredValue, template::item_position::ItemPosition};
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
@@ -69,12 +71,63 @@ mod tests {
         NameBuf::new(value).expect("valid name")
     }
 
+    /// The entity the template `models` produced for the item at `index`, counting from zero.
+    fn models(index: usize) -> EntitySite {
+        EntitySite::new(EntityLabel::new("models").expect("valid label"), Some(ItemPosition::of_index(index)))
+    }
+
+    #[test]
+    fn an_attribute_of_the_entity_produced_for_an_item_is_named_beneath_the_entity_in_the_headline_and_bare_in_the_context() {
+        let sink = RecordingReporter::new();
+        let unusable = UnusableValues::new();
+        unusable.record(
+            Sited::new(Some(models(1)), AttributePath::top_level(name("code"))),
+            RequiredValue::Iri,
+            "not an iri",
+        );
+        unusable.record(
+            Sited::new(Some(models(2)), AttributePath::top_level(name("code"))),
+            RequiredValue::Iri,
+            "also not one",
+        );
+
+        let total = report_sink(&sink, unusable, unusable_value_diagnostic);
+
+        let reported = sink.diagnostics();
+        assert_eq!(total, 2);
+        assert_eq!(reported.len(), 2);
+        assert_eq!(reported[0].headline, "Attribute `models[2].code` dropped: `not an iri` is not an IRI");
+        assert_eq!(reported[1].headline, "Attribute `models[3].code` dropped: `also not one` is not an IRI");
+        assert_eq!(reported[0].defining, [ContextField::Attribute(AttributePath::top_level(name("code")))]);
+    }
+
+    #[test]
+    fn an_attribute_of_no_entity_is_named_alone_in_the_headline() {
+        let sink = RecordingReporter::new();
+        let unusable = UnusableValues::new();
+        unusable.record(Sited::new(None, AttributePath::top_level(name("code"))), RequiredValue::Iri, "not an iri");
+
+        report_sink(&sink, unusable, unusable_value_diagnostic);
+
+        let reported = sink.diagnostics();
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].headline, "Attribute `code` dropped: `not an iri` is not an IRI");
+    }
+
     #[test]
     fn repeats_of_one_vocab_refusal_are_one_diagnostic_naming_the_attribute_the_value_and_the_requirement() {
         let sink = RecordingReporter::new();
         let unusable = UnusableValues::new();
-        unusable.record(AttributePath::new(name("category"), Vec::new(), Vec::new()), RequiredValue::Iri, "not an iri");
-        unusable.record(AttributePath::new(name("category"), Vec::new(), Vec::new()), RequiredValue::Iri, "also not one");
+        unusable.record(
+            Sited::new(None, AttributePath::new(name("category"), Vec::new(), Vec::new())),
+            RequiredValue::Iri,
+            "not an iri",
+        );
+        unusable.record(
+            Sited::new(None, AttributePath::new(name("category"), Vec::new(), Vec::new())),
+            RequiredValue::Iri,
+            "also not one",
+        );
 
         let total = report_sink(&sink, unusable, unusable_value_diagnostic);
 
@@ -92,7 +145,7 @@ mod tests {
         let sink = RecordingReporter::new();
         let unusable = UnusableValues::new();
         unusable.record(
-            AttributePath::new(name("temperature"), vec![name("label")], Vec::new()),
+            Sited::new(None, AttributePath::new(name("temperature"), vec![name("label")], Vec::new())),
             RequiredValue::LanguageMap,
             "plain text",
         );
@@ -119,8 +172,16 @@ mod tests {
     fn text_that_is_no_json_and_a_value_that_is_no_json_object_are_each_named_under_their_own_code() {
         let sink = RecordingReporter::new();
         let unusable = UnusableValues::new();
-        unusable.record(AttributePath::new(name("payload"), Vec::new(), Vec::new()), RequiredValue::Json, "{not json");
-        unusable.record(AttributePath::new(name("settings"), Vec::new(), Vec::new()), RequiredValue::JsonObject, "[1,2]");
+        unusable.record(
+            Sited::new(None, AttributePath::new(name("payload"), Vec::new(), Vec::new())),
+            RequiredValue::Json,
+            "{not json",
+        );
+        unusable.record(
+            Sited::new(None, AttributePath::new(name("settings"), Vec::new(), Vec::new())),
+            RequiredValue::JsonObject,
+            "[1,2]",
+        );
 
         report_sink(&sink, unusable, unusable_value_diagnostic);
 
@@ -150,7 +211,7 @@ mod tests {
         let sink = RecordingReporter::new();
         let unusable = UnusableValues::new();
         unusable.record(
-            AttributePath::new(name("location"), Vec::new(), Vec::new()),
+            Sited::new(None, AttributePath::new(name("location"), Vec::new(), Vec::new())),
             RequiredValue::Geometry,
             r#"{"street":"Ring"}"#,
         );
@@ -183,7 +244,7 @@ mod tests {
         ] {
             let unusable = UnusableValues::new();
             let sink = RecordingReporter::new();
-            unusable.record(AttributePath::new(name("count"), Vec::new(), Vec::new()), required, value);
+            unusable.record(Sited::new(None, AttributePath::new(name("count"), Vec::new(), Vec::new())), required, value);
 
             report_sink(&sink, unusable, unusable_value_diagnostic);
 

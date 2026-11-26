@@ -1,4 +1,5 @@
 use crate::timestamp_loss::TimestampLoss;
+use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use indexmap::Equivalent;
 
@@ -7,13 +8,15 @@ use indexmap::Equivalent;
 ///
 /// The key pairs the loss with the attribute, so one attribute losing two different timestamps on
 /// the same records (its own value and its `expiresAt`) is two records, each reported under the code
-/// that says what its loss cost.
+/// that says what its loss cost. The attribute is named with the entity of a mapping format v5
+/// document it is declared in, so an attribute of two entity templates, or of two items of one, is
+/// reported apart.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct AttributeLoss {
     /// Which of the attribute's timestamps was lost.
     pub loss: TimestampLoss,
-    /// The attribute that lost it.
-    pub attribute: NameBuf,
+    /// The attribute that lost it, with the entity it is declared in.
+    pub attribute: Sited<NameBuf>,
 }
 
 /// An [`AttributeLoss`] that borrows its attribute, so a sink can find a record without owning the
@@ -25,8 +28,8 @@ pub struct AttributeLoss {
 pub(crate) struct AttributeLossRef<'a> {
     /// Which of the attribute's timestamps was lost.
     pub(crate) loss: TimestampLoss,
-    /// The attribute that lost it.
-    pub(crate) attribute: &'a NameBuf,
+    /// The attribute that lost it, with the entity it is declared in.
+    pub(crate) attribute: SitedRef<'a, NameBuf>,
 }
 
 impl AttributeLossRef<'_> {
@@ -34,9 +37,7 @@ impl AttributeLossRef<'_> {
     pub(crate) fn to_owned_key(self) -> AttributeLoss {
         AttributeLoss {
             loss: self.loss,
-            // The sink outlives the borrowed attribute name, so the key must own it; only the first
-            // failure of an attribute pays for this.
-            attribute: self.attribute.clone(),
+            attribute: self.attribute.to_owned_sited(),
         }
     }
 }
@@ -45,7 +46,7 @@ impl AttributeLossRef<'_> {
 // record up by a borrowed key.
 impl Equivalent<AttributeLoss> for AttributeLossRef<'_> {
     fn equivalent(&self, key: &AttributeLoss) -> bool {
-        self.loss == key.loss && *self.attribute == key.attribute
+        self.loss == key.loss && self.attribute.equivalent(&key.attribute)
     }
 }
 
@@ -55,6 +56,7 @@ mod tests {
         attribute_loss::{AttributeLoss, AttributeLossRef},
         timestamp_loss::TimestampLoss,
     };
+    use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use indexmap::Equivalent;
     use pretty_assertions::assert_eq;
@@ -69,7 +71,7 @@ mod tests {
         let attribute = name("temperature");
         let borrowed = AttributeLossRef {
             loss: TimestampLoss::ExpiresAt,
-            attribute: &attribute,
+            attribute: SitedRef::new(None, &attribute),
         };
         let owned = borrowed.to_owned_key();
         let hasher = RandomState::new();
@@ -83,16 +85,16 @@ mod tests {
         let attribute = name("temperature");
         let borrowed = AttributeLossRef {
             loss: TimestampLoss::ExpiresAt,
-            attribute: &attribute,
+            attribute: SitedRef::new(None, &attribute),
         };
 
         assert!(!borrowed.equivalent(&AttributeLoss {
             loss: TimestampLoss::ObservedAt,
-            attribute: name("temperature"),
+            attribute: Sited::new(None, name("temperature")),
         }));
         assert!(!borrowed.equivalent(&AttributeLoss {
             loss: TimestampLoss::ExpiresAt,
-            attribute: name("humidity"),
+            attribute: Sited::new(None, name("humidity")),
         }));
     }
 }

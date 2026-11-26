@@ -58,6 +58,7 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
         metadata,
         instance_relationships,
         attribute_owners,
+        template_sites,
         ..
     } = entity.into_parts();
     let mut values = values.unwrap_or_default();
@@ -103,7 +104,11 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
         })
         .filter(|(at, _)| attribute_owners.as_ref().is_none_or(|owners| owners.owns(*at)))
         // The map owns its key, which is only borrowed from the mapping's declaration.
-        .filter_map(|(_, (name, instances))| Some((name.clone(), build_attribute(name, instances, &mut store, &mut cache, losses)?)))
+        .filter_map(|(at, (name, instances))| {
+            // A loss names the attribute beneath the entity of the template that declared it.
+            let site = template_sites.get(at.template).and_then(Option::as_ref);
+            Some((name.clone(), build_attribute(name, instances, &mut store, &mut cache, losses.of_entity(site))?))
+        })
         .collect();
 
     NgsiLdEntity::builder()
@@ -151,15 +156,21 @@ mod tests {
         attribute_owners::{AttributeOwners, CarriedDeclaration},
         dataset_id_value::DatasetIdValue,
         entity::{AttributeValues, Entity},
+        entity_site::EntitySite,
         instance_index::InstanceIndex,
         mapped::{EntityTemplates, Mapped},
         metadata::MetadataStorage,
         qualifier_values::QualifierValues,
         relationships::{InstanceObjects, InstanceRelationships},
         resolved_attribute::ResolvedAttribute,
+        sited::Sited,
         sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
     };
-    use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::runner::TemplateRunner};
+    use cassiopeia_mapping::{
+        compiled::compiled_entity_template::CompiledEntityTemplate,
+        document::entity_label::EntityLabel,
+        template::{item_position::ItemPosition, runner::TemplateRunner},
+    };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::{
         entity::{
@@ -653,7 +664,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ExpiresAt,
-                attribute: name("temperature")
+                attribute: Sited::new(None, name("temperature"))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "the day after tomorrow");
@@ -677,7 +688,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ObservedAt,
-                attribute: name("temperature")
+                attribute: Sited::new(None, name("temperature"))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "the third of March");
@@ -1064,6 +1075,21 @@ mod tests {
             [(&Value::try_from(21.5).unwrap(), Some("urn:ngsi-ld:Dataset:ecmwf"))]
         );
         assert_eq!(unusable_dataset_ids(losses), [dataset_id_loss("temperature", "gfs model", 1)]);
+    }
+
+    #[test]
+    fn an_instance_of_an_entity_a_mapping_format_v5_template_produced_is_recorded_beneath_the_entity() {
+        let (mut entity, mapping) = forecast("urn:ngsi-ld:Dataset:ecmwf", "gfs model");
+        entity.set_template_sites(
+            [Some(EntitySite::new(EntityLabel::new("models").unwrap(), Some(ItemPosition::of_index(1))))]
+                .into_iter()
+                .collect(),
+        );
+        let losses = QualifierLosses::new();
+
+        NgsiLdTransformer::new().transform(Mapped::new(entity, mapping), &losses).unwrap();
+
+        assert_eq!(unusable_dataset_ids(losses), [dataset_id_loss("models[2].temperature", "gfs model", 1)]);
     }
 
     #[test]

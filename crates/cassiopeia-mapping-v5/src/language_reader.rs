@@ -1,6 +1,6 @@
 use crate::{
     reader::Reader,
-    template_text::{ItemScope, template},
+    template_text::{TemplateRole, template},
 };
 use cassiopeia_mapping::{
     document::{
@@ -27,7 +27,7 @@ pub(crate) fn read_language_map(reader: &Reader<'_>, path: &DeclarationPath, val
             reader,
             path,
             text,
-            ItemScope::Outside,
+            TemplateRole::Member,
         )?))),
         JsonValue::Object(entries) => {
             let mut map = LanguageMapDeclaration::new();
@@ -50,7 +50,7 @@ pub(crate) fn read_language_map(reader: &Reader<'_>, path: &DeclarationPath, val
 /// The value of the entry at `path`: one template, or an array of them.
 fn entry_value(reader: &Reader<'_>, path: &DeclarationPath, entry: JsonValue) -> Result<ValueDeclaration<Written>> {
     match entry {
-        JsonValue::String(text) => Ok(ValueDeclaration::Template(template(reader, path, text, ItemScope::Outside)?)),
+        JsonValue::String(text) => Ok(ValueDeclaration::Template(template(reader, path, text, TemplateRole::Member)?)),
         JsonValue::Array(items) => Ok(ValueDeclaration::Array(
             items
                 .into_iter()
@@ -58,7 +58,7 @@ fn entry_value(reader: &Reader<'_>, path: &DeclarationPath, entry: JsonValue) ->
                 .map(|(index, item)| {
                     let item_path = path.element(index);
                     match item {
-                        JsonValue::String(text) => Ok(ValueDeclaration::Template(template(reader, &item_path, text, ItemScope::Outside)?)),
+                        JsonValue::String(text) => Ok(ValueDeclaration::Template(template(reader, &item_path, text, TemplateRole::Member)?)),
                         other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_)) => Err(reader
                             .refuse(
                                 &item_path,

@@ -20,6 +20,7 @@ pub(crate) mod attribute_dispatch;
 pub(crate) mod attribute_store;
 pub(crate) mod distinct_instances;
 pub mod duplicate_dataset_ids;
+pub mod entity_losses;
 pub mod error;
 pub mod instant_cache;
 pub mod metadata;

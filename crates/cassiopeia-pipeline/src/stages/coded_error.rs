@@ -46,6 +46,7 @@ impl CodedError for ExpanderError {
                 ScopeError::Invalid { .. } | ScopeError::FieldNotText { .. } | ScopeError::ValueNotText { .. } | ScopeError::ItemNotText { .. },
             ) => (None, ExpanderCode::ScopeUnreadable),
             ExpanderError::Expiry(template) => (Some(template), ExpanderCode::ExpiresAtUnresolvable),
+            ExpanderError::Each(template) => (Some(template), ExpanderCode::EachUnresolvable),
             ExpanderError::UnmatchedCollection(_) => (None, ExpanderCode::CollectionUnmatched),
             ExpanderError::CollectionMissing => (None, ExpanderCode::CollectionMissing),
         };

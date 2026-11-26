@@ -1,27 +1,68 @@
 use cassiopeia_mapping::{
+    document::entity_label::EntityLabel,
     error::MappingError,
     refusal::{declaration_path::DeclarationPath, document_refusal::DocumentRefusal, json_shape::JsonShape, refusal_reason::RefusalReason},
 };
 use serde_json::{Map, Value as JsonValue};
 use std::path::Path;
 
+/// Whether the entity template being read produces one entity per item of a list, which decides
+/// whether its templates may read `item`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntityItems {
+    /// No entity template is being read, or the one being read declares no `each`.
+    None,
+    /// The entity template being read declares `each`.
+    PerItem,
+}
+
 /// What reading one mapping format v5 document needs everywhere: the document, which every refusal
-/// names.
+/// names, the labels its entity templates are declared under, which `ids` reads, and whether the
+/// entity template being read declares `each`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Reader<'a> {
     /// The mapping document being read.
     origin: &'a Path,
+    /// The labels of the document's entity templates.
+    labels: &'a [EntityLabel],
+    /// Whether the entity template being read declares `each`.
+    items: EntityItems,
 }
 
 impl<'a> Reader<'a> {
-    /// A reader of the document `origin` names.
+    /// A reader of the document `origin` names, before its labels are known.
     pub(crate) const fn new(origin: &'a Path) -> Reader<'a> {
-        Reader { origin }
+        Reader {
+            origin,
+            labels: &[],
+            items: EntityItems::None,
+        }
+    }
+
+    /// This reader, for a document whose entity templates are declared under `labels`.
+    pub(crate) const fn with_labels(self, labels: &'a [EntityLabel]) -> Reader<'a> {
+        Reader { labels, ..self }
+    }
+
+    /// This reader, for the templates of an entity template that declares `each` or not, as `items`
+    /// says.
+    pub(crate) const fn in_entity(self, items: EntityItems) -> Reader<'a> {
+        Reader { items, ..self }
     }
 
     /// The mapping document being read.
     pub(crate) const fn origin(&self) -> &'a Path {
         self.origin
+    }
+
+    /// The labels of the document's entity templates.
+    pub(crate) const fn labels(&self) -> &'a [EntityLabel] {
+        self.labels
+    }
+
+    /// Whether the entity template being read declares `each`.
+    pub(crate) const fn items(&self) -> EntityItems {
+        self.items
     }
 
     /// The refusal of the declaration at `path` for `reason`.

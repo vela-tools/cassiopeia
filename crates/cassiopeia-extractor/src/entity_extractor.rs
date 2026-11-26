@@ -14,13 +14,16 @@ use cassiopeia_common::parallelism::Parallelism;
 use cassiopeia_ir::{
     assembled_entity::{AssembledEntity, AssembledEntityParts},
     attribute_owners::CarriedDeclaration,
-    entity::{AttributeValues, Entity},
+    entity::{AttributeValues, Entity, TemplateSites},
     entity_relationships::EntityRelationshipsParts,
+    entity_site::EntitySite,
     mapped::{EntityTemplates, Mapped},
     metadata::EntityMetadata,
+    observed_records::RecordChoice,
     resolved_attribute::ResolvedAttribute,
+    sited::Sited,
 };
-use cassiopeia_mapping::template::{resolver::TemplateResolver, template_input::TemplateInput};
+use cassiopeia_mapping::template::resolver::TemplateResolver;
 use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use rayon::prelude::*;
 use serde_json::Value as JsonValue;
@@ -65,6 +68,11 @@ impl Extractor for EntityExtractor {
         let mut values = AttributeValues::default();
         let mut metadata = EntityMetadata::default();
         let templates: EntityTemplates = fragments.iter().map(|fragment| Arc::clone(fragment.template())).collect();
+        // What a loss names the entity a fragment's attributes belong to by, one per fragment.
+        let sites: TemplateSites = fragments
+            .iter()
+            .map(|fragment| EntitySite::of(fragment.template(), fragment.bindings_of(RecordChoice::Newest)))
+            .collect();
         let mut claims = AttributeClaims::of(&templates);
         let mut unresolved = Vec::new();
 
@@ -72,8 +80,8 @@ impl Extractor for EntityExtractor {
         // manifest. An attribute name several mappings declare is taken whole by the first whose
         // fragment gives it a value, so a later declaration of a name already taken is skipped
         // unresolved.
-        for (carried, fragment) in fragments.iter().enumerate() {
-            let input = TemplateInput::new(fragment.record(), fragment.variables());
+        for (carried, (fragment, site)) in fragments.iter().zip(&sites).enumerate() {
+            let input = fragment.input(RecordChoice::Newest);
             // The mapping kept its attributes from several records, so each attribute resolves
             // against the record its own observation was kept from.
             let observed = fragment.observed().is_some().then_some(ObservedFragment {
@@ -93,7 +101,7 @@ impl Extractor for EntityExtractor {
                 let resolved = match &observed {
                     Some(observed) => observed.resolve(index, name, config, &mut metadata),
                     None => resolve(
-                        &mut ResolutionContext::new(input, &self.resolver, &relationships, dropped, Some(&mut metadata)),
+                        &mut ResolutionContext::new(input, &self.resolver, &relationships, dropped, site.as_ref(), Some(&mut metadata)),
                         name,
                         config,
                     ),
@@ -101,7 +109,7 @@ impl Extractor for EntityExtractor {
                 if let Some(claims) = &mut claims {
                     claims.settle(at, name, Claim::of(&resolved, name, config, &relationships), &mut metadata);
                 }
-                file(resolved, name, &id, &mut values, dropped, &mut unresolved)?;
+                file(resolved, site.as_ref(), name, &id, &mut values, dropped, &mut unresolved)?;
             }
         }
         // A relationship's objects were minted upstream and travel on the entity, so a relationship
@@ -129,6 +137,7 @@ impl Extractor for EntityExtractor {
         }
         entity.set_instance_relationships(instance_relationships.filter(|instances| !instances.is_empty()));
         entity.set_attribute_owners(attribute_owners);
+        entity.set_template_sites(sites);
 
         Ok(Mapped::with_templates(entity, templates))
     }
@@ -141,9 +150,10 @@ impl Extractor for EntityExtractor {
     }
 }
 
-/// Files what resolving the top-level attribute `name` of the entity `id` yielded: its value into
-/// `values`, nothing, or the template failure that cost it into `dropped`, naming it among the
-/// `unresolved` attributes.
+/// Files what resolving the top-level attribute `name` of the entity `id`, produced by the entity
+/// template at `site` of a mapping format v5 document, if any, yielded: its value into `values`,
+/// nothing, or the template failure that cost it into `dropped`, naming it among the `unresolved`
+/// attributes.
 ///
 /// A template failure costs the attribute it belongs to, not the entity. Resolution records an
 /// attribute's metadata only once the attribute has resolved whole, so nothing of the failed
@@ -154,6 +164,7 @@ impl Extractor for EntityExtractor {
 /// which fails the entity.
 fn file<'m>(
     resolved: ResolutionResult<Option<ResolvedAttribute>>,
+    site: Option<&EntitySite>,
     name: &'m NameBuf,
     id: &NgsiLdUri,
     values: &mut AttributeValues,
@@ -167,7 +178,8 @@ fn file<'m>(
             values.insert(name.clone(), resolved);
         }
         Err(ResolutionError::Template { source }) => {
-            dropped.templates.record(name, id, source);
+            // The key owns the entity and the name, which are only borrowed from the mapping.
+            dropped.templates.record(&Sited::new(site.cloned(), name.clone()), id, source);
             unresolved.push(name);
         }
         Err(ResolutionError::RecursionLimitExceeded { depth }) => return Err(ExtractionError::RecursionLimitExceeded { depth }),
@@ -198,13 +210,18 @@ mod tests {
         relationship_path::RelationshipPath,
         relationships::{InstanceObjects, InstanceRelationships, NestedRelationships, Relationships},
         resolved_attribute::ResolvedAttribute,
+        sited::Sited,
         sub_attribute::SubAttribute,
     };
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
         reading::required_value::RequiredValue,
         template::{
+            binding_reads::BindingReads,
+            entity_ids::EntityIds,
             error::{ResolutionFailure, TemplateError},
+            item_position::ItemPosition,
+            record_bindings::RecordBindings,
             resolver::TemplateResolver,
             run_variables::RunVariables,
             runner::TemplateRunner,
@@ -212,6 +229,7 @@ mod tests {
         template_site::TemplateSite,
     };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_mapping_v5::read::compile as compile_v5;
     use cassiopeia_ngsi_ld::{
         entity::{
             attribute::{NgsiLdAttributeKind, vocab_term::VocabTerm},
@@ -323,6 +341,95 @@ mod tests {
             .collect()
     }
 
+    /// A mapping format v5 document whose `models` template produces one entity per item of
+    /// `equipment`, beside a `flight` template that produces one entity, each declaring a `code` that
+    /// cannot hold the text `two words`, and `models` a `since` that cannot render for a record
+    /// without one.
+    const MODELS_AND_FLIGHT: &str = r#"{
+        version: "v5",
+        entities: {
+            flight: {
+                id: "urn:ngsi-ld:Flight:ZZ1",
+                type: "Flight",
+                code: { type: "VocabProperty", vocab: "{{ code }}" },
+            },
+            models: {
+                each: "{{ equipment | tokens }}",
+                id: "urn:ngsi-ld:AircraftModel:{{ item }}",
+                type: "AircraftModel",
+                code: { type: "VocabProperty", vocab: "{{ item }}" },
+                since: { value: "{{ since | upper }}" },
+            },
+        },
+    }"#;
+
+    /// Extracts the entity the template `label` of the mapping format v5 document `MODELS_AND_FLIGHT`
+    /// produced from a record whose only field is a `code` of `two words`, for the item `item` at
+    /// its index, when the template has `each`.
+    fn extract_v5_entity(label: &str, item: Option<(&str, usize)>) -> (Entity, DroppedAttributes) {
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = compile_v5(MODELS_AND_FLIGHT, Path::new("test.json5"), &mut runner).unwrap();
+        let template = mapping
+            .entities()
+            .iter()
+            .find(|template| template.label().as_str() == label)
+            .map(Arc::clone)
+            .expect("the document has the template");
+        let item = item.map(|(item, index)| (ItemPosition::of_index(index), JsonValue::from(item)));
+        let bindings = RecordBindings::new(
+            &BindingReads::of_source("{{ item }}"),
+            &EntityIds::none(),
+            item.as_ref().map(|(position, item)| (*position, item)),
+        );
+        let fragment = AssembledFragment::new(json!({"code": "two words"}), bindings, None, template, RunVariables::none());
+        let assembled = AssembledEntity::new(
+            urn("urn:ngsi-ld:AircraftModel:b738"),
+            None,
+            None,
+            EntityRelationships::default(),
+            smallvec![fragment],
+        );
+        let dropped = DroppedAttributes::new();
+
+        let (entity, _) = EntityExtractor::new(runner.resolver()).extract(assembled, &dropped).unwrap().into_parts();
+        (entity, dropped)
+    }
+
+    #[test]
+    fn an_attribute_of_the_entity_an_each_produced_for_its_second_item_is_recorded_as_models_2_code() {
+        let (entity, dropped) = extract_v5_entity("models", Some(("two words", 1)));
+
+        let unusable = BatchSink::from(dropped.unusable_values)
+            .into_entries()
+            .map(|(unusable, _)| (unusable.attribute.entity().as_ref().map(ToString::to_string), unusable.attribute.to_string()))
+            .collect::<Vec<_>>();
+        assert_eq!(unusable, [(Some("models[2]".to_owned()), "models[2].code".to_owned())]);
+        assert_eq!(entity.site_of(0).map(ToString::to_string), Some("models[2]".to_owned()));
+    }
+
+    #[test]
+    fn a_template_failure_of_the_entity_an_each_produced_for_its_third_item_is_recorded_as_models_3_since() {
+        let (_, dropped) = extract_v5_entity("models", Some(("b738", 2)));
+
+        let failed = BatchSink::from(dropped.templates)
+            .into_entries()
+            .map(|(unresolved, _)| unresolved.declaration.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(failed, ["models[3].since"]);
+    }
+
+    #[test]
+    fn an_attribute_of_an_entity_a_template_without_each_produced_is_recorded_beneath_the_label() {
+        let (entity, dropped) = extract_v5_entity("flight", None);
+
+        let unusable = BatchSink::from(dropped.unusable_values)
+            .into_entries()
+            .map(|(unusable, _)| unusable.attribute.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(unusable, ["flight.code"]);
+        assert_eq!(entity.site_of(0).map(ToString::to_string), Some("flight".to_owned()));
+    }
+
     #[test]
     fn a_refused_geometry_drops_its_attribute_keeps_the_entity_and_records_the_refusal() {
         let (resolver, mapping) = prepare(
@@ -359,7 +466,7 @@ mod tests {
 
         let entries = BatchSink::from(dropped.geometries).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.attribute, AttributePath::top_level(name("location")));
+        assert_eq!(entries[0].0.attribute, Sited::new(None, AttributePath::top_level(name("location"))));
         assert_eq!(entries[0].1.occurrences().get(), 1);
     }
 
@@ -394,7 +501,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::AttributeValue,
-                attribute: name("reading")
+                attribute: Sited::new(None, name("reading"))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "the third of March");
@@ -451,7 +558,7 @@ mod tests {
                 (
                     AttributeLoss {
                         loss: TimestampLoss::ObservedAt,
-                        attribute: name("temperature")
+                        attribute: Sited::new(None, name("temperature"))
                     },
                     "soon".to_owned(),
                     1
@@ -459,7 +566,7 @@ mod tests {
                 (
                     AttributeLoss {
                         loss: TimestampLoss::AttributeValue,
-                        attribute: name("note")
+                        attribute: Sited::new(None, name("note"))
                     },
                     "soon".to_owned(),
                     1
@@ -506,7 +613,7 @@ mod tests {
             [(
                 AttributeLoss {
                     loss: TimestampLoss::ObservedAt,
-                    attribute: name("temperature")
+                    attribute: Sited::new(None, name("temperature"))
                 },
                 "soon".to_owned(),
                 1
@@ -536,7 +643,7 @@ mod tests {
             [(
                 AttributeLoss {
                     loss: TimestampLoss::ObservedAt,
-                    attribute: name("temperature")
+                    attribute: Sited::new(None, name("temperature"))
                 },
                 "soon".to_owned(),
                 1
@@ -1275,7 +1382,7 @@ mod tests {
         assert_eq!(result.instance_relationships(), &None);
         assert_eq!(
             BatchSink::from(dropped.templates).into_entries().next().unwrap().0.declaration,
-            name("servesAirports")
+            Sited::new(None, name("servesAirports"))
         );
     }
 
@@ -1694,7 +1801,7 @@ mod tests {
         assert_eq!(value, None);
         let entries = BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.declaration, name("dafifCode"));
+        assert_eq!(entries[0].0.declaration, Sited::new(None, name("dafifCode")));
         assert_eq!(entries[0].1.entity, urn("urn:ngsi-ld:Country:Bonaire"));
         assert_eq!(entries[0].1.occurrences.get(), 1);
     }
@@ -1831,7 +1938,10 @@ mod tests {
 
         assert!(!result.relationships().contains_key(&name("owner")));
         assert!(result.values().as_ref().expect("values set").contains_key(&name("reference")));
-        assert_eq!(BatchSink::from(dropped.templates).into_entries().next().unwrap().0.declaration, name("owner"));
+        assert_eq!(
+            BatchSink::from(dropped.templates).into_entries().next().unwrap().0.declaration,
+            Sited::new(None, name("owner"))
+        );
     }
 
     #[test]
@@ -1856,7 +1966,13 @@ mod tests {
             None,
             EntityRelationships::default(),
             // The fragment owns its record, while the test keeps the source to compare with.
-            smallvec![AssembledFragment::new(record.clone(), None, mapping, RunVariables::new(variables))],
+            smallvec![AssembledFragment::new(
+                record.clone(),
+                RecordBindings::none(),
+                None,
+                mapping,
+                RunVariables::new(variables)
+            )],
         );
 
         let (result, _) = EntityExtractor::new(resolver)
@@ -1899,7 +2015,7 @@ mod tests {
         assert_eq!(payload, None);
         let entries = BatchSink::from(dropped.json_payloads).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.attribute, name("label"));
+        assert_eq!(entries[0].0.attribute, Sited::new(None, name("label")));
         assert_eq!(entries[0].0.refusal, JsonPayloadError::NotAnObject { found: JsonShape::Number });
     }
 
@@ -1939,7 +2055,7 @@ mod tests {
             entries,
             [(
                 DroppedNull {
-                    attribute: name("label"),
+                    attribute: Sited::new(None, name("label")),
                     site: NullSite::ObjectMember,
                 },
                 1
@@ -1996,7 +2112,7 @@ mod tests {
             entries,
             [(
                 DroppedNull {
-                    attribute: name("label"),
+                    attribute: Sited::new(None, name("label")),
                     site: NullSite::ArrayItem,
                 },
                 1
@@ -2022,7 +2138,7 @@ mod tests {
             entries,
             [(
                 DroppedNull {
-                    attribute: name("label"),
+                    attribute: Sited::new(None, name("label")),
                     site: NullSite::ObjectMember,
                 },
                 1
@@ -2099,7 +2215,7 @@ mod tests {
         assert_eq!(value, None);
         let entries = BatchSink::from(dropped.geometries).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.attribute, AttributePath::top_level(name("label")));
+        assert_eq!(entries[0].0.attribute, Sited::new(None, AttributePath::top_level(name("label"))));
     }
 
     #[test]
@@ -2248,7 +2364,7 @@ mod tests {
         assert_eq!(value, None);
         let entries = BatchSink::from(dropped.geometries).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.attribute, AttributePath::top_level(name("label")));
+        assert_eq!(entries[0].0.attribute, Sited::new(None, AttributePath::top_level(name("label"))));
     }
 
     #[test]
@@ -2395,7 +2511,7 @@ mod tests {
             .into_entries()
             .next()
             .expect("a template failure is recorded");
-        (attribute.declaration, record.error)
+        (attribute.declaration.into_declaration(), record.error)
     }
 
     /// The site of the declaration `sub_attributes` name, outermost first, beneath `root`.

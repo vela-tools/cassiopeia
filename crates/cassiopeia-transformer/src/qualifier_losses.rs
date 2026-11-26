@@ -1,4 +1,10 @@
-use crate::{duplicate_dataset_ids::DuplicateDatasetIds, unknown_unit_codes::UnknownUnitCodes, unusable_dataset_ids::UnusableDatasetIds};
+use crate::{
+    duplicate_dataset_ids::DuplicateDatasetIds,
+    entity_losses::EntityLosses,
+    unknown_unit_codes::UnknownUnitCodes,
+    unusable_dataset_ids::UnusableDatasetIds,
+};
+use cassiopeia_ir::entity_site::EntitySite;
 use cassiopeia_unreadable_timestamps::unreadable_timestamps::UnreadableTimestamps;
 
 /// The qualifiers one batch's transformation could not use, one sink per reason.
@@ -27,6 +33,12 @@ impl QualifierLosses {
     #[must_use]
     pub fn new() -> QualifierLosses {
         QualifierLosses::default()
+    }
+
+    /// These losses, as met by the attributes of the entity at `site`, if any.
+    #[must_use]
+    pub const fn of_entity<'a>(&'a self, site: Option<&'a EntitySite>) -> EntityLosses<'a> {
+        EntityLosses { sinks: self, site }
     }
 }
 

@@ -19,7 +19,7 @@ pub(crate) fn dropped_null_diagnostic(dropped: DroppedNull, record: &Occurrences
     let headline = dropped.to_string();
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::NullDropped), headline)
-        .with_context(ContextField::Attribute(AttributePath::top_level(dropped.attribute)))
+        .with_context(ContextField::Attribute(AttributePath::top_level(dropped.attribute.into_declaration())))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -53,8 +53,8 @@ mod tests {
             array_items: 1,
             object_members: 0,
         };
-        dropped.record(&name("tags"), lost_an_item);
-        dropped.record(&name("tags"), lost_an_item);
+        dropped.record(None, &name("tags"), lost_an_item);
+        dropped.record(None, &name("tags"), lost_an_item);
 
         let total = report_sink(&sink, dropped, dropped_null_diagnostic);
 

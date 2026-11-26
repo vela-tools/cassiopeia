@@ -1,3 +1,4 @@
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_mapping::reading::required_value::RequiredValue;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
@@ -9,8 +10,9 @@ use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 /// record to record, so the sink keeps the first as an example rather than keying on it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct UnusableValue {
-    /// Where the declaration that lost its value sits in the mapping.
-    pub attribute: AttributePath,
+    /// Where the declaration that lost its value sits in the mapping, with the entity it is
+    /// declared in.
+    pub attribute: Sited<AttributePath>,
     /// What its kind or transformation needed the value to be.
     pub required: RequiredValue,
 }

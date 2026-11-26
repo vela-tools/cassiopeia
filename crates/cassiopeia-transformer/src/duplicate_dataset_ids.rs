@@ -1,4 +1,5 @@
 use cassiopeia_batch_sink::{batch_sink::BatchSink, counted_example::CountedExample};
+use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use derive_more::{Deref, Into};
 
@@ -14,7 +15,7 @@ pub const DEFAULT_INSTANCE: &str = "@none";
 /// dropped, and the run names the loss once per attribute, with the first dataset it met and how
 /// many instances it dropped.
 #[derive(Default, Deref, Into)]
-pub struct DuplicateDatasetIds(BatchSink<AttributePath, CountedExample>);
+pub struct DuplicateDatasetIds(BatchSink<Sited<AttributePath>, CountedExample>);
 
 impl DuplicateDatasetIds {
     /// Opens an empty sink.
@@ -25,10 +26,10 @@ impl DuplicateDatasetIds {
 
     /// Records that an instance of `attribute` was dropped because an earlier one resolved to the
     /// `datasetId` `dataset`, which is [`DEFAULT_INSTANCE`] for the default instance.
-    pub fn record(&self, attribute: &AttributePath, dataset: &str) {
+    pub fn record(&self, attribute: SitedRef<'_, AttributePath>, dataset: &str) {
         // The sink owns the keys it files, so the path is copied once, when the attribute's first
         // loss opens its record.
-        self.0.tally(attribute, || (attribute.clone(), CountedExample::first(dataset)));
+        self.0.tally(&attribute, || (attribute.to_owned_sited(), CountedExample::first(dataset)));
     }
 }
 
@@ -36,6 +37,7 @@ impl DuplicateDatasetIds {
 mod tests {
     use crate::duplicate_dataset_ids::DuplicateDatasetIds;
     use cassiopeia_batch_sink::{batch_sink::BatchSink, recurring::Recurring};
+    use cassiopeia_ir::sited_ref::SitedRef;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
@@ -43,8 +45,8 @@ mod tests {
     fn every_duplicate_of_one_attribute_is_counted_against_one_record_keeping_the_first_dataset() {
         let sink = DuplicateDatasetIds::new();
         let reading = AttributePath::top_level(NameBuf::new("reading").unwrap());
-        sink.record(&reading, "urn:ngsi-ld:D:a");
-        sink.record(&reading, "@none");
+        sink.record(SitedRef::new(None, &reading), "urn:ngsi-ld:D:a");
+        sink.record(SitedRef::new(None, &reading), "@none");
 
         let entries = BatchSink::from(sink).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);

@@ -1,17 +1,18 @@
 use cassiopeia_batch_sink::{batch_sink::BatchSink, counted_example::CountedExample};
 use cassiopeia_geometry::wgs84::OutOfRangePosition;
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use derive_more::{Deref, Into};
 
 /// The geometries one batch dropped because a position lay outside WGS 84, one record per
-/// declaration.
+/// declaration of each entity.
 ///
 /// The declaration is the failure; the position differs from record to record, so the first one is
 /// kept as its example, quoted with where it sits in its geometry, rather than keyed on. A source in
 /// an undeclared reference system puts every one of its geometries out of range, and that is one
 /// problem to report, not one per record.
 #[derive(Default, Deref, Into)]
-pub struct OutOfRangeGeometries(BatchSink<AttributePath, CountedExample>);
+pub struct OutOfRangeGeometries(BatchSink<Sited<AttributePath>, CountedExample>);
 
 impl OutOfRangeGeometries {
     /// Opens an empty sink.
@@ -25,7 +26,7 @@ impl OutOfRangeGeometries {
     ///
     /// The first position a declaration is refused for is kept as its example; every later one is
     /// counted against that same record.
-    pub fn record(&self, attribute: AttributePath, position: &OutOfRangePosition) {
+    pub fn record(&self, attribute: Sited<AttributePath>, position: &OutOfRangePosition) {
         self.0.tally_owned(attribute, || CountedExample::first(&position.to_string()));
     }
 }
@@ -38,12 +39,13 @@ mod tests {
         geometry::NgsiLdGeometry,
         wgs84::{OutOfRangePosition, check_range},
     };
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
-    fn path(root: &str, nested: &[&str]) -> AttributePath {
+    fn path(root: &str, nested: &[&str]) -> Sited<AttributePath> {
         let name = |value: &str| NameBuf::new(value).expect("valid name");
-        AttributePath::new(name(root), nested.iter().copied().map(name).collect(), Vec::new())
+        Sited::new(None, AttributePath::new(name(root), nested.iter().copied().map(name).collect(), Vec::new()))
     }
 
     fn outside(longitude: f64) -> OutOfRangePosition {
@@ -54,7 +56,7 @@ mod tests {
         check_range(&point).expect_err("the longitude is outside WGS 84")
     }
 
-    fn entries(sink: OutOfRangeGeometries) -> Vec<(AttributePath, CountedExample)> {
+    fn entries(sink: OutOfRangeGeometries) -> Vec<(Sited<AttributePath>, CountedExample)> {
         BatchSink::from(sink).into_entries().collect()
     }
 

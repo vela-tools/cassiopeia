@@ -1,5 +1,6 @@
 use crate::{
     attribute_owners::AttributeOwners,
+    entity_site::EntitySite,
     metadata::EntityMetadata,
     relationships::{InstanceRelationships, NestedRelationships, Relationships},
     resolved_attribute::ResolvedAttribute,
@@ -11,6 +12,7 @@ use getset::{Getters, Setters};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use smallvec::SmallVec;
 
 /// An entity's resolved attribute values, keyed by attribute name in declaration order.
 ///
@@ -20,6 +22,11 @@ use serde_json::Value as JsonValue;
 /// and then removed here, so the map hashes with `foldhash` rather than the standard library's
 /// `SipHash`.
 pub type AttributeValues = IndexMap<NameBuf, ResolvedAttribute, RandomState>;
+
+/// The [`EntitySite`] of each entity template an entity carries, in the order it carries them, with
+/// `None` for a template of a mapping format v4 document. The inline capacity of one keeps the
+/// single-template case off the heap.
+pub type TemplateSites = SmallVec<[Option<EntitySite>; 1]>;
 
 /// The owned constituent parts of an [`Entity`], produced by [`Entity::into_parts`].
 ///
@@ -47,6 +54,8 @@ pub struct EntityParts {
     /// Which carried mapping's declaration each attribute is taken from, when several mappings carry
     /// the entity.
     pub attribute_owners: Option<AttributeOwners>,
+    /// The site of each carried entity template.
+    pub template_sites: TemplateSites,
 }
 
 /// The final intermediate representation of an entity, ready for NGSI-LD serialization once resolved.
@@ -90,13 +99,21 @@ pub struct Entity {
     /// `None` for the common case of an entity one mapping carries, whose every declaration is the
     /// only one of its name, so a plain entity allocates no record.
     attribute_owners: Option<AttributeOwners>,
+    /// The site of each entity template the entity carries, in the order it carries them, which names
+    /// the entity in what the transformer loses of its attributes.
+    ///
+    /// Empty for an entity no extractor produced. It names the run's templates and records, which no
+    /// serialized entity carries, so it is never written.
+    #[serde(skip)]
+    template_sites: TemplateSites,
 }
 
 impl Entity {
     /// Builds an entity from its resolved identity, data, scope, entity `expiresAt`, relationships,
     /// and values.
     ///
-    /// Metadata and the attribute owners start empty and are attached later by the extractor stage.
+    /// Metadata, the attribute owners and the template sites start empty and are attached later by the
+    /// extractor stage.
     #[must_use]
     pub const fn new(
         id: NgsiLdUri,
@@ -117,7 +134,15 @@ impl Entity {
             instance_relationships: None,
             nested_relationships: None,
             attribute_owners: None,
+            template_sites: SmallVec::new_const(),
         }
+    }
+
+    /// The site of the entity template the entity carries at `template`, in the order it carries
+    /// them, or `None` for a template of a mapping format v4 document, or one that carries no site.
+    #[must_use]
+    pub fn site_of(&self, template: usize) -> Option<&EntitySite> {
+        self.template_sites.get(template).and_then(Option::as_ref)
     }
 
     /// Deconstructs the entity into its owned constituent parts, consuming it.
@@ -134,6 +159,7 @@ impl Entity {
             instance_relationships: self.instance_relationships,
             nested_relationships: self.nested_relationships,
             attribute_owners: self.attribute_owners,
+            template_sites: self.template_sites,
         }
     }
 }
@@ -143,9 +169,11 @@ mod tests {
     use crate::{
         attribute_content::AttributeContent,
         entity::{Entity, EntityParts},
+        entity_site::EntitySite,
         relationship_path::RelationshipPath,
         resolved_attribute::ResolvedAttribute,
     };
+    use cassiopeia_mapping::{document::entity_label::EntityLabel, template::item_position::ItemPosition};
     use cassiopeia_ngsi_ld::{
         entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri},
         value::types::Value as NgsiValue,
@@ -216,5 +244,18 @@ mod tests {
         );
         entity.set_nested_relationships(Some(nested.clone()));
         assert_eq!(entity.nested_relationships().as_ref(), Some(&nested));
+    }
+
+    #[test]
+    fn the_site_of_a_carried_template_is_the_one_set_at_its_position_and_none_for_any_other() {
+        let mut entity = Entity::new(urn(), json!({}), None, None, IndexMap::default(), None);
+        assert_eq!(entity.site_of(0), None);
+
+        let models = EntitySite::new(EntityLabel::new("models").expect("valid"), Some(ItemPosition::of_index(1)));
+        entity.set_template_sites([None, Some(models.clone())].into_iter().collect());
+
+        assert_eq!(entity.site_of(0), None);
+        assert_eq!(entity.site_of(1), Some(&models));
+        assert_eq!(entity.site_of(2), None);
     }
 }

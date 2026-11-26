@@ -1,6 +1,6 @@
 use crate::{
     reader::Reader,
-    template_text::{ItemScope, template},
+    template_text::{TemplateRole, template},
 };
 use cassiopeia_mapping::{
     document::{member_name::MemberName, template_form::Written, value_declaration::ValueDeclaration},
@@ -18,7 +18,7 @@ use serde_json::Value as JsonValue;
 /// Returns [`MappingError::Refused`](cassiopeia_mapping::error::MappingError::Refused) for a `null`
 /// literal, which NGSI-LD admits only to delete an attribute (ETSI GS CIM 009 v1.9.1 clause
 /// 4.5.0), and for a template reading a reserved name.
-pub(crate) fn read_value(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue, scope: ItemScope) -> Result<ValueDeclaration<Written>> {
+pub(crate) fn read_value(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue, scope: TemplateRole) -> Result<ValueDeclaration<Written>> {
     Ok(match value {
         JsonValue::Null => return Err(reader.refuse(path, RefusalReason::NullLiteral)),
         JsonValue::String(text) => ValueDeclaration::Template(template(reader, path, text, scope)?),

@@ -1,11 +1,18 @@
 use crate::{
     attribute_reader::{DeclarationRole, read_instances},
-    reader::Reader,
-    template_text::{ItemScope, template, uri_template},
+    reader::{EntityItems, Reader},
+    template_text::{TemplateRole, template, uri_template},
     types_reader::read_types,
 };
 use cassiopeia_mapping::{
-    document::{entity_template::EntityTemplate, scope_declaration::ScopeDeclaration},
+    document::{
+        each_declaration::EachDeclaration,
+        entity_template::EntityTemplate,
+        item_binding::ItemBinding,
+        item_source::ItemSource,
+        scope_declaration::ScopeDeclaration,
+        template_form::Written,
+    },
     error::Result,
     refusal::{declaration_path::DeclarationPath, json_shape::JsonShape, refusal_reason::RefusalReason},
     template::TemplateSource,
@@ -21,19 +28,24 @@ const DIRECTIVES: [&str; 2] = ["each", "dataModel"];
 /// The attributes ETSI GS CIM 009 v1.9.1 Table 5.2.4-1 names for an entity, each a `GeoProperty`.
 const GEO_PROPERTIES: [&str; 3] = ["location", "observationSpace", "operationSpace"];
 
-/// Reads the entity template at `path`: its `id`, `type`, `scope` and `expiresAt`, and every other
-/// key as an attribute (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
+/// Reads the entity template at `path`: its `each`, `id`, `type`, `scope` and `expiresAt`, and
+/// every other key as an attribute (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
 ///
 /// # Errors
 /// Returns [`MappingError::Refused`](cassiopeia_mapping::error::MappingError::Refused) naming the
 /// declaration that cannot load.
 pub(crate) fn read_entity(reader: &Reader<'_>, path: &DeclarationPath, entity: JsonValue) -> Result<EntityTemplate> {
     let mut members = reader.object(path, entity)?;
+    let each = members
+        .shift_remove("each")
+        .map(|each| read_each(reader, &path.key("each"), each))
+        .transpose()?;
+    let reader = &reader.in_entity(if each.is_some() { EntityItems::PerItem } else { EntityItems::None });
     let id = members
         .shift_remove("id")
         .ok_or_else(|| reader.refuse(path, RefusalReason::MissingEntityMember { member: "id" }))?;
     let id_path = path.key("id");
-    let id = uri_template(reader, &id_path, reader.text(&id_path, id)?, ItemScope::Outside)?;
+    let id = uri_template(reader, &id_path, reader.text(&id_path, id)?, TemplateRole::Id)?;
     let entity_type = members
         .shift_remove("type")
         .ok_or_else(|| reader.refuse(path, RefusalReason::MissingEntityMember { member: "type" }))?;
@@ -63,8 +75,20 @@ pub(crate) fn read_entity(reader: &Reader<'_>, path: &DeclarationPath, entity: J
         .entity_type(entity_type)
         .scope(scope)
         .expires_at(expires_at)
+        .each(each)
         .attributes(attributes)
         .build())
+}
+
+/// The `each` at `path`: one template whose value is the list of items the entity template
+/// produces one entity per item of, each bound as `item`. An attribute declaration in its place is
+/// refused, since no attribute takes the name of a directive.
+fn read_each(reader: &Reader<'_>, path: &DeclarationPath, each: JsonValue) -> Result<EachDeclaration<Written>> {
+    if each.is_object() {
+        return Err(reader.refuse(path, RefusalReason::EntityDirectiveName));
+    }
+    let items = template(reader, path, reader.text(path, each)?, TemplateRole::Each)?;
+    Ok(EachDeclaration::new(ItemSource::Template(items), ItemBinding::Namespace))
 }
 
 /// The name `key` gives an attribute of an entity, refusing a name that is no NGSI-LD name, one
@@ -101,7 +125,7 @@ fn read_scope(reader: &Reader<'_>, path: &DeclarationPath, scope: JsonValue) -> 
 /// place.
 fn entity_template(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue) -> Result<TemplateSource> {
     match value {
-        JsonValue::String(text) => template(reader, path, text, ItemScope::Outside),
+        JsonValue::String(text) => template(reader, path, text, TemplateRole::Member),
         JsonValue::Object(_) => Err(reader.refuse(path, RefusalReason::EntityMemberShape)),
         other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_)) => Err(reader.refuse(
             path,

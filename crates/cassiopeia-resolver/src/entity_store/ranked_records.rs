@@ -10,9 +10,11 @@ use crate::{
     mapping_id::MappingId,
 };
 use cassiopeia_ir::{
+    kept_record::KeptRecord,
     observed_records::{ObservedRecords, RecordChoice},
     source_position::SourcePosition,
 };
+use cassiopeia_mapping::template::record_bindings::RecordBindings;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +24,8 @@ use std::{iter, mem, num::NonZeroU64};
 pub(crate) struct ObservedRecord {
     /// The source record.
     pub(crate) data: Value,
+    /// What the record bound the entity's templates to read beside it.
+    pub(crate) bindings: RecordBindings,
     /// Where the record stands in the source.
     pub(crate) position: SourcePosition,
     /// Which of the mapping's records for the id it is.
@@ -67,6 +71,8 @@ struct RetainedRecord {
     record: RecordOrdinal,
     /// The source record.
     data: Value,
+    /// What the record bound the entity's templates to read beside it.
+    bindings: RecordBindings,
     /// The losses its templates met, counted should the record be released.
     failures: RecordFailures,
 }
@@ -76,6 +82,7 @@ impl RankedRecords {
     pub(crate) fn first(incoming: ObservedRecord) -> RankedRecords {
         let ObservedRecord {
             data,
+            bindings,
             position,
             record,
             observations,
@@ -86,7 +93,12 @@ impl RankedRecords {
         let slots = slots.into_iter().map(|instant| SlotRanking::first(instant, position, record)).collect();
         RankedRecords {
             newest: SlotRanking::first(latest, position, record),
-            newest_record: RetainedRecord { record, data, failures },
+            newest_record: RetainedRecord {
+                record,
+                data,
+                bindings,
+                failures,
+            },
             slots,
             observed: Vec::new(),
             expires_at: MappingExpiry::first(expires_at),
@@ -99,6 +111,7 @@ impl RankedRecords {
     pub(crate) fn absorb(&mut self, incoming: ObservedRecord) {
         let ObservedRecord {
             data,
+            bindings,
             position,
             record,
             observations,
@@ -111,7 +124,12 @@ impl RankedRecords {
         for (slot, instant) in self.slots.iter_mut().zip(slots.into_iter().chain(iter::repeat(None))) {
             held |= slot.rank(instant, position, record) == Supersession::Supersedes;
         }
-        let retained = RetainedRecord { record, data, failures };
+        let retained = RetainedRecord {
+            record,
+            data,
+            bindings,
+            failures,
+        };
         match self.newest.rank(latest, position, record) {
             Supersession::Supersedes => {
                 self.expires_at.supersede(expires_at);
@@ -176,13 +194,14 @@ impl RankedRecords {
                 })
                 .collect();
             Some(Box::new(ObservedRecords::new(
-                observed.into_iter().map(|retained| retained.data).collect(),
+                observed.into_iter().map(|retained| KeptRecord::new(retained.data, retained.bindings)).collect(),
                 by_slot,
             )))
         };
         let fragment = AssembledFragment {
             mapping_id,
             data: newest_record.data,
+            bindings: newest_record.bindings,
             observed,
             records,
             conflict: None,
@@ -201,17 +220,18 @@ mod tests {
             observations::Observations,
             ranked_records::{ObservedRecord, RankedRecords},
             record_timestamp::RecordTimestamp,
-            store::AssembledFragment,
+            store::{AssembledFragment, tests::item_bound},
             supersession::RecordOrdinal,
         },
         mapping_id::MappingId,
         test_order::EVERY_ORDER_OF_THREE,
     };
     use cassiopeia_ir::{
+        kept_record::KeptRecord,
         observed_records::{ObservedRecords, RecordChoice},
         source_position::SourcePosition,
     };
-    use cassiopeia_mapping::{observed_at::ObservedAt, observed_template::ObservedTemplateIndex};
+    use cassiopeia_mapping::{observed_at::ObservedAt, observed_template::ObservedTemplateIndex, template::record_bindings::RecordBindings};
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -241,6 +261,7 @@ mod tests {
     fn arriving(record: &Record, count: u64, slots: &[ObservedTemplateIndex]) -> ObservedRecord {
         ObservedRecord {
             data: record.data.clone(),
+            bindings: RecordBindings::none(),
             position: SourcePosition::first_of(0).advanced(record.position),
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
             observations: Observations::of(record.rendered.iter().cloned().map(RecordTimestamp::read), slots),
@@ -273,7 +294,7 @@ mod tests {
     /// The records a fragment holds besides its newest one when the first slot keeps `kept_first`
     /// and the second slot the newest record.
     fn first_slot_apart(kept_first: Value) -> ObservedRecords {
-        ObservedRecords::new(vec![kept_first], vec![RecordChoice::Observed(0), RecordChoice::Newest])
+        ObservedRecords::new(vec![KeptRecord::unbound(kept_first)], vec![RecordChoice::Observed(0), RecordChoice::Newest])
     }
 
     #[test]
@@ -304,8 +325,35 @@ mod tests {
             assert_eq!(
                 fragment.observed.map(|observed| *observed),
                 Some(ObservedRecords::new(
-                    vec![json!({"record": 2})],
+                    vec![KeptRecord::unbound(json!({"record": 2}))],
                     vec![RecordChoice::Newest, RecordChoice::Observed(0)]
+                )),
+                "{order:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_kept_record_carries_the_bindings_it_arrived_with_in_either_order() {
+        let records = [r1(), r2()];
+        for order in [[0, 1], [1, 0]] {
+            let mut arrivals = order.iter().zip(1..).map(|(index, count)| ObservedRecord {
+                bindings: item_bound(&format!("record-{}", index + 1), *index),
+                ..arriving(&records[*index], count, &TWO_SLOTS)
+            });
+            let mut ranked = RankedRecords::first(arrivals.next().unwrap());
+            for incoming in arrivals {
+                ranked.absorb(incoming);
+            }
+
+            let (fragment, _) = ranked.into_fragment(MappingId::new(1), NonZeroU64::new(2).unwrap());
+
+            assert_eq!(fragment.bindings, item_bound("record-2", 1), "{order:?}");
+            assert_eq!(
+                fragment.observed.map(|observed| *observed),
+                Some(ObservedRecords::new(
+                    vec![KeptRecord::new(json!({"record": 1}), item_bound("record-1", 0))],
+                    vec![RecordChoice::Observed(0), RecordChoice::Newest]
                 )),
                 "{order:?}"
             );

@@ -6,12 +6,10 @@ use cassiopeia_mapping::{
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 
-/// What one entity of a record is written under: its id, and the scope and `expiresAt` the record
-/// resolves for it. An entity without all three is not written.
+/// What one entity of a record is written under beside its id: the scope and `expiresAt` the record
+/// resolves for it. An entity whose head fails to resolve is not written.
 #[derive(Debug)]
 pub(crate) struct EntityHead {
-    /// The entity's id.
-    pub(crate) id: NgsiLdUri,
     /// The entity's scope, or `None` when no scope resolves for the record.
     pub(crate) scope: Option<NgsiLdScope>,
     /// The entity's `expiresAt`, or `None` when the record declares none or it reads as no instant.
@@ -26,13 +24,13 @@ pub(crate) struct EntityHead {
 pub(crate) fn entity_head(
     resolver: &TemplateResolver,
     template: &CompiledEntityTemplate,
-    id: NgsiLdUri,
+    id: &NgsiLdUri,
     input: TemplateInput<'_>,
     losses: &ExpansionLosses,
 ) -> Result<EntityHead, ExpanderError> {
     let scope = resolve_scope(resolver, template.scope().as_ref(), input)?;
-    let expires_at = resolve_expiry(resolver, template, &id, input, &losses.expiries)?;
-    Ok(EntityHead { id, scope, expires_at })
+    let expires_at = resolve_expiry(resolver, template, id, input, &losses.expiries)?;
+    Ok(EntityHead { scope, expires_at })
 }
 
 #[cfg(test)]
@@ -78,7 +76,7 @@ mod tests {
         let head = entity_head(
             &resolver,
             &mapping.entities()[0],
-            sensor_id(),
+            &sensor_id(),
             TemplateInput::new(data, &RunVariables::none()),
             &losses,
         );
@@ -86,14 +84,13 @@ mod tests {
     }
 
     #[test]
-    fn the_head_holds_the_urn_and_the_scope_and_expires_at_the_record_resolves() {
+    fn the_head_holds_the_scope_and_expires_at_the_record_resolves() {
         let (head, losses) = head_of(
             &sensor(r#"scope: "/{{ country }}", expiresAt: "{{ until }}","#),
             &json!({"id": 1, "country": "Slovenia", "until": "2026-10-25T13:00:00Z"}),
         );
 
         let head = head.unwrap();
-        assert_eq!(head.id, sensor_id());
         assert_eq!(serde_json::to_value(head.scope.unwrap()).unwrap(), json!("/Slovenia"));
         assert_eq!(head.expires_at, Some(Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap()));
         assert!(losses.expiries.is_empty());
@@ -104,7 +101,6 @@ mod tests {
         let (head, losses) = head_of(&sensor(""), &json!({"id": 1}));
 
         let head = head.unwrap();
-        assert_eq!(head.id, sensor_id());
         assert!(head.scope.is_none());
         assert_eq!(head.expires_at, None);
         assert!(losses.expiries.is_empty());

@@ -1,5 +1,5 @@
 use crate::field_path::FieldPath;
-use cassiopeia_mapping::source_reads::SourceReads;
+use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use serde_json::Value;
 
 /// Recursively merges `src` into `dst`, returning the earliest field the mapping reads on which `src`
@@ -48,6 +48,25 @@ pub(crate) fn first_conflict<'a>(records: impl IntoIterator<Item = &'a Value>, r
     // The accumulator is a scratch copy: the records themselves are still to be emitted unchanged.
     let mut merged = records.next()?.clone();
     records.fold(None, |earliest, record| FieldPath::earliest(earliest, deep_merge(&mut merged, record, reads)))
+}
+
+/// Merges what `src`, a later record of one entity, binds into what `dst` binds, by the rule records
+/// merge by (see [`deep_merge`]), returning the earliest binding on which they disagreed, named by
+/// the path a template reads it through, such as `ids.owner` or `item.code`.
+///
+/// Every binding counts: a record binds only what the entity's templates read. The item's position
+/// stays the one `dst` holds, so the entity is named by the first item that produced it.
+#[must_use]
+pub(crate) fn merge_bindings(dst: &mut RecordBindings, src: &RecordBindings) -> Option<FieldPath> {
+    if src.namespaces().is_null() {
+        return None;
+    }
+    if dst.namespaces().is_null() {
+        // Nothing bound yet takes what the later record binds whole.
+        *dst.namespaces_mut() = src.namespaces().clone();
+        return None;
+    }
+    deep_merge(dst.namespaces_mut(), src.namespaces(), &SourceReads::Everything)
 }
 
 /// Merges `src` into `dst`, both found at `path`, returning the earliest conflict beneath it on a field

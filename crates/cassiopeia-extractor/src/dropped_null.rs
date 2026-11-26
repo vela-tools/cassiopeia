@@ -1,3 +1,4 @@
+use cassiopeia_ir::sited::Sited;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use derive_more::Display;
 
@@ -23,8 +24,8 @@ pub enum NullSite {
 #[derive(Clone, Debug, Display, Eq, Hash, PartialEq)]
 #[display("Attribute `{attribute}` was written without its null {site}, which NGSI-LD does not allow")]
 pub struct DroppedNull {
-    /// The attribute whose value lost the nulls.
-    pub attribute: NameBuf,
+    /// The attribute whose value lost the nulls, with the entity it is declared in.
+    pub attribute: Sited<NameBuf>,
     /// Where in the value they sat.
     pub site: NullSite,
 }
@@ -32,12 +33,13 @@ pub struct DroppedNull {
 #[cfg(test)]
 mod tests {
     use crate::dropped_null::{DroppedNull, NullSite};
+    use cassiopeia_ir::sited::Sited;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::{assert_eq, assert_ne};
 
     fn dropped(attribute: &str, site: NullSite) -> DroppedNull {
         DroppedNull {
-            attribute: NameBuf::new(attribute).expect("valid name"),
+            attribute: Sited::new(None, NameBuf::new(attribute).expect("valid name")),
             site,
         }
     }

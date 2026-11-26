@@ -3,7 +3,11 @@ use crate::{
     entity_relationships::EntityRelationships,
     observed_records::{ObservedRecords, RecordChoice},
 };
-use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, observation_slot::SlotIndex, template::run_variables::RunVariables};
+use cassiopeia_mapping::{
+    compiled::compiled_entity_template::CompiledEntityTemplate,
+    observation_slot::SlotIndex,
+    template::{record_bindings::RecordBindings, run_variables::RunVariables, template_input::TemplateInput},
+};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use getset::Getters;
@@ -33,14 +37,18 @@ pub struct AssembledFragment {
     template: Arc<CompiledEntityTemplate>,
     /// The run variables the template reads the record with.
     variables: RunVariables,
+    /// What `record` binds the template to read beside it.
+    bindings: RecordBindings,
 }
 
 impl AssembledFragment {
-    /// Pairs a source record, and the records the slots of its entity template kept besides it, with
-    /// the template that renders them and the run variables they are read with.
+    /// Pairs a source record, with what it binds, and the records the slots of its entity template
+    /// kept besides it, with the template that renders them and the run variables they are read
+    /// with.
     #[must_use]
     pub const fn new(
         record: JsonValue,
+        bindings: RecordBindings,
         observed: Option<Box<ObservedRecords>>,
         template: Arc<CompiledEntityTemplate>,
         variables: RunVariables,
@@ -50,6 +58,7 @@ impl AssembledFragment {
             observed,
             template,
             variables,
+            bindings,
         }
     }
 
@@ -67,6 +76,22 @@ impl AssembledFragment {
     #[must_use]
     pub fn record_of(&self, choice: RecordChoice) -> &JsonValue {
         self.observed.as_deref().and_then(|observed| observed.record(choice)).unwrap_or(&self.record)
+    }
+
+    /// What the record `choice` names binds.
+    #[must_use]
+    pub fn bindings_of(&self, choice: RecordChoice) -> &RecordBindings {
+        self.observed
+            .as_deref()
+            .and_then(|observed| observed.bindings(choice))
+            .unwrap_or(&self.bindings)
+    }
+
+    /// What the fragment's templates read for the record `choice` names: the record, the run
+    /// variables, and what the record binds.
+    #[must_use]
+    pub fn input(&self, choice: RecordChoice) -> TemplateInput<'_> {
+        TemplateInput::new(self.record_of(choice), &self.variables).with_bindings(self.bindings_of(choice))
     }
 }
 
@@ -157,7 +182,7 @@ impl AssembledEntity {
             scope,
             expires_at,
             relationships: EntityRelationships::new(relationships, nested_relationships, instance_relationships),
-            fragments: smallvec![AssembledFragment::new(data, None, template, RunVariables::none())],
+            fragments: smallvec![AssembledFragment::new(data, RecordBindings::none(), None, template, RunVariables::none())],
         }
     }
 
@@ -180,13 +205,14 @@ mod tests {
         assembled_entity::{AssembledEntity, AssembledEntityParts, AssembledFragment},
         entity::Entity,
         instance_index::InstanceIndex,
+        kept_record::KeptRecord,
         observed_records::{ObservedRecords, RecordChoice},
         relationships::{InstanceObjects, InstanceRelationships},
     };
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
         observation_slot::SlotIndex,
-        template::{run_variables::RunVariables, runner::TemplateRunner},
+        template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
@@ -208,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_fragment_without_observed_records_resolves_every_slot_against_its_own_record() {
-        let fragment = AssembledFragment::new(json!({"v": 1}), None, template(), RunVariables::none());
+        let fragment = AssembledFragment::new(json!({"v": 1}), RecordBindings::none(), None, template(), RunVariables::none());
 
         assert_eq!(fragment.choice(Some(SlotIndex::new(0))), RecordChoice::Newest);
         assert_eq!(fragment.choice(None), RecordChoice::Newest);
@@ -217,8 +243,17 @@ mod tests {
 
     #[test]
     fn a_fragment_resolves_each_slot_against_the_record_it_kept() {
-        let observed = ObservedRecords::new(vec![json!({"v": 0})], vec![RecordChoice::Observed(0), RecordChoice::Newest]);
-        let fragment = AssembledFragment::new(json!({"v": 1}), Some(Box::new(observed)), template(), RunVariables::none());
+        let observed = ObservedRecords::new(
+            vec![KeptRecord::unbound(json!({"v": 0}))],
+            vec![RecordChoice::Observed(0), RecordChoice::Newest],
+        );
+        let fragment = AssembledFragment::new(
+            json!({"v": 1}),
+            RecordBindings::none(),
+            Some(Box::new(observed)),
+            template(),
+            RunVariables::none(),
+        );
 
         let first = fragment.choice(Some(SlotIndex::new(0)));
         assert_eq!(fragment.record_of(first), &json!({"v": 0}));

@@ -8,10 +8,12 @@ use crate::{
     relationship_objects::ObjectRendering,
 };
 use cassiopeia_ir::{
+    entity_site::EntitySite,
     fragment::Fragment,
     mapped::Mapped,
     relationship_object::RelationshipObject,
     relationship_path::RelationshipPath,
+    sited::Sited,
     source_position::SourcePosition,
 };
 use cassiopeia_mapping::{
@@ -20,7 +22,9 @@ use cassiopeia_mapping::{
     template::{
         entity_ids::EntityIds,
         error::TemplateError,
+        item_position::ItemPosition,
         produced_identifiers::ProducedIdentifiers,
+        record_bindings::RecordBindings,
         resolver::TemplateResolver,
         run_variables::RunVariables,
         template_input::TemplateInput,
@@ -37,14 +41,30 @@ struct Identified<'m> {
     /// The record it is rendered from in place of the source record, when its item replaces the
     /// record.
     record: Option<JsonValue>,
-    /// What it is written under, or why it cannot be written.
-    head: Result<EntityHead, ExpanderError>,
+    /// The item it is produced for, bound as `item` beside the record, with the item's position.
+    item: Option<(ItemPosition, JsonValue)>,
+    /// Its identifier.
+    id: NgsiLdUri,
 }
 
-/// What an entity template gives for a record, in the order of its entities.
-enum Outcome<'m> {
+impl Identified<'_> {
+    /// What the entity's templates read for the record `input` reads: its own record in place of
+    /// that one, when it has one, and its item, when it has one.
+    fn input<'i>(&'i self, input: TemplateInput<'i>) -> TemplateInput<'i> {
+        let input = self.record.as_ref().map_or(input, |record| input.with_record(record));
+        self.item.as_ref().map_or(input, |(_, item)| input.with_item(item))
+    }
+}
+
+/// What an entity is written under beside its identifier, or why it cannot be written.
+type Head = Result<EntityHead, ExpanderError>;
+
+/// What an entity template gives for a record, in the order of its entities, each entity with its
+/// head as far as `H` has it: `Option<Head>` while the heads are being resolved, and `Head` once
+/// every one is.
+enum Outcome<'m, H> {
     /// An entity, identified.
-    Entity(Identified<'m>),
+    Entity(Identified<'m>, H),
     /// An entity that is not written, or a list the template could not read its entities from.
     Failed(ExpanderError),
     /// A template a mapping format v4 synthetic entity is rendered from failed: a lost link of the
@@ -65,10 +85,14 @@ struct Written<'m> {
     template: &'m Arc<CompiledEntityTemplate>,
     /// Its own record, or `None` when it is the source record.
     record: Option<JsonValue>,
-    /// What it is written under.
+    /// Its identifier.
+    id: NgsiLdUri,
+    /// What it is written under beside its identifier.
     head: EntityHead,
     /// The objects of its relationships.
     objects: Vec<RelationshipObject>,
+    /// What the record binds its templates resolved after the merge to read.
+    bindings: RecordBindings,
 }
 
 /// The expansion of one record by every entity template of its mapping.
@@ -87,27 +111,53 @@ impl RecordExpansion<'_> {
     /// Expands `data` into the entities every template of `mapping` produces, in document order,
     /// each the fragment it is written as or the failure that keeps it from being written.
     ///
-    /// Every entity is identified and its scope and `expiresAt` resolved first; then the identifiers
-    /// of the entities the record produces are bound as `ids`, and the objects of each entity's
-    /// relationships are rendered against them. A failure costs only the entity it belongs to.
+    /// Every `each` and every `id` is resolved first, so the identifiers of the entities the record
+    /// produces are known before any other template reads them as `ids`; then each entity's scope,
+    /// `expiresAt` and relationship objects are resolved against them. A mapping format v4 template
+    /// reads no `ids` but in its relationship objects, so its scope and `expiresAt` are resolved
+    /// before the identifiers are gathered, and an entity it cannot write is left out of them, as
+    /// format v4 links only to the entities it writes. A failure costs only the entity it belongs
+    /// to.
     pub(crate) fn expand(&self, mapping: &CompiledMapping, mut data: JsonValue) -> Vec<Result<Mapped<Fragment>, ExpanderError>> {
         let input = TemplateInput::new(&data, self.variables);
-        let outcomes: Vec<Outcome<'_>> = mapping.entities().iter().flat_map(|template| self.identify(template, input)).collect();
-        let ids = produced_ids(&outcomes);
+        let identified: Vec<Outcome<'_, Option<Head>>> = mapping
+            .entities()
+            .iter()
+            .flat_map(|template| self.identify(template, input))
+            .map(|outcome| match outcome {
+                Outcome::Entity(entity, None) if !reads_entities(entity.template) => {
+                    let head = entity_head(self.resolver, entity.template, &entity.id, entity.input(input), self.losses);
+                    Outcome::Entity(entity, Some(head))
+                }
+                other @ (Outcome::Entity(..) | Outcome::Failed(_) | Outcome::Declared { .. }) => other,
+            })
+            .collect();
+        let ids = produced_ids(&identified);
+        let outcomes: Vec<Outcome<'_, Head>> = identified
+            .into_iter()
+            .map(|outcome| match outcome {
+                Outcome::Entity(entity, Some(head)) => Outcome::Entity(entity, head),
+                Outcome::Entity(entity, None) => {
+                    let head = entity_head(self.resolver, entity.template, &entity.id, entity.input(input).with_ids(&ids), self.losses);
+                    Outcome::Entity(entity, head)
+                }
+                Outcome::Failed(error) => Outcome::Failed(error),
+                Outcome::Declared { relationship, entity, error } => Outcome::Declared { relationship, entity, error },
+            })
+            .collect();
         let holders = declaring_holders(&outcomes);
 
         let mut entries: Vec<Result<Written<'_>, ExpanderError>> = Vec::with_capacity(outcomes.len());
         for outcome in outcomes {
             match outcome {
-                Outcome::Entity(Identified {
-                    template,
-                    record,
-                    head: Ok(head),
-                }) => entries.push(self.written(template, record, head, &data, &ids)),
-                Outcome::Entity(Identified { head: Err(error), .. }) | Outcome::Failed(error) => entries.push(Err(error)),
+                Outcome::Entity(entity, Ok(head)) => entries.push(self.written(entity, head, input, &ids)),
+                Outcome::Entity(_, Err(error)) | Outcome::Failed(error) => entries.push(Err(error)),
                 Outcome::Declared { relationship, entity, error } => match holders.iter().find(|(label, _)| label == entity) {
                     // The path owns its name, which the loss keeps past the mapping it is borrowed from.
-                    Some((_, holder)) => self.losses.links.record(&RelationshipPath::flat(relationship.clone()), holder, error),
+                    Some((_, holder)) => self
+                        .losses
+                        .links
+                        .record(&Sited::new(None, RelationshipPath::flat(relationship.clone())), holder, error),
                     None => entries.push(Err(IdError::Template(error).into())),
                 },
             }
@@ -127,13 +177,14 @@ impl RecordExpansion<'_> {
                 });
                 let fragment = Fragment::builder()
                     .source_data(source_data)
-                    .target_id(written.head.id)
+                    .target_id(written.id)
                     .position(self.position.nth_fragment(ordinal))
                     .scope(written.head.scope)
                     .expires_at(written.head.expires_at)
                     .objects(written.objects)
                     // Every fragment of the lane shares one map, so the clone only bumps its reference count.
                     .variables(self.variables.clone())
+                    .bindings(written.bindings)
                     .build();
                 Ok(Mapped::new(fragment, Arc::clone(written.template)))
             })
@@ -144,7 +195,7 @@ impl RecordExpansion<'_> {
     ///
     /// A mapping format v4 synthetic entity is identified only when its gate renders, and a template
     /// with `each` identifies one entity per item.
-    fn identify<'m>(&self, template: &'m Arc<CompiledEntityTemplate>, input: TemplateInput<'_>) -> Vec<Outcome<'m>> {
+    fn identify<'m>(&self, template: &'m Arc<CompiledEntityTemplate>, input: TemplateInput<'_>) -> Vec<Outcome<'m, Option<Head>>> {
         if let Some(gate) = template.declarer().as_ref().and_then(|declarer| declarer.gate().as_ref()) {
             match render_uri(self.resolver, gate, input) {
                 Ok(Some(_)) => {}
@@ -153,37 +204,49 @@ impl RecordExpansion<'_> {
             }
         }
         let Some(each) = template.each() else {
-            return self.entity(template, input, None).into_iter().collect();
+            return self.entity(template, input, None, None).into_iter().collect();
         };
-        let tokens = match item_tokens(self.resolver, each.items(), input) {
-            Ok(tokens) => tokens,
-            Err(error) => return vec![Self::failed(template, error)],
+        let items = match item_tokens(self.resolver, each.items(), input) {
+            Ok(items) => items,
+            Err(error) => {
+                return vec![match each.binding() {
+                    ItemBinding::PositionalRecord => Self::failed(template, IdError::Template(error)),
+                    ItemBinding::Namespace => Outcome::Failed(ExpanderError::Each(error)),
+                }];
+            }
         };
-        tokens
+        items
             .into_iter()
-            .filter_map(|token| match each.binding() {
+            .filter_map(|(position, item)| match each.binding() {
                 ItemBinding::PositionalRecord => {
-                    let record = JsonValue::Object(Map::from_iter([("0".to_owned(), token)]));
-                    self.entity(template, input, Some(record))
+                    let record = JsonValue::Object(Map::from_iter([("0".to_owned(), item)]));
+                    self.entity(template, input, Some(record), None)
                 }
+                ItemBinding::Namespace => self.entity(template, input, None, Some((position, item))),
             })
             .collect()
     }
 
     /// The one entity `template` identifies for the record `input` reads, or for `record` read in
-    /// its place when it has one of its own, which it keeps, or nothing when a synthetic entity's
-    /// identifier renders nothing.
-    fn entity<'m>(&self, template: &'m Arc<CompiledEntityTemplate>, input: TemplateInput<'_>, record: Option<JsonValue>) -> Option<Outcome<'m>> {
+    /// its place when it has one of its own, for `item` when it is produced for one, or nothing
+    /// when a synthetic entity's identifier renders nothing.
+    fn entity<'m>(
+        &self,
+        template: &'m Arc<CompiledEntityTemplate>,
+        input: TemplateInput<'_>,
+        record: Option<JsonValue>,
+        item: Option<(ItemPosition, JsonValue)>,
+    ) -> Option<Outcome<'m, Option<Head>>> {
         let own_input = record.as_ref().map_or(input, |record| input.with_record(record));
-        let rendered =
-            render_uri(self.resolver, template.id(), own_input).map(|id| id.map(|id| entity_head(self.resolver, template, id, own_input, self.losses)));
-        match rendered {
-            Ok(Some(head)) => Some(Outcome::Entity(Identified { template, record, head })),
+        let own_input = item.as_ref().map_or(own_input, |(_, item)| own_input.with_item(item));
+        match render_uri(self.resolver, template.id(), own_input) {
+            Ok(Some(id)) => Some(Outcome::Entity(Identified { template, record, item, id }, None)),
             Ok(None) if template.declarer().is_some() => None,
             Ok(None) => Some(Outcome::Failed(
                 IdError::Absent {
-                    // The error owns the type name past the record it was met on.
+                    // The error owns the type name and label past the record it was met on.
                     entity_type: template.entity_type().clone(),
+                    label: template.label().clone(),
                     namespaces: template.id().namespaces(),
                 }
                 .into(),
@@ -195,7 +258,7 @@ impl RecordExpansion<'_> {
     /// The outcome of `template` failing with `error`: one its declaring relationship answers for
     /// when it is a mapping format v4 synthetic entity whose template failed to render, and the
     /// failure itself otherwise.
-    fn failed(template: &CompiledEntityTemplate, error: IdError) -> Outcome<'_> {
+    fn failed<H>(template: &CompiledEntityTemplate, error: IdError) -> Outcome<'_, H> {
         match (template.declarer(), error) {
             (Some(declarer), IdError::Template(error)) => Outcome::Declared {
                 relationship: declarer.relationship(),
@@ -206,51 +269,65 @@ impl RecordExpansion<'_> {
         }
     }
 
-    /// The entity `template` produces as `head` is written as, read from its own `record` or else
-    /// from `source`, with the objects of its relationships rendered against the identifiers `ids` of
-    /// the record's entities, or why it is not written.
-    fn written<'m>(
-        &self,
-        template: &'m Arc<CompiledEntityTemplate>,
-        record: Option<JsonValue>,
-        head: EntityHead,
-        source: &JsonValue,
-        ids: &EntityIds,
-    ) -> Result<Written<'m>, ExpanderError> {
-        let input = TemplateInput::new(record.as_ref().unwrap_or(source), self.variables).with_ids(ids);
+    /// The entity `entity` is written as under `head`, read from its own record or else from the
+    /// record `input` reads, with the objects of its relationships rendered against the identifiers
+    /// `ids` of the record's entities, or why it is not written.
+    fn written<'m>(&self, entity: Identified<'m>, head: EntityHead, input: TemplateInput<'_>, ids: &EntityIds) -> Result<Written<'m>, ExpanderError> {
+        let site = reads_entities(entity.template).then(|| {
+            // The rendering owns its site, which a lost link or object keeps past the template.
+            EntitySite::new(entity.template.label().clone(), entity.item.as_ref().map(|(position, _)| *position))
+        });
         let objects = ObjectRendering {
             resolver: self.resolver,
-            input,
-            holder: &head.id,
+            input: entity.input(input).with_ids(ids),
+            holder: &entity.id,
+            site,
             losses: self.losses,
         }
-        .objects(template)?;
+        .objects(entity.template)?;
+        let bindings = if reads_entities(entity.template) {
+            RecordBindings::new(
+                entity.template.binding_reads(),
+                ids,
+                entity.item.as_ref().map(|(position, item)| (*position, item)),
+            )
+        } else {
+            RecordBindings::none()
+        };
         Ok(Written {
-            template,
-            record,
+            template: entity.template,
+            record: entity.record,
+            id: entity.id,
             head,
             objects,
+            bindings,
         })
     }
 }
 
+/// Whether `template`'s templates read the `ids` and `item` namespaces, as every mapping format v5
+/// template does.
+fn reads_entities(template: &CompiledEntityTemplate) -> bool {
+    template.id().namespaces().reads_entities()
+}
+
 /// The identifiers of the entities the record produces, keyed by the label of each template: one
-/// for a template without `each`, the list of its items' for one with it.
-fn produced_ids(outcomes: &[Outcome<'_>]) -> EntityIds {
+/// for a template without `each`, the list of its items' for one with it, in the order of the items.
+/// An entity whose head failed to resolve is left out, as one only a mapping format v4 template has
+/// resolved by now.
+fn produced_ids(outcomes: &[Outcome<'_, Option<Head>>]) -> EntityIds {
     let mut produced: Vec<(&EntityLabel, ProducedIdentifiers<'_>)> = Vec::new();
     for outcome in outcomes {
-        let Outcome::Entity(Identified { template, head: Ok(head), .. }) = outcome else {
+        let Outcome::Entity(entity, None | Some(Ok(_))) = outcome else {
             continue;
         };
-        let label = template.label();
-        if template.each().is_none() {
-            produced.push((label, ProducedIdentifiers::One(&head.id)));
-        } else if let Some((known, ProducedIdentifiers::Each(ids))) = produced.last_mut()
-            && *known == label
-        {
-            ids.push(&head.id);
+        let (label, id) = (entity.template.label(), &entity.id);
+        if entity.template.each().is_none() {
+            produced.push((label, ProducedIdentifiers::One(id)));
+        } else if let Some((_, ProducedIdentifiers::Each(ids))) = produced.iter_mut().find(|(known, _)| *known == label) {
+            ids.push(id);
         } else {
-            produced.push((label, ProducedIdentifiers::Each(vec![&head.id])));
+            produced.push((label, ProducedIdentifiers::Each(vec![id])));
         }
     }
     EntityIds::new(produced)
@@ -258,20 +335,20 @@ fn produced_ids(outcomes: &[Outcome<'_>]) -> EntityIds {
 
 /// The identifier of each written entity whose template a failed mapping format v4 synthetic
 /// entity names as its declaring entity, keyed by that template's label.
-fn declaring_holders(outcomes: &[Outcome<'_>]) -> Vec<(EntityLabel, NgsiLdUri)> {
+fn declaring_holders(outcomes: &[Outcome<'_, Head>]) -> Vec<(EntityLabel, NgsiLdUri)> {
     outcomes
         .iter()
         .filter_map(|outcome| match outcome {
             Outcome::Declared { entity, .. } => Some(*entity),
-            Outcome::Entity(_) | Outcome::Failed(_) => None,
+            Outcome::Entity(..) | Outcome::Failed(_) => None,
         })
         .filter_map(|declaring| {
             outcomes.iter().find_map(|outcome| match outcome {
-                Outcome::Entity(Identified { template, head: Ok(head), .. }) if template.label() == declaring && template.each().is_none() => {
+                Outcome::Entity(entity, Ok(_)) if entity.template.label() == declaring && entity.template.each().is_none() => {
                     // The holder is kept past the outcomes it is found among, which become fragments.
-                    Some((declaring.clone(), head.id.clone()))
+                    Some((declaring.clone(), entity.id.clone()))
                 }
-                Outcome::Entity(_) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
+                Outcome::Entity(..) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
             })
         })
         .collect()

@@ -7,6 +7,7 @@ use cassiopeia_mapping::{
     template::{resolver::TemplateResolver, run_variables::RunVariables, runner::TemplateRunner},
 };
 use cassiopeia_mapping_v4::read::compile;
+use cassiopeia_mapping_v5::read::compile as compile_v5;
 use serde_json::{Map, Value};
 use std::{path::Path, sync::Arc};
 
@@ -101,6 +102,16 @@ pub(crate) fn expander_with_vars(document: &str, vars: Map<String, Value>) -> Ex
 
     ExpanderUnderTest {
         expander: GenericExpander::new(MappingRouter::Single(mapping), resolver, RunVariables::new(vars)),
+        losses: ExpansionLosses::new(),
+    }
+}
+
+/// An expander for the mapping format v5 `document`, running without variables.
+pub(crate) fn v5_expander(document: &str) -> ExpanderUnderTest {
+    let mut runner = TemplateRunner::new();
+    let (mapping, _) = compile_v5(document, Path::new(ORIGIN), &mut runner).unwrap();
+    ExpanderUnderTest {
+        expander: GenericExpander::new(MappingRouter::Single(Arc::new(mapping)), runner.resolver(), RunVariables::none()),
         losses: ExpansionLosses::new(),
     }
 }

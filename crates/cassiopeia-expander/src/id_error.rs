@@ -1,4 +1,7 @@
-use cassiopeia_mapping::template::{error::TemplateError, template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure};
+use cassiopeia_mapping::{
+    document::entity_label::EntityLabel,
+    template::{error::TemplateError, template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure},
+};
 use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 use thiserror::Error;
 
@@ -7,10 +10,13 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum IdError {
     /// The identifier renders nothing, so no entity is named.
-    #[error("The identifier resolved for a '{entity_type}' entity is empty, so {}", absent_consequence(*namespaces))]
+    #[error("{}", absent_message(entity_type, label, *namespaces))]
     Absent {
         /// The entity type the identifier was meant to name.
         entity_type: EntityTypes,
+        /// The label of the entity template whose identifier rendered nothing, which a mapping
+        /// format v5 failure is told apart by.
+        label: EntityLabel,
         /// The namespaces the identifier's template reads, which say how the identifier is made: a
         /// mapping format v4 identity mints a URN, a mapping format v5 `id` names the URI itself.
         namespaces: TemplateNamespaces,
@@ -35,11 +41,13 @@ pub enum IdError {
 }
 
 /// What an identifier that renders nothing costs, said the way the format the template reading
-/// `namespaces` is written in makes identifiers.
-const fn absent_consequence(namespaces: TemplateNamespaces) -> &'static str {
+/// `namespaces` is written in makes identifiers: a mapping format v4 failure names the entity type,
+/// and a mapping format v5 one the entity template, so the failures of two templates of one type
+/// are reported apart.
+fn absent_message(entity_type: &EntityTypes, label: &EntityLabel, namespaces: TemplateNamespaces) -> String {
     match namespaces {
-        TemplateNamespaces::V4 => "no URN can be minted",
-        TemplateNamespaces::Entities => "it names no entity",
+        TemplateNamespaces::V4 => format!("The identifier resolved for a '{entity_type}' entity is empty, so no URN can be minted"),
+        TemplateNamespaces::Entities => format!("The `id` of the entity template '{label}' resolved to nothing, so it names no '{entity_type}' entity"),
     }
 }
 
@@ -66,7 +74,10 @@ impl IdError {
 #[cfg(test)]
 mod tests {
     use crate::id_error::IdError;
-    use cassiopeia_mapping::template::{template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure};
+    use cassiopeia_mapping::{
+        document::entity_label::EntityLabel,
+        template::{template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure},
+    };
     use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, invalid_uri::InvalidUri, name::NameBuf};
     use pretty_assertions::assert_eq;
 
@@ -89,6 +100,7 @@ mod tests {
         let entity_type = EntityTypes::from(NameBuf::new("Station").unwrap());
         let absent = |namespaces| IdError::Absent {
             entity_type: entity_type.clone(),
+            label: EntityLabel::new("station").unwrap(),
             namespaces,
         };
 
@@ -98,7 +110,7 @@ mod tests {
         );
         assert_eq!(
             absent(TemplateNamespaces::Entities).to_string(),
-            "The identifier resolved for a 'Station' entity is empty, so it names no entity"
+            "The `id` of the entity template 'station' resolved to nothing, so it names no 'Station' entity"
         );
     }
 }

@@ -1,6 +1,6 @@
 use crate::{
     reader::Reader,
-    template_text::{ItemScope, template, uri_template},
+    template_text::{TemplateRole, template, uri_template},
 };
 use cassiopeia_mapping::{
     document::{item_source::ItemSource, object_list_declaration::ObjectListDeclaration, relationship_objects::RelationshipObjects, template_form::Written},
@@ -22,7 +22,7 @@ pub(crate) fn read_object(reader: &Reader<'_>, path: &DeclarationPath, value: Js
         JsonValue::Array(items) => uri_templates(reader, path, items).map(RelationshipObjects::List),
         single @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Object(_)) => {
             let text = reader.text(path, single)?;
-            Ok(RelationshipObjects::One(uri_template(reader, path, text, ItemScope::Outside)?))
+            Ok(RelationshipObjects::One(uri_template(reader, path, text, TemplateRole::Member)?))
         }
     }
 }
@@ -37,7 +37,7 @@ pub(crate) fn read_object(reader: &Reader<'_>, path: &DeclarationPath, value: Js
 /// array.
 pub(crate) fn read_object_list(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue) -> Result<ObjectListDeclaration<Written>> {
     match value {
-        JsonValue::String(text) => Ok(ObjectListDeclaration::Template(uri_template(reader, path, text, ItemScope::Outside)?)),
+        JsonValue::String(text) => Ok(ObjectListDeclaration::Template(uri_template(reader, path, text, TemplateRole::Member)?)),
         JsonValue::Array(items) => uri_templates(reader, path, items).map(ObjectListDeclaration::Elements),
         JsonValue::Object(mut element) => {
             let each = element
@@ -50,9 +50,9 @@ pub(crate) fn read_object_list(reader: &Reader<'_>, path: &DeclarationPath, valu
                 return Err(reader.refuse(&path.key(key), RefusalReason::ObjectListElementKey));
             }
             let each_path = path.key("each");
-            let items = template(reader, &each_path, reader.text(&each_path, each)?, ItemScope::Outside)?;
+            let items = template(reader, &each_path, reader.text(&each_path, each)?, TemplateRole::Member)?;
             let object_path = path.key("object");
-            let object = uri_template(reader, &object_path, reader.text(&object_path, object)?, ItemScope::EachObject)?;
+            let object = uri_template(reader, &object_path, reader.text(&object_path, object)?, TemplateRole::EachObject)?;
             Ok(ObjectListDeclaration::Each {
                 items: ItemSource::Template(items),
                 object,
@@ -75,7 +75,7 @@ fn uri_templates(reader: &Reader<'_>, path: &DeclarationPath, items: Vec<JsonVal
         .map(|(index, item)| {
             let item_path = path.element(index);
             let text = reader.text(&item_path, item)?;
-            uri_template(reader, &item_path, text, ItemScope::Outside)
+            uri_template(reader, &item_path, text, TemplateRole::Member)
         })
         .collect::<Result<Vec<UriTemplate>>>()?;
     Vec1::try_from_vec(templates).map_err(|_| reader.refuse(path, RefusalReason::EmptyObjects))

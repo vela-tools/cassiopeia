@@ -1,5 +1,5 @@
 use crate::{attribute::instance_selection::InstanceSelection, dropped_attributes::DroppedAttributes};
-use cassiopeia_ir::{entity_relationships::EntityRelationships, metadata::EntityMetadata};
+use cassiopeia_ir::{entity_relationships::EntityRelationships, entity_site::EntitySite, metadata::EntityMetadata, sited::Sited};
 use cassiopeia_mapping::{
     declaration_trail::DeclarationTrail,
     template::{resolver::TemplateResolver, template_input::TemplateInput},
@@ -33,6 +33,9 @@ pub(crate) struct ResolutionContext<'a> {
     /// Where a refused conversion, and a null left out of a value, is recorded, shared by every
     /// context of the batch.
     pub(crate) dropped: &'a DroppedAttributes,
+    /// The entity of a mapping format v5 document the declarations resolved here belong to, which a
+    /// loss names them beneath, or `None` for a mapping format v4 document.
+    pub(crate) site: Option<&'a EntitySite>,
     /// How deep into nested attribute declarations this context sits.
     pub(crate) depth: usize,
     /// The declarations holding the ones this context resolves, or `None` at the top level, so a
@@ -51,6 +54,7 @@ impl<'a> ResolutionContext<'a> {
         resolver: &'a TemplateResolver,
         relationships: &'a EntityRelationships,
         dropped: &'a DroppedAttributes,
+        site: Option<&'a EntitySite>,
         metadata: Option<&'a mut EntityMetadata>,
     ) -> ResolutionContext<'a> {
         ResolutionContext {
@@ -58,6 +62,7 @@ impl<'a> ResolutionContext<'a> {
             resolver,
             relationships,
             dropped,
+            site,
             depth: 0,
             owners: None,
             instances: InstanceSelection::All,
@@ -79,6 +84,7 @@ impl<'a> ResolutionContext<'a> {
             resolver: self.resolver,
             relationships: self.relationships,
             dropped: self.dropped,
+            site: self.site,
             depth: self.depth + 1,
             owners: self.owners,
             instances: self.instances,
@@ -94,6 +100,7 @@ impl<'a> ResolutionContext<'a> {
             resolver: self.resolver,
             relationships: self.relationships,
             dropped: self.dropped,
+            site: self.site,
             depth: self.depth,
             owners: Some(owner),
             instances: self.instances,
@@ -101,9 +108,18 @@ impl<'a> ResolutionContext<'a> {
         }
     }
 
-    /// The path of the declaration `name`, resolved in this context.
-    pub(crate) fn path_of(&self, name: &NameBuf) -> AttributePath {
-        DeclarationTrail::path_of(self.owners, name)
+    /// The path of the declaration `name`, resolved in this context, named beneath the entity this
+    /// context resolves.
+    pub(crate) fn path_of(&self, name: &NameBuf) -> Sited<AttributePath> {
+        self.sited(DeclarationTrail::path_of(self.owners, name))
+    }
+
+    /// The declaration `declaration`, named beneath the entity this context resolves, for a loss to
+    /// file it under.
+    pub(crate) fn sited<K>(&self, declaration: K) -> Sited<K> {
+        // A loss outlives the template and record the site was read from; this runs only for a
+        // declaration that lost something.
+        Sited::new(self.site.cloned(), declaration)
     }
 
     /// The top-level attribute the declarations this context resolves are held beneath, or `None`
@@ -144,7 +160,7 @@ mod tests {
         let dropped = DroppedAttributes::new();
         let context = ResolutionContext {
             owners,
-            ..ResolutionContext::new(TemplateInput::new(&record, &variables), &resolver, &relationships, &dropped, None)
+            ..ResolutionContext::new(TemplateInput::new(&record, &variables), &resolver, &relationships, &dropped, None, None)
         };
 
         context.root_attribute().map(ToString::to_string)

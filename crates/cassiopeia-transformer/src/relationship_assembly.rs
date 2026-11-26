@@ -1,9 +1,9 @@
 use crate::{
     attribute_builder::{build_list_relationship, build_relationship, list_relationship_instance, relationship_instance},
     distinct_instances::{distinct_instances, renders_datasets},
+    entity_losses::EntityLosses,
     metadata::transform_metadata,
     qualifier_cache::QualifierCache,
-    qualifier_losses::QualifierLosses,
 };
 use cassiopeia_ir::{
     metadata::EntityMetadata,
@@ -33,7 +33,7 @@ pub(crate) fn build_single_relationship(
     relationships: &mut Relationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<NgsiLdAttributeWrapper> {
     let objects = written_objects(declared.object(), relationships.swap_remove(name.as_str())?)?;
     let meta = transform_metadata(metadata, name, None, cache, losses)?;
@@ -63,7 +63,7 @@ pub(crate) fn build_list_relationship_attribute(
     relationships: &mut Relationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<NgsiLdAttributeWrapper> {
     let objects = relationships.swap_remove(name.as_str())?;
     if objects.is_empty() {
@@ -89,7 +89,7 @@ pub(crate) fn build_multi_instance_relationship(
     instance_relationships: &mut InstanceRelationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<NgsiLdAttributeWrapper> {
     let per_instance = instance_relationships.swap_remove(name.as_str())?;
     let instances = per_instance
@@ -132,7 +132,7 @@ pub(crate) fn build_multi_instance_list_relationship(
     instance_relationships: &mut InstanceRelationships,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<NgsiLdAttributeWrapper> {
     let per_instance = instance_relationships.swap_remove(name.as_str())?;
     let instances = per_instance

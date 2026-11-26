@@ -68,7 +68,7 @@ An entity template is written the way the entity is: `id`, `type`, and the attri
 
 Cassiopeia applies the mapping once to each record. If the source contains several records, it resolves the resulting fragments into entities.
 
-When several records of one mapping resolve to the same entity, Cassiopeia keeps one record for the mapping, by a rule that depends on whether the mapping is temporal. A mapping without `observedAt` merges its records field by field: a field that only some of the records hold is taken from them, and a field the records disagree on keeps the value of the first record in the source that holds it, the others are discarded, and the run reports `resolver-records-merged`. When several inputs of the manifest share the mapping, a field their records disagree on keeps the value of the first input in the manifest that holds it, and within that input of its first record that holds it, whichever input the run finishes reading first; the warning counts the records of every input. When several mappings contribute to the same entity and declare an attribute of the same name, the attribute is taken whole from the first mapping in the manifest whose record gives it a value, with that mapping's declaration and sub-attributes, and the other mappings' declarations of that name add nothing to it; inputs that read one mapping file with different `vars` count as separate mappings here, and a relationship keeps the objects every mapping gives it, with the declaration and sub-attributes of the first mapping that declares it. A temporal mapping keeps each attribute from the record with its latest `observedAt`, as ETSI GS CIM 009 v1.9.1 clause 4.5.5.3 resolves an attribute observed several times, and each attribute without an `observedAt` of its own from the newest record, the one whose latest `observedAt` over all its attributes and sub-attributes is the latest; of two records that name the same time, the one later in the source is kept. The instances of a [multi-attribute](#carry-several-instances-under-one-name) are ranked one by one, each by its own `observedAt`, and an attribute's sub-attributes are kept with it. A record whose value for an attribute is missing still takes part: when it is the latest, the attribute is left out, as it is from that record. Times are compared as the instants they name, read as a `DateTime` value is read (see [Read dates and times](#read-dates-and-times)) and converted to UTC. A record whose `observedAt` is missing, does not read as a time, or fails to render ranks below every record whose `observedAt` reads. Both rules follow the order of the inputs in the manifest, then the order in which each input lists its records, so every run over the same inputs keeps the same values, whichever entity store it uses. The objects the records give a relationship are joined in the order of the source instead of ranked (see [Relationship](#relationship) and [ListRelationship](#listrelationship)). A run that keeps the whole series merges nothing (see [Temporal output](output.md#temporal-output)).
+When several records of one mapping resolve to the same entity, Cassiopeia keeps one record for the mapping, by a rule that depends on whether the mapping is temporal. A mapping without `observedAt` merges its records field by field: a field that only some of the records hold is taken from them, and a field the records disagree on keeps the value of the first record in the source that holds it, the others are discarded, and the run reports `resolver-records-merged`. What an attribute reads of `ids` and `item` (see [Link the entities of a record](#link-the-entities-of-a-record)) is what its own record gave, so it merges by the same rule, and a disagreement is named by the path the attribute reads it through, such as `ids.operator` or `item.code`. When several inputs of the manifest share the mapping, a field their records disagree on keeps the value of the first input in the manifest that holds it, and within that input of its first record that holds it, whichever input the run finishes reading first; the warning counts the records of every input. When several mappings contribute to the same entity and declare an attribute of the same name, the attribute is taken whole from the first mapping in the manifest whose record gives it a value, with that mapping's declaration and sub-attributes, and the other mappings' declarations of that name add nothing to it; inputs that read one mapping file with different `vars` count as separate mappings here, and a relationship keeps the objects every mapping gives it, with the declaration and sub-attributes of the first mapping that declares it. A temporal mapping keeps each attribute from the record with its latest `observedAt`, as ETSI GS CIM 009 v1.9.1 clause 4.5.5.3 resolves an attribute observed several times, and each attribute without an `observedAt` of its own from the newest record, the one whose latest `observedAt` over all its attributes and sub-attributes is the latest; of two records that name the same time, the one later in the source is kept. The instances of a [multi-attribute](#carry-several-instances-under-one-name) are ranked one by one, each by its own `observedAt`, and an attribute's sub-attributes are kept with it. A record whose value for an attribute is missing still takes part: when it is the latest, the attribute is left out, as it is from that record. Times are compared as the instants they name, read as a `DateTime` value is read (see [Read dates and times](#read-dates-and-times)) and converted to UTC. A record whose `observedAt` is missing, does not read as a time, or fails to render ranks below every record whose `observedAt` reads. Both rules follow the order of the inputs in the manifest, then the order in which each input lists its records, so every run over the same inputs keeps the same values, whichever entity store it uses. The objects the records give a relationship are joined in the order of the source instead of ranked (see [Relationship](#relationship) and [ListRelationship](#listrelationship)). A run that keeps the whole series merges nothing (see [Temporal output](output.md#temporal-output)).
 
 ## The document shape
 
@@ -89,6 +89,7 @@ An entity template holds these keys:
 
 | Key | Required | Value |
 | --- | --- | --- |
+| `each` | no | A template whose value is the list the template produces one entity per item of (see [Produce one entity per item](#produce-one-entity-per-item)). |
 | `id` | yes | A URI template naming the entity (see [Choose the entity identity](#choose-the-entity-identity)). |
 | `type` | yes | A type name, an IRI, or an array of them (see [Name the entity type](#name-the-entity-type)). |
 | `scope` | no | A template, or an array of templates (see [Assign scopes](#assign-scopes)). |
@@ -97,9 +98,9 @@ An entity template holds these keys:
 
 Input paths, output destinations, validation policy, schedules, the `@context`, and the JSON Schema an entity is validated against do not belong in this document. Set them on the command line or in a manifest. The schema convention looks a type up by its name (see [Where schemas come from](validation.md#where-schemas-come-from)).
 
-Format v5 does not yet read a Smart Data Model name, produce one entity per item of a list, or let one entity's attributes read the identifiers of the record's other entities. A mapping that needs one of them is written in [format v4](mapping-v4.md) for now. An entity template that declares `dataModel` or `each` does not load, and a template that reads `ids`, `let`, or `request` does not load either, since format v5 reserves those names (see [Template namespaces](templates.md#template-namespaces)).
+Format v5 does not yet read a Smart Data Model name. A mapping that needs one is written in [format v4](mapping-v4.md) for now. An entity template that declares `dataModel` does not load, and a template that reads `let` or `request` does not load either, since format v5 reserves those names (see [Template namespaces](templates.md#template-namespaces)).
 
-Several entity templates in one document each produce their own entity from every record. An entity whose `id` resolves to nothing for a record is not produced; the record's other entities are.
+Several entity templates in one document each produce their own entity from every record, and each reads the identifiers the record gives the others (see [Link the entities of a record](#link-the-entities-of-a-record)). An entity whose `id` resolves to nothing for a record is not produced, and the run warns under `expander-id-absent`, once per entity template; the record's other entities are produced.
 
 ## Choose the entity identity
 
@@ -167,6 +168,119 @@ ticket: {
 ~~~
 
 The value is read as a `DateTime` is (see [Read dates and times](#read-dates-and-times)). It keeps every rule of format v4 (see [Set an expiry](mapping-v4.md#set-an-expiry) there): an absent value gives no `expiresAt`, text that reads as no instant costs the entity its expiry under `expander-expires-at-unreadable`, a template that fails to render keeps the entity from being written under `expander-expires-at-unresolvable`, and the simplified representation leaves the member out.
+
+## Link the entities of a record
+
+A record often describes more than one thing: a flight, the organization that operates it, and the aircraft models it uses. Each is an entity template of its own, and a template reads the identifier the record gives another entity as `{{ ids.<label> }}`, so a relationship links to it without repeating its `id`:
+
+~~~json5
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:Station:{{ station_id }}",
+            type: "Station",
+            operator: { type: "Relationship", object: "{{ ids.operator }}" },
+        },
+        operator: {
+            id: "urn:ngsi-ld:Organization:{{ operator_id }}",
+            type: "Organization",
+            operates: { type: "ListRelationship", objectList: "{{ ids.station }}" },
+        },
+    },
+}
+~~~
+
+`ids.<label>` holds what the record gives the entity of that label:
+
+| The labelled entity | `ids.<label>` |
+| --- | --- |
+| has no `each`, and its `id` resolved | its identifier |
+| has no `each`, and its `id` resolved to nothing or failed | nothing |
+| has `each` | the identifiers of its items, as a list, in item order, without the items whose `id` resolved to nothing; nothing when that leaves none |
+
+- Every template but an `id` and an `each` reads any label, its own included. An `id` or an `each` that reads `ids` does not load, naming the label, and neither does a template that reads a label the document does not declare.
+- `object: "{{ ids.operator }}"` is a whole-expression URI template, so the identifier is used as it is, not encoded again (see [URI templates](templates.md#uri-templates)).
+- A link to an entity the record does not produce resolves to nothing, so it is left out by the rule of the member that reads it, with no warning of its own: a relationship whose objects all resolve to nothing is left out, and the entity is still written.
+- NGSI-LD has a producer link entities by identifier: the `entity` and `entityList` members that hold a related entity inline are written only by a broker answering a linked entity retrieval (ETSI GS CIM 009 v1.9.1 clause 4.5.23.2, Tables 5.2.6-2 and 5.2.37-2).
+
+For each record, Cassiopeia resolves every `each`, then every `id`, gathers the identifiers into `ids`, and then resolves every scope, `expiresAt`, and attribute, which may all read `ids`. Records that give one identifier merge as records always do (see [Start with the result](#start-with-the-result)), so a `ListRelationship` that several records contribute to, such as `operates` above, joins its objects as a union in the order of the source.
+
+## Produce one entity per item
+
+`each` on an entity template produces one entity per item of a list. Every template of the entity, its `id` included, reads the current item as `{{ item }}`, and an item that is an object by path, such as `{{ item.code }}`; `{{ this }}` is still the whole record:
+
+~~~json5
+models: {
+    each: "{{ equipment | tokens }}",
+    id: "urn:ngsi-ld:AircraftModel:{{ item }}",
+    type: "AircraftModel",
+    code: { value: "{{ item }}" },
+},
+~~~
+
+- `each` is a template. An array gives its items, text that reads as a JSON array gives the items it encodes, and any other present value is one item, so text is never split implicitly: split it with a filter such as [`tokens`](templates.md#tokens). A missing, null, or empty value, or an empty array, gives no entity. A `null` item is skipped.
+- An `id` can combine the record and the item, as in `urn:ngsi-ld:Sensor:{{ station_id }}-{{ item.ch }}`.
+- Two items that give one identifier merge into one entity, as two records do.
+- An item whose `id` resolves to nothing is not produced, under `expander-id-absent`; the other items are. An `each` that fails to render produces no entity of that template for the record, under `expander-each-unresolvable`, and the record's other entities are produced.
+- A warning about an attribute of such an entity names the item by its position in the list, counted from 1: `models[2].code` is the attribute `code` of the entity the second item produced. A warning about any other format v5 attribute names its entity template the same way, as `flight.delay`.
+- No attribute can be named `each`, which is a directive of the entity template, and `each` itself reads neither `item` nor `ids`.
+
+This mapping writes a flight, its operator, and one entity per aircraft model it lists, each to the output of its type:
+
+~~~json5
+{
+    version: "v5",
+    entities: {
+        flight: {
+            id: "urn:ngsi-ld:Flight:{{ flight_no }}-{{ date }}",
+            type: "Flight",
+            operator: { type: "Relationship", object: "{{ ids.operator }}", objectType: "Organization" },
+            aircraftModels: { type: "ListRelationship", objectList: "{{ ids.models }}", objectType: "AircraftModel" },
+        },
+        operator: {
+            id: "urn:ngsi-ld:Organization:{{ operator_id }}",
+            type: "Organization",
+            name: { value: "{{ operator_name }}" },
+        },
+        models: {
+            each: "{{ equipment | tokens }}",
+            id: "urn:ngsi-ld:AircraftModel:{{ item }}",
+            type: "AircraftModel",
+            code: { value: "{{ item }}" },
+        },
+    },
+}
+~~~
+
+For the record `{ "flight_no": "ZZ 271", "date": "2026-11-12", "operator_id": "ZZ", "operator_name": "Example Air", "equipment": "E95 DH4" }`, it writes four entities:
+
+~~~json
+{
+    "id": "urn:ngsi-ld:Flight:ZZ%20271-2026-11-12",
+    "type": "Flight",
+    "operator": { "type": "Relationship", "object": "urn:ngsi-ld:Organization:ZZ", "objectType": "Organization" },
+    "aircraftModels": {
+        "type": "ListRelationship",
+        "objectList": [{ "object": "urn:ngsi-ld:AircraftModel:E95" }, { "object": "urn:ngsi-ld:AircraftModel:DH4" }],
+        "objectType": "AircraftModel"
+    }
+}
+~~~
+
+~~~json
+{ "id": "urn:ngsi-ld:Organization:ZZ", "type": "Organization", "name": { "type": "Property", "value": "Example Air" } }
+~~~
+
+~~~json
+{ "id": "urn:ngsi-ld:AircraftModel:E95", "type": "AircraftModel", "code": { "type": "Property", "value": "E95" } }
+~~~
+
+~~~json
+{ "id": "urn:ngsi-ld:AircraftModel:DH4", "type": "AircraftModel", "code": { "type": "Property", "value": "DH4" } }
+~~~
+
+A source whose records describe entities of several types declares one entity template per type: `type` and `objectType` are written as declared, never from a template.
 
 ## Map an attribute
 
@@ -449,7 +563,7 @@ servedBy: {
 ~~~
 
 - A whole-expression template, alone or as one element of an `objectList` array, gives one object per item of the list it resolves to. Text is never split into several objects; split it with a filter such as [`tokens`](templates.md#tokens).
-- In the `each` form, `each` resolves to a list, and `object` is rendered once per item, with the item as `{{ item }}`. `item` is read nowhere else, and a template that reads it anywhere else stops the mapping from loading.
+- In the `each` form, `each` gives its items by the rule of an entity template's `each` (see [Produce one entity per item](#produce-one-entity-per-item)), and `object` is rendered once per item, with the item as `{{ item }}`, which there is the element's item even inside an entity template with `each`.
 - An element that resolves to nothing is left out, and with none left the relationship is left out. An element that is no absolute URI is left out under `expander-object-not-a-uri`, and one into which a boolean, an array, or an object is inserted under `expander-uri-value-not-text`.
 - When several records resolve to the same entity, their objects are joined as a union in the order of the source: each object appears once, at the place of the earliest record that names it.
 

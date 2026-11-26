@@ -96,6 +96,7 @@ impl EntityStore for RedbSeriesEntityStore {
                 let FragmentWrite {
                     base_id,
                     source_data,
+                    bindings,
                     position,
                     mapping_id,
                     scope,
@@ -107,6 +108,7 @@ impl EntityStore for RedbSeriesEntityStore {
                 let stored = StoredObservation {
                     mapping_id,
                     data: source_data,
+                    bindings,
                     expires_at: MappingExpiry::first(expires_at),
                 };
                 let bytes = rmp_serde::to_vec(&stored)?;
@@ -167,6 +169,7 @@ impl EntityStore for RedbSeriesEntityStore {
             units.push(smallvec![AssembledFragment {
                 mapping_id: stored.mapping_id,
                 data: stored.data,
+                bindings: stored.bindings,
                 observed: None,
                 // Every observation is kept on its own, so each stands for exactly one record and
                 // has nothing to disagree with.
@@ -247,6 +250,7 @@ mod tests {
                 FragmentWrite,
                 tests::{
                     READS_EVERYTHING,
+                    assert_hands_bindings_back_with_their_record,
                     assert_hands_ids_on_in_order_of_their_first_records,
                     assert_joins_expiries_across_mappings,
                     assert_merges_scopes_per_id,
@@ -259,12 +263,18 @@ mod tests {
         mapping_id::MappingId,
         test_order::{ReadsEverything, next_batch, next_position},
     };
+    use cassiopeia_mapping::template::record_bindings::RecordBindings;
     use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
     fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
+    }
+
+    #[test]
+    fn the_bindings_of_a_record_come_back_with_it() {
+        assert_hands_bindings_back_with_their_record(&RedbSeriesEntityStore::new().unwrap());
     }
 
     #[test]
@@ -296,6 +306,7 @@ mod tests {
         FragmentWrite {
             base_id: base_id.clone(),
             source_data: data,
+            bindings: RecordBindings::none(),
             position: next_position(),
             batch: next_batch(),
             mapping_id: MappingId::new(1),

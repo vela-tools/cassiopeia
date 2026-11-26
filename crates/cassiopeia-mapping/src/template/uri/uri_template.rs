@@ -1,4 +1,4 @@
-use crate::template::{TemplateSource, template_namespaces::TemplateNamespaces, uri::uri_part::UriPart};
+use crate::template::{TemplateSource, binding_reads::BindingReads, template_namespaces::TemplateNamespaces, uri::uri_part::UriPart};
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use getset::{CopyGetters, Getters};
 use vec1::Vec1;
@@ -25,6 +25,33 @@ impl UriTemplate {
     #[must_use]
     pub const fn new(form: UriForm, namespaces: TemplateNamespaces) -> UriTemplate {
         UriTemplate { form, namespaces }
+    }
+
+    /// What the template reads of `ids` and `item`: nothing, unless its namespaces read them.
+    #[must_use]
+    pub fn binding_reads(&self) -> BindingReads {
+        let mut reads = BindingReads::nothing();
+        if !self.namespaces.reads_entities() {
+            return reads;
+        }
+        match &self.form {
+            UriForm::Literal(_) => {}
+            UriForm::Whole(source) | UriForm::Rendered(source) => reads.absorb(BindingReads::of_source(source.as_str())),
+            UriForm::Composite(parts) => {
+                for part in parts {
+                    match part {
+                        UriPart::Literal(_) => {}
+                        UriPart::Expression { template, .. } => reads.absorb(BindingReads::of_source(template.as_str())),
+                        UriPart::Section(section) => {
+                            for template in section.body() {
+                                reads.absorb(BindingReads::of_source(template.as_str()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        reads
     }
 }
 

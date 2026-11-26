@@ -80,6 +80,7 @@ impl EntityStore for DashMapLatestEntityStore {
         let FragmentWrite {
             base_id,
             source_data,
+            bindings,
             position,
             batch,
             mapping_id,
@@ -94,6 +95,7 @@ impl EntityStore for DashMapLatestEntityStore {
         // only the first record of an id pays for an owned key.
         let incoming = IncomingRecord {
             data: source_data,
+            bindings,
             position,
             batch,
             ranking,
@@ -206,6 +208,7 @@ mod tests {
                 tests::{
                     READS_EVERYTHING,
                     assert_expiry_follows_the_retained_record,
+                    assert_hands_bindings_back_with_their_record,
                     assert_hands_ids_on_in_order_of_their_first_records,
                     assert_joins_expiries_across_mappings,
                     assert_joins_inputs_in_the_order_of_the_manifest,
@@ -220,12 +223,18 @@ mod tests {
         mapping_id::MappingId,
         test_order::{ReadsEverything, next_batch, next_position},
     };
+    use cassiopeia_mapping::template::record_bindings::RecordBindings;
     use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
     fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
+    }
+
+    #[test]
+    fn the_bindings_of_a_record_come_back_with_it() {
+        assert_hands_bindings_back_with_their_record(&DashMapLatestEntityStore::new());
     }
 
     #[test]
@@ -272,6 +281,7 @@ mod tests {
         FragmentWrite {
             base_id: base_id.clone(),
             source_data: data,
+            bindings: RecordBindings::none(),
             position: next_position(),
             batch: next_batch(),
             mapping_id: MappingId::new(mapping),

@@ -9,7 +9,7 @@ use crate::{
     },
     observation_plan::ObservationPlan,
     source_reads::SourceReads,
-    template::{CompiledTemplate, uri::compiled_uri_template::CompiledUriTemplate},
+    template::{CompiledTemplate, binding_reads::BindingReads, uri::compiled_uri_template::CompiledUriTemplate},
 };
 use cassiopeia_ngsi_ld::{
     data_model::DataModel,
@@ -52,6 +52,9 @@ pub struct CompiledEntityTemplate {
     /// The top-level source keys the template's own templates read, and those its declaring
     /// relationship reads on its behalf.
     source_reads: SourceReads,
+    /// What the templates resolved once the entity's records are merged read of `ids` and `item`,
+    /// which each record keeps for them.
+    binding_reads: BindingReads,
     /// Whether any attribute declares a nested Relationship or `ListRelationship` sub-attribute,
     /// so the expander renders nested objects only for a template that has some (ETSI GS CIM 009
     /// v1.9.1 clause 4.5.2.2 with 4.5.3).

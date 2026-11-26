@@ -1,9 +1,9 @@
 use crate::{
     attribute_builder::build_sub_attribute,
     distinct_instances::{distinct_instances, renders_datasets},
+    entity_losses::EntityLosses,
     metadata::{MetadataSummary, transform_metadata},
     qualifier_cache::QualifierCache,
-    qualifier_losses::QualifierLosses,
 };
 use cassiopeia_ir::{attribute_content::AttributeContent, entity::AttributeValues, metadata::EntityMetadata, resolved_attribute::ResolvedAttribute};
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled};
@@ -28,7 +28,7 @@ pub(crate) fn build_multi_instance_attribute(
     values: &mut AttributeValues,
     metadata: Option<&EntityMetadata>,
     cache: &mut QualifierCache<'_>,
-    losses: &QualifierLosses,
+    losses: EntityLosses<'_>,
 ) -> Option<NgsiLdAttributeWrapper> {
     let items = match values.swap_remove(name.as_str())? {
         ResolvedAttribute::Instances(items) => items,
