@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunInput, STORES, entity_ids, run_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, STORES, entity_ids, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -75,7 +78,7 @@ fn a_nested_json_collection_maps_one_entity_per_item_reading_its_enclosing_items
             .unwrap();
         assert_eq!(u4["line"]["value"], "U4", "{store:?}: {u4:?}");
         assert_eq!(u4["countdown"]["value"], "2", "{store:?}: {u4:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -105,7 +108,7 @@ fn two_nested_json_collections_route_to_their_own_mappings_without_warning_for_t
         );
         let u1 = outcome.entities.iter().find(|entity| entity["id"] == "urn:ngsi-ld:Line:U1").unwrap();
         assert_eq!(u1["towards"]["value"], "Oberlaa", "{store:?}: {u1:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.warnings, 2 * V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -123,7 +126,7 @@ fn a_single_json_mapping_keeps_reading_an_envelope_under_the_lone_array_conventi
         );
 
         assert_eq!(entity_ids(&outcome), ["urn:ngsi-ld:Line:U1", "urn:ngsi-ld:Line:U4"], "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}");
     }
 }
 

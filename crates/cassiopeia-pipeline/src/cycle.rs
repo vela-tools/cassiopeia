@@ -6,9 +6,10 @@ use crate::{
     cycle_outcome::CycleOutcome,
     error::{PipelineError, Result},
     first_cycle::CycleOrder,
+    format_deprecation_report::report_deprecated_formats,
     input_config::InputConfig,
     mapping_finding_report::report_mapping_findings,
-    mapping_loading::load_mapping,
+    mapping_loading::{LoadedMapping, load_mapping},
     memory_sampler::MemorySampler,
     observer::{PipelineProgress, PipelineResult},
     phase1::CycleLane,
@@ -21,12 +22,7 @@ use cassiopeia_collector::sensorthings::unread_check::UnreadCheck;
 use cassiopeia_common::{telemetry::run::RunTelemetry, user_agent::UserAgent};
 use cassiopeia_expander::router::{CollectionRoutes, MappingRouter};
 use cassiopeia_manifest::mapping_binding::MappingBinding;
-use cassiopeia_mapping::{
-    compiled::compiled_mapping::CompiledMapping,
-    mapping_finding::MappingFinding,
-    template::runner::TemplateRunner,
-    value_type_agreement::check_value_types,
-};
+use cassiopeia_mapping::{compiled::compiled_mapping::CompiledMapping, template::runner::TemplateRunner, value_type_agreement::check_value_types};
 use cassiopeia_ngsi_ld::entity::context::ContextSource;
 use cassiopeia_value_type_expansion::value_type_expander::ValueTypeExpander;
 use indexmap::IndexMap;
@@ -100,11 +96,13 @@ impl Pipeline {
         // from an empty one, and dropping it removes every download however the attempt ends.
         let scratch = AttemptScratch::create(&self.config.temporary_folder, self.context.reporter)?;
         let mut cursors = self.cursors.start_cycle()?;
-        // A key a mapping declares without effect stays so for the whole run, so only the run's
-        // first cycle names it, before any record is read; the same cycle makes the run's one check
-        // for unread `MultiDatastreams`.
+        // The format a mapping is written in, and a key it declares without effect, stay so for the
+        // whole run, so only the run's first cycle names them, before any record is read; the same
+        // cycle makes the run's one check for unread `MultiDatastreams`.
         let unread_check = match self.first_cycle.claim() {
             CycleOrder::First => {
+                let formats = compiled.iter().map(|(path, loaded)| (path.as_path(), loaded.format));
+                telemetry.add_warnings(report_deprecated_formats(self.context.reporter, formats));
                 let findings = compiled.iter().map(|(path, loaded)| (path.as_path(), loaded.findings.as_slice()));
                 telemetry.add_warnings(report_mapping_findings(self.context.reporter, findings));
                 UnreadCheck::Due
@@ -186,14 +184,6 @@ impl Pipeline {
     }
 }
 
-/// A mapping file compiled for the run, with what reading it found.
-struct LoadedMapping {
-    /// Every entity template the document declares, compiled.
-    mapping: Arc<CompiledMapping>,
-    /// What reading the document found, reported once per run.
-    findings: Vec<MappingFinding>,
-}
-
 /// Builds the mapping router for one input's binding, compiling each distinct path once.
 fn build_router(binding: &MappingBinding, compiled: &mut IndexMap<PathBuf, LoadedMapping>, runner: &mut TemplateRunner) -> Result<MappingRouter> {
     match binding {
@@ -216,15 +206,9 @@ fn compile_mapping(compiled: &mut IndexMap<PathBuf, LoadedMapping>, runner: &mut
         return Ok(Arc::clone(&existing.mapping));
     }
 
-    let (mapping, findings) = load_mapping(path, runner)?;
-    let mapping = Arc::new(mapping);
-    compiled.insert(
-        path.to_path_buf(),
-        LoadedMapping {
-            mapping: Arc::clone(&mapping),
-            findings,
-        },
-    );
+    let loaded = load_mapping(path, runner)?;
+    let mapping = Arc::clone(&loaded.mapping);
+    compiled.insert(path.to_path_buf(), loaded);
     Ok(mapping)
 }
 

@@ -1,5 +1,6 @@
 use crate::end_to_end::{
     harness::{RunOutcome, RunSchemas, RunSetup, STORES, attempt_file_end_to_end, attempt_setup_end_to_end, entity_ids},
+    mapping_format_deprecation::{FORMAT_DEPRECATED, V4_DEPRECATION},
     sensorthings::{SERIES_OUTPUT, entity, fixture, instant_times},
 };
 use cassiopeia_common::store_kind::StoreKind;
@@ -71,7 +72,7 @@ fn a_thing_s_track_is_written_as_one_location_per_historical_location_beside_its
         assert_eq!(instant_times(&bus["location"]), TRACK_TIMES, "{store:?}");
         assert_eq!(values(&bus["pm10"]), [&json!(18.2), &json!(21.5), &json!(24.9)], "{store:?}");
         assert_eq!(instant_times(&bus["pm10"]), READING_TIMES, "{store:?}");
-        assert!(outcome.diagnostics.is_empty(), "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.codes(), [FORMAT_DEPRECATED], "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -101,7 +102,7 @@ fn historical_locations_that_give_no_record_are_reported_once_and_the_rest_are_w
             "{store:?}"
         );
         assert_eq!(reported[0].occurrences, 2, "{store:?}");
-        assert_eq!(outcome.warnings, 2, "{store:?}");
+        assert_eq!(outcome.warnings, 2 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -238,5 +239,5 @@ fn a_second_incremental_cycle_writes_the_historical_locations_added_since_the_fi
         ["2026-11-12T07:40:00Z", "2026-11-12T08:18:00Z"]
     );
     assert_eq!(server.thing_high_water(cursors.path()), Some(at("08:18")));
-    assert!(second.diagnostics.is_empty(), "{:?}", second.diagnostics);
+    assert_eq!(second.codes(), [FORMAT_DEPRECATED], "{:?}", second.diagnostics);
 }

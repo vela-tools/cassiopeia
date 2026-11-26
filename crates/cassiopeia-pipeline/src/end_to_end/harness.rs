@@ -151,6 +151,11 @@ pub(crate) struct RunOutcome {
 }
 
 impl RunOutcome {
+    /// The code of every diagnostic the run reported, in the order it reported them.
+    pub(crate) fn codes(&self) -> Vec<DiagnosticCode> {
+        self.diagnostics.iter().map(|diagnostic| diagnostic.code).collect()
+    }
+
     /// The diagnostics the run reported under `code`, in the order it reported them.
     pub(crate) fn coded(&self, code: DiagnosticCode) -> Vec<&RecordedDiagnostic> {
         self.diagnostics.iter().filter(|diagnostic| diagnostic.code == code).collect()

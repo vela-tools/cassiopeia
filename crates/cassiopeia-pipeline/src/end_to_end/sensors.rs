@@ -1,5 +1,6 @@
 use crate::end_to_end::{
     harness::{RunOutcome, RunSchemas, STORES, attempt_file_end_to_end, entity_ids},
+    mapping_format_deprecation::FORMAT_DEPRECATED,
     sensorthings::{entity, fixture},
 };
 use cassiopeia_common::store_kind::StoreKind;
@@ -80,11 +81,16 @@ fn a_station_without_a_pm10_sensor_links_no_device_and_writes_none() {
 }
 
 #[test]
-fn devices_without_a_schema_are_written_with_one_warning() {
+fn devices_without_a_schema_are_written_with_one_schema_absent_warning() {
     let outcome = run(StoreKind::DashMap);
 
     let absent = outcome.coded(DiagnosticCode::Schema(SchemaCode::Absent));
     assert_eq!(absent.len(), 1, "{:?}", outcome.diagnostics);
     assert!(absent[0].headline.contains("'Device'"), "{}", absent[0].headline);
-    assert_eq!(outcome.diagnostics.len(), 1, "{:?}", outcome.diagnostics);
+    assert_eq!(
+        outcome.codes(),
+        [FORMAT_DEPRECATED, DiagnosticCode::Schema(SchemaCode::Absent)],
+        "{:?}",
+        outcome.diagnostics
+    );
 }

@@ -21,6 +21,7 @@ pub mod error;
 mod factories;
 mod failure_code;
 mod first_cycle;
+mod format_deprecation_report;
 mod input_config;
 mod lane_failure;
 pub mod local_context_error;

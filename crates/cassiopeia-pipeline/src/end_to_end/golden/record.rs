@@ -1,5 +1,5 @@
 use crate::{end_to_end::harness::RunOutcome, error::PipelineError, test_reporter::RecordedDiagnostic};
-use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, schema_code::SchemaCode};
+use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, mapping_code::MappingCode, schema_code::SchemaCode};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 use std::{error::Error, fmt::Display, path::Path};
@@ -73,12 +73,15 @@ impl ViewRecord {
             chain
         });
 
-        // A case declares no schema, so every entity type it writes reports one; that says nothing
-        // about what the mapping wrote.
+        // A case declares no schema, so every entity type it writes reports one, and every case reads
+        // a mapping in format v4, so every run warns that the format is deprecated; neither says
+        // anything about what the mapping wrote.
         let mut diagnostics: Vec<ReportedDiagnostic> = outcome
             .diagnostics
             .into_iter()
-            .filter(|diagnostic| diagnostic.code != DiagnosticCode::Schema(SchemaCode::Absent))
+            .filter(|diagnostic| {
+                diagnostic.code != DiagnosticCode::Schema(SchemaCode::Absent) && diagnostic.code != DiagnosticCode::Mapping(MappingCode::FormatDeprecated)
+            })
             .map(|diagnostic| ReportedDiagnostic::new(diagnostic, placeholders))
             .collect();
         diagnostics.sort();

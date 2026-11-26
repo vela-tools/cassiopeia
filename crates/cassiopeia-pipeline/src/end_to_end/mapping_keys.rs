@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, STORES, attempt_inputs_end_to_end, entity_ids, run_csv_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, STORES, attempt_inputs_end_to_end, entity_ids, run_csv_end_to_end},
+    mapping_format_deprecation::{FORMAT_DEPRECATED, V4_DEPRECATION},
+};
 use cassiopeia_common::store_kind::StoreKind;
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, mapping_code::MappingCode};
 use pretty_assertions::assert_eq;
@@ -49,14 +52,15 @@ fn the_keys_a_mapping_declares_without_effect_warn_before_any_record_and_the_map
         assert_eq!(sensor["manufacturer"]["value"], "Acme", "{store:?}: {sensor}");
 
         assert_eq!(
-            outcome.diagnostics.iter().map(|diagnostic| diagnostic.code).collect::<Vec<_>>(),
-            [UNKNOWN_KEY, KEY_WITHOUT_EFFECT, KEY_WITHOUT_EFFECT, KEY_WITHOUT_EFFECT],
+            outcome.codes(),
+            [FORMAT_DEPRECATED, UNKNOWN_KEY, KEY_WITHOUT_EFFECT, KEY_WITHOUT_EFFECT, KEY_WITHOUT_EFFECT],
             "{store:?}: {:?}",
             outcome.diagnostics
         );
         let declared = outcome
             .diagnostics
             .iter()
+            .filter(|diagnostic| diagnostic.code != FORMAT_DEPRECATED)
             .map(|diagnostic| diagnostic.causes[0].split_once(", which").map_or("", |(declared, _)| declared))
             .collect::<Vec<_>>();
         assert_eq!(
@@ -69,7 +73,7 @@ fn the_keys_a_mapping_declares_without_effect_warn_before_any_record_and_the_map
             ],
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 4, "{store:?}");
+        assert_eq!(outcome.warnings, 4 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -94,5 +98,5 @@ fn a_mapping_two_inputs_share_warns_once() {
     assert_eq!(entity_ids(&outcome), ["urn:ngsi-ld:Device:T1", "urn:ngsi-ld:Device:T2"]);
     assert_eq!(outcome.coded(UNKNOWN_KEY).len(), 1, "{:?}", outcome.diagnostics);
     assert_eq!(outcome.coded(KEY_WITHOUT_EFFECT).len(), 3, "{:?}", outcome.diagnostics);
-    assert_eq!(outcome.warnings, 4);
+    assert_eq!(outcome.warnings, 4 + V4_DEPRECATION);
 }

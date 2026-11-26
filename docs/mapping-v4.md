@@ -1,6 +1,6 @@
 # Write a mapping in format v4
 
-This page describes mapping format v4, which a document declaring `version: "v4"` is read as. Format v4 still loads beside format v5 until the release that removes it is announced. New mappings are written in format v5, which [Write a mapping](mapping.md) describes. `cassiopeia mapping migrate` converts a format v4 mapping into format v5, listing anything it does not convert exactly; see [Migrate a mapping to format v5](mapping-migration.md).
+**Format v4 is deprecated, and Cassiopeia 1.7.0 removes it.** Convert a format v4 mapping with `cassiopeia mapping migrate`; [Mapping format support](mapping-format-support.md) gives the support policy and how to report anything format v5 cannot express. This page describes mapping format v4, which a document declaring `version: "v4"` is read as. Format v4 still loads beside format v5 in every release before 1.7.0, and every run that loads it warns `mapping-format-deprecated`. New mappings are written in format v5, which [Write a mapping](mapping.md) describes. `cassiopeia mapping migrate` converts a format v4 mapping into format v5, listing anything it does not convert exactly; see [Migrate a mapping to format v5](mapping-migration.md).
 
 A mapping answers one question: what should one input record become? It is a JSON5-compatible document that names the target entity type, derives an entity ID, and turns record values into NGSI-LD attributes.
 

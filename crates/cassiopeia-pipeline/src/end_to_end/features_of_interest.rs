@@ -1,5 +1,6 @@
 use crate::end_to_end::{
     harness::{RunOutcome, RunSchemas, RunSetup, STORES, attempt_declared_end_to_end, attempt_file_end_to_end, attempt_setup_end_to_end, entity_ids},
+    mapping_format_deprecation::V4_DEPRECATION,
     sensorthings::{SERIES_OUTPUT, entity, fixture, instant_times},
 };
 use cassiopeia_common::store_kind::StoreKind;
@@ -102,7 +103,7 @@ fn a_moving_thing_is_written_with_one_location_per_reading() {
         let (values, times) = located_readings(entity(&outcome, bus));
         assert_eq!(values, STOPS.map(point).iter().collect::<Vec<_>>(), "{store:?}");
         assert_eq!(times, READING_TIMES, "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -159,7 +160,7 @@ fn a_latest_read_places_the_newest_reading_where_it_was_taken() {
     let bus = entity(&outcome, MOCK_BUS);
     assert_eq!(bus["location"]["value"], point(STOPS[2]));
     assert_eq!(bus["location"]["observedAt"], READING_TIMES[2]);
-    assert_eq!(outcome.warnings, 0, "{:?}", outcome.diagnostics);
+    assert_eq!(outcome.warnings, V4_DEPRECATION, "{:?}", outcome.diagnostics);
 }
 
 #[test]

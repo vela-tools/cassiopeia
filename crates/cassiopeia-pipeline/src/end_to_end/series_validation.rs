@@ -1,6 +1,7 @@
 use crate::{
     end_to_end::{
         harness::{RunOutcome, RunSchemas, STORES, attempt_file_end_to_end, entity_ids},
+        mapping_format_deprecation::{FORMAT_DEPRECATED, V4_DEPRECATION},
         sensorthings::{SERIES_OUTPUT, entity, fixture, instant_times},
     },
     error::PipelineError,
@@ -119,8 +120,8 @@ fn a_series_run_checks_a_required_member_on_the_entity_it_writes() {
         assert_eq!(instant_times(&bus["location"]), ["2026-11-16T07:58:00Z", "2026-11-16T08:08:00Z"], "{store:?}");
         assert_eq!(values(&bus["pm10"]), [&json!(18.2), &json!(21.5)], "{store:?}");
         assert!(bus.get("dateObserved").is_some(), "{store:?}: {bus}");
-        assert!(outcome.diagnostics.is_empty(), "{store:?}: {:?}", outcome.diagnostics);
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.codes(), [FORMAT_DEPRECATED], "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -161,7 +162,7 @@ fn a_required_member_no_record_holds_is_one_warning_for_the_entity_when_relaxed(
             "{store:?}"
         );
         assert_eq!(warned[0].occurrences, 1, "{store:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -266,7 +267,7 @@ fn a_record_s_wrong_value_is_one_warning_for_the_record_when_relaxed() {
         let warned = outcome.coded(DiagnosticCode::Schema(SchemaCode::Nonconformant));
         assert_eq!(warned.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert_eq!(warned[0].occurrences, 1, "{store:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -297,7 +298,7 @@ fn the_wrong_values_of_several_records_of_one_entity_are_one_warning_for_the_ent
             "{store:?}"
         );
         assert_eq!(warned[0].occurrences, 1, "{store:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 

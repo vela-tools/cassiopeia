@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunOutcome, STORES, run_csv_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunOutcome, STORES, run_csv_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
     context_field::ContextField,
@@ -82,7 +85,7 @@ fn an_instance_whose_dataset_id_is_no_uri_is_dropped_with_one_warning() {
             "{store:?}"
         );
         assert_one_warning(&outcome, "temperature", "gfs model", 1);
-        assert_eq!(outcome.warnings, 1, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -105,6 +108,6 @@ fn a_single_attribute_keeps_a_uri_dataset_id_drops_one_that_is_no_uri_and_reads_
             assert!(humidity.get("datasetId").is_none(), "{store:?} {code}: {humidity:?}");
         }
         assert_one_warning(&outcome, "forecast", "datasets/gfs", 1);
-        assert_eq!(outcome.warnings, 1, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }

@@ -165,6 +165,13 @@ A geometry declaration that could never run is rejected at load time the same wa
 
 A format v5 document that breaks a rule of [Write a mapping](mapping.md) does not load either. The error names the mapping file, the declaration by its path, and the reason, as in ``The mapping document at 'stations.json5' cannot load: `station.temperature.obsevedAt` is a string, but a sub-attribute is an attribute declaration object, or an array of them``. A document whose `version` is neither `v4` nor `v5`, or that declares none, does not load, and the error names both versions Cassiopeia reads.
 
+A mapping written in format v4 loads, and does not stop the run, but the format is deprecated. Cassiopeia warns about each format v4 mapping file when it loads it, once per run and before any record is read. The first line names the mapping file and the release that removes the format, and the second the command that converts the file:
+
+~~~text
+! Mapping `stations.json5` uses mapping format v4, which Cassiopeia 1.7.0 removes
+  ╰─ Convert it with `cassiopeia mapping migrate stations.json5`. If something it relies on can't be written in v5, open an issue in the Cassiopeia repository before 1.7.0
+~~~
+
 A key a mapping declares that has no effect does not stop the run. Cassiopeia warns about each one when it loads the mapping, once per mapping file per run and before any record is read, and the mapping runs as if the key were absent. The first line names the mapping file and the top-level attribute, and the second names the declaration and the key:
 
 ~~~text
@@ -174,6 +181,7 @@ A key a mapping declares that has no effect does not stop the run. Cassiopeia wa
 
 | Code | What happened |
 | --- | --- |
+| `mapping-format-deprecated` | A mapping is written in format v4, which is deprecated. One warning per mapping file per run names the file, the release that removes the format, and the `cassiopeia mapping migrate` command that converts the file. See [Mapping format support](mapping-format-support.md). |
 | `mapping-v4-key-without-effect` | A mapping declares a key that has no effect where it is declared: a target's `sourceField` or `idPattern`, which nothing reads, since a relationship's object is the entity its `source` names, or a `syntheticEntity` anywhere but on a top-level `Relationship` or `ListRelationship`, which writes no entity. One warning per key names the attribute and the key. See [Emit a related entity](mapping-v4.md#emit-a-related-entity). |
 | `mapping-v4-unknown-key` | An attribute, a sub-attribute, a member under `mappings`, a `languageMap` entry, an instance, or a target declares a key it does not read, such as a misspelled `transformaton`, so the key has no effect. One warning per key names the declaration, such as `temperature.observedAt`, `address[street]`, instance 2 of `forecast`, or the `en` entry of the `languageMap` of `label`, and the key. An unknown key at the top level of the mapping, in `identity`, or in a `syntheticEntity` body refuses the mapping instead. See [The document shape](mapping-v4.md#the-document-shape). |
 

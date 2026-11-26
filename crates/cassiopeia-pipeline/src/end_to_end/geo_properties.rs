@@ -1,5 +1,6 @@
 use crate::end_to_end::{
     harness::{RunBinding, RunInput, RunOutcome, STORES, entity_ids, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
     station_mappings::STATION_READINGS,
 };
 use cassiopeia_common::store_kind::StoreKind;
@@ -38,7 +39,7 @@ fn a_geo_property_without_a_transformation_publishes_the_geometry_its_geometry_b
             json!({ "type": "GeoProperty", "value": { "type": "Point", "coordinates": [1.0, 1.0] } }),
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -110,7 +111,7 @@ fn a_geometry_collection_under_a_geo_property_without_a_transformation_is_droppe
         assert_eq!(entity_ids(&outcome), ["urn:ngsi-ld:Station:cell"], "{store:?}");
         assert!(outcome.entities[0].get("location").is_none(), "{store:?}: {:?}", outcome.entities[0]);
         assert!(outcome.entities[0].get("temperature").is_some(), "{store:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -155,7 +156,7 @@ fn a_geo_property_sub_attribute_keeping_its_winding_publishes_the_ring_as_the_so
         let outcome = run_zone_footprint(store, r#", geometry: { winding: "keep" }"#, &clockwise_square());
 
         assert_eq!(outcome.entities[0]["name"]["footprint"]["value"], clockwise_square(), "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -167,7 +168,7 @@ fn a_geo_property_sub_attribute_without_a_winding_policy_publishes_the_ring_rewo
         let footprint = &outcome.entities[0]["name"]["footprint"];
         assert_eq!(footprint["type"], "GeoProperty", "{store:?}");
         assert_ne!(footprint["value"], clockwise_square(), "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -181,7 +182,7 @@ fn a_geometry_collection_under_a_geo_property_sub_attribute_is_dropped_with_a_wa
         let name = &outcome.entities[0]["name"];
         assert_eq!(name["value"], "square", "{store:?}");
         assert!(name.get("footprint").is_none(), "{store:?}: {name:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -193,7 +194,7 @@ fn a_geo_property_sub_attribute_over_null_or_blank_text_is_absent_without_a_warn
         let name = &outcome.entities[0]["name"];
         assert_eq!(name["value"], "square", "{store:?} {geometry}");
         assert!(name.get("footprint").is_none(), "{store:?} {geometry}: {name:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?} {geometry}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?} {geometry}");
     }
 }
 
@@ -212,7 +213,7 @@ fn a_geo_property_sub_attribute_over_a_value_that_is_no_geometry_is_dropped_with
         let name = &outcome.entities[0]["name"];
         assert_eq!(name["value"], "square", "{store:?} {geometry}");
         assert!(name.get("footprint").is_none(), "{store:?} {geometry}: {name:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?} {geometry}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?} {geometry}");
     }
 }
 
@@ -248,7 +249,7 @@ fn a_refused_geometry_in_one_instance_of_a_multi_instance_geo_property_is_droppe
         assert_eq!(location.as_array().map(Vec::len), Some(1), "{store:?}: {location:?}");
         assert_eq!(location[0]["type"], "GeoProperty", "{store:?}: {location:?}");
         assert_eq!(location[0]["datasetId"], "urn:ngsi-ld:Dataset:surveyed", "{store:?}: {location:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -295,7 +296,7 @@ fn geometries_outside_wgs_84_are_dropped_with_one_warning_naming_the_first_posit
             "{store:?}: {}",
             refused[0].headline
         );
-        assert_eq!(outcome.warnings, 2, "{store:?}");
+        assert_eq!(outcome.warnings, 2 + V4_DEPRECATION, "{store:?}");
     }
 }
 

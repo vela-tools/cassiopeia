@@ -1,6 +1,7 @@
 use crate::end_to_end::{
     harness::{RunOutcome, RunSchemas, RunSetup, STORES, attempt_file_end_to_end, attempt_scheduled_end_to_end, attempt_setup_end_to_end, entity_ids},
     incremental_reads::bounds,
+    mapping_format_deprecation::V4_DEPRECATION,
     sensorthings::{SERIES_OUTPUT, entity, fixture, instant_times},
 };
 use cassiopeia_common::store_kind::StoreKind;
@@ -92,7 +93,7 @@ fn a_latest_snapshot_maps_the_elements_of_a_multi_datastream_beside_the_datastre
         for attribute in ["windSpeed", "windDirection"] {
             assert_eq!(station[attribute]["observedAt"], "2026-11-13T07:00:00Z", "{store:?} {attribute}");
         }
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 

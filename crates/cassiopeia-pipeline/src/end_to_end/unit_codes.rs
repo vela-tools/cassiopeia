@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, STORES, entity_ids, run_csv_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, STORES, entity_ids, run_csv_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, transform_code::TransformCode},
     context_field::ContextField,
@@ -63,6 +66,6 @@ fn csv_units_are_translated_and_unknown_ones_reported() {
             ],
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 2, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 2 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }

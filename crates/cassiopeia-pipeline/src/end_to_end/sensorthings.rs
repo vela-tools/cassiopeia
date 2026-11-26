@@ -1,6 +1,7 @@
 use crate::{
     end_to_end::{
         harness::{RunOutcome, RunSchemas, STORES, attempt_declared_end_to_end, attempt_file_end_to_end, attempt_scheduled_end_to_end, entity_ids, listed_ids},
+        mapping_format_deprecation::V4_DEPRECATION,
         repeated_runs::assert_every_run_and_store_writes_the_same,
     },
     error::PipelineError,
@@ -96,7 +97,7 @@ fn rivm_latest_maps_to_validated_air_quality() {
         }
         assert_eq!(entity(&outcome, RIVM_THINGS[1])["pm10"]["value"], 9.46, "{store:?}");
         assert_eq!(entity(&outcome, RIVM_THINGS[1])["pm25"]["value"], 6.77, "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -127,7 +128,7 @@ fn frost_latest_with_feature_locations_and_string_ids() {
                 assert_eq!(station[attribute]["unitCode"], "GQ", "{store:?} {id} {attribute}");
             }
         }
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -234,7 +235,7 @@ fn a_remote_latest_read_writes_one_entity_per_thing() {
                 assert_eq!(station[attribute]["unitCode"], "GQ", "{store:?} {id} {attribute}");
             }
         }
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
         discovery.remove();
     }
 }
