@@ -1,6 +1,9 @@
-use crate::entity::{
-    error::{NgsiLdError, Result},
-    name::NameBuf,
+use crate::{
+    entity::{
+        error::{NgsiLdError, Result},
+        name::NameBuf,
+    },
+    qualified_data_model::QualifiedDataModel,
 };
 use derive_more::Display;
 use lazy_regex::regex_is_match;
@@ -45,13 +48,8 @@ impl DataModelRepository {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Display)]
 pub enum DataModel {
     /// A model named together with its publishing repository.
-    #[display("{repository}/{name}")]
-    Qualified {
-        /// The publishing repository.
-        repository: DataModelRepository,
-        /// The model name, which is also the NGSI-LD entity type.
-        name: NameBuf,
-    },
+    #[display("{_0}")]
+    Qualified(QualifiedDataModel),
 
     /// A model named on its own, to be resolved against the whole catalog.
     #[display("{name}")]
@@ -67,7 +65,8 @@ impl DataModel {
     #[must_use]
     pub const fn entity_type(&self) -> &NameBuf {
         match self {
-            DataModel::Qualified { name, .. } | DataModel::Unqualified { name } => name,
+            DataModel::Qualified(model) => model.name(),
+            DataModel::Unqualified { name } => name,
         }
     }
 
@@ -75,23 +74,21 @@ impl DataModel {
     #[must_use]
     pub const fn repository(&self) -> Option<&DataModelRepository> {
         match self {
-            DataModel::Qualified { repository, .. } => Some(repository),
+            DataModel::Qualified(model) => Some(model.repository()),
             DataModel::Unqualified { .. } => None,
         }
     }
 }
 
-// Manual because the split on `/` decides which variant is produced, which no derive expresses.
+// Manual because a `/` decides which variant is produced, which no derive expresses.
 impl FromStr for DataModel {
     type Err = NgsiLdError;
 
     fn from_str(value: &str) -> StdResult<DataModel, Self::Err> {
-        match value.split_once('/') {
-            Some((repository, name)) => Ok(DataModel::Qualified {
-                repository: DataModelRepository::new(repository)?,
-                name: NameBuf::new(name)?,
-            }),
-            None => Ok(DataModel::Unqualified { name: NameBuf::new(value)? }),
+        if value.contains('/') {
+            QualifiedDataModel::from_str(value).map(DataModel::Qualified)
+        } else {
+            Ok(DataModel::Unqualified { name: NameBuf::new(value)? })
         }
     }
 }
@@ -119,7 +116,10 @@ impl<'de> Deserialize<'de> for DataModel {
 
 #[cfg(test)]
 mod tests {
-    use crate::data_model::{DataModel, DataModelRepository};
+    use crate::{
+        data_model::{DataModel, DataModelRepository},
+        qualified_data_model::QualifiedDataModel,
+    };
     use pretty_assertions::assert_eq;
     use std::str::FromStr;
 
@@ -129,10 +129,10 @@ mod tests {
 
         assert_eq!(
             model,
-            DataModel::Qualified {
-                repository: DataModelRepository::new("dataModel.OCF").unwrap(),
-                name: "Sensor".parse().unwrap(),
-            }
+            DataModel::Qualified(QualifiedDataModel::new(
+                DataModelRepository::new("dataModel.OCF").unwrap(),
+                "Sensor".parse().unwrap()
+            ))
         );
         assert_eq!(model.entity_type().as_str(), "Sensor");
     }

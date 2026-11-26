@@ -9,6 +9,7 @@ mod tests {
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::{
+        data_models::DataModels,
         entity::{context::ContextSource, entity_types::EntityTypes, name::NameBuf},
         value::types::TemporalValueType,
     };
@@ -217,7 +218,10 @@ mod tests {
     #[test]
     fn a_user_context_term_mapped_to_a_time_data_type_names_that_data_type() {
         let context = serde_json::from_value(json!({"Due": "https://uri.etsi.org/ngsi-ld/DateTime"})).unwrap();
-        let contexts = ContextSource::PerEntityType(HashMap::from([(EntityTypes::from(NameBuf::new("Alert").unwrap()), context)]));
+        let contexts = ContextSource::PerTypeAndModels(HashMap::from([(
+            EntityTypes::from(NameBuf::new("Alert").unwrap()),
+            HashMap::from([(DataModels::default(), context)]),
+        )]));
 
         let error = checked(r#"{ due: { source: "{{ due }}", valueType: "Due" } }"#, &contexts).expect_err("Due names a DateTime under this context");
 

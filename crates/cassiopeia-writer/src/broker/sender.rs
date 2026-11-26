@@ -120,7 +120,7 @@ pub fn sender_loop(receiver: &Receiver<BatchJob>, ctx: &SenderContext) {
         // returned by `resolve()` is cloned onto each entity; the source map itself is shared.
         if let Some(source) = &ctx.serialization.body_context {
             for entity in &mut job.entities {
-                if let Some(context) = source.resolve(&entity.entity_type) {
+                if let Some(context) = source.resolve(&entity.entity_type, &entity.data_models) {
                     entity.context = Some(context.clone());
                 }
             }

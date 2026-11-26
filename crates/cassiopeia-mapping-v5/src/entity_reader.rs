@@ -1,5 +1,6 @@
 use crate::{
     attribute_reader::{DeclarationRole, read_instances},
+    data_models_reader::read_data_models,
     reader::{EntityItems, Reader},
     template_text::{TemplateRole, template, uri_template},
     types_reader::read_types,
@@ -17,19 +18,19 @@ use cassiopeia_mapping::{
     refusal::{declaration_path::DeclarationPath, json_shape::JsonShape, refusal_reason::RefusalReason},
     template::TemplateSource,
 };
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf, reserved_member::ReservedName};
+use cassiopeia_ngsi_ld::{
+    data_models::DataModels,
+    entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, name::NameBuf, reserved_member::ReservedName},
+};
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use vec1::Vec1;
 
-/// The directives of an entity template, which no attribute of an entity takes the name of.
-const DIRECTIVES: [&str; 2] = ["each", "dataModel"];
-
 /// The attributes ETSI GS CIM 009 v1.9.1 Table 5.2.4-1 names for an entity, each a `GeoProperty`.
 const GEO_PROPERTIES: [&str; 3] = ["location", "observationSpace", "operationSpace"];
 
-/// Reads the entity template at `path`: its `each`, `id`, `type`, `scope` and `expiresAt`, and
-/// every other key as an attribute (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
+/// Reads the entity template at `path`: its `each`, `id`, `dataModel`, `type`, `scope` and
+/// `expiresAt`, and every other key as an attribute (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
 ///
 /// # Errors
 /// Returns [`MappingError::Refused`](cassiopeia_mapping::error::MappingError::Refused) naming the
@@ -46,10 +47,12 @@ pub(crate) fn read_entity(reader: &Reader<'_>, path: &DeclarationPath, entity: J
         .ok_or_else(|| reader.refuse(path, RefusalReason::MissingEntityMember { member: "id" }))?;
     let id_path = path.key("id");
     let id = uri_template(reader, &id_path, reader.text(&id_path, id)?, TemplateRole::Id)?;
-    let entity_type = members
-        .shift_remove("type")
-        .ok_or_else(|| reader.refuse(path, RefusalReason::MissingEntityMember { member: "type" }))?;
-    let entity_type = read_types(reader, &path.key("type"), entity_type)?;
+    let data_models = members
+        .shift_remove("dataModel")
+        .map(|data_models| read_data_models(reader, &path.key("dataModel"), data_models))
+        .transpose()?
+        .unwrap_or_default();
+    let entity_type = read_entity_type(reader, path, members.shift_remove("type"), &data_models)?;
     let scope = members
         .shift_remove("scope")
         .map(|scope| read_scope(reader, &path.key("scope"), scope))
@@ -73,11 +76,35 @@ pub(crate) fn read_entity(reader: &Reader<'_>, path: &DeclarationPath, entity: J
     Ok(EntityTemplate::builder()
         .id(id)
         .entity_type(entity_type)
+        .data_models(data_models)
         .scope(scope)
         .expires_at(expires_at)
         .each(each)
         .attributes(attributes)
         .build())
+}
+
+/// The type of the entity template at `path`: the `type` it declares, which includes the type of
+/// every data model it follows, or, when it declares none, the types those models describe.
+///
+/// A model's `@context` maps the model's name to the model's IRI, so only a type written as either
+/// means what the model describes (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
+fn read_entity_type(reader: &Reader<'_>, path: &DeclarationPath, declared: Option<JsonValue>, data_models: &DataModels) -> Result<EntityTypes> {
+    let Some(declared) = declared else {
+        return data_models
+            .entity_types()
+            .ok_or_else(|| reader.refuse(path, RefusalReason::MissingEntityMember { member: "type" }));
+    };
+    let type_path = path.key("type");
+    let declared = read_types(reader, &type_path, declared)?;
+    match data_models
+        .iter()
+        .find(|model| !declared.types().iter().any(|type_name| model.names(type_name)))
+    {
+        // The refusal outlives the models it is read from.
+        Some(model) => Err(reader.refuse(&type_path, RefusalReason::TypeOmitsDataModel { model: model.clone() })),
+        None => Ok(declared),
+    }
 }
 
 /// The `each` at `path`: one template whose value is the list of items the entity template
@@ -91,12 +118,10 @@ fn read_each(reader: &Reader<'_>, path: &DeclarationPath, each: JsonValue) -> Re
     Ok(EachDeclaration::new(ItemSource::Template(items), ItemBinding::Namespace))
 }
 
-/// The name `key` gives an attribute of an entity, refusing a name that is no NGSI-LD name, one
-/// NGSI-LD reserves, and one of a directive of the entity template.
+/// The name `key` gives an attribute of an entity, refusing a name that is no NGSI-LD name and one
+/// NGSI-LD reserves. The directives of the entity template, `each` and `dataModel`, are read before
+/// any attribute, so no key names one.
 fn attribute_name(reader: &Reader<'_>, path: &DeclarationPath, key: &str) -> Result<NameBuf> {
-    if DIRECTIVES.contains(&key) {
-        return Err(reader.refuse(path, RefusalReason::EntityDirectiveName));
-    }
     let name = NameBuf::new(key).map_err(|source| reader.refuse(path, RefusalReason::InvalidName(source)))?;
     match ReservedName::of(&name) {
         Some(reason) => Err(reader.refuse(path, RefusalReason::ReservedName { reason })),

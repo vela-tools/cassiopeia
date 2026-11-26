@@ -13,19 +13,22 @@ cassiopeia-diagnostic.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 dashmap = "6.2.1"
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "from"] }
-getset = "0.1.7"
 foldhash = "0.2.0"
+getset = "0.1.7"
 jsonschema = "0.63.1"
 rayon = "1.12.0"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-strum = { version = "0.28.0", features = ["derive"] }
+serde_with = "3.25.0"
 simd-json = { version = "0.19.0", features = ["beef"] }
+smallvec = "1.16.6"
+strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 tempfile = "3.27.0"
+vec1 = "1.12.1"
 
 [lints]
 workspace = true

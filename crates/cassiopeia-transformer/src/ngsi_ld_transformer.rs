@@ -66,8 +66,10 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
     // entity with no instance list relationships pays no allocation here.
     let mut instance_relationships = instance_relationships.unwrap_or_default();
 
-    // Every carried template targets the same id; the first to contribute names the entity's type.
+    // Every carried template targets the same id; the first to contribute names the entity's type
+    // and the data models it follows, which every entity of the template shares.
     let entity_type = templates[0].entity_type().clone();
+    let data_models = templates[0].data_models().clone();
 
     // One instant memo per entity: a mapping repeats the same `observedAt` and `expiresAt`
     // templates across its attributes, so each distinct text is parsed once per entity instead of
@@ -117,6 +119,7 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
         .scope(scope)
         .expires_at(expires_at)
         .attributes(attributes)
+        .data_models(data_models)
         .build()
 }
 
@@ -286,6 +289,21 @@ mod tests {
             .unwrap();
 
         assert_eq!(result.entity_type.to_string(), "WeatherObserved");
+    }
+
+    #[test]
+    fn the_entity_follows_the_data_models_of_the_template_naming_its_type() {
+        let mapping = mapping(r#"{ version: "v4", dataModel: "dataModel.Weather/WeatherObserved", identity: { entityName: "W-{{ id }}" }, attributes: {} }"#);
+        let entity = Entity::new(urn("urn:ngsi-ld:WeatherObserved:1"), json!({}), None, None, IndexMap::default(), None);
+
+        let result = NgsiLdTransformer::new()
+            .transform(Mapped::new(entity, mapping), &QualifierLosses::new())
+            .unwrap();
+
+        assert_eq!(
+            result.data_models.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["dataModel.Weather/WeatherObserved"]
+        );
     }
 
     #[test]

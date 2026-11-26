@@ -32,7 +32,11 @@ use cassiopeia_mapping::{
     error::Result,
     template::template_namespaces::TemplateNamespaces,
 };
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, name::NameBuf};
+use cassiopeia_ngsi_ld::{
+    data_model::DataModel,
+    data_models::DataModels,
+    entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, name::NameBuf},
+};
 use indexmap::IndexMap;
 use vec1::{Vec1, vec1};
 
@@ -156,11 +160,23 @@ fn lower_main(mapping: &Mapping, peers: &[Peer<'_>], findings: &mut Vec<IgnoredK
         // The model owns its values, held apart from the document, whose findings are read after the lowering.
         .id(cleaned_identifier(entity_type, vec1![mapping.identity().entity_name().clone()]))
         .entity_type(EntityTypes::from(entity_type.clone()))
-        .data_model(Some(mapping.data_model().clone()))
+        .data_models(data_models(mapping.data_model()))
         .scope(scope(mapping.scope().as_ref()))
         .expires_at(mapping.expires_at().clone())
         .attributes(attributes)
         .build())
+}
+
+/// The data models an entity of a mapping format v4 `dataModel` follows: the one model a qualified
+/// identifier names, or none for an unqualified one, which names no repository and so no model. The
+/// schema of an entity following none is looked up at the root of the schemas folder by its type,
+/// as mapping format v4 always looked an unqualified model's schema up.
+fn data_models(data_model: &DataModel) -> DataModels {
+    match data_model {
+        // The template owns its models, held apart from the document they are read from.
+        DataModel::Qualified(model) => DataModels::from(vec1![model.clone()]),
+        DataModel::Unqualified { .. } => DataModels::default(),
+    }
 }
 
 /// Lowers a relationship declaring a synthetic entity into the link to what its peer template
@@ -245,7 +261,7 @@ fn lower_peer(peer: &Peer<'_>, main: &EntityLabel, findings: &mut Vec<IgnoredKey
             // The model owns its values, held apart from the document, whose findings are read after the lowering.
             .id(cleaned_identifier(entity_type, vec1![synthetic.identity().entity_name().clone()]))
             .entity_type(EntityTypes::from(entity_type.clone()))
-            .data_model(Some(synthetic.data_model().clone()))
+            .data_models(data_models(synthetic.data_model()))
             .scope(scope(synthetic.scope().as_ref()))
             .expires_at(synthetic.expires_at().clone())
             .each(each)
@@ -354,13 +370,45 @@ mod tests {
         assert_eq!(labels(&document), ["weatherObserved"]);
         let template = template(&document, "weatherObserved");
         assert_eq!(
-            template.data_model().as_ref().map(ToString::to_string).as_deref(),
-            Some("dataModel.Weather/WeatherObserved")
+            template.data_models().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["dataModel.Weather/WeatherObserved"]
         );
+        assert_eq!(template.entity_type().to_string(), "WeatherObserved");
         assert_eq!(template.scope(), &Some(ScopeDeclaration::new(vec1![TemplateSource::new("/{{ city }}")])));
         assert_eq!(template.expires_at(), &Some(TemplateSource::new("{{ until }}")));
         assert_eq!(document.namespaces(), TemplateNamespaces::V4);
         assert_eq!(findings, []);
+    }
+
+    #[test]
+    fn an_unqualified_data_model_lowers_to_no_model_of_the_type_it_names() {
+        let document = r#"{ version: "v4", dataModel: "WeatherObserved", identity: { entityName: "{{ station_id }}" }, attributes: {} }"#;
+        let (document, _) = lower(&Mapping::from_json5(document, Path::new("w.json5")).unwrap()).unwrap();
+        let template = template(&document, "weatherObserved");
+
+        assert!(template.data_models().is_empty());
+        assert_eq!(template.entity_type().to_string(), "WeatherObserved");
+    }
+
+    #[test]
+    fn a_synthetic_entity_lowers_its_qualified_data_model_like_the_main_entity() {
+        let (document, _) = lowered(
+            r#"{
+                owner: {
+                    type: "Relationship",
+                    source: "{{ owner }}",
+                    syntheticEntity: { dataModel: "dataModel.Organization/Organization", identity: { entityName: "{{ owner }}" }, attributes: {} },
+                },
+            }"#,
+        );
+        let peer = template(&document, "owner");
+
+        assert_eq!(
+            peer.data_models().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["dataModel.Organization/Organization"]
+        );
+        assert_eq!(peer.entity_type().to_string(), "Organization");
+        assert!(template(&document, "thing").data_models().is_empty());
     }
 
     #[test]

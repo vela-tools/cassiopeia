@@ -154,7 +154,6 @@ mod tests {
         let schemas = TempDir::new().unwrap();
         let validator = SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: schemas.path().to_path_buf(),
-            repositories: HashMap::new(),
             custom_schemas: HashMap::new(),
             representation: NgsiLdRepresentation::Normalized,
         });

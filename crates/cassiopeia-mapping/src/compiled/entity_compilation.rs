@@ -107,11 +107,12 @@ pub(crate) fn compile_entity(
 
     Ok(EntityCompilation {
         template: CompiledEntityTemplate::builder()
-            // The compiled model owns its label, types and data model, held apart from the document.
+            // The compiled model owns its label, types and data models, held apart from the
+            // document; the models are shared, so theirs is a reference count bump.
             .label(label.clone())
             .id(id)
             .entity_type(template.entity_type().clone())
-            .data_model(template.data_model().clone())
+            .data_models(template.data_models().clone())
             .scope(scope)
             .expires_at(expires_at)
             .each(each)
@@ -230,8 +231,9 @@ mod tests {
     };
     use cassiopeia_geometry::policy::GeometryPolicy;
     use cassiopeia_ngsi_ld::{
-        data_model::DataModel,
+        data_models::DataModels,
         entity::{attribute_path::AttributePath, entity_types::EntityTypes, error::NgsiLdError, name::NameBuf},
+        qualified_data_model::QualifiedDataModel,
     };
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
@@ -243,8 +245,11 @@ mod tests {
         EntityTypes::from(name("Sensor"))
     }
 
-    fn data_model() -> DataModel {
-        DataModel::from_str("Sensor").unwrap()
+    fn data_models() -> DataModels {
+        DataModels::from(vec1![
+            QualifiedDataModel::from_str("dataModel.Device/Sensor").unwrap(),
+            QualifiedDataModel::from_str("dataModel.OCF/Sensor").unwrap(),
+        ])
     }
 
     /// The site of the top-level attribute `root`, below which `sub_attributes` lead to the declaration.
@@ -318,7 +323,7 @@ mod tests {
         EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
             .entity_type(entity_type())
-            .data_model(Some(data_model()))
+            .data_models(data_models())
             .attributes(
                 attributes
                     .into_iter()
@@ -359,12 +364,12 @@ mod tests {
     }
 
     #[test]
-    fn an_entity_template_compiles_its_id_and_keeps_its_label_and_data_model() {
+    fn an_entity_template_compiles_its_id_and_keeps_its_label_and_data_models() {
         let compilation = compile(&minimal()).unwrap();
         let template = compilation.template;
 
         assert_eq!(template.label(), &label("sensor"));
-        assert_eq!(template.data_model(), &Some(data_model()));
+        assert_eq!(template.data_models(), &data_models());
         assert_eq!(template.entity_type(), &entity_type());
         assert_eq!(template.id(), &entity_compiled_uri("urn:ngsi-ld:Sensor:{{ code }}", TemplateSite::Id));
         assert_eq!(template.scope(), &None);

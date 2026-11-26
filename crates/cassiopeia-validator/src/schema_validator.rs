@@ -1,51 +1,54 @@
 use crate::{
-    carried_members::{CarriedMembers, remove_carried_units},
+    entity_check::EntityCheck,
     error::{Result, ValidatorError},
-    report::ValidationReportEntry,
     required_members::RequiredMembers,
     retriever::FileRetriever,
+    schema_check::SchemaCheck,
     schema_file::load_schema,
-    schema_location::SchemaLocation,
+    schema_location::{SchemaLocation, locations},
     schema_validator_config::SchemaValidatorConfig,
-    schema_verdict::{DiagnosticsLevel, ValidationDiagnostics, ValidationOutcome},
-    schema_violations::SchemaViolations,
+    schema_verdict::{DiagnosticsLevel, ValidationOutcome},
     validator::Validator,
 };
 use cassiopeia_common::representation::NgsiLdRepresentation;
 use cassiopeia_ngsi_ld::{
-    data_model::DataModelRepository,
+    data_models::DataModels,
     entity::{NgsiLdEntity, entity_types::EntityTypes, representation::NgsiLdSerializable},
 };
 use dashmap::DashMap;
 use foldhash::fast::RandomState;
 use jsonschema::Validator as JsonSchemaValidator;
 use rayon::prelude::*;
-use serde_json::Value;
+use smallvec::SmallVec;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+/// The schemas one entity is checked against, in order of precedence, each with its compiled
+/// validator, or `None` for a schema that does not exist.
+type ResolvedSchemas = SmallVec<[(Arc<SchemaLocation>, Option<Arc<JsonSchemaValidator>>); 1]>;
+
 /// A JSON Schema validator for NGSI-LD entities.
 ///
-/// Each entity is serialized to JSON and checked against `<schemas_folder>/<EntityType>.json`. An
-/// entity type with no schema file yields
-/// [`SchemaVerdict::Absent`](crate::schema_verdict::SchemaVerdict::Absent), so validation is opt-in
-/// per type. Compiled schemas are cached in a lock-free [`DashMap`], so
-/// [`check`](Validator::check) is safe to call from many threads at once. Both caches are keyed by
-/// an entity type the mapping declared, so they hash with `foldhash` rather than the standard
-/// library's `SipHash`: the keys are trusted configuration, and every entity probes them.
+/// Each entity is serialized to JSON and checked against each of its schemas: the custom schema of
+/// its type when the run requested one, else the schema of each Smart Data Model it follows at
+/// `<schemas_folder>/<repository>/<Model>.json`, else `<schemas_folder>/<FirstType>.json`. A schema
+/// file that does not exist yields
+/// [`SchemaVerdict::Absent`](crate::schema_verdict::SchemaVerdict::Absent), so validation is opt-in.
+/// Compiled schemas are cached in a lock-free [`DashMap`], so [`check`](Validator::check) is safe to
+/// call from many threads at once. Both caches are keyed by a schema file the run's configuration and
+/// mappings name, so they hash with `foldhash` rather than the standard library's `SipHash`: the keys
+/// are trusted configuration, and every entity probes them.
 #[derive(Clone)]
 pub struct SchemaValidator {
-    /// Compiled validators, cached by entity type on first use.
-    validators: Arc<DashMap<EntityTypes, Arc<JsonSchemaValidator>, RandomState>>,
-    /// Entity types found to have no schema file, so their absence is not re-checked on disk.
-    missing_schemas: Arc<DashMap<EntityTypes, (), RandomState>>,
+    /// Compiled validators, cached by schema file on first use.
+    validators: Arc<DashMap<PathBuf, Arc<JsonSchemaValidator>, RandomState>>,
+    /// Schema files found not to exist, so their absence is not re-checked on disk.
+    missing_schemas: Arc<DashMap<PathBuf, (), RandomState>>,
     /// Directory holding the JSON Schema files.
     schemas_folder: PathBuf,
-    /// The publishing repository for each entity type, used to resolve a repo-nested schema file.
-    repositories: HashMap<EntityTypes, DataModelRepository>,
     /// The explicit schema file for each entity type that requested a custom one.
     custom_schemas: HashMap<EntityTypes, PathBuf>,
     /// The NGSI-LD representation entities are serialized in before validation.
@@ -60,32 +63,8 @@ impl SchemaValidator {
             validators: Arc::new(DashMap::with_hasher(RandomState::default())),
             missing_schemas: Arc::new(DashMap::with_hasher(RandomState::default())),
             schemas_folder: config.schemas_folder,
-            repositories: config.repositories,
             custom_schemas: config.custom_schemas,
             representation: config.representation,
-        }
-    }
-
-    /// Where an entity type's schema is found: an explicit custom file if one was requested for it,
-    /// otherwise the Smart Data Models convention path.
-    fn schema_location(&self, entity_type: &EntityTypes) -> SchemaLocation {
-        match self.custom_schemas.get(entity_type) {
-            Some(path) => SchemaLocation::Explicit(path.clone()),
-            None => SchemaLocation::Convention(self.convention_path(entity_type)),
-        }
-    }
-
-    /// The convention schema file path for an entity type.
-    ///
-    /// A type whose mapping named a qualified data model resolves to its repository subdirectory
-    /// (`<folder>/<repository>/<Type>.json`), the layout `sdm download` writes; every other type
-    /// resolves to a file at the folder root. The file is named after the first type the entity
-    /// declares, which is the model's name for an entity a data model types.
-    fn convention_path(&self, entity_type: &EntityTypes) -> PathBuf {
-        let file = format!("{}.json", entity_type.first());
-        match self.repositories.get(entity_type) {
-            Some(repository) => self.schemas_folder.join(repository.as_str()).join(file),
-            None => self.schemas_folder.join(file),
         }
     }
 
@@ -101,44 +80,61 @@ impl SchemaValidator {
         roots
     }
 
-    /// Returns the cached validator for an entity type, compiling its schema on first use.
+    /// The schemas `entity` is checked against, each compiled on first use.
     ///
-    /// Yields `Ok(None)` when the entity type has no convention schema file: that type is recorded as
-    /// missing so the absence is not re-checked on disk. An explicitly requested schema that is
-    /// absent is a [`ValidatorError::CustomSchemaMissing`] rather than a tolerated absence. A
-    /// present-but-broken schema (unreadable, unparseable, null, or uncompilable) is an error every
-    /// time rather than a silent skip.
-    fn get_or_load_validator(&self, entity_type: &EntityTypes) -> Result<Option<Arc<JsonSchemaValidator>>> {
-        if let Some(validator) = self.validators.get(entity_type) {
+    /// # Errors
+    /// Returns the first error a schema fails to load with, as [`get_or_load_validator`] does.
+    ///
+    /// [`get_or_load_validator`]: SchemaValidator::get_or_load_validator
+    fn resolve(&self, entity: &NgsiLdEntity) -> Result<ResolvedSchemas> {
+        locations(entity, &self.schemas_folder, &self.custom_schemas)
+            .into_iter()
+            .map(|location| {
+                let validator = self.get_or_load_validator(&entity.entity_type, &location)?;
+                Ok((Arc::new(location), validator))
+            })
+            .collect()
+    }
+
+    /// Returns the cached validator for the schema at `location`, compiling it on first use, for an
+    /// entity of `entity_type`.
+    ///
+    /// Yields `Ok(None)` when a Smart Data Model's or the folder root's schema file does not exist:
+    /// the file is recorded as missing so the absence is not re-checked on disk. An explicitly
+    /// requested schema that is absent is a [`ValidatorError::CustomSchemaMissing`] rather than a
+    /// tolerated absence. A present-but-broken schema (unreadable, unparseable, null, or
+    /// uncompilable) is an error every time rather than a silent skip.
+    fn get_or_load_validator(&self, entity_type: &EntityTypes, location: &SchemaLocation) -> Result<Option<Arc<JsonSchemaValidator>>> {
+        let path = location.path();
+        if let Some(validator) = self.validators.get(path) {
             return Ok(Some(Arc::clone(&validator)));
         }
-        if self.missing_schemas.contains_key(entity_type) {
+        if self.missing_schemas.contains_key(path) {
             return Ok(None);
         }
 
-        let (schema_path, roots) = match self.schema_location(entity_type) {
-            SchemaLocation::Explicit(path) => {
+        let roots = match location {
+            SchemaLocation::Custom(path) => {
                 if !path.exists() {
                     return Err(ValidatorError::CustomSchemaMissing {
-                        // The error owns its context after this borrowed key is released.
+                        // The error owns its context after the borrowed type and location are released.
                         entity_type: entity_type.clone(),
-                        path,
+                        path: path.clone(),
                     });
                 }
-                let roots = self.explicit_roots(&path);
-                (path, roots)
+                self.explicit_roots(path)
             }
-            SchemaLocation::Convention(path) => {
+            SchemaLocation::Model { path, .. } | SchemaLocation::Folder(path) => {
                 if !path.exists() {
-                    // The cache key must own the type name; cloning it once per unseen type is unavoidable.
-                    self.missing_schemas.insert(entity_type.clone(), ());
+                    // The cache key must own the path; cloning it once per unseen schema is unavoidable.
+                    self.missing_schemas.insert(path.clone(), ());
                     return Ok(None);
                 }
-                (path, vec![self.schemas_folder.clone()])
+                vec![self.schemas_folder.clone()]
             }
         };
 
-        let schema = load_schema(&schema_path)?;
+        let schema = load_schema(path)?;
         let validator = jsonschema::options()
             // Each compiled validator owns a retriever rooted at the paths this schema resolves against.
             .with_retriever(FileRetriever::rooted(roots))
@@ -146,84 +142,69 @@ impl SchemaValidator {
             .build(&schema)
             .map_err(|source| ValidatorError::CompileValidator {
                 source: Box::new(source),
-                // The returned error owns its context after this borrowed key is released.
+                // The returned error owns its context after this borrowed type is released.
                 entity_type: entity_type.clone(),
             })?;
 
         let validator = Arc::new(validator);
-        // The cache key must own the type name; cloning it once per compiled schema is unavoidable.
-        self.validators.insert(entity_type.clone(), Arc::clone(&validator));
+        // The cache key must own the path; cloning it once per compiled schema is unavoidable.
+        self.validators.insert(path.to_path_buf(), Arc::clone(&validator));
 
         Ok(Some(validator))
     }
 
-    /// Checks one entity against an already-resolved schema, or reports it as unvalidated when the
-    /// type has none.
+    /// Checks one entity against its already-resolved schemas, one check per schema, reporting a
+    /// schema that does not exist as absent.
     ///
-    /// Taking the schema as an argument is what lets a batch resolve once per distinct entity type
-    /// instead of once per entity: the compiled validator is immutable once built and every entity of
-    /// a run names the same handful of types, so the per-entity probe was contending on one shard for
-    /// an answer that never changes. Borrowing it rather than taking the `Arc` also spares a refcount
-    /// bump per entity.
-    ///
-    /// An entity whose required members are carried, and that fails its schema, has every violation
-    /// read to tell the members it lacks from the rest, whatever diagnostics were asked for: the
-    /// verdict depends on whether anything else is broken.
+    /// Taking the schemas as an argument is what lets a batch resolve once per distinct entity type
+    /// and data models instead of once per entity: the compiled validators are immutable once built
+    /// and every entity of a run names the same handful of schemas, so the per-entity probe was
+    /// contending on one shard for an answer that never changes. The entity is serialized once, and
+    /// only when some schema exists.
     fn check_against(
         &self,
         entity: &NgsiLdEntity,
-        schema: Option<&JsonSchemaValidator>,
+        schemas: &[(Arc<SchemaLocation>, Option<Arc<JsonSchemaValidator>>)],
         diagnostics_level: DiagnosticsLevel,
         required: RequiredMembers,
     ) -> Result<ValidationOutcome> {
-        let Some(validator) = schema else {
-            return Ok(ValidationOutcome::absent());
-        };
+        if schemas.iter().all(|(_, validator)| validator.is_none()) {
+            return Ok(ValidationOutcome::new(
+                schemas.iter().map(|(schema, _)| SchemaCheck::absent(Arc::clone(schema))),
+            ));
+        }
 
         let entity_value = entity.to_json(self.representation).map_err(|source| ValidatorError::SerializeEntity {
             source,
             entity_type: entity.entity_type.clone(),
         })?;
-
-        if validator.is_valid(&entity_value) {
-            return Ok(ValidationOutcome::conformant());
-        }
-
-        let failure = Failure {
-            validator,
-            entity_value: &entity_value,
-            entity,
-        };
-        match required {
-            RequiredMembers::Decided => {
-                let diagnostics = failure.diagnostics(diagnostics_level, required, || SchemaViolations::collect(validator, &entity_value))?;
-                Ok(ValidationOutcome::nonconformant(diagnostics))
-            }
-            RequiredMembers::Carried => {
-                let (carried, violations) = CarriedMembers::split(validator, &entity_value);
-                if violations.is_empty() {
-                    return Ok(ValidationOutcome::conformant().carrying(carried));
-                }
-                let diagnostics = failure.diagnostics(diagnostics_level, required, || violations)?;
-                Ok(ValidationOutcome::nonconformant(diagnostics).carrying(carried))
-            }
-        }
+        let mut check = EntityCheck::new(entity, &entity_value);
+        let checks = schemas
+            .iter()
+            .map(|(schema, validator)| match validator {
+                Some(validator) => check.against(schema, validator, diagnostics_level, required),
+                None => Ok(SchemaCheck::absent(Arc::clone(schema))),
+            })
+            .collect::<Result<SmallVec<[SchemaCheck; 1]>>>()?;
+        Ok(ValidationOutcome::new(checks).carrying(check.into_carried()))
     }
 
-    /// Resolves every distinct entity type in a batch to its compiled schema, once per type.
+    /// Resolves the schemas of every distinct entity type and data models in a batch, once per pair.
     ///
-    /// A type whose resolution errors is omitted: [`ValidatorError`] is not `Clone`, so the failure
+    /// A pair whose resolution errors is omitted: [`ValidatorError`] is not `Clone`, so the failure
     /// cannot be fanned out from the table and those entities fall back to the per-entity path, which
     /// produces the same error for each of them.
-    fn schemas_for_batch(&self, entities: &[NgsiLdEntity]) -> Vec<(EntityTypes, Option<Arc<JsonSchemaValidator>>)> {
-        let mut resolved: Vec<(EntityTypes, Option<Arc<JsonSchemaValidator>>)> = Vec::new();
+    fn schemas_for_batch<'a>(&self, entities: &'a [NgsiLdEntity]) -> Vec<(&'a EntityTypes, &'a DataModels, ResolvedSchemas)> {
+        let mut resolved: Vec<(&EntityTypes, &DataModels, ResolvedSchemas)> = Vec::new();
         for entity in entities {
-            if resolved.iter().any(|(known, _)| *known == entity.entity_type) {
+            if resolved
+                .iter()
+                .any(|(types, models, _)| **types == entity.entity_type && **models == entity.data_models)
+            {
                 continue;
             }
-            // The types must be owned: the table outlives the borrow of the entity it came from.
-            if let Ok(schema) = self.get_or_load_validator(&entity.entity_type) {
-                resolved.push((entity.entity_type.clone(), schema));
+            if let Ok(schemas) = self.resolve(entity) {
+                resolved.push((&entity.entity_type, &entity.data_models, schemas));
             }
         }
         resolved
@@ -232,77 +213,25 @@ impl SchemaValidator {
 
 impl Validator for SchemaValidator {
     fn check(&self, entity: &NgsiLdEntity, diagnostics_level: DiagnosticsLevel, required: RequiredMembers) -> Result<ValidationOutcome> {
-        self.check_against(entity, self.get_or_load_validator(&entity.entity_type)?.as_deref(), diagnostics_level, required)
+        self.check_against(entity, &self.resolve(entity)?, diagnostics_level, required)
     }
 
     fn validate_batch(&self, entities: &[NgsiLdEntity], diagnostics: DiagnosticsLevel, required: RequiredMembers) -> Vec<Result<ValidationOutcome>> {
         let resolved = self.schemas_for_batch(entities);
         entities
             .par_iter()
-            .map(|entity| match resolved.iter().find(|(known, _)| *known == entity.entity_type) {
-                Some((_, schema)) => self.check_against(entity, schema.as_deref(), diagnostics, required),
-                // A type absent from the table failed to resolve; the per-entity path reports that
-                // failure for each of its entities unchanged.
-                None => self.check(entity, diagnostics, required),
+            .map(|entity| {
+                match resolved
+                    .iter()
+                    .find(|(types, models, _)| **types == entity.entity_type && **models == entity.data_models)
+                {
+                    Some((_, _, schemas)) => self.check_against(entity, schemas, diagnostics, required),
+                    // A pair absent from the table failed to resolve; the per-entity path reports that
+                    // failure for each of its entities unchanged.
+                    None => self.check(entity, diagnostics, required),
+                }
             })
             .collect()
-    }
-}
-
-/// One entity known to fail its schema, and what it failed.
-struct Failure<'a> {
-    /// The schema it failed.
-    validator: &'a JsonSchemaValidator,
-    /// The entity, serialized as it was checked.
-    entity_value: &'a Value,
-    /// The entity itself.
-    entity: &'a NgsiLdEntity,
-}
-
-impl Failure<'_> {
-    /// The diagnostics `level` asks for, naming `violations`, the rules the entity broke that are
-    /// decided on it, gathered only when they are asked for.
-    fn diagnostics(&self, level: DiagnosticsLevel, required: RequiredMembers, violations: impl FnOnce() -> SchemaViolations) -> Result<ValidationDiagnostics> {
-        match level {
-            DiagnosticsLevel::None => Ok(ValidationDiagnostics::None),
-            DiagnosticsLevel::Errors => Ok(ValidationDiagnostics::Errors {
-                error: Box::new(self.validation_error(violations())),
-            }),
-            DiagnosticsLevel::Report => {
-                let error = Box::new(self.validation_error(violations()));
-                let entry = ValidationReportEntry {
-                    // Report entries outlive the borrowed entity and therefore own their identity.
-                    entity_id: self.entity.id.clone(),
-                    entity_type: self.entity.entity_type.clone(),
-                    evaluation: self.evaluation(required)?,
-                };
-                Ok(ValidationDiagnostics::Report { error, entry })
-            }
-        }
-    }
-
-    /// The entity's list-format evaluation, without the units of members carried rather than decided.
-    fn evaluation(&self, required: RequiredMembers) -> Result<Value> {
-        let mut evaluation = serde_json::to_value(self.validator.evaluate(self.entity_value).list()).map_err(|source| ValidatorError::SerializeEvaluation {
-            source,
-            // The error must own its context after this borrowed entity leaves the check.
-            entity_type: self.entity.entity_type.clone(),
-        })?;
-        match required {
-            RequiredMembers::Decided => {}
-            RequiredMembers::Carried => remove_carried_units(&mut evaluation),
-        }
-        Ok(evaluation)
-    }
-
-    /// The failure naming `violations`.
-    fn validation_error(&self, violations: SchemaViolations) -> ValidatorError {
-        ValidatorError::ValidationFailed {
-            // Diagnostics must own their identity after the borrowed entity leaves validation.
-            entity_id: self.entity.id.clone(),
-            entity_type: self.entity.entity_type.clone(),
-            violations,
-        }
     }
 }
 
@@ -311,6 +240,7 @@ mod tests {
     use crate::{
         error::ValidatorError,
         required_members::RequiredMembers,
+        schema_check::SchemaCheck,
         schema_validator::SchemaValidator,
         schema_validator_config::SchemaValidatorConfig,
         schema_verdict::{DiagnosticsLevel, SchemaVerdict, ValidationDiagnostics, ValidationOutcome},
@@ -318,7 +248,7 @@ mod tests {
     };
     use cassiopeia_common::representation::NgsiLdRepresentation;
     use cassiopeia_ngsi_ld::{
-        data_model::DataModelRepository,
+        data_models::DataModels,
         entity::{
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, property::NgsiLdProperty},
@@ -326,33 +256,73 @@ mod tests {
             name::NameBuf,
             ngsi_ld_uri::NgsiLdUri,
         },
+        qualified_data_model::QualifiedDataModel,
         value::types::Value,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{collections::HashMap, fs, path::PathBuf};
+    use std::{collections::HashMap, fs, path::PathBuf, str::FromStr};
     use tempfile::TempDir;
+    use vec1::Vec1;
 
     fn validator(folder: PathBuf) -> SchemaValidator {
-        validator_with_repositories(folder, HashMap::new())
-    }
-
-    fn validator_with_repositories(folder: PathBuf, repositories: HashMap<EntityTypes, DataModelRepository>) -> SchemaValidator {
-        SchemaValidator::new(SchemaValidatorConfig {
-            schemas_folder: folder,
-            repositories,
-            custom_schemas: HashMap::new(),
-            representation: NgsiLdRepresentation::Normalized,
-        })
+        validator_with_custom_schemas(folder, HashMap::new())
     }
 
     fn validator_with_custom_schemas(folder: PathBuf, custom_schemas: HashMap<EntityTypes, PathBuf>) -> SchemaValidator {
         SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: folder,
-            repositories: HashMap::new(),
             custom_schemas,
             representation: NgsiLdRepresentation::Normalized,
         })
+    }
+
+    /// The diagnostics of the one check an outcome holds.
+    fn diagnostics(outcome: ValidationOutcome) -> ValidationDiagnostics {
+        let mut checks = outcome.into_checks();
+        let check = checks.next().expect("a check");
+        assert!(checks.next().is_none(), "one check");
+        check.into_diagnostics()
+    }
+
+    /// Writes the schema of the Smart Data Model `model` into `directory`, requiring `member`.
+    fn model_schema(directory: &TempDir, model: &str, member: &str) {
+        let (repository, name) = model.split_once('/').unwrap();
+        fs::create_dir_all(directory.path().join(repository)).unwrap();
+        fs::write(
+            directory.path().join(repository).join(format!("{name}.json")),
+            json!({"type": "object", "required": [member]}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// An entity of `entity_type` following `models`, holding the Properties `members`.
+    fn following(entity_type: &str, id: &str, models: &[&str], members: &[&str]) -> NgsiLdEntity {
+        let mut followed = entity(entity_type, id);
+        followed.data_models = DataModels::from(Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect()).unwrap());
+        for member in members {
+            followed.attributes.insert(
+                NameBuf::new(*member).unwrap(),
+                NgsiLdAttributeWrapper::single(NgsiLdAttribute::Property(NgsiLdProperty::new(Value::try_from(json!(1)).unwrap()))),
+            );
+        }
+        followed
+    }
+
+    /// The schema, verdict and, when it carries one, report entry schema of each check of an outcome.
+    fn checked(outcome: ValidationOutcome) -> Vec<(String, SchemaVerdict, Option<String>)> {
+        outcome
+            .into_checks()
+            .map(|check| {
+                let schema = check.schema().to_string();
+                let verdict = check.verdict();
+                let entry = match check.into_diagnostics() {
+                    ValidationDiagnostics::Report { entry, .. } => Some(entry.schema.to_string()),
+                    ValidationDiagnostics::None | ValidationDiagnostics::Errors { .. } => None,
+                };
+                (schema, verdict, entry)
+            })
+            .collect()
     }
 
     fn entity(entity_type: &str, id: &str) -> NgsiLdEntity {
@@ -379,7 +349,6 @@ mod tests {
         .unwrap();
         SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: directory.path().to_path_buf(),
-            repositories: HashMap::new(),
             custom_schemas: HashMap::new(),
             representation: NgsiLdRepresentation::Simplified,
         })
@@ -413,38 +382,158 @@ mod tests {
             .unwrap();
 
         assert_eq!(outcome.verdict(), SchemaVerdict::Conformant);
-        assert!(matches!(outcome.into_diagnostics(), ValidationDiagnostics::None));
+        assert!(matches!(diagnostics(outcome), ValidationDiagnostics::None));
     }
 
     #[test]
-    fn a_qualified_type_resolves_its_schema_under_the_repository_subdirectory() {
-        // `sdm download` writes catalog schemas at `<folder>/<repository>/<Type>.json`; a mapping
-        // that named the qualified data model must resolve the schema there, not at the root.
+    fn an_entity_following_a_model_is_checked_against_the_model_s_schema_under_its_repository() {
+        // `sdm download` writes catalog schemas at `<folder>/<repository>/<Model>.json`; an entity
+        // following the model must be checked against the schema there, not at the root.
         let directory = TempDir::new().unwrap();
-        fs::create_dir(directory.path().join("dataModel.Transportation")).unwrap();
-        fs::write(
-            directory.path().join("dataModel.Transportation/BikeHireDockingStation.json"),
-            r#"{"type": "object", "required": ["temperature"]}"#,
-        )
-        .unwrap();
-        let repositories = HashMap::from([(
-            EntityTypes::from(NameBuf::new("BikeHireDockingStation").unwrap()),
-            DataModelRepository::new("dataModel.Transportation").unwrap(),
-        )]);
-        let validator = validator_with_repositories(directory.path().to_path_buf(), repositories);
+        model_schema(&directory, "dataModel.Building/Building", "height");
+        fs::write(directory.path().join("Building.json"), r#"{"type": "object"}"#).unwrap();
+        let validator = validator(directory.path().to_path_buf());
 
         let outcome = validator
             .check(
-                &entity("BikeHireDockingStation", "urn:ngsi-ld:BikeHireDockingStation:1"),
+                &following("Building", "urn:ngsi-ld:Building:1", &["dataModel.Building/Building"], &[]),
+                DiagnosticsLevel::Errors,
+                RequiredMembers::Decided,
+            )
+            .unwrap();
+
+        assert_eq!(outcome.verdict(), SchemaVerdict::Nonconformant);
+        let ValidationDiagnostics::Errors { error } = diagnostics(outcome) else {
+            panic!("expected error diagnostics");
+        };
+        assert!(error.to_string().contains("the schema of 'dataModel.Building/Building'"), "{error}");
+    }
+
+    #[test]
+    fn an_entity_following_two_models_is_reported_once_per_schema_it_fails_in_model_order() {
+        let directory = TempDir::new().unwrap();
+        model_schema(&directory, "dataModel.Building/Building", "height");
+        model_schema(&directory, "dataModel.PointOfInterest/PointOfInterest", "category");
+        let validator = validator(directory.path().to_path_buf());
+        let models = ["dataModel.Building/Building", "dataModel.PointOfInterest/PointOfInterest"];
+
+        let one_fails = validator
+            .check(
+                &following("Building", "urn:ngsi-ld:Building:1", &models, &["height"]),
+                DiagnosticsLevel::Report,
+                RequiredMembers::Decided,
+            )
+            .unwrap();
+        let both_fail = validator
+            .check(
+                &following("Building", "urn:ngsi-ld:Building:2", &models, &[]),
+                DiagnosticsLevel::Report,
+                RequiredMembers::Decided,
+            )
+            .unwrap();
+
+        assert_eq!(
+            checked(one_fails),
+            [
+                ("dataModel.Building/Building".to_owned(), SchemaVerdict::Conformant, None),
+                (
+                    "dataModel.PointOfInterest/PointOfInterest".to_owned(),
+                    SchemaVerdict::Nonconformant,
+                    Some("dataModel.PointOfInterest/PointOfInterest".to_owned())
+                ),
+            ]
+        );
+        assert_eq!(
+            checked(both_fail),
+            [
+                (
+                    "dataModel.Building/Building".to_owned(),
+                    SchemaVerdict::Nonconformant,
+                    Some("dataModel.Building/Building".to_owned())
+                ),
+                (
+                    "dataModel.PointOfInterest/PointOfInterest".to_owned(),
+                    SchemaVerdict::Nonconformant,
+                    Some("dataModel.PointOfInterest/PointOfInterest".to_owned())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_schema_beside_one_the_entity_conforms_to_is_absent() {
+        let directory = TempDir::new().unwrap();
+        model_schema(&directory, "dataModel.Building/Building", "height");
+        let validator = validator(directory.path().to_path_buf());
+
+        let outcome = validator
+            .check(
+                &following(
+                    "Building",
+                    "urn:ngsi-ld:Building:1",
+                    &["dataModel.Building/Building", "dataModel.Nope/Building"],
+                    &["height"],
+                ),
                 DiagnosticsLevel::None,
                 RequiredMembers::Decided,
             )
             .unwrap();
 
-        // The schema was found under the repository subdirectory and its `temperature` requirement
-        // was applied, so a bare entity is nonconformant rather than absent.
-        assert_eq!(outcome.verdict(), SchemaVerdict::Nonconformant);
-        assert!(matches!(outcome.into_diagnostics(), ValidationDiagnostics::None));
+        assert_eq!(outcome.verdict(), SchemaVerdict::Absent);
+        assert_eq!(
+            outcome.checks().iter().map(SchemaCheck::verdict).collect::<Vec<_>>(),
+            [SchemaVerdict::Conformant, SchemaVerdict::Absent]
+        );
+    }
+
+    #[test]
+    fn entities_of_one_type_following_different_models_are_each_checked_against_their_own_schema_alone() {
+        let directory = TempDir::new().unwrap();
+        model_schema(&directory, "dataModel.Building/Building", "height");
+        model_schema(&directory, "dataModel.S4BLDG/Building", "floors");
+        let validator = validator(directory.path().to_path_buf());
+        let entities = vec![
+            following("Building", "urn:ngsi-ld:Building:1", &["dataModel.Building/Building"], &["height"]),
+            following("Building", "urn:ngsi-ld:Building:2", &["dataModel.S4BLDG/Building"], &["floors"]),
+            following("Building", "urn:ngsi-ld:Building:3", &["dataModel.S4BLDG/Building"], &["height"]),
+        ];
+
+        let alone: Vec<SchemaVerdict> = entities
+            .iter()
+            .map(|entity| validator.check(entity, DiagnosticsLevel::None, RequiredMembers::Decided).unwrap().verdict())
+            .collect();
+        let batched: Vec<SchemaVerdict> = validator
+            .validate_batch(&entities, DiagnosticsLevel::None, RequiredMembers::Decided)
+            .into_iter()
+            .map(|result| result.unwrap().verdict())
+            .collect();
+
+        let expected = [SchemaVerdict::Conformant, SchemaVerdict::Conformant, SchemaVerdict::Nonconformant];
+        assert_eq!(alone, expected);
+        assert_eq!(batched, expected);
+    }
+
+    #[test]
+    fn a_custom_schema_for_the_type_overrides_the_models_and_is_named_by_its_path() {
+        let directory = TempDir::new().unwrap();
+        model_schema(&directory, "dataModel.Building/Building", "height");
+        let custom = directory.path().join("own.schema.json");
+        fs::write(&custom, r#"{"type": "object", "required": ["owner"]}"#).unwrap();
+        let validator = validator_with_custom_schemas(
+            directory.path().to_path_buf(),
+            HashMap::from([(EntityTypes::from(NameBuf::new("Building").unwrap()), custom.clone())]),
+        );
+
+        let outcome = validator
+            .check(
+                &following("Building", "urn:ngsi-ld:Building:1", &["dataModel.Building/Building"], &[]),
+                DiagnosticsLevel::Report,
+                RequiredMembers::Decided,
+            )
+            .unwrap();
+
+        let path = custom.display().to_string();
+        assert_eq!(checked(outcome), [(path.clone(), SchemaVerdict::Nonconformant, Some(path))]);
     }
 
     #[test]
@@ -458,11 +547,12 @@ mod tests {
             .unwrap();
 
         assert_eq!(outcome.verdict(), SchemaVerdict::Nonconformant);
-        let ValidationDiagnostics::Report { error, entry } = outcome.into_diagnostics() else {
+        let ValidationDiagnostics::Report { error, entry } = diagnostics(outcome) else {
             panic!("expected report diagnostics");
         };
         assert!(matches!(*error, ValidatorError::ValidationFailed { .. }));
         assert!(!entry.evaluation.is_null());
+        assert_eq!(entry.schema.to_string(), directory.path().join("Sensor.json").display().to_string());
     }
 
     #[test]
@@ -476,7 +566,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(outcome.verdict(), SchemaVerdict::Nonconformant);
-        let ValidationDiagnostics::Errors { error } = outcome.into_diagnostics() else {
+        let ValidationDiagnostics::Errors { error } = diagnostics(outcome) else {
             panic!("expected error diagnostics without a report entry");
         };
         assert!(matches!(*error, ValidatorError::ValidationFailed { .. }));
@@ -672,7 +762,7 @@ mod tests {
 
         let outcome = results.remove(0).unwrap();
         assert_eq!(outcome.verdict(), SchemaVerdict::Nonconformant);
-        assert!(matches!(outcome.into_diagnostics(), ValidationDiagnostics::Errors { .. }));
+        assert!(matches!(diagnostics(outcome), ValidationDiagnostics::Errors { .. }));
     }
 
     #[test]
@@ -712,12 +802,15 @@ mod tests {
 
         assert_eq!(outcome.verdict(), SchemaVerdict::Nonconformant);
         assert_eq!(carried(&mut outcome), ["dateObserved", "location"]);
-        let ValidationDiagnostics::Report { error, entry } = outcome.into_diagnostics() else {
+        let ValidationDiagnostics::Report { error, entry } = diagnostics(outcome) else {
             panic!("expected report diagnostics");
         };
         assert_eq!(
             error.to_string(),
-            r#"Entity urn:ngsi-ld:Sensor:1 of type 'Sensor' does not conform to its schema: 1 violation(s), first at '/pm10': "high" is not of type "number""#
+            format!(
+                r#"Entity urn:ngsi-ld:Sensor:1 of type 'Sensor' does not conform to the schema at '{}': 1 violation(s), first at '/pm10': "high" is not of type "number""#,
+                directory.path().join("Sensor.json").display()
+            )
         );
         let units_with_errors: Vec<&str> = entry.evaluation["details"]
             .as_array()

@@ -11,7 +11,7 @@ use cassiopeia_validator::{
 /// stay free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum WarnReason {
-    /// The entity's type has no schema, so it was never checked.
+    /// A schema of the entity does not exist, so it was never checked against it.
     SchemaAbsent,
     /// The entity was checked and did not conform.
     Nonconformant,
@@ -43,24 +43,31 @@ pub(crate) enum Reporting {
 ///
 /// A missing schema is tolerated in every mode but the strict one; a schema-backed failure (whether
 /// a nonconformance or a broken schema, the latter surfacing as an `Err`) is fatal in both fail-fast
-/// modes and only a warning in the relaxed one.
-pub(crate) const fn decide(mode: ValidationMode, verdict: &ValidatorResult<ValidationOutcome>) -> Decision {
+/// modes and only a warning in the relaxed one. An entity checked against several schemas is decided
+/// on the greatest of their verdicts.
+pub(crate) fn decide(mode: ValidationMode, verdict: &ValidatorResult<ValidationOutcome>) -> Decision {
     match verdict {
         Err(_error) => match mode {
             ValidationMode::Warn => Decision::Warn(WarnReason::SchemaUnusable),
             ValidationMode::FailWhenSchema | ValidationMode::Fail => Decision::Abort,
         },
-        Ok(outcome) => match outcome.verdict() {
-            SchemaVerdict::Conformant => Decision::Forward,
-            SchemaVerdict::Absent => match mode {
-                ValidationMode::Warn => Decision::Forward,
-                ValidationMode::FailWhenSchema => Decision::Warn(WarnReason::SchemaAbsent),
-                ValidationMode::Fail => Decision::Abort,
-            },
-            SchemaVerdict::Nonconformant => match mode {
-                ValidationMode::Warn => Decision::Warn(WarnReason::Nonconformant),
-                ValidationMode::FailWhenSchema | ValidationMode::Fail => Decision::Abort,
-            },
+        Ok(outcome) => decide_verdict(mode, outcome.verdict()),
+    }
+}
+
+/// Chooses what the stage does with an entity whose schemas render `verdict`, or with one schema's
+/// check of it, under the run's validation mode.
+pub(crate) const fn decide_verdict(mode: ValidationMode, verdict: SchemaVerdict) -> Decision {
+    match verdict {
+        SchemaVerdict::Conformant => Decision::Forward,
+        SchemaVerdict::Absent => match mode {
+            ValidationMode::Warn => Decision::Forward,
+            ValidationMode::FailWhenSchema => Decision::Warn(WarnReason::SchemaAbsent),
+            ValidationMode::Fail => Decision::Abort,
+        },
+        SchemaVerdict::Nonconformant => match mode {
+            ValidationMode::Warn => Decision::Warn(WarnReason::Nonconformant),
+            ValidationMode::FailWhenSchema | ValidationMode::Fail => Decision::Abort,
         },
     }
 }
@@ -82,35 +89,57 @@ pub(crate) const fn diagnostics_level(mode: ValidationMode, reporting: Reporting
 
 #[cfg(test)]
 mod tests {
-    use crate::stages::validation_decision::{Decision, Reporting, WarnReason, decide, diagnostics_level};
+    use crate::stages::validation_decision::{Decision, Reporting, WarnReason, decide, decide_verdict, diagnostics_level};
     use cassiopeia_common::representation::NgsiLdRepresentation;
     use cassiopeia_manifest::output::validation_mode::ValidationMode;
     use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_validator::{
         error::{Result as ValidatorResult, ValidatorError},
         required_members::RequiredMembers,
+        schema_check::SchemaCheck,
+        schema_location::SchemaLocation,
         schema_validator::SchemaValidator,
         schema_validator_config::SchemaValidatorConfig,
-        schema_verdict::{DiagnosticsLevel, ValidationDiagnostics, ValidationOutcome},
+        schema_verdict::{DiagnosticsLevel, SchemaVerdict, ValidationDiagnostics, ValidationOutcome},
         schema_violations::SchemaViolations,
         validator::Validator,
     };
     use jsonschema::Validator as JsonSchemaValidator;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{collections::HashMap, fs};
+    use std::{collections::HashMap, fs, path::PathBuf, sync::Arc};
     use tempfile::TempDir;
+
+    /// The schema file `file`.
+    fn schema(file: &str) -> Arc<SchemaLocation> {
+        Arc::new(SchemaLocation::Folder(PathBuf::from(file)))
+    }
+
+    /// A nonconformant check against `/schemas/Sensor.json` carrying a stub failure.
+    fn nonconformant_check() -> SchemaCheck {
+        let validator = JsonSchemaValidator::new(&json!({"type": "object", "required": ["temperature"]})).unwrap();
+        let schema = schema("/schemas/Sensor.json");
+        SchemaCheck::nonconformant(
+            Arc::clone(&schema),
+            ValidationDiagnostics::Errors {
+                error: Box::new(ValidatorError::ValidationFailed {
+                    entity_id: "urn:ngsi-ld:Sensor:1".parse().unwrap(),
+                    entity_type: NameBuf::new("Sensor").unwrap().into(),
+                    schema,
+                    violations: SchemaViolations::collect(&validator, &json!({})),
+                }),
+            },
+        )
+    }
 
     /// A nonconformant verdict carrying a stub failure.
     fn nonconformant() -> ValidationOutcome {
-        let schema = JsonSchemaValidator::new(&json!({"type": "object", "required": ["temperature"]})).unwrap();
-        ValidationOutcome::nonconformant(ValidationDiagnostics::Errors {
-            error: Box::new(ValidatorError::ValidationFailed {
-                entity_id: "urn:ngsi-ld:Sensor:1".parse().unwrap(),
-                entity_type: NameBuf::new("Sensor").unwrap().into(),
-                violations: SchemaViolations::collect(&schema, &json!({})),
-            }),
-        })
+        ValidationOutcome::new([nonconformant_check()])
+    }
+
+    /// An absent verdict.
+    fn absent() -> ValidationOutcome {
+        ValidationOutcome::new([SchemaCheck::absent(schema("/schemas/Sensor.json"))])
     }
 
     /// An infrastructure failure verdict, standing in for a broken or unusable schema.
@@ -124,13 +153,13 @@ mod tests {
     /// fail-when-schema, then strict.
     fn cases() -> Vec<(ValidatorResult<ValidationOutcome>, Decision, Decision, Decision)> {
         vec![
+            (Ok(absent()), Decision::Forward, Decision::Warn(WarnReason::SchemaAbsent), Decision::Abort),
             (
-                Ok(ValidationOutcome::absent()),
+                Ok(ValidationOutcome::new([SchemaCheck::conformant(schema("/schemas/Sensor.json"))])),
                 Decision::Forward,
-                Decision::Warn(WarnReason::SchemaAbsent),
-                Decision::Abort,
+                Decision::Forward,
+                Decision::Forward,
             ),
-            (Ok(ValidationOutcome::conformant()), Decision::Forward, Decision::Forward, Decision::Forward),
             (Ok(nonconformant()), Decision::Warn(WarnReason::Nonconformant), Decision::Abort, Decision::Abort),
             (Err(infra_error()), Decision::Warn(WarnReason::SchemaUnusable), Decision::Abort, Decision::Abort),
         ]
@@ -143,6 +172,26 @@ mod tests {
             assert_eq!(decide(ValidationMode::FailWhenSchema, &verdict), fail_when_schema);
             assert_eq!(decide(ValidationMode::Fail, &verdict), fail);
         }
+    }
+
+    #[test]
+    fn an_entity_checked_against_several_schemas_is_decided_on_the_greatest_verdict() {
+        let absent_beside_nonconformant = Ok(ValidationOutcome::new([SchemaCheck::absent(schema("/schemas/A.json")), nonconformant_check()]));
+        let absent_beside_conformant = Ok(ValidationOutcome::new([
+            SchemaCheck::conformant(schema("/schemas/A.json")),
+            SchemaCheck::absent(schema("/schemas/B.json")),
+        ]));
+
+        assert_eq!(
+            decide(ValidationMode::Warn, &absent_beside_nonconformant),
+            Decision::Warn(WarnReason::Nonconformant)
+        );
+        assert_eq!(decide(ValidationMode::FailWhenSchema, &absent_beside_nonconformant), Decision::Abort);
+        assert_eq!(
+            decide(ValidationMode::FailWhenSchema, &absent_beside_conformant),
+            Decision::Warn(WarnReason::SchemaAbsent)
+        );
+        assert_eq!(decide_verdict(ValidationMode::Warn, SchemaVerdict::Absent), Decision::Forward);
     }
 
     #[test]
@@ -186,7 +235,6 @@ mod tests {
         fs::write(directory.path().join("Sensor.json"), r#"{"type": "object"}"#).unwrap();
         let validator = SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: directory.path().to_path_buf(),
-            repositories: HashMap::new(),
             custom_schemas: HashMap::new(),
             representation: NgsiLdRepresentation::Normalized,
         });
@@ -194,7 +242,11 @@ mod tests {
 
         for level in [DiagnosticsLevel::None, DiagnosticsLevel::Errors, DiagnosticsLevel::Report] {
             let outcome = validator.check(&entity, level, RequiredMembers::Decided).unwrap();
-            assert!(matches!(outcome.into_diagnostics(), ValidationDiagnostics::None));
+            assert!(
+                outcome
+                    .into_checks()
+                    .all(|check| matches!(check.into_diagnostics(), ValidationDiagnostics::None))
+            );
         }
     }
 }

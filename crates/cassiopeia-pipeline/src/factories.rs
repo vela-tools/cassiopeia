@@ -6,10 +6,7 @@ use cassiopeia_common::{
 };
 use cassiopeia_manifest::output::{context_delivery::ContextDelivery as ManifestContextDelivery, destination::Destination};
 use cassiopeia_mapping::template::resolver::TemplateResolver;
-use cassiopeia_ngsi_ld::{
-    data_model::DataModelRepository,
-    entity::{context::ContextSource, entity_types::EntityTypes},
-};
+use cassiopeia_ngsi_ld::entity::{context::ContextSource, entity_types::EntityTypes};
 use cassiopeia_reporter::reporter::ProgressStage;
 use cassiopeia_resolver::{
     entity_store::{
@@ -130,18 +127,13 @@ impl Pipeline {
     /// Builds the schema validator from the configured schemas folder and the run's resolved
     /// validation representation.
     ///
-    /// The `repositories` map carries each entity type's publishing repository, taken from the
-    /// run's qualified data models, so a catalog schema stored at `<folder>/<repository>/<Type>.json`
-    /// is found rather than only a flat `<folder>/<Type>.json`. The `custom_schemas` map carries an
-    /// explicit schema file for each type that requested one, overriding that convention.
-    pub(crate) fn create_validator(
-        &self,
-        repositories: HashMap<EntityTypes, DataModelRepository>,
-        custom_schemas: HashMap<EntityTypes, PathBuf>,
-    ) -> SchemaValidator {
+    /// Each entity names the data models it follows, so the schema of each is found at
+    /// `<folder>/<repository>/<Model>.json`, and an entity following none at `<folder>/<Type>.json`.
+    /// The `custom_schemas` map carries an explicit schema file for each type that requested one,
+    /// overriding those.
+    pub(crate) fn create_validator(&self, custom_schemas: HashMap<EntityTypes, PathBuf>) -> SchemaValidator {
         SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: self.config.schemas_folder.clone(),
-            repositories,
             custom_schemas,
             representation: self.output.validation_representation,
         })

@@ -8,6 +8,7 @@ use crate::{
 use cassiopeia_geometry::error::GeometryError;
 use cassiopeia_ngsi_ld::{
     entity::{attribute::NgsiLdAttributeKind, error::NgsiLdError, reserved_member::ReservedName},
+    qualified_data_model::QualifiedDataModel,
     value::types::TemporalValueType,
 };
 use thiserror::Error;
@@ -65,6 +66,37 @@ pub enum RefusalReason {
     /// An array of types declares at least one.
     #[error("is an empty array, which declares no type")]
     EmptyTypes,
+
+    /// A `dataModel` names a model together with the repository that publishes it.
+    #[error(
+        "names no repository, so it names no Smart Data Model: write it as `dataModel.<Repository>/<Type>`, such as `dataModel.Weather/WeatherObserved`; a custom type needs only `type`"
+    )]
+    UnqualifiedDataModel,
+
+    /// The text is no qualified Smart Data Model identifier.
+    #[error("is no Smart Data Model")]
+    InvalidDataModel(#[source] NgsiLdError),
+
+    /// An array of data models names at least one.
+    #[error("is an empty array, which names no Smart Data Model")]
+    EmptyDataModels,
+
+    /// An entity template names each data model once.
+    #[error("names `{model}` again, which the entity template already follows")]
+    RepeatedDataModel {
+        /// The model named twice.
+        model: QualifiedDataModel,
+    },
+
+    /// A declared `type` includes the type of every data model the entity template follows.
+    #[error(
+        "names no type of `{model}`: include `{}` or `https://smartdatamodels.org/{model}`, since the model's `@context` would not give the written type the model's meaning",
+        model.name()
+    )]
+    TypeOmitsDataModel {
+        /// The model whose type is missing.
+        model: QualifiedDataModel,
+    },
 
     /// An attribute name follows the NGSI-LD name grammar (clause 4.6.2).
     #[error("is no NGSI-LD name")]

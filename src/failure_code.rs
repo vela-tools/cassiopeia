@@ -32,13 +32,16 @@ mod tests {
     use cassiopeia_pipeline::{error::PipelineError, pipeline_stage::PipelineStage};
     use cassiopeia_sensorthings::cursor_name::CursorName;
     use cassiopeia_sensorthings_cursor::cursor_store_error::CursorStoreError;
+    use cassiopeia_validator::schema_location::SchemaLocation;
     use pretty_assertions::assert_eq;
+    use std::{path::PathBuf, sync::Arc};
 
     #[test]
     fn a_pipeline_failure_keeps_its_own_subsystem_code() {
         let error = Error::Pipeline(PipelineError::ValidationSchemaMissing {
             entity_id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
             entity_type: NameBuf::new("Sensor").unwrap().into(),
+            schema: Arc::new(SchemaLocation::Folder(PathBuf::from("/schemas/Sensor.json"))),
         });
 
         assert_eq!(failure_code(&error), DiagnosticCode::Schema(SchemaCode::Absent));

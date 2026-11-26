@@ -133,7 +133,7 @@ fn a_required_member_no_record_holds_aborts_the_run_once_naming_the_entity() {
 
         assert_eq!(
             failure(result),
-            r#"Entity urn:ngsi-ld:AirQualityObserved:bus-12 of type 'AirQualityObserved' does not conform to its schema: 1 violation(s), first at '': "location" is a required property"#,
+            r#"Entity urn:ngsi-ld:AirQualityObserved:bus-12 of type 'AirQualityObserved' does not conform to the schema of 'dataModel.Environment/AirQualityObserved': 1 violation(s), first at '': "location" is a required property"#,
             "{store:?}"
         );
         assert_eq!(outcome.entities, Vec::<Value>::new(), "{store:?}");
@@ -156,7 +156,8 @@ fn a_required_member_no_record_holds_is_one_warning_for_the_entity_when_relaxed(
         let warned = outcome.coded(DiagnosticCode::Schema(SchemaCode::Nonconformant));
         assert_eq!(warned.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert_eq!(
-            warned[0].headline, "1 'AirQualityObserved' entities do not conform to their schema (first: urn:ngsi-ld:AirQualityObserved:bus-12)",
+            warned[0].headline,
+            "1 'AirQualityObserved' entities do not conform to the schema of 'dataModel.Environment/AirQualityObserved' (first: urn:ngsi-ld:AirQualityObserved:bus-12)",
             "{store:?}"
         );
         assert_eq!(warned[0].occurrences, 1, "{store:?}");
@@ -241,7 +242,7 @@ fn a_value_of_the_wrong_type_is_still_reported_for_the_record_that_carries_it() 
         // violation is its `pm10`.
         assert_eq!(
             failure(result),
-            r#"Entity urn:ngsi-ld:AirQualityObserved:bus-12 of type 'AirQualityObserved' does not conform to its schema: 1 violation(s), first at '/pm10': "high" is not of type "number""#,
+            r#"Entity urn:ngsi-ld:AirQualityObserved:bus-12 of type 'AirQualityObserved' does not conform to the schema of 'dataModel.Environment/AirQualityObserved': 1 violation(s), first at '/pm10': "high" is not of type "number""#,
             "{store:?}"
         );
         assert_eq!(outcome.entities, Vec::<Value>::new(), "{store:?}");
@@ -291,7 +292,8 @@ fn the_wrong_values_of_several_records_of_one_entity_are_one_warning_for_the_ent
         let warned = outcome.coded(DiagnosticCode::Schema(SchemaCode::Nonconformant));
         assert_eq!(warned.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert_eq!(
-            warned[0].headline, "1 'AirQualityObserved' entities do not conform to their schema (first: urn:ngsi-ld:AirQualityObserved:bus-12)",
+            warned[0].headline,
+            "1 'AirQualityObserved' entities do not conform to the schema of 'dataModel.Environment/AirQualityObserved' (first: urn:ngsi-ld:AirQualityObserved:bus-12)",
             "{store:?}"
         );
         assert_eq!(warned[0].occurrences, 1, "{store:?}");
@@ -321,7 +323,7 @@ fn a_latest_read_still_checks_a_required_member_on_each_record() {
 
         assert_eq!(
             failure(result),
-            r#"Entity urn:ngsi-ld:AirQualityObserved:sta-hexample-1 of type 'AirQualityObserved' does not conform to its schema: 1 violation(s), first at '': "location" is a required property"#,
+            r#"Entity urn:ngsi-ld:AirQualityObserved:sta-hexample-1 of type 'AirQualityObserved' does not conform to the schema of 'dataModel.Environment/AirQualityObserved': 1 violation(s), first at '': "location" is a required property"#,
             "{store:?}"
         );
         assert_eq!(outcome.entities, Vec::<Value>::new(), "{store:?}");

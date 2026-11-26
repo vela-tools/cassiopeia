@@ -91,14 +91,15 @@ An entity template holds these keys:
 | --- | --- | --- |
 | `each` | no | A template whose value is the list the template produces one entity per item of (see [Produce one entity per item](#produce-one-entity-per-item)). |
 | `id` | yes | A URI template naming the entity (see [Choose the entity identity](#choose-the-entity-identity)). |
-| `type` | yes | A type name, an IRI, or an array of them (see [Name the entity type](#name-the-entity-type)). |
+| `dataModel` | no | A qualified Smart Data Model identifier, or an array of them (see [Bind a Smart Data Model](#bind-a-smart-data-model)). |
+| `type` | yes, unless `dataModel` is declared | A type name, an IRI, or an array of them (see [Name the entity type](#name-the-entity-type)). |
 | `scope` | no | A template, or an array of templates (see [Assign scopes](#assign-scopes)). |
 | `expiresAt` | no | A template read as a date and time (see [Set an expiry](#set-an-expiry)). |
 | any other key | no | An attribute declaration, or an array of them (see [Map an attribute](#map-an-attribute)). |
 
-Input paths, output destinations, validation policy, schedules, the `@context`, and the JSON Schema an entity is validated against do not belong in this document. Set them on the command line or in a manifest. The schema convention looks a type up by its name (see [Where schemas come from](validation.md#where-schemas-come-from)).
+Input paths, output destinations, validation policy, schedules, the `@context` mode, and a custom JSON Schema do not belong in this document. Set them on the command line or in a manifest. The Smart Data Models an entity template follows do belong here, since they select the schemas its entities are checked against and, in the `default` context mode, the `@context` they are written with (see [Bind a Smart Data Model](#bind-a-smart-data-model)).
 
-Format v5 does not yet read a Smart Data Model name. A mapping that needs one is written in [format v4](mapping-v4.md) for now. An entity template that declares `dataModel` does not load, and a template that reads `let` or `request` does not load either, since format v5 reserves those names (see [Template namespaces](templates.md#template-namespaces)).
+A template that reads `let` or `request` does not load, since format v5 reserves those names (see [Template namespaces](templates.md#template-namespaces)).
 
 Several entity templates in one document each produce their own entity from every record, and each reads the identifiers the record gives the others (see [Link the entities of a record](#link-the-entities-of-a-record)). An entity whose `id` resolves to nothing for a record is not produced, and the run warns under `expander-id-absent`, once per entity template; the record's other entities are produced.
 
@@ -139,7 +140,32 @@ type: ["Building", "Shop"],
 
 A name follows the NGSI-LD name grammar, and an IRI is absolute. An entity of one type is written with a string `type`, and an entity of several with an array. A template, an empty array, or text that is neither a name nor an IRI stops the mapping from loading.
 
-An entity of several types is written to files under one file per type set, named after its types joined with `+`, and it is validated against the schema of its first type.
+An entity of several types is written to files under one file per type set, named after its types joined with `+`. An entity that follows no Smart Data Model is validated against the schema of its first type.
+
+### Bind a Smart Data Model
+
+`dataModel` names the Smart Data Model an entity template follows, or an array of the models it follows, in order:
+
+~~~json5
+dataModel: "dataModel.UrbanMobility/GtfsStop",
+dataModel: ["dataModel.Building/Building", "dataModel.PointOfInterest/PointOfInterest"],
+~~~
+
+Each model is named by its qualified identifier, `dataModel.<Repository>/<Type>`, the repository that publishes it and its name. The repository is what tells two models of one name apart, such as `dataModel.Building/Building` and `dataModel.S4BLDG/Building`, so a name alone, such as `"GtfsStop"`, stops the mapping from loading, and the error shows the qualified form. A custom type follows no model and needs only `type`. A model need not be in a catalog Cassiopeia has downloaded for the mapping to load: `dataModel.Nope/Gauge` loads, and its entities find no schema and no `@context`.
+
+A template that declares `dataModel` and no `type` is of the types its models describe, which are their names, in order and each once:
+
+| `dataModel` | Entity `type` |
+| --- | --- |
+| `"dataModel.UrbanMobility/GtfsStop"` | `"GtfsStop"` |
+| `["dataModel.Building/Building", "dataModel.PointOfInterest/PointOfInterest"]` | `["Building", "PointOfInterest"]` |
+| `["dataModel.Building/Building", "dataModel.S4BLDG/Building"]` | `"Building"` |
+
+A template that declares both keeps its `type` as declared, and that `type` names the type of every model: either the model's name or the IRI the model is published at, `https://smartdatamodels.org/<Repository>/<Type>`. So `type: "WeatherObserved"`, `type: "https://smartdatamodels.org/dataModel.Weather/WeatherObserved"`, and `type: ["Station", "WeatherObserved"]` each load beside `dataModel.Weather/WeatherObserved`, while `type: "Station"` stops the mapping from loading at `type`. The model's `@context` maps its name to that IRI, so an entity of any other type would not mean what the model describes (ETSI GS CIM 009 v1.9.1 clause 4.5.1). A template that declares neither key stops the mapping from loading, since every entity has a type.
+
+Each entity template's models are its own, so two templates that write the same `type` under different models, such as a `Building` of `dataModel.Building/Building` and one of `dataModel.S4BLDG/Building`, are each checked against their own model's schema (see [Where schemas come from](validation.md#where-schemas-come-from)) and, in the `default` context mode, each written with their own model's `@context` (see [Deliver `@context`](output.md#deliver-context)). `dataModel` is never written to an entity: what a template writes is the same with or without it, except for its `@context`.
+
+`dataModel` is a directive of the entity template, so no attribute takes its name, and an attribute declaration in its place stops the mapping from loading. An empty array, a model named twice, and a value that is no text stop it from loading too.
 
 ## Assign scopes
 

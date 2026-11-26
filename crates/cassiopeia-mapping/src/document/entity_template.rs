@@ -9,7 +9,7 @@ use crate::{
     template::{TemplateSource, uri::uri_template::UriTemplate},
 };
 use cassiopeia_ngsi_ld::{
-    data_model::DataModel,
+    data_models::DataModels,
     entity::{entity_types::EntityTypes, name::NameBuf},
 };
 use getset::Getters;
@@ -26,10 +26,10 @@ pub struct EntityTemplate {
     id: UriTemplate,
     /// The entity's type or types, written exactly as declared (clauses 4.5.1 and 4.16).
     entity_type: EntityTypes,
-    /// The Smart Data Model the entity follows, which selects its schema and `@context`; a custom
-    /// type follows none.
+    /// The Smart Data Models the entity follows, in declaration order, which select its schemas and
+    /// `@context`; a custom type follows none.
     #[builder(default)]
-    data_model: Option<DataModel>,
+    data_models: DataModels,
     /// The `scope` (clause 4.18).
     #[builder(default)]
     scope: Option<ScopeDeclaration>,

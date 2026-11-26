@@ -1,11 +1,14 @@
-use crate::entity::{
-    NgsiLdEntity,
-    attribute::{Attributes, NgsiLdAttribute, NgsiLdAttributeWrapper},
-    context::NgsiLdContext,
-    entity_types::EntityTypes,
-    name::NameBuf,
-    ngsi_ld_uri::NgsiLdUri,
-    scope::NgsiLdScope,
+use crate::{
+    data_models::DataModels,
+    entity::{
+        NgsiLdEntity,
+        attribute::{Attributes, NgsiLdAttribute, NgsiLdAttributeWrapper},
+        context::NgsiLdContext,
+        entity_types::EntityTypes,
+        name::NameBuf,
+        ngsi_ld_uri::NgsiLdUri,
+        scope::NgsiLdScope,
+    },
 };
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
@@ -39,7 +42,8 @@ type AggregatedAttributes = IndexMap<NameBuf, AggregatedAttribute, RandomState>;
 /// one `observedAt`-stamped instance per temporal attribute. [`finish`](TemporalAggregate::finish)
 /// emits one entity whose every temporal attribute is a time-ordered array of those instances: the
 /// same wire shape a normalized or concise `EntityTemporal` takes. The `@context`, `id`, `type`,
-/// `scope`, and `expiresAt` are taken from the first observation.
+/// `scope`, and `expiresAt` are taken from the first observation, and so are the data models the
+/// entity follows.
 pub struct TemporalAggregate {
     /// The `@context` of the first observation, carried onto the folded entity.
     context: Option<NgsiLdContext>,
@@ -56,6 +60,9 @@ pub struct TemporalAggregate {
     expires_at: Option<DateTime<Utc>>,
     /// The accumulating attribute occurrences, in first-seen order.
     attributes: AggregatedAttributes,
+    /// The data models of the first observation. Every observation of one id comes from one entity
+    /// template, so every one follows the same models.
+    data_models: DataModels,
 }
 
 impl TemporalAggregate {
@@ -69,6 +76,7 @@ impl TemporalAggregate {
             scope,
             expires_at,
             attributes,
+            data_models,
         } = entity;
         let mut aggregate = TemporalAggregate {
             context,
@@ -77,6 +85,7 @@ impl TemporalAggregate {
             scope,
             expires_at,
             attributes: AggregatedAttributes::default(),
+            data_models,
         };
         aggregate.merge_attributes(attributes);
         aggregate
@@ -93,8 +102,8 @@ impl TemporalAggregate {
 
     /// Merges a further observation of the same id into the aggregate.
     ///
-    /// Only the observation's attribute instances are taken; its `@context`, id, type, scope, and
-    /// expiry are ignored, since those come from the first observation.
+    /// Only the observation's attribute instances are taken; its `@context`, id, type, scope, expiry
+    /// and data models are ignored, since those come from the first observation.
     pub fn push(&mut self, entity: NgsiLdEntity) {
         self.merge_attributes(entity.attributes);
     }
@@ -129,6 +138,7 @@ impl TemporalAggregate {
             scope: self.scope,
             expires_at: self.expires_at,
             attributes,
+            data_models: self.data_models,
         }
     }
 
@@ -183,6 +193,7 @@ impl TemporalAggregate {
 #[cfg(test)]
 mod tests {
     use crate::{
+        data_models::DataModels,
         entity::{
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty},
@@ -191,6 +202,7 @@ mod tests {
             representation::NgsiLdSerializable,
             temporal_aggregate::TemporalAggregate,
         },
+        qualified_data_model::QualifiedDataModel,
         value::types::Value,
     };
     use cassiopeia_common::representation::NgsiLdRepresentation;
@@ -198,6 +210,8 @@ mod tests {
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
+    use std::str::FromStr;
+    use vec1::vec1;
 
     fn storm_id() -> NgsiLdUri {
         "urn:ngsi-ld:TropicalCyclone:AL122005".parse::<NgsiLdUri>().unwrap()
@@ -217,6 +231,23 @@ mod tests {
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::Property(property)),
         );
         entity
+    }
+
+    /// The data model `model` alone.
+    fn following(model: &str) -> DataModels {
+        DataModels::from(vec1![QualifiedDataModel::from_str(model).unwrap()])
+    }
+
+    #[test]
+    fn the_folded_entity_follows_the_data_models_of_the_first_observation() {
+        let mut first = wind_observation(50.0, "2005-08-25T18:00:00Z");
+        first.data_models = following("dataModel.Weather/TropicalCyclone");
+        let mut later = wind_observation(45.0, "2005-08-25T12:00:00Z");
+        later.data_models = following("dataModel.Other/TropicalCyclone");
+        let mut aggregate = TemporalAggregate::new(first);
+        aggregate.push(later);
+
+        assert_eq!(aggregate.finish().data_models, following("dataModel.Weather/TropicalCyclone"));
     }
 
     #[test]

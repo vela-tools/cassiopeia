@@ -37,9 +37,9 @@ impl SharedReport {
         self.collector(|collector| collector.observe(count));
     }
 
-    /// Records one entity's failure.
-    pub(crate) fn record(&self, entry: ValidationReportEntry) {
-        self.collector(|collector| collector.record(entry));
+    /// Records one entity's failures, one entry per schema it failed.
+    pub(crate) fn record(&self, entries: impl IntoIterator<Item = ValidationReportEntry>) {
+        self.collector(|collector| collector.record(entries));
     }
 
     /// Releases this stage's hold on the report, writing it when no other stage holds it any more.
@@ -63,10 +63,12 @@ impl SharedReport {
 pub(crate) struct ReportCollector {
     /// Where the report is written when any entity failed.
     path: PathBuf,
-    /// The recorded failure entries, one per entity that failed validation.
+    /// The recorded failure entries, one per schema an entity failed.
     entries: Vec<ValidationReportEntry>,
     /// The count of every entity seen, whether it passed or failed.
     total: u64,
+    /// The count of the entities that failed, each counted once however many schemas it failed.
+    failed: u64,
 }
 
 impl ReportCollector {
@@ -76,6 +78,7 @@ impl ReportCollector {
             path,
             entries: Vec::new(),
             total: 0,
+            failed: 0,
         }
     }
 
@@ -84,9 +87,14 @@ impl ReportCollector {
         self.total = self.total.saturating_add(count);
     }
 
-    /// Records one entity's failure.
-    pub(crate) fn record(&mut self, entry: ValidationReportEntry) {
-        self.entries.push(entry);
+    /// Records one entity's failures, one entry per schema it failed, counting the entity as failed
+    /// when it failed any.
+    pub(crate) fn record(&mut self, entries: impl IntoIterator<Item = ValidationReportEntry>) {
+        let before = self.entries.len();
+        self.entries.extend(entries);
+        if self.entries.len() > before {
+            self.failed = self.failed.saturating_add(1);
+        }
     }
 
     /// Serializes the collected failures to the report path, if any entity failed.
@@ -95,14 +103,13 @@ impl ReportCollector {
     /// run is never mistaken for this run's result.
     fn write(&mut self, reporter: &dyn Reporter) {
         let entries = mem::take(&mut self.entries);
-        let failed_entities = u64::try_from(entries.len()).unwrap_or(u64::MAX);
-        if failed_entities == 0 {
+        if entries.is_empty() {
             return;
         }
 
         let report = ValidationReport {
             total_entities: self.total,
-            failed_entities,
+            failed_entities: self.failed,
             failures: entries,
         };
 
@@ -134,19 +141,25 @@ mod tests {
     use crate::stages::validation_report::{ReportCollector, SharedReport};
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use cassiopeia_reporter::backend::noop::NoopReporter;
-    use cassiopeia_validator::report::ValidationReportEntry;
+    use cassiopeia_validator::{report::ValidationReportEntry, schema_location::SchemaLocation};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
-    use std::fs;
+    use std::{fs, path::PathBuf, sync::Arc};
     use temp_dir::TempDir;
 
-    /// A stub failure entry for the id given.
-    fn entry(id: &str) -> ValidationReportEntry {
+    /// A stub failure entry of the schema `schema` for the id given.
+    fn entry_of(id: &str, schema: &str) -> ValidationReportEntry {
         ValidationReportEntry {
             entity_id: id.parse().unwrap(),
             entity_type: NameBuf::new("Sensor").unwrap().into(),
+            schema: Arc::new(SchemaLocation::Folder(PathBuf::from(schema))),
             evaluation: json!({ "valid": false }),
         }
+    }
+
+    /// A stub failure entry for the id given.
+    fn entry(id: &str) -> [ValidationReportEntry; 1] {
+        [entry_of(id, "/schemas/Sensor.json")]
     }
 
     #[test]
@@ -210,5 +223,25 @@ mod tests {
         let written: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(written.get("totalEntities"), Some(&json!(4)));
         assert_eq!(written.get("failedEntities"), Some(&json!(2)));
+    }
+
+    #[test]
+    fn an_entity_failing_two_schemas_is_one_failed_entity_with_one_entry_per_schema() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("report.json");
+        let mut collector = ReportCollector::new(path.clone());
+        collector.observe(1);
+        collector.record([
+            entry_of("urn:ngsi-ld:Sensor:1", "/schemas/a.json"),
+            entry_of("urn:ngsi-ld:Sensor:1", "/schemas/b.json"),
+        ]);
+        collector.record([]);
+
+        collector.write(&NoopReporter::new());
+
+        let written: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written.get("failedEntities"), Some(&json!(1)));
+        assert_eq!(written["failures"][0]["schema"], json!("/schemas/a.json"));
+        assert_eq!(written["failures"][1]["schema"], json!("/schemas/b.json"));
     }
 }

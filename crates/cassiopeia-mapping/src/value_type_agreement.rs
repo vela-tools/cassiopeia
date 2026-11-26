@@ -14,8 +14,7 @@ use cassiopeia_ngsi_ld::{
     entity::{
         attribute::NgsiLdAttributeKind,
         attribute_path::AttributePath,
-        context::ContextSource,
-        entity_types::EntityTypes,
+        context::{ContextSource, NgsiLdContext},
         name::NameBuf,
         value_type::ValueType,
     },
@@ -56,8 +55,8 @@ struct Declaration<'a> {
 /// - naming a `DateTime`, `Date` or `Time`, the attribute reads its values through the matching
 ///   transformation, the only way they are sure to have the form clause 4.6.3 requires.
 ///
-/// Each entity is expanded against the `@context` `contexts` attaches to its type, or against the core
-/// `@context` alone when it attaches none. A mapping that declares no `valueType` is not expanded.
+/// Each entity is expanded against the `@context` `contexts` attaches to its type and data models, or
+/// against the core `@context` alone when it attaches none. A mapping that declares no `valueType` is not expanded.
 ///
 /// # Errors
 /// Returns [`MappingError::UnexpandableValueType`] when a `@context` cannot be loaded or a value type
@@ -81,17 +80,17 @@ fn check_template(template: &CompiledEntityTemplate, expander: &ValueTypeExpande
     // The identifier's namespaces say which format the template was written in, and so how a value
     // is made to be read as a time: by a transformation in mapping format v4, by the spelling of the
     // `valueType` in mapping format v5.
-    check_declarations(&declarations, template.entity_type(), template.id().namespaces(), expander, contexts)
+    let context = contexts.resolve(template.entity_type(), template.data_models());
+    check_declarations(&declarations, template.id().namespaces(), expander, context)
 }
 
-/// Checks `declarations`, made by an entity of `entity_type`, against the `@context` its entities
-/// are written with. Nothing is expanded when there are none.
+/// Checks `declarations` against `context`, the `@context` their entities are written with. Nothing
+/// is expanded when there are none.
 fn check_declarations(
     declarations: &[Declaration<'_>],
-    entity_type: &EntityTypes,
     namespaces: TemplateNamespaces,
     expander: &ValueTypeExpander,
-    contexts: &ContextSource,
+    context: Option<&NgsiLdContext>,
 ) -> Result<()> {
     let Some(first) = declarations.first() else {
         return Ok(());
@@ -103,7 +102,6 @@ fn check_declarations(
         .map(|declaration| declaration.value_type)
         .chain(references.iter())
         .chain([&lang_string]);
-    let context = contexts.resolve(entity_type);
     let datatypes = expander.expand(context, compared).map_err(|source| unexpandable(declarations, first, source))?;
 
     declarations

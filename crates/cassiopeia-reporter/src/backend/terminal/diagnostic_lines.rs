@@ -86,6 +86,7 @@ fn qualifier(field: &ContextField) -> Option<String> {
         | ContextField::ProblemType(_)
         | ContextField::EntityType(_)
         | ContextField::EntityTemplate(_)
+        | ContextField::Schema(_)
         | ContextField::Attribute(_)
         | ContextField::InstancePath(_)
         | ContextField::SchemaPath(_)
@@ -113,6 +114,7 @@ const fn explanation(field: &ContextField) -> Option<&str> {
         | ContextField::ProblemType(_)
         | ContextField::EntityType(_)
         | ContextField::EntityTemplate(_)
+        | ContextField::Schema(_)
         | ContextField::Attribute(_)
         | ContextField::InstancePath(_)
         | ContextField::SchemaPath(_)
@@ -178,6 +180,7 @@ fn field_row(field: &ContextField) -> (&'static str, String) {
         ContextField::ProblemType(problem_type) => ("type", problem_type.as_str().to_owned()),
         ContextField::EntityType(entity_type) => ("entity type", entity_type.to_string()),
         ContextField::EntityTemplate(template) => ("template", template.to_string()),
+        ContextField::Schema(schema) => ("schema", schema.to_string()),
         ContextField::Attribute(attribute) => ("attribute", attribute.to_string()),
         ContextField::InstancePath(pointer) => ("instance", pointer.as_str().to_owned()),
         ContextField::SchemaPath(pointer) => ("schema", pointer.as_str().to_owned()),
@@ -235,6 +238,7 @@ mod tests {
         diagnostic::Diagnostic,
         diagnostic_builder::DiagnosticBuilder,
         entity_template_name::EntityTemplateName,
+        schema_label::SchemaLabel,
         severity::Severity,
         unit_text::UnitText,
         verbosity::Verbosity,
@@ -402,6 +406,23 @@ mod tests {
         assert_eq!(
             diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Plain)[1],
             "  \u{2570}\u{2500} template    models"
+        );
+    }
+
+    #[test]
+    fn a_schema_is_listed_only_in_the_verbose_form() {
+        let diagnostic = DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Schema(SchemaCode::Nonconformant),
+            "3 'Building' entities do not conform to the schema of 'dataModel.Building/Building'",
+        )
+        .with_context(ContextField::Schema(SchemaLabel::new("dataModel.Building/Building")))
+        .build();
+
+        assert_eq!(diagnostic_lines(&diagnostic, Verbosity::Concise, Rendering::Plain).len(), 1);
+        assert_eq!(
+            diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Plain)[1],
+            "  \u{2570}\u{2500} schema      dataModel.Building/Building"
         );
     }
 
