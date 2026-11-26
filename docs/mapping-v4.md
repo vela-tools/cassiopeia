@@ -1,6 +1,6 @@
 # Write a mapping in format v4
 
-This page describes mapping format v4, which a document declaring `version: "v4"` is read as. Format v4 still loads beside format v5 until the release that removes it is announced. New mappings are written in format v5, which [Write a mapping](mapping.md) describes.
+This page describes mapping format v4, which a document declaring `version: "v4"` is read as. Format v4 still loads beside format v5 until the release that removes it is announced. New mappings are written in format v5, which [Write a mapping](mapping.md) describes. `cassiopeia mapping migrate` converts a format v4 mapping into format v5, listing anything it does not convert exactly; see [Migrate a mapping to format v5](mapping-migration.md).
 
 A mapping answers one question: what should one input record become? It is a JSON5-compatible document that names the target entity type, derives an entity ID, and turns record values into NGSI-LD attributes.
 
@@ -756,3 +756,4 @@ If the mapping loads but an entity fails validation, inspect the output value in
 - [Output](output.md) and [representations](representation.md): where entities go and the shape they take.
 - [Validation](validation.md): how entities are checked against a schema before writing.
 - [Manifests](manifest.md): save a complete run for reuse or scheduling.
+- [Migrate a mapping to format v5](mapping-migration.md): convert a format v4 mapping to format v5.

@@ -1,5 +1,6 @@
 mod case;
 mod divergence;
+mod migration;
 mod mismatch;
 mod record;
 mod run;
@@ -18,7 +19,7 @@ use pretty_assertions::assert_eq;
 use std::path::Path;
 
 /// The corpus: one directory per group of cases, and one directory per case in each group.
-const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/golden");
+pub(crate) const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/golden");
 
 /// Writes every view of `case` and checks each against its snapshot in the case's directory.
 ///

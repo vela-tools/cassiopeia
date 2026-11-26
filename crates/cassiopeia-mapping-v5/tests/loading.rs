@@ -2,7 +2,11 @@
 //! and the reason.
 
 #[cfg(test)]
+mod print_round_trip;
+
+#[cfg(test)]
 mod tests {
+    use crate::print_round_trip::assert_prints_back;
     use cassiopeia_mapping::{
         conversion::{property_conversion::PropertyConversion, reading_name::ReadingName, value_reading::ValueReading},
         document::{
@@ -28,9 +32,9 @@ mod tests {
     use serde_json::{Value as JsonValue, json};
     use std::path::Path;
 
-    /// `document` read as `m.json5`.
+    /// `document` read as `m.json5`, checked to print back as itself when it loads.
     fn loaded(document: &str) -> Result<MappingDocument, MappingError> {
-        read(document, Path::new("m.json5"))
+        read(document, Path::new("m.json5")).inspect(assert_prints_back)
     }
 
     /// A document of one entity template `s` declaring `attributes`, a JSON5 object's members.

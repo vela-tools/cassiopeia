@@ -12,6 +12,7 @@ This document contains the help content for the `cassiopeia` command-line progra
 * [`cassiopeia mapping`↴](#cassiopeia-mapping)
 * [`cassiopeia mapping format`↴](#cassiopeia-mapping-format)
 * [`cassiopeia mapping convert`↴](#cassiopeia-mapping-convert)
+* [`cassiopeia mapping migrate`↴](#cassiopeia-mapping-migrate)
 * [`cassiopeia schema`↴](#cassiopeia-schema)
 * [`cassiopeia schema dereference`↴](#cassiopeia-schema-dereference)
 * [`cassiopeia manifest`↴](#cassiopeia-manifest)
@@ -109,6 +110,7 @@ Mapping file operations
 
 * `format` — Format a JSON5 mapping file
 * `convert` — Convert a JSON5 mapping file to plain JSON
+* `migrate` — Migrate a mapping format v4 file, or every mapping a manifest references, to mapping format v5, reporting what is not converted exactly
 
 
 
@@ -143,6 +145,32 @@ Convert a JSON5 mapping file to plain JSON
 ###### **Options:**
 
 * `-o`, `--output <OUTPUT>` — Output path for the converted file
+
+
+
+## `cassiopeia mapping migrate`
+
+Migrate a mapping format v4 file, or every mapping a manifest references, to mapping format v5, reporting what is not converted exactly
+
+**Usage:** `cassiopeia mapping migrate [OPTIONS] <MAPPING|--manifest <MANIFEST>>`
+
+###### **Arguments:**
+
+* `<MAPPING>` — The mapping file to migrate
+
+###### **Options:**
+
+* `--manifest <MANIFEST>` — Migrate every mapping this manifest references; files already in v5 are left alone. Needs `--replace` or `--check`, since several mappings cannot be printed as one document
+* `-o`, `--output <PATH>` — Write the v5 mapping to this new file instead of standard output
+* `-r`, `--replace` — Overwrite each mapping file with its v5 form
+
+  Default value: `false`
+* `--idiomatic` — Apply every idiomatic alternative the report suggests, and list the output difference each causes
+
+  Default value: `false`
+* `--check` — Write nothing. Exit 0 when every mapping migrates exactly, 1 when the report lists a `changed` finding, 2 when a mapping cannot be read
+
+  Default value: `false`
 
 
 

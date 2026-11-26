@@ -29,6 +29,8 @@ use cassiopeia_cli::{
     explorer,
     format::{self, FormatOutcome},
     markdown,
+    migrate::{MigrationTarget, migrate_mappings, style_from_flag},
+    migration_report::render_migration_report,
     outcome_report::{Outcome, render_outcome},
     profiler,
     readings_table::{render_limit_note, render_readings},
@@ -44,14 +46,15 @@ use cassiopeia_reporter::reporter::Reporter;
 use cassiopeia_terminal_style::rendering::{Stream, detect_rendering};
 use clap::Parser;
 use rayon::ThreadPoolBuilder;
-use std::{fs::metadata, path::Path};
+use std::{fs::metadata, path::Path, process::ExitCode};
 
 /// The pipeline worker threads run deep NGSI-LD resolution recursively, so they need a larger stack
 /// than the rayon default.
 const WORKER_STACK_SIZE: usize = 8 * 1024 * 1024;
 
-/// Parses the command line, loads configuration, initializes reporting, and dispatches the command.
-pub fn run() -> Result<()> {
+/// Parses the command line, loads configuration, initializes reporting, and dispatches the command,
+/// giving the exit status it completes with.
+pub fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
     let config = load_config(&cli)?;
 
@@ -108,30 +111,30 @@ fn build_thread_pool(config: &Config) -> Result<()> {
 /// human-facing confirmation to stderr, the machine-consumable listing to stdout), so the handlers
 /// themselves stay free of presentation. Only the streaming commands (`map`, `sdm download`) still
 /// thread the live reporter.
-fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig, reporter: &'static dyn Reporter) -> Result<()> {
+fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig, reporter: &'static dyn Reporter) -> Result<ExitCode> {
     match command {
-        Commands::Sdm(command) => dispatch_sdm(&command.command, cli_config, reporter),
+        Commands::Sdm(command) => dispatch_sdm(&command.command, cli_config, reporter).map(|()| ExitCode::SUCCESS),
         Commands::Mapping(command) => dispatch_mapping(&command.command),
-        Commands::Schema(command) => dispatch_schema(&command.command),
-        Commands::Manifest(command) => dispatch_manifest(&command.command),
-        Commands::Config(command) => dispatch_config(&command.command),
-        Commands::Map(args) => run_mapping(args, config, reporter, shutdown::watch_stop_signals()?),
+        Commands::Schema(command) => dispatch_schema(&command.command).map(|()| ExitCode::SUCCESS),
+        Commands::Manifest(command) => dispatch_manifest(&command.command).map(|()| ExitCode::SUCCESS),
+        Commands::Config(command) => dispatch_config(&command.command).map(|()| ExitCode::SUCCESS),
+        Commands::Map(args) => run_mapping(args, config, reporter, shutdown::watch_stop_signals()?).map(|()| ExitCode::SUCCESS),
         Commands::Explorer { light } => {
             explorer::launch_explorer(cli_config, ThemeChoice::from_light(*light))?;
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Wizard { light } => {
             wizard::launch_wizard(cli_config, ThemeChoice::from_light(*light))?;
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Profile { file } => {
             profiler::profile_file(file)?;
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
-        Commands::SensorThings(command) => dispatch_sensorthings(&command.command, &config.cursors.folder),
+        Commands::SensorThings(command) => dispatch_sensorthings(&command.command, &config.cursors.folder).map(|()| ExitCode::SUCCESS),
         Commands::Bugreport => {
             bug_report::print_report();
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Commands::Markdown => {
             let path = markdown::generate_markdown::<Cli>("cli.md")?;
@@ -139,7 +142,7 @@ fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig, reporte
                 size: written_size(&path),
                 path,
             });
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
     }
 }
@@ -210,8 +213,9 @@ fn dispatch_cursor(command: &CursorSubcommand, cursors: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Dispatches a `mapping` subcommand.
-fn dispatch_mapping(command: &MappingSubcommand) -> Result<()> {
+/// Dispatches a `mapping` subcommand. `migrate` prints the v5 text to stdout when it writes no
+/// file, and its report to stderr; under `--check` it exits with its verdict.
+fn dispatch_mapping(command: &MappingSubcommand) -> Result<ExitCode> {
     match command {
         MappingSubcommand::Format { mapping, replace } => {
             match format::format_mapping(mapping, *replace)? {
@@ -219,6 +223,7 @@ fn dispatch_mapping(command: &MappingSubcommand) -> Result<()> {
                 // The formatted JSON5 already went to stdout; it is the result, and needs no report.
                 FormatOutcome::ToStdout => {}
             }
+            Ok(ExitCode::SUCCESS)
         }
         MappingSubcommand::Convert { mapping, output } => {
             let path = convert::convert_mapping(mapping, output)?;
@@ -226,9 +231,23 @@ fn dispatch_mapping(command: &MappingSubcommand) -> Result<()> {
                 size: written_size(&path),
                 path,
             });
+            Ok(ExitCode::SUCCESS)
+        }
+        MappingSubcommand::Migrate(args) => {
+            let target = args.target();
+            let run = migrate_mappings(&args.source()?, &target, style_from_flag(args.idiomatic))?;
+            if target == MigrationTarget::Stdout
+                && let Some(text) = run.printed_text()
+            {
+                print!("{text}");
+            }
+            eprintln!("{}", render_migration_report(run.files(), detect_rendering(Stream::Stderr)));
+            Ok(match target {
+                MigrationTarget::Check => run.verdict().exit_code(),
+                MigrationTarget::Stdout | MigrationTarget::Output(_) | MigrationTarget::Replace => ExitCode::SUCCESS,
+            })
         }
     }
-    Ok(())
 }
 
 /// Dispatches a `schema` subcommand.

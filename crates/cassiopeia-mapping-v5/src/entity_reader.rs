@@ -1,6 +1,7 @@
 use crate::{
     attribute_reader::{DeclarationRole, read_instances},
     data_models_reader::read_data_models,
+    entity_keys::GEO_PROPERTIES,
     reader::{EntityItems, Reader},
     template_text::{TemplateRole, template, uri_template},
     types_reader::read_types,
@@ -25,9 +26,6 @@ use cassiopeia_ngsi_ld::{
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use vec1::Vec1;
-
-/// The attributes ETSI GS CIM 009 v1.9.1 Table 5.2.4-1 names for an entity, each a `GeoProperty`.
-const GEO_PROPERTIES: [&str; 3] = ["location", "observationSpace", "operationSpace"];
 
 /// Reads the entity template at `path`: its `each`, `id`, `dataModel`, `type`, `scope` and
 /// `expiresAt`, and every other key as an attribute (ETSI GS CIM 009 v1.9.1 clause 4.5.1).

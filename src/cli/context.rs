@@ -24,6 +24,9 @@ pub enum CliValidationError {
 
     #[error("--mapping is required unless --manifest is given")]
     MissingMapping,
+
+    #[error("a MAPPING or --manifest is required")]
+    MissingMigrationSource,
 }
 
 /// Arguments controlling how the `@context` is attached to written entities.

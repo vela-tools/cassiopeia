@@ -2,7 +2,11 @@
 //! once expanded against the `@context` the entities are written with.
 
 #[cfg(test)]
+mod print_round_trip;
+
+#[cfg(test)]
 mod tests {
+    use crate::print_round_trip::assert_prints_back;
     use cassiopeia_common::user_agent::UserAgent;
     use cassiopeia_mapping::{
         compiled::compiled_mapping::CompiledMapping,
@@ -10,7 +14,7 @@ mod tests {
         template::runner::TemplateRunner,
         value_type_agreement::check_value_types,
     };
-    use cassiopeia_mapping_v5::read::compile;
+    use cassiopeia_mapping_v5::read::{compile, read};
     use cassiopeia_ngsi_ld::{
         data_models::DataModels,
         entity::{attribute::NgsiLdAttributeKind, context::ContextSource, entity_types::EntityTypes, name::NameBuf},
@@ -20,9 +24,11 @@ mod tests {
     use serde_json::json;
     use std::{collections::HashMap, path::Path};
 
-    /// A document of one `Alert` entity template declaring `attributes`, a JSON5 object's members.
+    /// A document of one `Alert` entity template declaring `attributes`, a JSON5 object's members,
+    /// checked to print back as itself.
     fn mapping(attributes: &str) -> CompiledMapping {
         let document = format!(r#"{{ version: "v5", entities: {{ alert: {{ id: "urn:ngsi-ld:Alert:{{{{ id }}}}", type: "Alert", {attributes} }} }} }}"#);
+        assert_prints_back(&read(&document, Path::new("test.json5")).unwrap());
         compile(&document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap().0
     }
 

@@ -10,7 +10,8 @@ const CORE_PREFIX: &str = "ngsi-ld:";
 /// The time data type `value_type` names, in any spelling the core context expands to its core IRI:
 /// the term, such as `DateTime`, the compact IRI `ngsi-ld:DateTime`, or the IRI
 /// `https://uri.etsi.org/ngsi-ld/DateTime` (ETSI GS CIM 009 v1.9.1 clause 4.6.3).
-pub(crate) fn time_value_type(value_type: &ValueType) -> Option<TemporalValueType> {
+#[must_use]
+pub fn time_value_type(value_type: &ValueType) -> Option<TemporalValueType> {
     let text = value_type.as_str();
     let term = text.strip_prefix(CORE_NAMESPACE).or_else(|| text.strip_prefix(CORE_PREFIX)).unwrap_or(text);
     [TemporalValueType::DateTime, TemporalValueType::Date, TemporalValueType::Time]

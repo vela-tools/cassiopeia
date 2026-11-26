@@ -1,8 +1,8 @@
 use crate::template::lexer::{Lexeme, LexemeKind, Lexer, Opener};
 
 /// The words of Tera's own syntax, which read no name: statement tags, operators, the test keyword,
-/// and the literals.
-const KEYWORDS: [&str; 30] = [
+/// and the literals, `none` and its spellings among them.
+const KEYWORDS: [&str; 33] = [
     "if",
     "elif",
     "else",
@@ -33,6 +33,9 @@ const KEYWORDS: [&str; 30] = [
     "false",
     "True",
     "False",
+    "none",
+    "None",
+    "null",
 ];
 
 /// The names `source` reads at its top level, each once, in the order they first appear: the first
@@ -139,6 +142,14 @@ mod tests {
         assert_eq!(top_level_names("{{ now() }}"), Vec::<&str>::new());
         assert_eq!(top_level_names("{{ x is defined }}"), ["x"]);
         assert_eq!(top_level_names("{{ a == b }}"), ["a", "b"]);
+    }
+
+    #[test]
+    fn the_none_literal_in_any_spelling_reads_no_name() {
+        assert_eq!(
+            top_level_names("{% if x is not none and y != None and z != null %}{{ x }}{% endif %}"),
+            ["x", "y", "z"]
+        );
     }
 
     #[test]

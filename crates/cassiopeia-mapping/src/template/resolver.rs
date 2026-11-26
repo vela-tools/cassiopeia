@@ -20,7 +20,7 @@ use tera::{Context, Tera};
 
 /// The variable a template reads the whole record through, so it can reach any field, one whose
 /// name Tera cannot read as an identifier included.
-pub(crate) const RECORD_VARIABLE: &str = "this";
+pub const RECORD_VARIABLE: &str = "this";
 
 /// A lock-free view over a compiled Tera engine, used to evaluate templates per record.
 ///

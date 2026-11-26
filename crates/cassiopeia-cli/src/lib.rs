@@ -8,6 +8,8 @@ pub mod error;
 pub mod explorer;
 pub mod format;
 pub mod markdown;
+pub mod migrate;
+pub mod migration_report;
 pub mod model_selection;
 pub mod outcome_report;
 pub mod profile_report;

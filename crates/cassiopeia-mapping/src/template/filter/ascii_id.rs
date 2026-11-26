@@ -35,26 +35,20 @@ const ALLOWED_BYTE: [bool; 256] = build_allowed_table();
 /// entity.
 #[must_use]
 pub fn ascii_id(text: &str) -> String {
-    let cleaned = keep_allowed(text);
+    let cleaned = kept_characters(text);
     if cleaned.chars().any(char::is_alphanumeric) { cleaned } else { String::new() }
 }
 
-/// The identifier segment a value cleans to, as an identity cleans what its template resolves to:
-/// text as itself, null as no identifier, and any other value as its compact JSON text, so `1.5`
-/// gives `15` and `["a", "b"]` gives `ab`.
-#[must_use]
-pub fn ascii_id_of(value: &JsonValue) -> String {
-    match value {
-        JsonValue::Null => String::new(),
-        JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_) => ascii_id(&printed_text(value)),
-    }
-}
-
-/// Keeps only `[A-Za-z0-9_-]` of `text`, transliterating text that is not all ASCII first.
+/// The characters of `text` the `ascii_id` filter keeps, without the rule that text with no letter
+/// or digit left cleans to nothing: what one piece of literal text contributes to an identifier
+/// cleaned as a whole, such as `-` in `-{{ x }}`, whose letters and digits only the reference can
+/// give.
 ///
-/// All-ASCII text takes a fast path that skips transliteration and Unicode normalization entirely,
-/// and returns the text untouched when it is already clean.
-fn keep_allowed(text: &str) -> String {
+/// Only `[A-Za-z0-9_-]` is kept. All-ASCII text takes a fast path that skips transliteration and
+/// Unicode normalization entirely, and is returned untouched when it is already clean; any other
+/// text is transliterated with `deunicode` and NFC-normalized first.
+#[must_use]
+pub fn kept_characters(text: &str) -> String {
     if text.is_ascii() {
         if text.bytes().all(|byte| ALLOWED_BYTE[byte as usize]) {
             return text.to_owned();
@@ -68,9 +62,20 @@ fn keep_allowed(text: &str) -> String {
         .collect()
 }
 
+/// The identifier segment a value cleans to, as an identity cleans what its template resolves to:
+/// text as itself, null as no identifier, and any other value as its compact JSON text, so `1.5`
+/// gives `15` and `["a", "b"]` gives `ab`.
+#[must_use]
+pub fn ascii_id_of(value: &JsonValue) -> String {
+    match value {
+        JsonValue::Null => String::new(),
+        JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_) => ascii_id(&printed_text(value)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::template::filter::ascii_id::{ascii_id, ascii_id_of};
+    use crate::template::filter::ascii_id::{ascii_id, ascii_id_of, kept_characters};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -89,6 +94,13 @@ mod tests {
             ("_", ""),
         ] {
             assert_eq!(ascii_id(input), output, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn the_kept_characters_of_literal_text_keep_a_placeholder_that_names_nothing() {
+        for (input, output) in [("-", "-"), (".", ""), (" - ", "-"), ("ü", "u")] {
+            assert_eq!(kept_characters(input), output, "{input:?}");
         }
     }
 

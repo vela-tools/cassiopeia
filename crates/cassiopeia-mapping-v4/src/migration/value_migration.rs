@@ -1,0 +1,245 @@
+//! The values of a lowered v4 document in mapping format v5: templates, literals, and the parts of
+//! a list.
+
+use crate::migration::{concatenation_guard::guarded_join, entity_migration::EntityMigration, migration_style::MigrationStyle};
+use cassiopeia_geometry::target::GeometryTarget;
+use cassiopeia_mapping::{
+    conversion::{json_conversion::JsonConversion, property_conversion::PropertyConversion, value_reading::ValueReading},
+    document::{member_name::MemberName, template_form::Written, value_declaration::ValueDeclaration, value_part::ValuePart},
+    refusal::declaration_path::DeclarationPath,
+    template::{TemplateSource, template_namespaces::TemplateNamespaces, template_shape::TemplateShape},
+};
+use indexmap::IndexMap;
+use serde_json::Value as JsonValue;
+
+/// Why the parts of a list are joined by a guarded template.
+const JOIN_CAUSE: &str = "v4 joins the parts of the list leaving out each part whose field is absent, null or empty text, which the guards keep";
+
+/// What joining the parts of a list plainly changes.
+const JOIN_DIFFERENCE: &str =
+    "a part reading a field the record lacks, holds as null or as empty text leaves the whole value absent instead of being left out of it";
+
+/// Why parts the engine renders cannot be guarded.
+const UNGUARDED_JOIN_CAUSE: &str = "a part of the list is a template the engine renders, which cannot be guarded, so the parts are joined plainly: a part that renders nothing no longer leaves the value absent";
+
+/// Why the first part present is read as the parts joined.
+const FIRST_PRESENT_CAUSE: &str = "v4 reads the first part of the list that is present as the number or boolean, v5 reads the parts joined";
+
+/// Why literal and field parts of a gathered list change.
+const MIXED_GATHER_CAUSE: &str = "v4 writes no list when no part that reads a field is present, while v5 writes its literal parts alone";
+
+/// Why a coordinate list of another length changes.
+const COORDINATES_CAUSE: &str = "the list holds neither two nor three parts, so it is no position, and v5 reads it as the geometry it spells";
+
+/// Why a value that is no source is left out.
+const NO_SOURCE_CAUSE: &str = "the declaration has no `source`, so v4 writes no value for it";
+
+/// Why a `null` source is left out.
+pub(crate) const NULL_SOURCE_CAUSE: &str = "the `source` is `null`, so v4 writes no value for it";
+
+/// Why a geometry kept as read from a list is left out.
+const UNWRITTEN_CAUSE: &str = "v4 reads the parts of a list as no geometry kept as read, so it writes no value for it";
+
+/// Why a literal structure holding null or template syntax changes.
+const LITERAL_CAUSE: &str = "the literal holds `null`, which v5 writes no value for, or text with template syntax, which v5 renders where v4 wrote it as it is";
+
+/// How the parts of a v4 list merge into the value a declaration reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PartsMerge {
+    /// Joined into one text, as the text, time, identifier, object and JSON readings join them.
+    Joined,
+    /// The first part present, as the number and boolean readings take them.
+    FirstPresent,
+    /// Gathered into a list, as the `array` reading, a `ListProperty`, and a `JsonProperty` reading
+    /// an array gather them.
+    Gathered,
+    /// The coordinates of one position, as a geometry reading of a `Property` reads them.
+    Coordinates,
+    /// The coordinates of a `Point`, written as its `GeoJSON` object, as a `GeoProperty` reads them.
+    Point,
+    /// Never written, as a geometry kept as read is never read from a list.
+    Unwritten,
+}
+
+impl PartsMerge {
+    /// The merge a `Property` reading as `reading` applies to the parts of a list.
+    pub(crate) const fn of_property(reading: PropertyConversion) -> PartsMerge {
+        match reading {
+            PropertyConversion::Array => PartsMerge::Gathered,
+            PropertyConversion::One(ValueReading::Boolean | ValueReading::Integer | ValueReading::Float) => PartsMerge::FirstPresent,
+            PropertyConversion::One(
+                ValueReading::Text | ValueReading::AsRead | ValueReading::Temporal(_) | ValueReading::Identifier(_) | ValueReading::Object | ValueReading::Json,
+            ) => PartsMerge::Joined,
+            PropertyConversion::One(ValueReading::Geometry(GeometryTarget::Preserve)) => PartsMerge::Unwritten,
+            PropertyConversion::One(ValueReading::Geometry(GeometryTarget::Coerce(_))) => PartsMerge::Coordinates,
+        }
+    }
+
+    /// The merge a `GeoProperty` building `target` applies to the parts of a list.
+    pub(crate) const fn of_geo_property(target: GeometryTarget) -> PartsMerge {
+        match target {
+            GeometryTarget::Preserve => PartsMerge::Unwritten,
+            GeometryTarget::Coerce(_) => PartsMerge::Point,
+        }
+    }
+
+    /// The merge a `JsonProperty` reading as `reading` applies to the parts of a list.
+    pub(crate) const fn of_json_property(reading: JsonConversion) -> PartsMerge {
+        match reading {
+            JsonConversion::Array => PartsMerge::Gathered,
+            JsonConversion::Json | JsonConversion::Object => PartsMerge::Joined,
+        }
+    }
+}
+
+/// The text of a template joining `templates` as written.
+fn plain_join(templates: &[TemplateSource]) -> TemplateSource {
+    TemplateSource::new(templates.iter().map(TemplateSource::as_str).collect::<String>())
+}
+
+/// The array of `templates`, one item each.
+fn gathered(templates: Vec<TemplateSource>) -> ValueDeclaration<Written> {
+    ValueDeclaration::Array(templates.into_iter().map(ValueDeclaration::Template).collect())
+}
+
+/// Whether `template` is literal text, reading no field.
+fn is_literal(template: &TemplateSource) -> bool {
+    matches!(TemplateShape::of(template, TemplateNamespaces::Entities), TemplateShape::Literal(_))
+}
+
+impl EntityMigration<'_> {
+    /// The v5 value declaration at `path` the lowered `value` converts to, its parts merged as
+    /// `merge` says, or `None` when v4 writes no value for it, which is listed as dropped.
+    pub(crate) fn value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, merge: PartsMerge) -> Option<ValueDeclaration<Written>> {
+        match value {
+            ValueDeclaration::Template(template) => Some(ValueDeclaration::Template(self.templates.value(template))),
+            ValueDeclaration::Literal(JsonValue::Null) => {
+                self.log.dropped(path, NULL_SOURCE_CAUSE.to_owned());
+                None
+            }
+            ValueDeclaration::Literal(literal) => self.literal(path, literal),
+            ValueDeclaration::Parts(parts) => self.parts(path, parts, merge),
+            ValueDeclaration::Members(members) => Some(self.members(path, members)),
+            ValueDeclaration::Object(members) => Some(ValueDeclaration::Object(
+                members
+                    .iter()
+                    .filter_map(|(member, value)| {
+                        let declaration = self.value(&path.key(member.as_str()), value, merge)?;
+                        // The migrated document owns its member names, apart from the lowered one.
+                        Some((member.clone(), declaration))
+                    })
+                    .collect(),
+            )),
+            ValueDeclaration::Array(items) => Some(ValueDeclaration::Array(
+                items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| self.value(&path.element(index), item, merge))
+                    .collect(),
+            )),
+        }
+    }
+
+    /// The template of one part of a v4 list: a template converted, and a literal as its JSON text,
+    /// as v4 reads it.
+    pub(crate) fn part_template(&mut self, part: &ValuePart) -> TemplateSource {
+        match part {
+            ValuePart::Template(template) => self.templates.template(template),
+            ValuePart::Literal(literal) => TemplateSource::new(literal.to_string()),
+        }
+    }
+
+    /// The value the parts of a v4 list at `path` merge into as `merge` says.
+    pub(crate) fn parts(&mut self, path: &DeclarationPath, parts: &[ValuePart], merge: PartsMerge) -> Option<ValueDeclaration<Written>> {
+        if parts.is_empty() {
+            self.log.dropped(path, NO_SOURCE_CAUSE.to_owned());
+            return None;
+        }
+        let templates = parts.iter().map(|part| self.part_template(part)).collect::<Vec<TemplateSource>>();
+        match merge {
+            PartsMerge::Joined => Some(ValueDeclaration::Template(self.joined_text(path, &templates))),
+            PartsMerge::FirstPresent => {
+                self.log.changed(path, FIRST_PRESENT_CAUSE.to_owned());
+                Some(ValueDeclaration::Template(guarded_join(&templates).unwrap_or_else(|| plain_join(&templates))))
+            }
+            PartsMerge::Gathered => {
+                let literals = templates.iter().filter(|template| is_literal(template)).count();
+                if literals > 0 && literals < templates.len() {
+                    self.log.changed(path, MIXED_GATHER_CAUSE.to_owned());
+                }
+                Some(gathered(templates))
+            }
+            PartsMerge::Coordinates | PartsMerge::Point if !(2..=3).contains(&templates.len()) => {
+                self.log.changed(path, COORDINATES_CAUSE.to_owned());
+                Some(gathered(templates))
+            }
+            PartsMerge::Coordinates => Some(gathered(templates)),
+            PartsMerge::Point => Some(ValueDeclaration::Object(IndexMap::from([
+                (MemberName::from("type".to_owned()), ValueDeclaration::Template(TemplateSource::new("Point"))),
+                (MemberName::from("coordinates".to_owned()), gathered(templates)),
+            ]))),
+            PartsMerge::Unwritten => {
+                self.log.dropped(path, UNWRITTEN_CAUSE.to_owned());
+                None
+            }
+        }
+    }
+
+    /// The template joining `templates` as v4 joins a list read as text: guarded, which is listed as
+    /// rewritten with the plain join as its idiomatic form, or the plain join when the migration is
+    /// asked for idiomatic forms. A list of literal text alone is its text, and a list a guard
+    /// cannot join is joined plainly, which is listed as changed.
+    pub(crate) fn joined_text(&mut self, path: &DeclarationPath, templates: &[TemplateSource]) -> TemplateSource {
+        let plain = plain_join(templates);
+        let Some(guarded) = guarded_join(templates) else {
+            self.log.changed(path, UNGUARDED_JOIN_CAUSE.to_owned());
+            return plain;
+        };
+        if guarded == plain {
+            return plain;
+        }
+        match self.log.style() {
+            MigrationStyle::Exact => {
+                self.log
+                    .rewritten(path, JOIN_CAUSE.to_owned(), Some(format!("`{plain}`, where {JOIN_DIFFERENCE}")));
+                guarded
+            }
+            MigrationStyle::Idiomatic => {
+                self.log.applied(path, JOIN_DIFFERENCE.to_owned());
+                plain
+            }
+        }
+    }
+
+    /// The value declaration a v4 literal at `path` converts to: a number or boolean as itself, and
+    /// a structure member by member, leaving out a `null` in it and listing what changes.
+    fn literal(&mut self, path: &DeclarationPath, literal: &JsonValue) -> Option<ValueDeclaration<Written>> {
+        match literal {
+            JsonValue::Null => {
+                self.log.changed(path, LITERAL_CAUSE.to_owned());
+                None
+            }
+            // The migrated document owns its literals, apart from the lowered one.
+            JsonValue::Bool(_) | JsonValue::Number(_) => Some(ValueDeclaration::Literal(literal.clone())),
+            JsonValue::String(text) => {
+                if ["{{", "{%", "{#"].iter().any(|opener| text.contains(opener)) {
+                    self.log.changed(path, LITERAL_CAUSE.to_owned());
+                }
+                Some(ValueDeclaration::Template(TemplateSource::new(text.as_str())))
+            }
+            JsonValue::Array(items) => Some(ValueDeclaration::Array(
+                items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| self.literal(&path.element(index), item))
+                    .collect(),
+            )),
+            JsonValue::Object(members) => Some(ValueDeclaration::Object(
+                members
+                    .iter()
+                    .filter_map(|(member, value)| Some((MemberName::from(member.to_owned()), self.literal(&path.key(member), value)?)))
+                    .collect(),
+            )),
+        }
+    }
+}
