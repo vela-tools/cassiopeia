@@ -49,7 +49,6 @@ mod tests {
         transformation::Transformation,
     };
     use cassiopeia_ngsi_ld::entity::attribute::{NgsiLdAttributeKind, vocab_term::VocabTerm};
-
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use smallvec::smallvec;

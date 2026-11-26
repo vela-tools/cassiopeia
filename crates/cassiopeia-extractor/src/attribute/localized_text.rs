@@ -1,4 +1,4 @@
-use cassiopeia_ngsi_ld::entity::attribute::localized_text::LocalizedText;
+use cassiopeia_ngsi_ld::{entity::attribute::localized_text::LocalizedText, value::reported_text::is_blank};
 use serde_json::Value as JsonValue;
 use vec1::Vec1;
 
@@ -8,15 +8,15 @@ use vec1::Vec1;
 pub(crate) enum LocalizedEntry {
     /// A string, or an array of strings, which the entry holds.
     Text(LocalizedText),
-    /// Nothing to localize: null, empty text, or an array holding no string.
+    /// Nothing to localize: null, blank text, or an array holding no string that is not blank.
     Absent,
     /// A value of another shape, such as a number or an object, which no entry holds.
     Misshapen,
 }
 
 impl LocalizedEntry {
-    /// Reads `value` as an entry: a non-empty string is one string, an array of strings the strings
-    /// it holds in order, with every null and empty string left out.
+    /// Reads `value` as an entry: a string that is not blank is one string, an array of strings the
+    /// strings it holds in order, with every null and blank string left out.
     ///
     /// The entry owns its text, so each string is copied out of the value, which stays with the
     /// caller to be quoted when it is misshapen.
@@ -24,14 +24,14 @@ impl LocalizedEntry {
     pub(crate) fn of(value: &JsonValue) -> LocalizedEntry {
         match value {
             JsonValue::Null => LocalizedEntry::Absent,
-            JsonValue::String(text) if text.is_empty() => LocalizedEntry::Absent,
+            JsonValue::String(text) if is_blank(text) => LocalizedEntry::Absent,
             JsonValue::String(text) => LocalizedEntry::Text(LocalizedText::from(text.clone())),
             JsonValue::Array(items) => {
                 let mut strings = Vec::with_capacity(items.len());
                 for item in items {
                     match item {
                         JsonValue::Null => {}
-                        JsonValue::String(text) if text.is_empty() => {}
+                        JsonValue::String(text) if is_blank(text) => {}
                         JsonValue::String(text) => strings.push(text.clone()),
                         JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_) => return LocalizedEntry::Misshapen,
                     }
@@ -64,8 +64,8 @@ mod tests {
     }
 
     #[test]
-    fn null_empty_text_and_an_array_of_nothing_are_absent() {
-        for value in [json!(null), json!(""), json!([]), json!([null, ""])] {
+    fn null_blank_text_and_an_array_of_nothing_are_absent() {
+        for value in [json!(null), json!(""), json!("   "), json!([]), json!([null, "", " \t"])] {
             assert_eq!(LocalizedEntry::of(&value), LocalizedEntry::Absent, "{value}");
         }
     }

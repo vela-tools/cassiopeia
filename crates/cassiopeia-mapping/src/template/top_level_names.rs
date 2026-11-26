@@ -1,4 +1,4 @@
-use crate::template::lexer::{Lexeme, LexemeKind, Lexer};
+use crate::template::lexer::{Lexeme, LexemeKind, Lexer, Opener};
 
 /// The words of Tera's own syntax, which read no name: statement tags, operators, the test keyword,
 /// and the literals.
@@ -47,13 +47,14 @@ const KEYWORDS: [&str; 30] = [
 #[must_use]
 pub fn top_level_names(source: &str) -> Vec<&str> {
     let lexemes = Lexer::new(source).map_while(Result::ok).collect::<Vec<Lexeme<'_>>>();
+    let bound = bound_names(&lexemes);
     let mut names: Vec<&str> = Vec::new();
     let mut in_body = false;
     for (index, lexeme) in lexemes.iter().enumerate() {
         match lexeme.kind {
             LexemeKind::Open(_) => in_body = true,
             LexemeKind::Close => in_body = false,
-            LexemeKind::Identifier if in_body && reads_name(&lexemes, index) => {
+            LexemeKind::Identifier if in_body && reads_name(&lexemes, index) && !bound.contains(&lexeme.text) => {
                 if !names.contains(&lexeme.text) {
                     names.push(lexeme.text);
                 }
@@ -62,6 +63,38 @@ pub fn top_level_names(source: &str) -> Vec<&str> {
         }
     }
     names
+}
+
+/// The names the template binds itself: the loop variables a `{% for %}` statement names, and the
+/// variable a `{% set %}` or `{% set_global %}` statement assigns. A template reading one of them
+/// reads its own variable, wherever it reads it, not a name of the record or of a namespace.
+fn bound_names<'s>(lexemes: &[Lexeme<'s>]) -> Vec<&'s str> {
+    let mut bound = Vec::new();
+    for (index, lexeme) in lexemes.iter().enumerate() {
+        let opens_statement = index
+            .checked_sub(1)
+            .and_then(|previous| lexemes.get(previous))
+            .is_some_and(|previous| previous.kind == LexemeKind::Open(Opener::Statement));
+        if !opens_statement || lexeme.kind != LexemeKind::Identifier {
+            continue;
+        }
+        let rest = lexemes.get(index + 1..).unwrap_or_default();
+        match lexeme.text {
+            "for" => bound.extend(
+                rest.iter()
+                    .take_while(|binding| !(binding.kind == LexemeKind::Identifier && binding.text == "in"))
+                    .filter(|binding| binding.kind == LexemeKind::Identifier)
+                    .map(|binding| binding.text),
+            ),
+            "set" | "set_global" => bound.extend(
+                rest.first()
+                    .filter(|binding| binding.kind == LexemeKind::Identifier)
+                    .map(|binding| binding.text),
+            ),
+            _other => {}
+        }
+    }
+    bound
 }
 
 /// Whether the identifier at `index` is a name read at the top level rather than a segment beneath
@@ -81,6 +114,14 @@ fn reads_name(lexemes: &[Lexeme<'_>], index: usize) -> bool {
 mod tests {
     use crate::template::top_level_names::top_level_names;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn a_loop_variable_and_a_set_variable_are_the_template_s_own_wherever_they_are_read() {
+        assert_eq!(top_level_names("{% for item in this.rows %}{{ item }}{% endfor %}"), ["this"]);
+        assert_eq!(top_level_names("{% for key, ids in pairs %}{{ key }}{{ ids }}{% endfor %}"), ["pairs"]);
+        assert_eq!(top_level_names("{% set ids = code | upper %}{{ ids }}"), ["code"]);
+        assert_eq!(top_level_names("{% set_global let = 1 %}{{ let }}{{ request }}"), ["request"]);
+    }
 
     #[test]
     fn the_first_segment_of_every_reference_is_read() {

@@ -1,6 +1,6 @@
 # Choosing a data model
 
-Every entity Cassiopeia writes has a data model: a `type`, the attributes that type carries, and a `@context` that gives each term a global meaning. The mapping's `dataModel` field names it. Choosing a model is one of the first decisions in a mapping. The first question is whether a published model fits at all; if it does, choose which one. This page explains the options and their trade-offs.
+Every entity Cassiopeia writes has a data model: a `type`, the attributes that type carries, and a `@context` that gives each term a global meaning. A format v5 mapping names it by the entity template's `type`; a [format v4](mapping-v4.md) mapping names it by its `dataModel` field. Choosing a model is one of the first decisions in a mapping. The first question is whether a published model fits at all; if it does, choose which one. This page explains the options and their trade-offs.
 
 ## What a data model is
 
@@ -27,7 +27,7 @@ Smart Data Models is *an* option, not a requirement. It provides validation sche
 
 ## Custom models are first-class
 
-Neither NGSI-LD nor Cassiopeia requires a model to come from a catalog. A `dataModel` is a name. The mapping decides which attributes it has, and you author the `@context` that gives them meaning. An entity based on a model you created is just as valid as one based on a catalog model.
+Neither NGSI-LD nor Cassiopeia requires a model to come from a catalog. A model is a name: an entity template's `type`, or a format v4 `dataModel`. The mapping decides which attributes it has, and you author the `@context` that gives them meaning. An entity based on a model you created is just as valid as one based on a catalog model.
 
 The [custom-`@context` example](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/20-csv-at-context/example.md) shows the process. The NASA Exoplanet Archive has no Smart Data Model, so the example defines an `ExoPlanet` type, writes a JSON-LD `@context` binding each term to an IRI, and attaches it with `--context local`. All three [attribute-type examples](https://github.com/vela-tools/cassiopeia-examples#the-examples), [`BicycleCounter`](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/24-json-list-property/example.md), [`WeatherAlert`](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/25-geojson-json-property/example.md), and [`UrbanMobilityPoint`](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/26-csv-vocab-property/example.md), also use custom models. Each isolates one NGSI-LD attribute type, and a custom model keeps the focus on that type without incidental requirements from a published schema.
 
@@ -64,7 +64,7 @@ Consider contributing upstream when an addition would be useful beyond your appl
 
 Cassiopeia stays neutral. It produces valid NGSI-LD for published and custom models alike, and the choice lives entirely in the mapping and run settings.
 
-- **The `dataModel` field** names the model and, for a published one, locates its schema. A qualified name such as `dataModel.Weather/WeatherObserved` is looked up under its repository subdirectory. An unqualified name such as `BicycleCounter` is looked up at the schema folder root. Finding nothing there means the type has no catalog schema. The [validation guide](validation.md#where-schemas-come-from) covers the lookup in full.
+- **The model's name** locates the schema of a published model. A format v5 entity template's `type` is looked up as an unqualified name, by its first type when it has several. In a [format v4](mapping-v4.md) mapping, the `dataModel` field names the model: a qualified name such as `dataModel.Weather/WeatherObserved` is looked up under its repository subdirectory. An unqualified name such as `BicycleCounter` is looked up at the schema folder root. Finding nothing there means the type has no catalog schema. The [validation guide](validation.md#where-schemas-come-from) covers the lookup in full.
 - **Validation is opt-in per model and is not limited to the catalog.** Cassiopeia checks an entity whose type has a schema against it. In the default mode, it writes an entity whose type has no schema without checking it. To validate a custom model, point Cassiopeia at a schema you author, per input or for the whole run, without changing the mapping. See [custom schemas](validation.md#custom-schemas). The [validation modes](validation.md#validation-modes) decide how strict a failure or missing schema is.
 - **The `@context` is delivered separately from the mapping.** A published model can have its context resolved from the catalog (`--context default`). A custom model's context can be authored as a local JSON-LD file and attached with `--context local`, or delivered by URL or a broker `Link` header. The [output guide](output.md#deliver-context) covers every delivery mode.
 - **The Explorer and Wizard operate over models.** Before writing a mapping, the [Explorer](tui.md#explorer) browses a published model's schema, and the [Wizard](tui.md#wizard) authors a mapping against a chosen model. The Wizard also has a "create new data model" branch for custom models.
@@ -75,4 +75,5 @@ Cassiopeia stays neutral. It produces valid NGSI-LD for published and custom mod
 - [NGSI-LD attribute types](ngsi-ld/attribute-types.md): the attribute types a model's attributes are built from.
 - [Validation](validation.md): how a model's schema is located and applied, how a custom schema is supplied, and how strict a failure is.
 - [Terminal interfaces](tui.md): browsing a model's schema and authoring a mapping against it.
-- [Write a mapping](mapping.md): declaring a model and its attributes.
+- [Write a mapping](mapping.md): declaring an entity's type and its attributes.
+- [Write a mapping in format v4](mapping-v4.md): declaring a `dataModel` and its attributes.

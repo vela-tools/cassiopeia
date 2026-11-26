@@ -7,6 +7,7 @@ pub mod declaration_trail;
 pub mod document;
 pub mod error;
 pub mod mapping_finding;
+pub mod mapping_version;
 pub mod observation_plan;
 pub mod observation_slot;
 pub mod observed_at;

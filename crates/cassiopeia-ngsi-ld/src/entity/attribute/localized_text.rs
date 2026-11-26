@@ -40,16 +40,13 @@ impl From<LocalizedText> for JsonValue {
 mod tests {
     use crate::entity::attribute::localized_text::LocalizedText;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Value as JsonValue, json};
     use vec1::vec1;
 
     #[test]
     fn one_string_is_the_json_string_and_several_the_json_array() {
-        assert_eq!(serde_json::Value::from(LocalizedText::from("a".to_owned())), json!("a"));
-        assert_eq!(
-            serde_json::Value::from(LocalizedText::from(vec1!["a".to_owned(), "b".to_owned()])),
-            json!(["a", "b"])
-        );
+        assert_eq!(JsonValue::from(LocalizedText::from("a".to_owned())), json!("a"));
+        assert_eq!(JsonValue::from(LocalizedText::from(vec1!["a".to_owned(), "b".to_owned()])), json!(["a", "b"]));
     }
 
     #[test]

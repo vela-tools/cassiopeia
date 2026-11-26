@@ -15,6 +15,7 @@ use cassiopeia_ir::{
 use cassiopeia_ngsi_ld::{
     entity::{
         attribute::{NestedAttributes, NgsiLdAttribute, NgsiLdAttributeWrapper},
+        attribute_path::AttributePath,
         dataset_id::DatasetId,
         name::NameBuf,
         value_type::ValueType,
@@ -89,7 +90,7 @@ pub fn transform_metadata(
     });
 
     match declared {
-        Some(declared) => summary_from(declared, attr_name, cache, losses),
+        Some(declared) => summary_from(declared, attr_name, &[], cache, losses),
         None => Some(empty_summary()),
     }
 }
@@ -185,7 +186,13 @@ fn empty_summary() -> MetadataSummary {
 /// Returns `None` when the `datasetId` is no URI. It is read first, so a declaration lost to it
 /// reports no other qualifier it carried. A sub-attribute lost to its own `datasetId` drops only that
 /// sub-attribute.
-fn summary_from(metadata: &AttributeMetadata, attribute: &NameBuf, cache: &mut QualifierCache<'_>, losses: &QualifierLosses) -> Option<MetadataSummary> {
+fn summary_from(
+    metadata: &AttributeMetadata,
+    attribute: &NameBuf,
+    beneath: &[&NameBuf],
+    cache: &mut QualifierCache<'_>,
+    losses: &QualifierLosses,
+) -> Option<MetadataSummary> {
     let mut summary = empty_summary();
     let qualifiers = metadata.qualifiers();
 
@@ -216,7 +223,11 @@ fn summary_from(metadata: &AttributeMetadata, attribute: &NameBuf, cache: &mut Q
     }
 
     for (name, instances) in metadata.sub_attributes() {
-        let built = instances.instances().iter().filter_map(|sub| sub_attribute(sub, attribute, cache, losses));
+        let trail = [beneath, &[name]].concat();
+        let built = instances
+            .instances()
+            .iter()
+            .filter_map(|sub| sub_attribute(sub, attribute, &trail, cache, losses));
         let wrapper = match instances {
             SubAttributeInstances::Single(_) => built.into_iter().next(),
             SubAttributeInstances::Multiple(_) => {
@@ -228,7 +239,9 @@ fn summary_from(metadata: &AttributeMetadata, attribute: &NameBuf, cache: &mut Q
                     .collect::<Vec<NgsiLdAttribute>>();
                 // Only a mapping format v5 declaration gives a sub-attribute instances, and only by
                 // its own `datasetId`s, which may resolve to one dataset in one record.
-                let built = distinct_instances(name, built, losses);
+                // A duplicate is recorded under the sub-attribute's own path, which owns its names.
+                let path = || AttributePath::new(attribute.clone(), trail.iter().map(|&name| name.clone()).collect(), Vec::new());
+                let built = distinct_instances(&path, built, losses);
                 (!built.is_empty()).then_some(NgsiLdAttributeWrapper::Multi(built))
             }
         };
@@ -243,8 +256,14 @@ fn summary_from(metadata: &AttributeMetadata, attribute: &NameBuf, cache: &mut Q
 
 /// Builds one sub-attribute, or one instance of a multi-attribute declared as a sub-attribute, from
 /// what extraction resolved for it, or `None` when it is lost to its own qualifiers or its content.
-fn sub_attribute(sub: &SubAttribute, attribute: &NameBuf, cache: &mut QualifierCache<'_>, losses: &QualifierLosses) -> Option<NgsiLdAttributeWrapper> {
-    let sub_meta = summary_from(sub.metadata(), attribute, cache, losses)?;
+fn sub_attribute(
+    sub: &SubAttribute,
+    attribute: &NameBuf,
+    beneath: &[&NameBuf],
+    cache: &mut QualifierCache<'_>,
+    losses: &QualifierLosses,
+) -> Option<NgsiLdAttributeWrapper> {
+    let sub_meta = summary_from(sub.metadata(), attribute, beneath, cache, losses)?;
     // Shared metadata answers for every instance, so each sub-attribute takes its own copy of the
     // datatype its declaration named.
     let sub_meta = sub_meta.with_value_type(sub.value_type().clone());
@@ -292,7 +311,6 @@ mod tests {
     use cassiopeia_unreadable_timestamps::{attribute_loss::AttributeLoss, timestamp_loss::TimestampLoss};
     use cefact_units::UnitCode;
     use chrono::{TimeZone, Utc};
-
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Value as JsonValue, json};
 

@@ -1,11 +1,15 @@
 use crate::{
     conversion::reading_name::ReadingName,
     document::invalid_entity_label::InvalidEntityLabel,
+    reading::required_value::RequiredValue,
     refusal::{json_shape::JsonShape, specification_table::SpecificationTable},
     template::uri::uri_template_error::UriTemplateError,
 };
 use cassiopeia_geometry::error::GeometryError;
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, error::NgsiLdError, reserved_member::ReservedName};
+use cassiopeia_ngsi_ld::{
+    entity::{attribute::NgsiLdAttributeKind, error::NgsiLdError, reserved_member::ReservedName},
+    value::types::TemporalValueType,
+};
 use thiserror::Error;
 
 /// Why one declaration of a mapping format v5 document cannot load. Each reads after the path of
@@ -197,9 +201,25 @@ pub enum RefusalReason {
     #[error("can never render a URI")]
     Uri(#[source] UriTemplateError),
 
+    /// The `valueType` names a time, which only a `Property` or a `ListProperty` holds as its value.
+    #[error("names a `{time}`, which a `{kind}` does not hold; only a `Property` or a `ListProperty` reads its value as one")]
+    TimeValueTypeNotHeld {
+        /// The time the `valueType` names.
+        time: TemporalValueType,
+        /// The attribute's type.
+        kind: NgsiLdAttributeKind,
+    },
+
     /// The literal is no vocab value.
     #[error("is no vocab value")]
     VocabLiteral(#[source] NgsiLdError),
+
+    /// The literal is not the identifier the declaration's `as` names.
+    #[error("is not {required}, which the `as` of this `VocabProperty` admits")]
+    VocabLiteralUnread {
+        /// What the literal had to be.
+        required: RequiredValue,
+    },
 
     /// The key is no language tag and not `@none`.
     #[error("is no languageMap key")]

@@ -14,6 +14,10 @@ pub enum TemplateSite {
     #[display("identity.entityName")]
     EntityName,
 
+    /// The `id` of a mapping format v5 entity template.
+    #[display("id")]
+    Id,
+
     /// One of the `scope` templates.
     #[display("scope")]
     Scope,
@@ -48,6 +52,7 @@ mod tests {
     #[test]
     fn each_site_renders_the_document_key_it_stands_for() {
         assert_eq!(TemplateSite::EntityName.to_string(), "identity.entityName");
+        assert_eq!(TemplateSite::Id.to_string(), "id");
         assert_eq!(TemplateSite::Scope.to_string(), "scope");
         assert_eq!(TemplateSite::ExpiresAt.to_string(), "expiresAt");
         assert_eq!(TemplateSite::Each.to_string(), "each");

@@ -19,13 +19,12 @@ use crate::{
         template_namespaces::TemplateNamespaces,
     },
     template_location::TemplateLocation,
-    template_site::TemplateSite,
 };
 use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::omitted_nulls::OmittedNulls};
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use smallvec::SmallVec;
-use std::{path::Path, result, sync::Arc};
+use std::result;
 
 /// What each distinct `observedAt` template of a mapping rendered for one record, in the order of
 /// [`ObservationPlan::templates`]. A mapping declares one template in the common case, which the
@@ -155,7 +154,7 @@ fn observed_template(value: &ValueDeclaration<Written>) -> Option<TemplateSource
 
 impl ObservationPlan {
     /// The plan of an entity template declaring `attributes`, compiling each distinct `observedAt`
-    /// template once against `runner`, under `namespaces`. `origin` names the mapping document in a
+    /// template once against `runner`, under `namespaces`. `location` names the mapping document in a
     /// compile error.
     ///
     /// An attribute's own `observedAt` ranks it, and each instance's ranks that instance; every
@@ -167,12 +166,12 @@ impl ObservationPlan {
     pub fn of_declarations(
         attributes: &IndexMap<NameBuf, AttributeInstances<Written>>,
         namespaces: TemplateNamespaces,
-        origin: &Path,
+        location: &TemplateLocation,
         runner: &mut TemplateRunner,
     ) -> Result<ObservationPlan> {
         let mut table = TemplateTable::default();
         let per_attribute = attributes.iter().map(|(name, instances)| table.note_declarations(name, instances)).collect();
-        ObservationPlan::compiled(table, per_attribute, namespaces, origin, runner)
+        ObservationPlan::compiled(table, per_attribute, namespaces, location, runner)
     }
 
     /// The plan compiling the templates `table` noted under `namespaces` and numbering the slots of
@@ -181,18 +180,17 @@ impl ObservationPlan {
         table: TemplateTable,
         per_attribute: Vec<AttributeTemplates>,
         namespaces: TemplateNamespaces,
-        origin: &Path,
+        location: &TemplateLocation,
         runner: &mut TemplateRunner,
     ) -> Result<ObservationPlan> {
-        let location = TemplateLocation::new(Arc::from(origin), TemplateSite::ObservedAt);
         let templates = table
             .entries
             .into_iter()
             .map(|(source, attributes)| {
                 let compiled = runner
-                    .compile(&source, &location, namespaces)
+                    .compile(&source, location, namespaces)
                     .map_err(|error| MappingError::UncompilableTemplate {
-                        location: location.clone(),
+                        location: Box::new(location.clone()),
                         source: error,
                     })?;
                 Ok(ObservedTemplate::new(source, compiled, attributes))

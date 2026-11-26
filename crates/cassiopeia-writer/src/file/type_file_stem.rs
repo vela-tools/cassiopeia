@@ -1,4 +1,4 @@
-use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
+use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, type_name::TypeName};
 
 /// What joins the types of an entity of several types in the name of the file holding them.
 const TYPE_SEPARATOR: char = '+';
@@ -6,10 +6,10 @@ const TYPE_SEPARATOR: char = '+';
 /// The name, without its extension, of the file holding the entities of `entity_type`: each type as
 /// it is written, joined by `+` for an entity of several (ETSI GS CIM 009 v1.9.1 clause 4.5.1).
 ///
-/// A type that is an IRI may hold `/`, which a file name cannot, so `%` and every character a file
-/// name cannot hold is percent-encoded, keeping one file per distinct set of types: `+` as `%2B`, so
-/// no type is mistaken for a separator, `/` as `%2F` and `\\` as `%5C`. A type name holds none of
-/// them (clause 4.6.2), so a type name is its own file name.
+/// A type name is its own file name. A type that is an IRI holds characters no file name can on some
+/// system, `/` everywhere and `:`, `?` and `*` on Windows, so in an IRI `%`, `+` and each of those is
+/// percent-encoded, keeping one file per distinct set of types: `+` as `%2B`, so no type is mistaken
+/// for a separator. An IRI holds no other character a file name cannot (RFC 3987 clause 2.2).
 #[must_use]
 pub fn type_file_stem(entity_type: &EntityTypes) -> String {
     let mut stem = String::new();
@@ -17,17 +17,27 @@ pub fn type_file_stem(entity_type: &EntityTypes) -> String {
         if index > 0 {
             stem.push(TYPE_SEPARATOR);
         }
-        for character in type_name.as_str().chars() {
-            match character {
-                '%' => stem.push_str("%25"),
-                '+' => stem.push_str("%2B"),
-                '/' => stem.push_str("%2F"),
-                '\\' => stem.push_str("%5C"),
-                other => stem.push(other),
-            }
+        match type_name {
+            TypeName::Name(name) => stem.push_str(name.as_str()),
+            TypeName::Iri(iri) => push_encoded(&mut stem, iri.as_str()),
         }
     }
     stem
+}
+
+/// Appends `iri` to `stem`, every character a file name cannot hold, and `%` and `+`, encoded.
+fn push_encoded(stem: &mut String, iri: &str) {
+    for character in iri.chars() {
+        match character {
+            '%' => stem.push_str("%25"),
+            '+' => stem.push_str("%2B"),
+            '/' => stem.push_str("%2F"),
+            ':' => stem.push_str("%3A"),
+            '?' => stem.push_str("%3F"),
+            '*' => stem.push_str("%2A"),
+            other => stem.push(other),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -56,8 +66,15 @@ mod tests {
     fn an_iri_is_encoded_where_a_file_name_cannot_hold_it() {
         assert_eq!(
             type_file_stem(&types(&["https://smartdatamodels.org/dataModel.Building/Building"])),
-            "https:%2F%2Fsmartdatamodels.org%2FdataModel.Building%2FBuilding"
+            "https%3A%2F%2Fsmartdatamodels.org%2FdataModel.Building%2FBuilding"
         );
-        assert_eq!(type_file_stem(&types(&["https://example.org/a+b%2F"])), "https:%2F%2Fexample.org%2Fa%2Bb%252F");
+        assert_eq!(
+            type_file_stem(&types(&["https://example.org/a+b%2F"])),
+            "https%3A%2F%2Fexample.org%2Fa%2Bb%252F"
+        );
+        assert_eq!(
+            type_file_stem(&types(&["https://example.org/t?q=a*b"])),
+            "https%3A%2F%2Fexample.org%2Ft%3Fq=a%2Ab"
+        );
     }
 }

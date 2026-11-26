@@ -282,6 +282,7 @@ mod parity_tests {
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
+    use vec1::Vec1;
 
     // A property carrying observed-at, a dataset id, and a nested sub-attribute, exercising the
     // qualifier and nested-attribute paths in both the normalized map and the concise collapse.
@@ -303,7 +304,7 @@ mod parity_tests {
 
     // A relationship carrying an object type, exercising the relationship qualifier path.
     fn ref_device() -> NgsiLdAttributeWrapper {
-        let mut relationship = NgsiLdRelationship::new(vec1::Vec1::new("urn:ngsi-ld:Device:1".parse::<NgsiLdUri>().unwrap()));
+        let mut relationship = NgsiLdRelationship::new(Vec1::new("urn:ngsi-ld:Device:1".parse::<NgsiLdUri>().unwrap()));
         relationship.object_type = Some(NameBuf::new("Device").unwrap().into());
         NgsiLdAttributeWrapper::single(NgsiLdAttribute::Relationship(relationship))
     }

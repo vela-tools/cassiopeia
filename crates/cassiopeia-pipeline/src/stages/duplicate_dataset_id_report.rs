@@ -6,22 +6,22 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
-use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
 /// The diagnostic naming one attribute whose instances were dropped because an earlier instance
 /// resolved to the same `datasetId` in one record, or both to the default instance (ETSI GS CIM 009
 /// v1.9.1 clause 4.5.5).
 ///
-/// One diagnostic per attribute, however many records dropped an instance, with the first dataset
-/// it met on the headline.
-pub(crate) fn duplicate_dataset_id_diagnostic(attribute: NameBuf, record: &CountedExample) -> Diagnostic {
+/// One diagnostic per attribute or sub-attribute, named by its path, however many records dropped
+/// an instance, with the first dataset it met on the headline.
+pub(crate) fn duplicate_dataset_id_diagnostic(attribute: AttributePath, record: &CountedExample) -> Diagnostic {
     let headline = format!(
         "Attribute `{attribute}` resolved two instances to the `datasetId` `{}`, so every instance after the first was dropped",
         record.example
     );
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::DatasetIdDuplicate), headline)
-        .with_context(ContextField::Attribute(AttributePath::top_level(attribute)))
+        .with_context(ContextField::Attribute(attribute))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -33,14 +33,14 @@ mod tests {
         test_reporter::RecordingReporter,
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use cassiopeia_transformer::duplicate_dataset_ids::DuplicateDatasetIds;
     use pretty_assertions::assert_eq;
 
     #[test]
     fn each_attribute_is_one_diagnostic_naming_the_first_dataset_and_counting_every_drop() {
         let sink = DuplicateDatasetIds::new();
-        let reading = NameBuf::new("reading").unwrap();
+        let reading = AttributePath::new(NameBuf::new("forecast").unwrap(), vec![NameBuf::new("reading").unwrap()], Vec::new());
         sink.record(&reading, "@none");
         sink.record(&reading, "@none");
         let reporter = RecordingReporter::new();
@@ -50,7 +50,7 @@ mod tests {
         assert_eq!(diagnostics[0].code, DiagnosticCode::Extractor(ExtractorCode::DatasetIdDuplicate));
         assert_eq!(
             diagnostics[0].headline,
-            "Attribute `reading` resolved two instances to the `datasetId` `@none`, so every instance after the first was dropped"
+            "Attribute `forecast.reading` resolved two instances to the `datasetId` `@none`, so every instance after the first was dropped"
         );
     }
 }

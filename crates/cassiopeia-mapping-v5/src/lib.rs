@@ -22,5 +22,6 @@ mod template_text;
 mod time_value_type;
 mod typed_reader;
 mod types_reader;
+mod unique_keys;
 mod value_reader;
 mod vocab_reader;

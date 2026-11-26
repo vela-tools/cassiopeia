@@ -17,6 +17,7 @@ use crate::{
     observation_plan::ObservationPlan,
     source_reads::SourceReads,
     template::{CompiledTemplate, runner::TemplateRunner, template_namespaces::TemplateNamespaces},
+    template_location::TemplateLocation,
     template_site::TemplateSite,
 };
 use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, scope::ScopeBuf};
@@ -51,13 +52,27 @@ pub(crate) fn compile_entity(
     document: &Arc<Path>,
     runner: &mut TemplateRunner,
 ) -> Result<EntityCompilation> {
-    let observation_plan = match template.declarer() {
-        Some(_) => ObservationPlan::default(),
-        None => ObservationPlan::of_declarations(template.attributes(), namespaces, document, runner)?,
+    // A mapping format v5 document names every declaration by the label of its entity template and
+    // the entity's identifier by its own key; a mapping format v4 one has one entity template whose
+    // identifier is its identity.
+    let (entity, id_site) = match namespaces {
+        TemplateNamespaces::V4 => (None, TemplateSite::EntityName),
+        // Every location of the entity template shares one copy of its label.
+        TemplateNamespaces::Entities => (Some(Arc::new(label.clone())), TemplateSite::Id),
+    };
+    let observation_plan = if template.declarer().is_some() {
+        ObservationPlan::default()
+    } else {
+        let location = TemplateLocation {
+            document: Arc::clone(document),
+            entity: entity.as_ref().map(Arc::clone),
+            site: TemplateSite::ObservedAt,
+        };
+        ObservationPlan::of_declarations(template.attributes(), namespaces, &location, runner)?
     };
 
-    let mut compiler = DeclarationCompiler::new(runner, Arc::clone(document), namespaces);
-    let id = compiler.uri(template.id(), TemplateSite::EntityName)?;
+    let mut compiler = DeclarationCompiler::new(runner, Arc::clone(document), entity.as_ref().map(Arc::clone), namespaces);
+    let id = compiler.uri(template.id(), id_site)?;
     let scope = template.scope().as_ref().map(|scope| compile_scope(&mut compiler, scope)).transpose()?;
     let expires_at = template
         .expires_at()
@@ -67,7 +82,7 @@ pub(crate) fn compile_entity(
     let attributes = compiler.attributes(template.attributes())?;
     let source_reads = compiler.into_reads();
 
-    let mut declaring = DeclarationCompiler::new(runner, Arc::clone(document), namespaces);
+    let mut declaring = DeclarationCompiler::new(runner, Arc::clone(document), entity, namespaces);
     let declared_at = declarer_site(template.declarer().as_ref());
     let each = template
         .each()
@@ -135,7 +150,7 @@ fn refuse_unwritable_literal(declarations: &DeclarationCompiler<'_>, scope_templ
             ScopeBuf::for_written_entity(literal)
                 .map(|_| ())
                 .map_err(|source| MappingError::UnwritableScope {
-                    location: declarations.location(TemplateSite::Scope),
+                    location: Box::new(declarations.location(TemplateSite::Scope)),
                     source,
                 })
         }
@@ -168,9 +183,10 @@ mod tests {
             BROKEN,
             NAMESPACES,
             broken_uri,
-            compiled,
-            compiled_uri,
             document,
+            entity_compiled,
+            entity_compiled_uri,
+            entity_location,
             keys,
             label,
             name,
@@ -205,7 +221,6 @@ mod tests {
         error::{MappingError, Result},
         source_reads::SourceReads,
         template::{CompiledTemplate, runner::TemplateRunner, uri::uri_template::UriTemplate},
-        template_location::TemplateLocation,
         template_site::TemplateSite,
     };
     use cassiopeia_geometry::policy::GeometryPolicy;
@@ -286,7 +301,7 @@ mod tests {
         AttributeInstances::Single(Box::new(AttributeDeclaration::Property(
             PropertyDeclaration::builder()
                 .value(PropertyValue::new(
-                    ValueDeclaration::Template(compiled(template, site)),
+                    ValueDeclaration::Template(entity_compiled(template, site)),
                     text(),
                     GeometryPolicy::default(),
                 ))
@@ -322,7 +337,7 @@ mod tests {
             panic!("expected an uncompilable template");
         };
 
-        assert_eq!(location, TemplateLocation::new(document(), site));
+        assert_eq!(*location, entity_location(site));
         assert_eq!(cause.template(), &source(BROKEN));
     }
 
@@ -346,7 +361,7 @@ mod tests {
         assert_eq!(template.label(), &label("sensor"));
         assert_eq!(template.data_model(), &Some(data_model()));
         assert_eq!(template.entity_type(), &entity_type());
-        assert_eq!(template.id(), &compiled_uri("urn:ngsi-ld:Sensor:{{ code }}", TemplateSite::EntityName));
+        assert_eq!(template.id(), &entity_compiled_uri("urn:ngsi-ld:Sensor:{{ code }}", TemplateSite::Id));
         assert_eq!(template.scope(), &None);
         assert_eq!(template.expires_at(), &None);
         assert_eq!(template.each(), &None);
@@ -370,7 +385,7 @@ mod tests {
             compilation.template.scope(),
             &Some(CompiledScope::new(vec1![
                 CompiledScopeTemplate::new(source("/Madrid"), CompiledTemplate::Static("/Madrid".to_owned())),
-                CompiledScopeTemplate::new(source("{{ district }}"), compiled("{{ district }}", TemplateSite::Scope)),
+                CompiledScopeTemplate::new(source("{{ district }}"), entity_compiled("{{ district }}", TemplateSite::Scope)),
             ]))
         );
         assert_eq!(compilation.template.source_reads(), &keys(&["code", "district"]));
@@ -386,7 +401,10 @@ mod tests {
 
         let compilation = compile(&template).unwrap();
 
-        assert_eq!(compilation.template.expires_at(), &Some(compiled("{{ valid_until }}", TemplateSite::ExpiresAt)));
+        assert_eq!(
+            compilation.template.expires_at(),
+            &Some(entity_compiled("{{ valid_until }}", TemplateSite::ExpiresAt))
+        );
         assert_eq!(compilation.template.source_reads(), &keys(&["code", "valid_until"]));
     }
 
@@ -403,7 +421,7 @@ mod tests {
         assert_eq!(
             compilation.template.each(),
             &Some(EachDeclaration::new(
-                ItemSource::V4Tokens(vec1![compiled("{{ tags }}", TemplateSite::Each)]),
+                ItemSource::V4Tokens(vec1![entity_compiled("{{ tags }}", TemplateSite::Each)]),
                 ItemBinding::PositionalRecord
             ))
         );
@@ -428,13 +446,13 @@ mod tests {
             &Some(V4Declarer::<Compiled>::new(
                 label("station"),
                 name("hasOwner"),
-                Some(compiled_uri("urn:ngsi-ld:Owner:{{ gate }}", has_owner.clone()))
+                Some(entity_compiled_uri("urn:ngsi-ld:Owner:{{ gate }}", has_owner.clone()))
             ))
         );
         assert_eq!(
             compilation.template.each(),
             &Some(EachDeclaration::new(
-                ItemSource::V4Tokens(vec1![compiled("{{ tags }}", has_owner)]),
+                ItemSource::V4Tokens(vec1![entity_compiled("{{ tags }}", has_owner)]),
                 ItemBinding::PositionalRecord
             ))
         );
@@ -494,7 +512,7 @@ mod tests {
         assert!(compilation.template.is_temporal());
         assert_eq!(plan.templates().len(), 1);
         assert_eq!(plan.templates()[0].source(), &source("{{ at }}"));
-        assert_eq!(plan.templates()[0].compiled(), &compiled("{{ at }}", TemplateSite::ObservedAt));
+        assert_eq!(plan.templates()[0].compiled(), &entity_compiled("{{ at }}", TemplateSite::ObservedAt));
         assert_eq!(plan.templates()[0].attributes(), [name("temperature")].as_slice());
         assert_eq!(plan.slot_templates(), []);
     }
@@ -626,10 +644,10 @@ mod tests {
     }
 
     #[test]
-    fn an_id_that_cannot_be_compiled_is_refused_at_the_entity_name_site() {
+    fn an_id_that_cannot_be_compiled_is_refused_at_the_id_site() {
         let template = EntityTemplate::builder().id(broken_uri()).entity_type(entity_type()).build();
 
-        assert_refused_at(&template, TemplateSite::EntityName);
+        assert_refused_at(&template, TemplateSite::Id);
     }
 
     #[test]
@@ -740,7 +758,7 @@ mod tests {
             .attributes(attributes)
             .build();
 
-        assert_refused_at(&id_and_scope, TemplateSite::EntityName);
+        assert_refused_at(&id_and_scope, TemplateSite::Id);
         assert_refused_at(&scope_and_expires_at, TemplateSite::Scope);
         assert_refused_at(&expires_at_and_attribute, TemplateSite::ExpiresAt);
         assert_refused_at(&attribute_and_each, attribute_site("temperature", &[]));
@@ -759,7 +777,7 @@ mod tests {
                 panic!("expected an unwritable scope for {literal}");
             };
 
-            assert_eq!(location, TemplateLocation::new(document(), TemplateSite::Scope), "{literal}");
+            assert_eq!(*location, entity_location(TemplateSite::Scope), "{literal}");
             assert!(
                 matches!(source, NgsiLdError::NullScope | NgsiLdError::InvalidScope { .. }),
                 "{literal}: {source:?}"

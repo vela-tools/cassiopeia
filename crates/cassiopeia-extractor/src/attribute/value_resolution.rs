@@ -5,7 +5,7 @@ use crate::attribute::{
     localized_text::LocalizedEntry,
     resolution_context::ResolutionContext,
     resolution_error::{ResolutionError, Result},
-    structured_value::structured,
+    structured_value::{MissingPart, structured},
     timestamp_filing::TimestampFiling,
     vocab_resolution::read_vocab,
 };
@@ -65,7 +65,7 @@ pub(crate) enum ReadDeclared {
 /// [`ResolutionError::RecursionLimitExceeded`] when members nest past the guard depth.
 pub(crate) fn read_declared(ctx: &ResolutionContext, name: &NameBuf, declared: DeclaredValue<'_>) -> Result<ReadDeclared> {
     match declared {
-        DeclaredValue::Read { value, conversion } => Ok(ReadDeclared::Parts(read_value(ctx, name, value)?, conversion)),
+        DeclaredValue::Read { value, conversion } => Ok(ReadDeclared::Parts(read_value(ctx, name, value, MissingPart::of(conversion))?, conversion)),
         DeclaredValue::LanguageMap(entries, reading) => Ok(ReadDeclared::Language(read_language_map(ctx, name, entries, reading)?)),
         DeclaredValue::Vocab { terms, reading } => Ok(ReadDeclared::Vocab(read_vocab(ctx, name, terms, reading)?)),
     }
@@ -96,7 +96,7 @@ pub(crate) fn convert_declared<O: DeclarationOutput>(ctx: &ResolutionContext, na
 /// [`ResolutionError::RecursionLimitExceeded`] when members nest past the guard depth.
 ///
 /// [`TemplateResolver::resolve_parts`]: cassiopeia_mapping::template::resolver::TemplateResolver::resolve_parts
-pub(crate) fn read_value(ctx: &ResolutionContext, name: &NameBuf, value: &ValueDeclaration<Compiled>) -> Result<ReadValue> {
+pub(crate) fn read_value(ctx: &ResolutionContext, name: &NameBuf, value: &ValueDeclaration<Compiled>, missing: MissingPart) -> Result<ReadValue> {
     let mut omitted = OmittedNulls::default();
     let parts = match value {
         // The value owns the record it binds whole, which every other declaration still reads.
@@ -110,7 +110,7 @@ pub(crate) fn read_value(ctx: &ResolutionContext, name: &NameBuf, value: &ValueD
             .resolve_parts(templates, ctx.input, &mut omitted)?
             .map_or_else(SourceParts::new, SourceParts::from_vec),
         ValueDeclaration::Object(_) | ValueDeclaration::Array(_) => {
-            structured(ctx, value, &mut omitted)?.map_or_else(SourceParts::new, |built| smallvec![built])
+            structured(ctx, value, &mut omitted, missing)?.map_or_else(SourceParts::new, |built| smallvec![built])
         }
         ValueDeclaration::Members(members) => assemble(ctx, name, members)?.map_or_else(SourceParts::new, |object| smallvec![JsonValue::Object(object)]),
     };
@@ -157,7 +157,7 @@ fn read_language_map(
 ) -> Result<Option<LanguageMap>> {
     let mut language_map = LanguageMap::default();
     for (language, entry) in entries {
-        let read = read_value(ctx, name, entry)?;
+        let read = read_value(ctx, name, entry, MissingPart::LeftOut)?;
         let text = match reading {
             LanguageMapReading::Localized => localized(ctx, name, read),
             LanguageMapReading::V4 => match convert(ctx, name, ValueConversion::LanguageText, read, TimestampFiling::Value) {
@@ -257,6 +257,7 @@ mod tests {
             conversion::{source_parts::SourceParts, value_conversion::ValueConversion},
             resolution_error::ResolutionError,
             resolution_fixture::{Resolution, name},
+            structured_value::MissingPart,
             timestamp_filing::TimestampFiling,
             value_resolution::{ReadDeclared, ReadValue, bind_refusal, convert, convert_declared, read_declared, read_value},
         },
@@ -277,7 +278,6 @@ mod tests {
         declaration_trail::{DeclarationTrail, Nesting},
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
     };
-
     use cassiopeia_ngsi_ld::{
         entity::attribute_path::AttributePath,
         value::{
@@ -295,7 +295,10 @@ mod tests {
     fn parts_of(attribute: &str, record: JsonValue) -> Vec<JsonValue> {
         let resolution = Resolution::new(attribute, record);
 
-        read_value(&resolution.context(), &name("value"), resolution.value()).unwrap().parts.into_vec()
+        read_value(&resolution.context(), &name("value"), resolution.value(), MissingPart::LeftOut)
+            .unwrap()
+            .parts
+            .into_vec()
     }
 
     /// The conversion of an integer `Property`, which refuses every value that is no integer.
@@ -341,7 +344,7 @@ mod tests {
     fn the_whole_record_template_binds_the_record_without_the_run_variables() {
         let resolution = Resolution::new(r#"{ source: "{{ context }}" }"#, json!({"a": 1, "b": [2]})).with_variables(json!({"network": "bikes"}));
 
-        let read = read_value(&resolution.context(), &name("value"), resolution.value()).unwrap();
+        let read = read_value(&resolution.context(), &name("value"), resolution.value(), MissingPart::LeftOut).unwrap();
 
         assert_eq!(read.parts.into_vec(), [json!({"a": 1, "b": [2]})]);
         assert!(read.omitted.is_empty());
@@ -356,7 +359,7 @@ mod tests {
     fn a_template_resolves_against_the_run_variables_beside_the_record() {
         let resolution = Resolution::new(r#"{ source: "{{ vars.network }}" }"#, json!({"temperature": 21.5})).with_variables(json!({"network": "bikes"}));
 
-        let read = read_value(&resolution.context(), &name("value"), resolution.value()).unwrap();
+        let read = read_value(&resolution.context(), &name("value"), resolution.value(), MissingPart::LeftOut).unwrap();
 
         assert_eq!(read.parts.into_vec(), [json!("bikes")]);
     }
@@ -393,7 +396,7 @@ mod tests {
     fn a_template_that_fails_to_render_is_the_failure_of_the_read() {
         let resolution = Resolution::new(r#"{ source: "{{ missing | split(pat=' ') }}" }"#, json!({"a": 1}));
 
-        let read = read_value(&resolution.context(), &name("value"), resolution.value());
+        let read = read_value(&resolution.context(), &name("value"), resolution.value(), MissingPart::LeftOut);
 
         assert!(matches!(read, Err(ResolutionError::Template { .. })));
     }
@@ -422,7 +425,7 @@ mod tests {
             json!({"info": {"a": null, "b": 1}}),
         );
 
-        let read = read_value(&resolution.context(), &name("value"), resolution.value()).unwrap();
+        let read = read_value(&resolution.context(), &name("value"), resolution.value(), MissingPart::LeftOut).unwrap();
 
         assert_eq!(read.parts.into_vec(), [json!({"info": {"a": null, "b": 1}})]);
         assert!(resolution.dropped.nulls.is_empty());
@@ -436,10 +439,10 @@ mod tests {
         below_limit.depth = 49;
 
         assert!(matches!(
-            read_value(&at_limit, &name("value"), resolution.value()),
+            read_value(&at_limit, &name("value"), resolution.value(), MissingPart::LeftOut),
             Err(ResolutionError::RecursionLimitExceeded { depth: 51 })
         ));
-        assert!(read_value(&below_limit, &name("value"), resolution.value()).is_ok());
+        assert!(read_value(&below_limit, &name("value"), resolution.value(), MissingPart::LeftOut).is_ok());
     }
 
     #[test]

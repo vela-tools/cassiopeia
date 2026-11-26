@@ -11,7 +11,7 @@ use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use extsort::{ExternalSorter, Sortable};
 use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Error as IoError, Read, Write},
     mem,
 };
 
@@ -117,7 +117,7 @@ struct FirstRecord {
 /// here.
 impl Sortable for FirstRecord {
     fn encode<W: Write>(&self, writer: &mut W) -> io::Result<()> {
-        let length = u32::try_from(self.id.len()).map_err(io::Error::other)?;
+        let length = u32::try_from(self.id.len()).map_err(IoError::other)?;
         writer.write_all(&self.position.to_be_bytes())?;
         writer.write_all(&length.to_be_bytes())?;
         writer.write_all(&self.id)
@@ -130,7 +130,7 @@ impl Sortable for FirstRecord {
         reader.read_exact(&mut position)?;
         let mut length = [0; 4];
         reader.read_exact(&mut length)?;
-        let mut id = vec![0; usize::try_from(u32::from_be_bytes(length)).map_err(io::Error::other)?];
+        let mut id = vec![0; usize::try_from(u32::from_be_bytes(length)).map_err(IoError::other)?];
         reader.read_exact(&mut id)?;
         Ok(FirstRecord {
             position: SourcePosition::from_be_bytes(position),

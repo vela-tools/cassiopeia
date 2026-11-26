@@ -106,12 +106,12 @@ mod tests {
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use jsonschema::Validator;
     use serde_json::json;
-    use std::{io, path::PathBuf};
+    use std::{io::Error as StdIoError, path::PathBuf};
 
     #[test]
     fn an_io_failure_is_wrapped_transparently() {
         let io = IoError::FileOperation {
-            source: io::Error::other("boom"),
+            source: StdIoError::other("boom"),
             path: PathBuf::from("/schemas/Sensor.json"),
             action: IoAction::Read,
         };

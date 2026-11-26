@@ -7,6 +7,7 @@ use crate::{
         template_form::Compiled,
     },
     error::{MappingError, Result},
+    template::template_namespaces::TemplateNamespaces,
     transformation::Transformation,
 };
 use cassiopeia_ngsi_ld::{
@@ -77,12 +78,21 @@ pub fn check_value_types(mapping: &CompiledMapping, expander: &ValueTypeExpander
 fn check_template(template: &CompiledEntityTemplate, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
     let mut declarations = Vec::new();
     collect_declared(None, template.attributes(), &mut declarations);
-    check_declarations(&declarations, template.entity_type(), expander, contexts)
+    // The identifier's namespaces say which format the template was written in, and so how a value
+    // is made to be read as a time: by a transformation in mapping format v4, by the spelling of the
+    // `valueType` in mapping format v5.
+    check_declarations(&declarations, template.entity_type(), template.id().namespaces(), expander, contexts)
 }
 
 /// Checks `declarations`, made by an entity of `entity_type`, against the `@context` its entities
 /// are written with. Nothing is expanded when there are none.
-fn check_declarations(declarations: &[Declaration<'_>], entity_type: &EntityTypes, expander: &ValueTypeExpander, contexts: &ContextSource) -> Result<()> {
+fn check_declarations(
+    declarations: &[Declaration<'_>],
+    entity_type: &EntityTypes,
+    namespaces: TemplateNamespaces,
+    expander: &ValueTypeExpander,
+    contexts: &ContextSource,
+) -> Result<()> {
     let Some(first) = declarations.first() else {
         return Ok(());
     };
@@ -96,7 +106,9 @@ fn check_declarations(declarations: &[Declaration<'_>], entity_type: &EntityType
     let context = contexts.resolve(entity_type);
     let datatypes = expander.expand(context, compared).map_err(|source| unexpandable(declarations, first, source))?;
 
-    declarations.iter().try_for_each(|declaration| check(declaration, &datatypes, &lang_string))
+    declarations
+        .iter()
+        .try_for_each(|declaration| check(declaration, &datatypes, &lang_string, namespaces))
 }
 
 /// Gathers every `valueType` declared on one level of compiled attributes, which sit below the
@@ -157,8 +169,9 @@ fn unexpandable(declarations: &[Declaration<'_>], first: &Declaration<'_>, sourc
     }
 }
 
-/// Checks one declaration against its attribute's type and conversion.
-fn check(declaration: &Declaration<'_>, expanded: &ExpandedValueTypes, lang_string: &ValueType) -> Result<()> {
+/// Checks one declaration, of a template reading `namespaces`, against its attribute's type and
+/// conversion.
+fn check(declaration: &Declaration<'_>, expanded: &ExpandedValueTypes, lang_string: &ValueType, namespaces: TemplateNamespaces) -> Result<()> {
     let Declaration {
         path,
         kind,
@@ -192,13 +205,35 @@ fn check(declaration: &Declaration<'_>, expanded: &ExpandedValueTypes, lang_stri
             transformation: Transformation::reading(implied),
             implied,
         }),
-        (None, Some(named)) => Err(MappingError::TimeValueTypeWithoutTransformation {
-            // The error owns what it names, since it outlives the mapping it is met on.
-            attribute: path.clone(),
-            value_type: Box::new(value_type.clone()),
-            named,
-            needed: Transformation::reading(named),
-        }),
+        (None, Some(named)) => match namespaces {
+            TemplateNamespaces::V4 => Err(MappingError::TimeValueTypeWithoutTransformation {
+                // The error owns what it names, since it outlives the mapping it is met on.
+                attribute: path.clone(),
+                value_type: Box::new(value_type.clone()),
+                named,
+                needed: Transformation::reading(named),
+            }),
+            TemplateNamespaces::Entities => match kind {
+                NgsiLdAttributeKind::Property | NgsiLdAttributeKind::ListProperty => Err(MappingError::TimeValueTypeSpelling {
+                    // The error owns what it names, since it outlives the mapping it is met on.
+                    attribute: path.clone(),
+                    value_type: Box::new(value_type.clone()),
+                    named,
+                }),
+                NgsiLdAttributeKind::GeoProperty
+                | NgsiLdAttributeKind::LanguageProperty
+                | NgsiLdAttributeKind::VocabProperty
+                | NgsiLdAttributeKind::JsonProperty
+                | NgsiLdAttributeKind::Relationship
+                | NgsiLdAttributeKind::ListRelationship => Err(MappingError::TimeValueTypeNotHeld {
+                    // The error owns what it names, since it outlives the mapping it is met on.
+                    attribute: path.clone(),
+                    value_type: Box::new(value_type.clone()),
+                    named,
+                    kind: *kind,
+                }),
+            },
+        },
         (None, None) => Ok(()),
     }
 }

@@ -299,7 +299,10 @@ mod tests {
             panic!("expected an uncompilable template");
         };
 
-        assert_eq!(location, TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::EntityName));
+        assert_eq!(
+            *location,
+            TemplateLocation::in_entity(Arc::from(Path::new("sensor.json5")), Arc::new(label("alert")), TemplateSite::Id)
+        );
         assert_eq!(cause.template(), &source("{{ first | upper "));
     }
 }

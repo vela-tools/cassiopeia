@@ -198,6 +198,7 @@ mod tests {
     use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, name::NameBuf};
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use pretty_assertions::assert_eq;
+    use serde_json::Map;
     use std::{
         fs,
         io::{Read, Write},
@@ -222,7 +223,7 @@ mod tests {
             })
             .schema(schema.map(|value| SchemaSource::from_str(value).unwrap()))
             .build();
-        let config = build_input_config(&input, &serde_json::Map::new()).unwrap();
+        let config = build_input_config(&input, &Map::new()).unwrap();
 
         let document = format!(
             r#"{{ version: "v4", dataModel: "{data_model}", identity: {{ entityName: "E-{{{{ id }}}}" }}, attributes: {{ v: {{ source: "{{{{ v }}}}" }} }} }}"#

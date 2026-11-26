@@ -1,6 +1,6 @@
 use crate::template::{
     filter::json_decode::JSON_DECODE,
-    lexer::{LexemeKind, Lexer},
+    lexer::{Lexeme, LexemeKind, Lexer},
 };
 
 /// The names a template reads besides the fields of the record, fixed when the template is
@@ -44,14 +44,15 @@ impl TemplateNamespaces {
         match self {
             TemplateNamespaces::V4 => None,
             TemplateNamespaces::Entities => {
-                let mut after_pipe = false;
-                for lexeme in Lexer::new(template).map_while(Result::ok) {
-                    if after_pipe && lexeme.kind == LexemeKind::Identifier && lexeme.text == JSON_DECODE {
-                        return Some(JSON_DECODE);
-                    }
-                    after_pipe = lexeme.is_symbol("|");
-                }
-                None
+                // A filter is named after a pipe, or after `filter` opening a `{% filter %}` block.
+                let lexemes = Lexer::new(template).map_while(Result::ok).collect::<Vec<Lexeme<'_>>>();
+                lexemes
+                    .windows(2)
+                    .any(|pair| {
+                        let names_filter = pair[0].is_symbol("|") || (pair[0].kind == LexemeKind::Identifier && pair[0].text == "filter");
+                        names_filter && pair[1].kind == LexemeKind::Identifier && pair[1].text == JSON_DECODE
+                    })
+                    .then_some(JSON_DECODE)
             }
         }
     }
@@ -66,6 +67,15 @@ mod tests {
     fn json_decode_is_refused_outside_a_v4_template() {
         assert_eq!(TemplateNamespaces::Entities.refused_filter("{{ x | json_decode }}"), Some("json_decode"));
         assert_eq!(TemplateNamespaces::V4.refused_filter("{{ x | json_decode }}"), None);
+    }
+
+    #[test]
+    fn json_decode_opening_a_filter_block_is_refused_outside_a_v4_template() {
+        assert_eq!(
+            TemplateNamespaces::Entities.refused_filter("{% filter json_decode %}{{ x }}{% endfilter %}"),
+            Some("json_decode")
+        );
+        assert_eq!(TemplateNamespaces::V4.refused_filter("{% filter json_decode %}{{ x }}{% endfilter %}"), None);
     }
 
     #[test]

@@ -17,6 +17,7 @@ use cassiopeia_mapping::document::{
 };
 use cassiopeia_ngsi_ld::entity::{
     attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper},
+    attribute_path::AttributePath,
     entity_types::EntityTypes,
     name::NameBuf,
     ngsi_ld_uri::NgsiLdUri,
@@ -105,7 +106,7 @@ pub(crate) fn build_multi_instance_relationship(
         })
         .collect::<Vec<NgsiLdAttribute>>();
     let instances = if renders_datasets(declarations) {
-        distinct_instances(name, instances, losses)
+        distinct_instances(&|| AttributePath::top_level(name.clone()), instances, losses)
     } else {
         instances
     };
@@ -148,7 +149,7 @@ pub(crate) fn build_multi_instance_list_relationship(
         })
         .collect::<Vec<NgsiLdAttribute>>();
     let instances = if renders_datasets(declarations) {
-        distinct_instances(name, instances, losses)
+        distinct_instances(&|| AttributePath::top_level(name.clone()), instances, losses)
     } else {
         instances
     };

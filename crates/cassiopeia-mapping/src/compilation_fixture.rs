@@ -48,6 +48,22 @@ pub(crate) fn location(site: TemplateSite) -> TemplateLocation {
     TemplateLocation::new(document(), site)
 }
 
+/// Where a template at `site` of the entity template `sensor` of the test document stands, as a
+/// document whose templates read the entity namespaces names it.
+pub(crate) fn entity_location(site: TemplateSite) -> TemplateLocation {
+    TemplateLocation::in_entity(document(), Arc::new(label("sensor")), site)
+}
+
+/// The template `template` compiled at `site` of the entity template `sensor`.
+pub(crate) fn entity_compiled(template: &str, site: TemplateSite) -> CompiledTemplate {
+    TemplateRunner::new().compile(&source(template), &entity_location(site), NAMESPACES).unwrap()
+}
+
+/// The URI template `template` compiled at `site` of the entity template `sensor`.
+pub(crate) fn entity_compiled_uri(template: &str, site: TemplateSite) -> CompiledUriTemplate {
+    TemplateRunner::new().compile_uri(&uri_template(template), &entity_location(site)).unwrap()
+}
+
 /// The reading of a value as text.
 pub(crate) fn text() -> PropertyConversion {
     PropertyConversion::One(ValueReading::Text)

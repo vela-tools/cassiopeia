@@ -9,6 +9,7 @@ use cassiopeia_ir::{attribute_content::AttributeContent, entity::AttributeValues
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled};
 use cassiopeia_ngsi_ld::entity::{
     attribute::{NgsiLdAttribute, NgsiLdAttributeKind, NgsiLdAttributeWrapper},
+    attribute_path::AttributePath,
     name::NameBuf,
 };
 
@@ -50,7 +51,7 @@ pub(crate) fn build_multi_instance_attribute(
         .collect::<Vec<NgsiLdAttribute>>();
 
     let built = if renders_datasets(declared) {
-        distinct_instances(name, built, losses)
+        distinct_instances(&|| AttributePath::top_level(name.clone()), built, losses)
     } else {
         built
     };

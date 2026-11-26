@@ -1,6 +1,7 @@
 use crate::{error::ExpanderError, expansion_losses::ExpansionLosses, id_error::IdError, item_tokens::item_tokens, lost_object::ObjectLoss};
 use cassiopeia_ir::{
     instance_index::InstanceIndex,
+    path_step::PathStep,
     relationship_key::RelationshipKey,
     relationship_object::RelationshipObject,
     relationship_path::RelationshipPath,
@@ -22,6 +23,7 @@ use cassiopeia_mapping::{
     },
 };
 use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
+use vec1::Vec1;
 
 /// The rendering of the relationship objects one entity holds, against the record that produced it.
 pub(crate) struct ObjectRendering<'a> {
@@ -72,10 +74,22 @@ impl ObjectRendering<'_> {
         // An entity template that declares a nested relationship renders its objects too, under a
         // multi-segment path (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3). The gate keeps this
         // walk off the hot path for the common template that declares none.
+        // Each instance of a multi-attribute declares its own sub-attributes, so the walk descends
+        // each instance under a path that names it (clause 4.5.5).
         if *template.has_nested_relationships() {
             for (name, instances) in template.attributes() {
                 // The walk owns the path it extends, which the objects beneath it are keyed by.
-                self.nested(&RelationshipPath::flat(name.clone()), instances.first().sub_attributes(), &mut objects)?;
+                match instances {
+                    AttributeInstances::Single(declaration) => {
+                        self.nested(&RelationshipPath::flat(name.clone()), declaration.sub_attributes(), &mut objects)?;
+                    }
+                    AttributeInstances::Multiple(declarations) => {
+                        for (index, declaration) in declarations.iter().enumerate() {
+                            let path = RelationshipPath::from_steps(Vec1::new(PathStep::of_instance(name.clone(), InstanceIndex::from(index))));
+                            self.nested(&path, declaration.sub_attributes(), &mut objects)?;
+                        }
+                    }
+                }
             }
         }
         Ok(objects)
@@ -108,63 +122,72 @@ impl ObjectRendering<'_> {
     }
 
     /// Records the objects of every relationship declared as a sub-attribute beneath `path`, to any
-    /// depth, each under its full path.
+    /// depth, each under its full path, which names the instance of every multi-attribute it passes.
     ///
     /// The walk descends every sub-attribute, since a Property sub-attribute may itself carry a
     /// nested relationship, and a nested relationship a further one.
     fn nested(&self, path: &RelationshipPath, sub_attributes: &SubAttributes<Compiled>, objects: &mut Vec<RelationshipObject>) -> Result<(), ExpanderError> {
-        for (name, sub) in sub_attributes
-            .iter()
-            .flat_map(|(name, instances)| instances.declarations().iter().map(move |sub| (name, sub)))
-        {
-            // The child path owns its segments, since every object beneath it is keyed by it.
-            let child = path.push(name.clone());
-            // A lost link or object keeps its own copy of the path, which the objects are keyed by too.
-            let child_path = || child.clone();
-            let rendered = match sub {
-                AttributeDeclaration::Relationship(relationship) => {
-                    self.keep(self.objects_of(relationship.object(), &child_path), child_path)?.unwrap_or_default()
+        for (name, instances) in sub_attributes {
+            match instances {
+                // The child path owns its steps, since every object beneath it is keyed by it.
+                AttributeInstances::Single(sub) => self.nested_declaration(&path.push(name.clone()), sub, objects)?,
+                AttributeInstances::Multiple(subs) => {
+                    for (index, sub) in subs.iter().enumerate() {
+                        self.nested_declaration(&path.push_instance(name.clone(), InstanceIndex::from(index)), sub, objects)?;
+                    }
                 }
-                AttributeDeclaration::ListRelationship(relationship) => {
-                    self.keep(self.list(relationship.object_list(), &child_path), child_path)?.unwrap_or_default()
-                }
-                AttributeDeclaration::Property(_)
-                | AttributeDeclaration::GeoProperty(_)
-                | AttributeDeclaration::LanguageProperty(_)
-                | AttributeDeclaration::VocabProperty(_)
-                | AttributeDeclaration::ListProperty(_)
-                | AttributeDeclaration::JsonProperty(_) => Vec::new(),
-            };
-            objects.extend(
-                rendered
-                    .into_iter()
-                    // Each object owns its key.
-                    .map(|object| RelationshipObject::new(RelationshipKey::Path(child.clone()), object)),
-            );
-            self.nested(&child, sub.sub_attributes(), objects)?;
+            }
         }
         Ok(())
     }
 
-    /// The objects a `Relationship`'s `object` renders, in order: the one template's, or each of
-    /// several templates', an object that renders nothing, or is left out, omitted.
-    fn objects_of(&self, objects: &RelationshipObjects<Compiled>, path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
-        objects
-            .templates()
-            .iter()
-            .filter_map(|template| self.object(template, self.input, path).transpose())
-            .collect()
+    /// Records the objects of `sub`, a sub-attribute reached by the path `child`, when it is a
+    /// relationship, and of every relationship beneath it.
+    fn nested_declaration(
+        &self,
+        child: &RelationshipPath,
+        sub: &AttributeDeclaration<Compiled>,
+        objects: &mut Vec<RelationshipObject>,
+    ) -> Result<(), ExpanderError> {
+        // A lost link or object keeps its own copy of the path, which the objects are keyed by too.
+        let child_path = || child.clone();
+        let rendered = match sub {
+            AttributeDeclaration::Relationship(relationship) => self.keep(self.objects_of(relationship.object(), &child_path), child_path)?.unwrap_or_default(),
+            AttributeDeclaration::ListRelationship(relationship) => {
+                self.keep(self.list(relationship.object_list(), &child_path), child_path)?.unwrap_or_default()
+            }
+            AttributeDeclaration::Property(_)
+            | AttributeDeclaration::GeoProperty(_)
+            | AttributeDeclaration::LanguageProperty(_)
+            | AttributeDeclaration::VocabProperty(_)
+            | AttributeDeclaration::ListProperty(_)
+            | AttributeDeclaration::JsonProperty(_) => Vec::new(),
+        };
+        objects.extend(
+            rendered
+                .into_iter()
+                // Each object owns its key.
+                .map(|object| RelationshipObject::new(RelationshipKey::Path(child.clone()), object)),
+        );
+        self.nested(child, sub.sub_attributes(), objects)
     }
 
-    /// The objects an `objectList` renders: the URIs of one template, one per element, or one per
-    /// item of a list, each item bound as `item`.
+    /// The objects a `Relationship`'s `object` renders, in order: the one template's object, or the
+    /// objects each of several templates gives in a list position (see
+    /// [`objects_in_list`](Self::objects_in_list)).
+    fn objects_of(&self, objects: &RelationshipObjects<Compiled>, path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
+        match objects {
+            RelationshipObjects::One(template) => Ok(self.object(template, self.input, path)?.into_iter().collect()),
+            RelationshipObjects::List(templates) => self.objects_in_lists(templates, path),
+        }
+    }
+
+    /// The objects an `objectList` renders: the URIs one template, or each of several, gives in a
+    /// list position, or one per item of a list, each item bound as `item`.
     fn list(&self, object_list: &ObjectListDeclaration<Compiled>, path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
         match object_list {
             ObjectListDeclaration::Template(template) => self.objects_in_list(template, path),
-            ObjectListDeclaration::Elements(templates) => templates
-                .iter()
-                .filter_map(|template| self.object(template, self.input, path).transpose())
-                .collect(),
+            ObjectListDeclaration::Elements(templates) => self.objects_in_lists(templates, path),
             ObjectListDeclaration::Each { items, object } => {
                 let mut objects = Vec::new();
                 for item in item_tokens(self.resolver, items, self.input)? {
@@ -173,6 +196,18 @@ impl ObjectRendering<'_> {
                 Ok(objects)
             }
         }
+    }
+
+    /// The objects each of `templates` gives in a list position, in order.
+    ///
+    /// # Errors
+    /// Returns the errors of [`lose`](Self::lose).
+    fn objects_in_lists(&self, templates: &[CompiledUriTemplate], path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
+        let mut objects = Vec::new();
+        for template in templates {
+            objects.extend(self.objects_in_list(template, path)?);
+        }
+        Ok(objects)
     }
 
     /// The object `template` renders for `input`, or `None` when it renders nothing or is left out
@@ -267,6 +302,7 @@ mod tests {
             run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
+            template_namespaces::TemplateNamespaces,
             uri::uri_failure::UriFailure,
         },
         template_location::TemplateLocation,
@@ -958,6 +994,7 @@ mod tests {
     fn a_link_with_an_absent_identifier_fails_the_entity_being_built_without_a_lost_link() {
         let Kept { kept, lost } = keep(Err(IdError::Absent {
             entity_type: name("Owner").into(),
+            namespaces: TemplateNamespaces::V4,
         }));
 
         assert!(matches!(kept, Err(ExpanderError::Id(IdError::Absent { .. }))), "{kept:?}");

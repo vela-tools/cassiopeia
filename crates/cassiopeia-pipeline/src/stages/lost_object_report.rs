@@ -6,7 +6,6 @@ use cassiopeia_diagnostic::{
     severity::Severity,
 };
 use cassiopeia_expander::lost_object::{LostObject, LostObjectKey, ObjectLoss};
-use cassiopeia_ir::relationship_path::RelationshipPath;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 
 /// The code an object left out for `loss` is published under.
@@ -44,13 +43,9 @@ pub(crate) fn lost_object_diagnostic(key: LostObjectKey, record: &LostObject) ->
         additional: record.occurrences.get() - 1,
     });
     // The top-level attribute is the context, as for every other attribute-level diagnostic.
-    let attribute = match key.relationship {
-        RelationshipPath::Flat(attribute) => Some(attribute),
-        RelationshipPath::Nested(segments) => segments.into_vec().into_iter().next(),
-    }
-    .map(|root| ContextField::Attribute(AttributePath::top_level(root)));
+    let attribute = ContextField::Attribute(AttributePath::top_level(key.relationship.into_root()));
     DiagnosticBuilder::new(Severity::Warning, code(key.loss), headline)
-        .with_optional_context(attribute)
+        .with_context(attribute)
         .with_optional_context(entities)
         .with_occurrences(record.occurrences)
         .build()

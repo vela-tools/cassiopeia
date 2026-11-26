@@ -65,7 +65,7 @@ mod tests {
     };
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Value as JsonValue, json};
 
     fn urn(value: &str) -> NgsiLdUri {
         value.parse().unwrap()
@@ -129,8 +129,8 @@ mod tests {
             .as_array()
             .expect("an instance array");
         assert_eq!(instances.len(), 2);
-        let first = instances[0].get("observedAt").and_then(serde_json::Value::as_str).unwrap();
-        let second = instances[1].get("observedAt").and_then(serde_json::Value::as_str).unwrap();
+        let first = instances[0].get("observedAt").and_then(JsonValue::as_str).unwrap();
+        let second = instances[1].get("observedAt").and_then(JsonValue::as_str).unwrap();
         assert!(first.parse::<DateTime<Utc>>().unwrap() < second.parse::<DateTime<Utc>>().unwrap());
         assert_eq!(instances[0].get("value").unwrap(), &json!(45.0));
         assert_eq!(instances[1].get("value").unwrap(), &json!(50.0));

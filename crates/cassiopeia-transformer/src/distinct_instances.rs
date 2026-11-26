@@ -1,6 +1,6 @@
 use crate::{duplicate_dataset_ids::DEFAULT_INSTANCE, qualifier_losses::QualifierLosses};
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, dataset_id_declaration::DatasetIdDeclaration, template_form::Compiled};
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttribute, dataset_id::DatasetId, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttribute, attribute_path::AttributePath, dataset_id::DatasetId};
 
 /// Whether the instances `declarations` declare render their `datasetId`s from URI templates, or
 /// name the default instance by `@none`, as mapping format v5 declares them: such instances may
@@ -17,10 +17,11 @@ pub(crate) fn renders_datasets(declarations: &[AttributeDeclaration<Compiled>]) 
     })
 }
 
-/// The instances of the multi-attribute `attribute` with distinct `datasetId`s, in order: an
-/// instance whose `datasetId` an earlier one already resolved to, or which is the default instance
-/// beside an earlier default instance, is dropped and recorded (ETSI GS CIM 009 v1.9.1 clause 4.5.5).
-pub(crate) fn distinct_instances(attribute: &NameBuf, instances: Vec<NgsiLdAttribute>, losses: &QualifierLosses) -> Vec<NgsiLdAttribute> {
+/// The instances of the multi-attribute `attribute` builds the path of, with distinct `datasetId`s,
+/// in order: an instance whose `datasetId` an earlier one already resolved to, or which is the
+/// default instance beside an earlier default instance, is dropped and recorded under that path
+/// (ETSI GS CIM 009 v1.9.1 clause 4.5.5). The path is built only for a duplicate.
+pub(crate) fn distinct_instances(attribute: &dyn Fn() -> AttributePath, instances: Vec<NgsiLdAttribute>, losses: &QualifierLosses) -> Vec<NgsiLdAttribute> {
     let mut seen: Vec<Option<DatasetId>> = Vec::with_capacity(instances.len());
     instances
         .into_iter()
@@ -29,7 +30,7 @@ pub(crate) fn distinct_instances(attribute: &NameBuf, instances: Vec<NgsiLdAttri
             if seen.iter().any(|earlier| earlier.as_ref() == dataset) {
                 losses
                     .duplicate_dataset_ids
-                    .record(attribute, dataset.map_or(DEFAULT_INSTANCE, DatasetId::as_str));
+                    .record(&attribute(), dataset.map_or(DEFAULT_INSTANCE, DatasetId::as_str));
                 return false;
             }
             // The instance keeps its own `datasetId`; the list only remembers which were met.
@@ -46,6 +47,7 @@ mod tests {
     use cassiopeia_ngsi_ld::{
         entity::{
             attribute::{NgsiLdAttribute, property::NgsiLdProperty},
+            attribute_path::AttributePath,
             dataset_id::DatasetId,
             name::NameBuf,
         },
@@ -63,7 +65,7 @@ mod tests {
     fn a_later_instance_of_a_dataset_already_met_or_a_second_default_instance_is_dropped() {
         let losses = QualifierLosses::new();
         let kept = distinct_instances(
-            &NameBuf::new("reading").unwrap(),
+            &|| AttributePath::top_level(NameBuf::new("reading").unwrap()),
             vec![
                 instance(true, Some("urn:ngsi-ld:D:a")),
                 instance(false, None),

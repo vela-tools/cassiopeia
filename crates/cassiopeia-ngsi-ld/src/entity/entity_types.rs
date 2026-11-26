@@ -48,10 +48,10 @@ mod tests {
     use crate::entity::{entity_types::EntityTypes, name::NameBuf, type_name::TypeName};
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use vec1::vec1;
+    use vec1::{Vec1, vec1};
 
     fn types(texts: &[&str]) -> EntityTypes {
-        EntityTypes::from(vec1::Vec1::try_from_vec(texts.iter().map(|text| TypeName::new(text).unwrap()).collect()).unwrap())
+        EntityTypes::from(Vec1::try_from_vec(texts.iter().map(|text| TypeName::new(text).unwrap()).collect()).unwrap())
     }
 
     #[test]

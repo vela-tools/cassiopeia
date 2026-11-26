@@ -1,15 +1,13 @@
 use crate::{entity_reader::read_entity, reader::Reader};
 use cassiopeia_mapping::{
     document::{entity_label::EntityLabel, mapping_document::MappingDocument},
-    error::{MappingError, Result},
+    error::Result,
+    mapping_version::MappingVersion,
     refusal::{declaration_path::DeclarationPath, refusal_reason::RefusalReason},
     template::template_namespaces::TemplateNamespaces,
 };
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
-
-/// The `version` a mapping format v5 document declares.
-const VERSION: &str = "v5";
 
 /// Reads a mapping format v5 document, already parsed, into a mapping document of the model.
 ///
@@ -22,9 +20,10 @@ const VERSION: &str = "v5";
 pub(crate) fn read_document(reader: &Reader<'_>, document: JsonValue) -> Result<MappingDocument> {
     let root = DeclarationPath::document();
     let mut top = reader.object(&root, document)?;
-    match top.shift_remove("version") {
-        Some(JsonValue::String(version)) if version == VERSION => {}
-        other => return Err(reader.unsupported_version(other.as_ref())),
+    let version = top.shift_remove("version");
+    match MappingVersion::declared(version.as_ref(), reader.origin())? {
+        MappingVersion::V5 => {}
+        MappingVersion::V4 => return Err(MappingVersion::unsupported(version.as_ref(), reader.origin())),
     }
     let entities_path = root.key("entities");
     let entities = top
@@ -44,15 +43,4 @@ pub(crate) fn read_document(reader: &Reader<'_>, document: JsonValue) -> Result<
         templates.insert(label, template);
     }
     Ok(MappingDocument::new(TemplateNamespaces::Entities, templates))
-}
-
-impl Reader<'_> {
-    /// The refusal of a document declaring `version`, or none, as a version this reader does not
-    /// read.
-    pub(crate) fn unsupported_version(&self, version: Option<&JsonValue>) -> MappingError {
-        MappingError::UnsupportedVersion {
-            path: self.origin().to_path_buf(),
-            version: version.map(|version| version.to_string().into_boxed_str()),
-        }
-    }
 }
