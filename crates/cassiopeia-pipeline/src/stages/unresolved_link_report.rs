@@ -1,4 +1,4 @@
-use crate::stages::refusal_code::reading_code;
+use crate::stages::{entity_template_field::entity_template_field, refusal_code::reading_code};
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
@@ -42,6 +42,7 @@ pub(crate) fn unresolved_link_diagnostic(
         additional: record.occurrences.get() - 1,
     });
     let headline = headline(&relationship, record);
+    let template = entity_template_field(&relationship);
     // The top-level attribute is the context, as for every other attribute-level diagnostic; a path
     // always has one, since every path is built from the attribute it starts at.
     let attribute = ContextField::Attribute(AttributePath::top_level(relationship.into_declaration().into_root()));
@@ -49,6 +50,7 @@ pub(crate) fn unresolved_link_diagnostic(
     let code = reading_code(&record.error).unwrap_or(DiagnosticCode::Expander(ExpanderCode::RelationshipUnresolvable));
     DiagnosticBuilder::new(Severity::Warning, code, headline)
         .with_causes(causes_of(&record.error))
+        .with_optional_context(template)
         .with_context(attribute)
         .with_optional_context(entities)
         .with_occurrences(record.occurrences)

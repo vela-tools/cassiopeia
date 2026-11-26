@@ -63,6 +63,7 @@ mod tests {
         context_field::ContextField,
         detail::Detail,
         diagnostic_identity::DiagnosticIdentity,
+        entity_template_name::EntityTemplateName,
         severity::Severity,
     };
     use http::StatusCode;
@@ -113,6 +114,19 @@ mod tests {
         let other = rejection(vec![status()], vec![Cause::new("unexpected end of input")]);
 
         assert_ne!(one, other);
+    }
+
+    fn template(name: &str) -> ContextField {
+        ContextField::EntityTemplate(EntityTemplateName::new(name))
+    }
+
+    #[test]
+    fn a_differing_entity_template_is_a_different_identity_and_the_same_one_is_the_same_identity() {
+        let flight = rejection(vec![status(), template("flight")], Vec::new());
+        let models = rejection(vec![status(), template("models")], Vec::new());
+
+        assert_ne!(flight, models);
+        assert_eq!(flight, rejection(vec![template("flight"), status()], Vec::new()));
     }
 
     #[test]

@@ -85,6 +85,7 @@ fn qualifier(field: &ContextField) -> Option<String> {
         ContextField::Endpoint(_)
         | ContextField::ProblemType(_)
         | ContextField::EntityType(_)
+        | ContextField::EntityTemplate(_)
         | ContextField::Attribute(_)
         | ContextField::InstancePath(_)
         | ContextField::SchemaPath(_)
@@ -111,6 +112,7 @@ const fn explanation(field: &ContextField) -> Option<&str> {
         | ContextField::Endpoint(_)
         | ContextField::ProblemType(_)
         | ContextField::EntityType(_)
+        | ContextField::EntityTemplate(_)
         | ContextField::Attribute(_)
         | ContextField::InstancePath(_)
         | ContextField::SchemaPath(_)
@@ -175,6 +177,7 @@ fn field_row(field: &ContextField) -> (&'static str, String) {
         ContextField::Endpoint(url) => ("endpoint", url.to_string()),
         ContextField::ProblemType(problem_type) => ("type", problem_type.as_str().to_owned()),
         ContextField::EntityType(entity_type) => ("entity type", entity_type.to_string()),
+        ContextField::EntityTemplate(template) => ("template", template.to_string()),
         ContextField::Attribute(attribute) => ("attribute", attribute.to_string()),
         ContextField::InstancePath(pointer) => ("instance", pointer.as_str().to_owned()),
         ContextField::SchemaPath(pointer) => ("schema", pointer.as_str().to_owned()),
@@ -231,6 +234,7 @@ mod tests {
         detail::Detail,
         diagnostic::Diagnostic,
         diagnostic_builder::DiagnosticBuilder,
+        entity_template_name::EntityTemplateName,
         severity::Severity,
         unit_text::UnitText,
         verbosity::Verbosity,
@@ -381,6 +385,23 @@ mod tests {
         assert_eq!(
             diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Plain)[1],
             "  \u{2570}\u{2500} mapping     /maps/sensors.json5"
+        );
+    }
+
+    #[test]
+    fn an_entity_template_is_listed_only_in_the_verbose_form() {
+        let diagnostic = DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Transform(TransformCode::UnitCodeUnknown),
+            "Attribute `code` is emitted without `unitCode`",
+        )
+        .with_context(ContextField::EntityTemplate(EntityTemplateName::new("models")))
+        .build();
+
+        assert_eq!(diagnostic_lines(&diagnostic, Verbosity::Concise, Rendering::Plain).len(), 1);
+        assert_eq!(
+            diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Plain)[1],
+            "  \u{2570}\u{2500} template    models"
         );
     }
 

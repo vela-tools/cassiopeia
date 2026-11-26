@@ -5,6 +5,7 @@ use crate::{
     error::ExpanderError,
     expander_fixture::{Expanded, ExpanderUnderTest, edges, record, urn, v5_expander},
     id_error::IdError,
+    scope_error::ScopeError,
 };
 use cassiopeia_batch_sink::batch_sink::BatchSink;
 use cassiopeia_mapping::template::item_position::ItemPosition;
@@ -362,4 +363,97 @@ fn an_object_an_each_entity_leaves_out_is_recorded_beneath_the_entity_of_its_ite
         .map(|(key, lost)| (key.relationship.to_string(), lost.example.to_string(), lost.occurrences.get()))
         .collect::<Vec<_>>();
     assert_eq!(lost, [("models[2].maker".to_owned(), "B 12".to_owned(), 1)]);
+}
+
+/// A `station` declaring `station_head` beside its identity, linked to an
+/// `operator` whose scope reads a `zone` and whose `expiresAt` is `operator_expiry`.
+fn station_and_scoped_operator(station_head: &str, operator_expiry: &str) -> ExpanderUnderTest {
+    v5_expander(&format!(
+        r#"{{
+            version: "v5",
+            entities: {{
+                station: {{
+                    id: "urn:ngsi-ld:Station:{{{{ station_id }}}}",
+                    type: "Station",
+                    {station_head}
+                    operator: {{ type: "Relationship", object: "{{{{ ids.operator }}}}" }},
+                }},
+                operator: {{
+                    id: "urn:ngsi-ld:Organization:{{{{ operator_id }}}}",
+                    type: "Organization",
+                    scope: "/{{{{ zone }}}}",
+                    {operator_expiry}
+                }},
+            }},
+        }}"#
+    ))
+}
+
+/// Whether `failure` is a scope that is no legal scope.
+fn is_invalid_scope(failure: &ExpanderError) -> bool {
+    matches!(failure, ExpanderError::Scope(ScopeError::Invalid { .. }))
+}
+
+#[test]
+fn an_entity_whose_scope_is_no_legal_scope_is_not_written_and_no_link_names_it() {
+    // A hyphen is no scope character (ETSI GS CIM 009 v1.9.1 clause 4.18).
+    let expander = station_and_scoped_operator("", "");
+
+    let entities = expander.expand_entities(record(json!({"station_id": "S1", "operator_id": "O1", "zone": "Graz-Mitte"})));
+
+    assert_eq!(entities.urns(), ["urn:ngsi-ld:Station:S1"]);
+    assert_eq!(edges(entities.entity("urn:ngsi-ld:Station:S1")), []);
+    assert!(
+        matches!(entities.failed.as_slice(), [failure] if is_invalid_scope(failure)),
+        "{:?}",
+        entities.failed
+    );
+}
+
+#[test]
+fn an_attribute_reading_the_id_of_an_entity_that_is_not_written_binds_no_identifier() {
+    let expander = station_and_scoped_operator(r#"operatorId: { value: "{{ ids.operator }}" },"#, "");
+
+    let entities = expander.expand_entities(record(json!({"station_id": "S1", "operator_id": "O1", "zone": "Graz-Mitte"})));
+
+    assert_eq!(entities.urns(), ["urn:ngsi-ld:Station:S1"]);
+    assert_eq!(entities.entity("urn:ngsi-ld:Station:S1").inner().bindings().namespaces(), &json!({"ids": {}}));
+    assert!(
+        matches!(entities.failed.as_slice(), [failure] if is_invalid_scope(failure)),
+        "{:?}",
+        entities.failed
+    );
+}
+
+#[test]
+fn a_scope_reads_the_id_of_an_entity_whose_own_expires_at_fails_later() {
+    let expander = v5_expander(
+        r#"{
+            version: "v5",
+            entities: {
+                station: {
+                    id: "urn:ngsi-ld:Station:{{ station_id }}",
+                    type: "Station",
+                    scope: "/L{{ ids.operator | length }}",
+                    operator: { type: "Relationship", object: "{{ ids.operator }}" },
+                },
+                operator: {
+                    id: "urn:ngsi-ld:Organization:{{ operator_id }}",
+                    type: "Organization",
+                    expiresAt: "{{ until + 1 }}",
+                },
+            },
+        }"#,
+    );
+
+    let entities = expander.expand_entities(record(json!({"station_id": "S1", "operator_id": "O1"})));
+
+    // `urn:ngsi-ld:Organization:O1` is 27 characters long, so the scope read it as gathered before
+    // the operator's expiry failed, while the link to the operator that is not written is left out.
+    // A scope level starts with a letter (ETSI GS CIM 009 v1.9.1 clause 4.18), hence the `L`.
+    assert_eq!(entities.urns(), ["urn:ngsi-ld:Station:S1"]);
+    let station = entities.entity("urn:ngsi-ld:Station:S1").inner();
+    assert_eq!(serde_json::to_value(station.scope().as_ref().unwrap()).unwrap(), json!("/L27"));
+    assert_eq!(edges(entities.entity("urn:ngsi-ld:Station:S1")), []);
+    assert!(matches!(entities.failed.as_slice(), [ExpanderError::Expiry(_)]), "{:?}", entities.failed);
 }

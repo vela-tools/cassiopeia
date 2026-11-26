@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{counted_example::CountedExample, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, geometry_code::GeometryCode},
@@ -26,6 +27,7 @@ pub(crate) fn out_of_range_geometry_diagnostic(attribute: Sited<AttributePath>, 
     );
 
     DiagnosticBuilder::new(Severity::Warning, OUT_OF_RANGE_CODE, headline)
+        .with_optional_context(entity_template_field(&attribute))
         .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()

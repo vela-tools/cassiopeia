@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
     context_field::{ContextField, entity_iri},
@@ -42,9 +43,11 @@ pub(crate) fn lost_object_diagnostic(key: LostObjectKey, record: &LostObject) ->
         first,
         additional: record.occurrences.get() - 1,
     });
+    let template = entity_template_field(&key.relationship);
     // The top-level attribute is the context, as for every other attribute-level diagnostic.
     let attribute = ContextField::Attribute(AttributePath::top_level(key.relationship.into_declaration().into_root()));
     DiagnosticBuilder::new(Severity::Warning, code(key.loss), headline)
+        .with_optional_context(template)
         .with_context(attribute)
         .with_optional_context(entities)
         .with_occurrences(record.occurrences)
