@@ -15,6 +15,7 @@ pub(crate) mod dropped_null_report;
 pub(crate) mod duplicate_dataset_id_report;
 pub(crate) mod empty_ranges_report;
 pub(crate) mod enforcement;
+pub(crate) mod entity_template_field;
 pub(crate) mod expander;
 pub(crate) mod extractor;
 pub(crate) mod forwarded;

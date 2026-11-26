@@ -26,6 +26,7 @@ impl ContextField {
             | ContextFieldKind::Endpoint
             | ContextFieldKind::ProblemType
             | ContextFieldKind::EntityType
+            | ContextFieldKind::EntityTemplate
             | ContextFieldKind::Attribute
             | ContextFieldKind::InstancePath
             | ContextFieldKind::SchemaPath
@@ -50,6 +51,7 @@ mod tests {
     use crate::{
         context_field::{ContextField, ContextFieldKind},
         detail::Detail,
+        entity_template_name::EntityTemplateName,
         field_role::FieldRole,
         json_pointer::JsonPointer,
         schema_keyword::SchemaKeyword,
@@ -72,6 +74,7 @@ mod tests {
             ContextField::Endpoint(MaskedUrl::plain(Url::parse("https://broker/ngsi-ld/v1/entityOperations/upsert").unwrap())),
             ContextField::ProblemType("about:blank".parse().unwrap()),
             ContextField::EntityType(NameBuf::new("AirQualityObserved").unwrap().into()),
+            ContextField::EntityTemplate(EntityTemplateName::new("flight")),
             ContextField::Attribute(AttributePath::top_level(NameBuf::new("dateObserved").unwrap())),
             ContextField::InstancePath(JsonPointer::new("/dateObserved")),
             ContextField::SchemaPath(JsonPointer::new("/properties/dateObserved/format")),

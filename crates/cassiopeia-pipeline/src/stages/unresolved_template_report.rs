@@ -1,4 +1,4 @@
-use crate::stages::refusal_code::reading_code;
+use crate::stages::{entity_template_field::entity_template_field, refusal_code::reading_code};
 use cassiopeia_diagnostic::{
     cause::causes_of,
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -47,6 +47,7 @@ pub(crate) fn unresolved_template_diagnostic(
         headline(&attribute, record),
     )
     .with_causes(causes_of(&record.error))
+    .with_optional_context(entity_template_field(&attribute))
     .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
     .with_optional_context(entities)
     .with_occurrences(record.occurrences)

@@ -12,7 +12,7 @@
 //!
 //! One concept per module: [`severity`] how serious, [`code`] the closed name vocabulary,
 //! [`context_field`] the typed facts, [`field_role`] which of them define the failure,
-//! [`json_pointer`]/[`detail`]/[`cause`]/[`schema_keyword`]/[`unit_text`] the value types those
+//! [`json_pointer`]/[`detail`]/[`cause`]/[`schema_keyword`]/[`unit_text`]/[`entity_template_name`] the value types those
 //! facts carry, [`diagnostic_identity`] the dedup and grouping key, [`diagnostic`] the reported
 //! failure, [`diagnostic_builder`] how one is assembled, [`verbosity`] how much of it is rendered,
 //! and [`reason`]/[`reason_tally`] the run-level fold.
@@ -24,6 +24,7 @@ pub mod detail;
 pub mod diagnostic;
 pub mod diagnostic_builder;
 pub mod diagnostic_identity;
+pub mod entity_template_name;
 pub mod field_role;
 pub mod json_pointer;
 pub mod reason;

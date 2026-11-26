@@ -33,6 +33,12 @@ impl EntitySite {
     pub const fn new(label: EntityLabel, item: Option<ItemPosition>) -> EntitySite {
         EntitySite { label, item }
     }
+
+    /// The label of the entity template, without the position of the item.
+    #[must_use]
+    pub const fn label(&self) -> &EntityLabel {
+        &self.label
+    }
 }
 
 // Manual because the item's position is written in brackets only when there is one, which no derive
@@ -58,5 +64,12 @@ mod tests {
 
         assert_eq!(EntitySite::new(label.clone(), Some(ItemPosition::of_index(1))).to_string(), "models[2]");
         assert_eq!(EntitySite::new(label, None).to_string(), "models");
+    }
+
+    #[test]
+    fn the_label_of_an_entity_leaves_out_the_position_of_its_item() {
+        let site = EntitySite::new(EntityLabel::new("models").unwrap(), Some(ItemPosition::of_index(1)));
+
+        assert_eq!(site.label().as_str(), "models");
     }
 }

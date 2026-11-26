@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{counted_example::CountedExample, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -24,6 +25,7 @@ pub(crate) fn unusable_dataset_id_diagnostic(attribute: Sited<NameBuf>, record: 
     );
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::DatasetIdNotAUri), headline)
+        .with_optional_context(entity_template_field(&attribute))
         .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
         .with_occurrences(record.occurrences())
         .build()

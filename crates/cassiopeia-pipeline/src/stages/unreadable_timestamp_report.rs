@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{counted_example::CountedExample, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode, transform_code::TransformCode},
@@ -48,6 +49,7 @@ fn headline(loss: TimestampLoss, attribute: &Sited<NameBuf>, record: &CountedExa
 /// cannot split one group into a line per batch.
 pub(crate) fn unreadable_timestamp_diagnostic(AttributeLoss { loss, attribute }: AttributeLoss, record: &CountedExample) -> Diagnostic {
     DiagnosticBuilder::new(Severity::Warning, code(loss), headline(loss, &attribute, record))
+        .with_optional_context(entity_template_field(&attribute))
         .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
         .with_occurrences(record.occurrences())
         .build()

@@ -1,4 +1,4 @@
-use crate::stages::coded_error::CodedError;
+use crate::stages::{coded_error::CodedError, entity_template_field::entity_template_field};
 use cassiopeia_batch_sink::{occurrences::Occurrences, recurring::Recurring};
 use cassiopeia_diagnostic::{
     cause::causes_of,
@@ -23,6 +23,7 @@ pub(crate) fn dropped_geometry_diagnostic(dropped: DroppedGeometry, record: &Occ
 
     DiagnosticBuilder::new(Severity::Warning, code, dropped.to_string())
         .with_causes(causes)
+        .with_optional_context(entity_template_field(&dropped.attribute))
         .with_context(ContextField::Attribute(dropped.attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()

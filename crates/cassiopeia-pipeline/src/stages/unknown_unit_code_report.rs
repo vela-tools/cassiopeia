@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{occurrences::Occurrences, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, transform_code::TransformCode},
@@ -27,6 +28,7 @@ pub(crate) fn unknown_unit_code_diagnostic(UnknownUnitCode { attribute, text }: 
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Transform(TransformCode::UnitCodeUnknown), headline)
         .with_cause(HINT)
+        .with_optional_context(entity_template_field(&attribute))
         .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
         .with_context(ContextField::UnitText(UnitText::new(text)))
         .with_occurrences(record.occurrences())

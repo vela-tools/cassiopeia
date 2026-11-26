@@ -112,12 +112,15 @@ impl RecordExpansion<'_> {
     /// each the fragment it is written as or the failure that keeps it from being written.
     ///
     /// Every `each` and every `id` is resolved first, so the identifiers of the entities the record
-    /// produces are known before any other template reads them as `ids`; then each entity's scope,
-    /// `expiresAt` and relationship objects are resolved against them. A mapping format v4 template
-    /// reads no `ids` but in its relationship objects, so its scope and `expiresAt` are resolved
-    /// before the identifiers are gathered, and an entity it cannot write is left out of them, as
-    /// format v4 links only to the entities it writes. A failure costs only the entity it belongs
-    /// to.
+    /// produces are known before any other template reads them as `ids`; then each entity's scope and
+    /// `expiresAt` are resolved against them, and its relationship objects after that. A mapping
+    /// format v4 template reads no `ids` but in its relationship objects, so its scope and
+    /// `expiresAt` are resolved before the identifiers are gathered. The identifiers a mapping format
+    /// v5 scope and `expiresAt` read are gathered before any of them is resolved, so they include an
+    /// entity whose own scope or `expiresAt` later fails. Once every one is resolved, the identifiers
+    /// are gathered again from the entities that can be written, and those are what the relationship
+    /// objects and the record bindings of every entity read, so that no entity links to one that is
+    /// not written, as format v4 never does. A failure costs only the entity it belongs to.
     pub(crate) fn expand(&self, mapping: &CompiledMapping, mut data: JsonValue) -> Vec<Result<Mapped<Fragment>, ExpanderError>> {
         let input = TemplateInput::new(&data, self.variables);
         let identified: Vec<Outcome<'_, Option<Head>>> = mapping
@@ -132,19 +135,26 @@ impl RecordExpansion<'_> {
                 other @ (Outcome::Entity(..) | Outcome::Failed(_) | Outcome::Declared { .. }) => other,
             })
             .collect();
-        let ids = produced_ids(&identified);
+        let head_ids = produced_ids(identified.iter().filter_map(|outcome| match outcome {
+            Outcome::Entity(entity, None | Some(Ok(_))) => Some(entity),
+            Outcome::Entity(_, Some(Err(_))) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
+        }));
         let outcomes: Vec<Outcome<'_, Head>> = identified
             .into_iter()
             .map(|outcome| match outcome {
                 Outcome::Entity(entity, Some(head)) => Outcome::Entity(entity, head),
                 Outcome::Entity(entity, None) => {
-                    let head = entity_head(self.resolver, entity.template, &entity.id, entity.input(input).with_ids(&ids), self.losses);
+                    let head = entity_head(self.resolver, entity.template, &entity.id, entity.input(input).with_ids(&head_ids), self.losses);
                     Outcome::Entity(entity, head)
                 }
                 Outcome::Failed(error) => Outcome::Failed(error),
                 Outcome::Declared { relationship, entity, error } => Outcome::Declared { relationship, entity, error },
             })
             .collect();
+        let ids = produced_ids(outcomes.iter().filter_map(|outcome| match outcome {
+            Outcome::Entity(entity, Ok(_)) => Some(entity),
+            Outcome::Entity(_, Err(_)) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
+        }));
         let holders = declaring_holders(&outcomes);
 
         let mut entries: Vec<Result<Written<'_>, ExpanderError>> = Vec::with_capacity(outcomes.len());
@@ -271,7 +281,7 @@ impl RecordExpansion<'_> {
 
     /// The entity `entity` is written as under `head`, read from its own record or else from the
     /// record `input` reads, with the objects of its relationships rendered against the identifiers
-    /// `ids` of the record's entities, or why it is not written.
+    /// `ids` of the record's entities that are written, or why it is not written.
     fn written<'m>(&self, entity: Identified<'m>, head: EntityHead, input: TemplateInput<'_>, ids: &EntityIds) -> Result<Written<'m>, ExpanderError> {
         let site = reads_entities(entity.template).then(|| {
             // The rendering owns its site, which a lost link or object keeps past the template.
@@ -311,16 +321,14 @@ fn reads_entities(template: &CompiledEntityTemplate) -> bool {
     template.id().namespaces().reads_entities()
 }
 
-/// The identifiers of the entities the record produces, keyed by the label of each template: one
-/// for a template without `each`, the list of its items' for one with it, in the order of the items.
-/// An entity whose head failed to resolve is left out, as one only a mapping format v4 template has
-/// resolved by now.
-fn produced_ids(outcomes: &[Outcome<'_, Option<Head>>]) -> EntityIds {
+/// The identifiers of `entities`, keyed by the label of each template: one for a template without
+/// `each`, the list of its items' for one with it, in the order of the items. An entity not given is
+/// left out, so the caller decides which entities a link may name: those whose head is not known to
+/// have failed before the heads of mapping format v5 are resolved, and those that can be written
+/// after.
+fn produced_ids<'a, 'm: 'a>(entities: impl Iterator<Item = &'a Identified<'m>>) -> EntityIds {
     let mut produced: Vec<(&EntityLabel, ProducedIdentifiers<'_>)> = Vec::new();
-    for outcome in outcomes {
-        let Outcome::Entity(entity, None | Some(Ok(_))) = outcome else {
-            continue;
-        };
+    for entity in entities {
         let (label, id) = (entity.template.label(), &entity.id);
         if entity.template.each().is_none() {
             produced.push((label, ProducedIdentifiers::One(id)));

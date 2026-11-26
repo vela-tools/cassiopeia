@@ -125,14 +125,16 @@ mod tests {
         telemetry::run::{RunTelemetry, TelemetrySnapshot},
     };
     use cassiopeia_diagnostic::{
-        code::{broker_code::BrokerCode, diagnostic_code::DiagnosticCode, ingest_code::IngestCode, schema_code::SchemaCode},
+        code::{broker_code::BrokerCode, diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode, ingest_code::IngestCode, schema_code::SchemaCode},
         context_field::ContextField,
         detail::Detail,
         diagnostic::Diagnostic,
         diagnostic_builder::DiagnosticBuilder,
+        entity_template_name::EntityTemplateName,
         reason::Reason,
         severity::Severity,
     };
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use execution_time::ExecutionTime;
     use http::StatusCode;
     use iri_rs::IriBuf;
@@ -279,6 +281,33 @@ mod tests {
         harness.dedup.report(&skipped_rows("/data/monday.csv"));
 
         assert_eq!(harness.headlines.lock().len(), 2);
+    }
+
+    /// The warning about the attribute `code` of the entity template `template`, whose headline names
+    /// the item `item` it was met on.
+    fn unreadable_code(template: &str, item: usize) -> Diagnostic {
+        DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Extractor(ExtractorCode::NumberUnreadable),
+            format!("Attribute `{template}[{item}].code` dropped"),
+        )
+        .with_context(ContextField::EntityTemplate(EntityTemplateName::new(template)))
+        .with_context(ContextField::Attribute(AttributePath::top_level(NameBuf::new("code").unwrap())))
+        .build()
+    }
+
+    #[test]
+    fn the_same_attribute_of_two_entity_templates_renders_once_per_template_and_one_template_s_items_render_once() {
+        let harness = harness();
+
+        harness.dedup.report(&unreadable_code("flight", 1));
+        harness.dedup.report(&unreadable_code("models", 2));
+        harness.dedup.report(&unreadable_code("models", 3));
+
+        assert_eq!(
+            *harness.headlines.lock(),
+            ["Attribute `flight[1].code` dropped", "Attribute `models[2].code` dropped"]
+        );
     }
 
     #[test]

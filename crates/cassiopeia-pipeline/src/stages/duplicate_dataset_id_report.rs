@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{counted_example::CountedExample, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -22,6 +23,7 @@ pub(crate) fn duplicate_dataset_id_diagnostic(attribute: Sited<AttributePath>, r
     );
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::DatasetIdDuplicate), headline)
+        .with_optional_context(entity_template_field(&attribute))
         .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()

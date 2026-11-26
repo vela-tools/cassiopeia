@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{counted_example::CountedExample, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -46,6 +47,7 @@ pub(crate) fn unusable_value_diagnostic(UnusableValue { attribute, required }: U
     let headline = format!("Attribute `{attribute}` dropped: `{}` is not {required}", record.example);
 
     DiagnosticBuilder::new(Severity::Warning, code(required), headline)
+        .with_optional_context(entity_template_field(&attribute))
         .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()
@@ -60,6 +62,7 @@ mod tests {
     use cassiopeia_diagnostic::{
         code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
         context_field::ContextField,
+        entity_template_name::EntityTemplateName,
     };
     use cassiopeia_extractor::unusable_values::UnusableValues;
     use cassiopeia_ir::{entity_site::EntitySite, sited::Sited};
@@ -98,7 +101,13 @@ mod tests {
         assert_eq!(reported.len(), 2);
         assert_eq!(reported[0].headline, "Attribute `models[2].code` dropped: `not an iri` is not an IRI");
         assert_eq!(reported[1].headline, "Attribute `models[3].code` dropped: `also not one` is not an IRI");
-        assert_eq!(reported[0].defining, [ContextField::Attribute(AttributePath::top_level(name("code")))]);
+        // Both items belong to one template, so each carries the template without its item.
+        let expected = [
+            ContextField::EntityTemplate(EntityTemplateName::new("models")),
+            ContextField::Attribute(AttributePath::top_level(name("code"))),
+        ];
+        assert_eq!(reported[0].defining, expected);
+        assert_eq!(reported[1].defining, expected);
     }
 
     #[test]
@@ -112,6 +121,7 @@ mod tests {
         let reported = sink.diagnostics();
         assert_eq!(reported.len(), 1);
         assert_eq!(reported[0].headline, "Attribute `code` dropped: `not an iri` is not an IRI");
+        assert_eq!(reported[0].defining, [ContextField::Attribute(AttributePath::top_level(name("code")))]);
     }
 
     #[test]

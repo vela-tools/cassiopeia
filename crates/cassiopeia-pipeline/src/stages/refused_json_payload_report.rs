@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{occurrences::Occurrences, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -20,6 +21,7 @@ pub(crate) fn refused_json_payload_diagnostic(refused: RefusedJsonPayload, recor
     let headline = refused.to_string();
 
     DiagnosticBuilder::new(Severity::Warning, REFUSED_PAYLOAD_CODE, headline)
+        .with_optional_context(entity_template_field(&refused.attribute))
         .with_context(ContextField::Attribute(AttributePath::top_level(refused.attribute.into_declaration())))
         .with_occurrences(record.occurrences())
         .build()

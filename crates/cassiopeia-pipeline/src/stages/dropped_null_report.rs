@@ -1,3 +1,4 @@
+use crate::stages::entity_template_field::entity_template_field;
 use cassiopeia_batch_sink::{occurrences::Occurrences, recurring::Recurring};
 use cassiopeia_diagnostic::{
     code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode},
@@ -19,6 +20,7 @@ pub(crate) fn dropped_null_diagnostic(dropped: DroppedNull, record: &Occurrences
     let headline = dropped.to_string();
 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Extractor(ExtractorCode::NullDropped), headline)
+        .with_optional_context(entity_template_field(&dropped.attribute))
         .with_context(ContextField::Attribute(AttributePath::top_level(dropped.attribute.into_declaration())))
         .with_occurrences(record.occurrences())
         .build()

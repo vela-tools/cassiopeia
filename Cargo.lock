@@ -1211,6 +1211,7 @@ dependencies = [
  "cassiopeia-csv-column",
  "cassiopeia-diagnostic",
  "cassiopeia-directories",
+ "cassiopeia-ngsi-ld",
  "cassiopeia-terminal-style",
  "derive_more",
  "execution-time",

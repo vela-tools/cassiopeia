@@ -1,4 +1,5 @@
 use crate::document::invalid_entity_label::InvalidEntityLabel;
+use cassiopeia_diagnostic::entity_template_name::EntityTemplateName;
 use derive_more::Display;
 use lazy_regex::regex_is_match;
 use std::borrow::Borrow;
@@ -60,6 +61,14 @@ impl EntityLabel {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+// Manual because the name is a type of the diagnostic crate, which knows no label, so no derive on
+// either side can relate the two.
+impl From<&EntityLabel> for EntityTemplateName {
+    fn from(label: &EntityLabel) -> EntityTemplateName {
+        EntityTemplateName::new(label.as_str())
     }
 }
 

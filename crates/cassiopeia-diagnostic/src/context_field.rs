@@ -1,4 +1,4 @@
-use crate::{detail::Detail, json_pointer::JsonPointer, schema_keyword::SchemaKeyword, unit_text::UnitText};
+use crate::{detail::Detail, entity_template_name::EntityTemplateName, json_pointer::JsonPointer, schema_keyword::SchemaKeyword, unit_text::UnitText};
 use cassiopeia_common::{captured_body::CapturedBody, input::Input, masked_url::MaskedUrl};
 use cassiopeia_csv_column::renamed_column::RenamedColumn;
 use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
@@ -25,6 +25,10 @@ pub enum ContextField {
     ProblemType(iri_rs::IriRefBuf),
     /// The NGSI-LD entity type involved.
     EntityType(EntityTypes),
+    /// The entity template of a mapping format v5 document that declares the attribute involved, so
+    /// two templates declaring an attribute of one name stay two findings, while the entities one
+    /// template produces for the items of an `each` stay one.
+    EntityTemplate(EntityTemplateName),
     /// The attribute involved, named by its path from the top-level attribute so that two
     /// sub-attributes of one name under different attributes stay two findings.
     Attribute(AttributePath),
@@ -97,6 +101,7 @@ mod tests {
     use crate::{
         context_field::{ContextField, ContextFieldKind, entity_iri},
         detail::Detail,
+        entity_template_name::EntityTemplateName,
     };
     use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use http::StatusCode;
@@ -106,6 +111,10 @@ mod tests {
     fn a_field_reports_its_own_kind() {
         assert_eq!(ContextField::HttpStatus(StatusCode::UNPROCESSABLE_ENTITY).kind(), ContextFieldKind::HttpStatus);
         assert_eq!(ContextField::Detail(Detail::new("bad")).kind(), ContextFieldKind::Detail);
+        assert_eq!(
+            ContextField::EntityTemplate(EntityTemplateName::new("models")).kind(),
+            ContextFieldKind::EntityTemplate
+        );
     }
 
     #[test]
