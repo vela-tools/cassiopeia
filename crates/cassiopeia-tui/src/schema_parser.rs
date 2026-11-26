@@ -1,19 +1,25 @@
 use crate::{
     attribute_kind::classify_attribute_kind,
     constraint::node_constraints,
-    editor::EditorAttribute,
+    editor::{
+        EditorAttribute,
+        editor_reading::{EditorReading, reads_geometry},
+        editor_role::EditorRole,
+        node_shape::NodeShape,
+    },
     schema_node_details::SchemaNodeDetails,
     screen::wizard::{editor_key::EditorKey, node_path::NodePath},
 };
-use cassiopeia_mapping::{
-    conversion::declaration_shape::{DeclarationShape, ValueOrigin},
-    transformation::Transformation,
+use cassiopeia_geometry::geometry::GeometryKind;
+use cassiopeia_mapping::conversion::reading_name::ReadingName;
+use cassiopeia_ngsi_ld::{
+    entity::{attribute::NgsiLdAttributeKind, reserved_member::is_reserved_member},
+    value::types::TemporalValueType,
 };
-use cassiopeia_mapping_v4::conversion::Conversion;
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, reserved_member::is_reserved_member};
 use indexmap::IndexMap;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use strum::IntoEnumIterator;
 
 /// A Smart Data Model JSON Schema parsed into an editable attribute tree.
 pub struct ParsedSchema {
@@ -34,17 +40,20 @@ pub fn parse_schema(schema: &Value) -> ParsedSchema {
     let mut required = HashSet::new();
     let mut details = HashMap::new();
 
-    parse_node_recursive(schema, &mut attributes, &mut required, &mut details, &NodePath::new());
+    parse_node_recursive(schema, &mut attributes, &mut required, &mut details, &NodePath::new(), EditorRole::Attribute);
 
     ParsedSchema { attributes, required, details }
 }
 
+/// Parses the properties of `schema`, the node at `path`, into `map`, each in `role`: the
+/// attributes of the entity, or the members of an object.
 fn parse_node_recursive(
     schema: &Value,
     map: &mut IndexMap<EditorKey, EditorAttribute>,
     req_set: &mut HashSet<String>,
     details_map: &mut HashMap<NodePath, SchemaNodeDetails>,
     path: &NodePath,
+    role: EditorRole,
 ) {
     if !path.is_empty() {
         let description = schema
@@ -84,151 +93,153 @@ fn parse_node_recursive(
                 continue;
             }
 
-            if let Some(one_of) = sub_schema.get("oneOf").and_then(|value| value.as_array()) {
-                let mut parent_attr = schema_to_attribute(sub_schema);
-                parent_attr.attribute_type = NgsiLdAttributeKind::Property;
-                parent_attr.transformation = Some(Transformation::Object);
-
-                let parent_path = path.child(EditorKey::SchemaField(key.clone()));
-                parse_node_recursive(sub_schema, &mut IndexMap::new(), &mut HashSet::new(), details_map, &parent_path);
-
-                let mut sub_map = IndexMap::new();
-                for (index, option) in one_of.iter().enumerate() {
-                    let position = u32::try_from(index + 1).unwrap_or(u32::MAX);
-                    let title = option
-                        .get("title")
-                        .and_then(|value| value.as_str())
-                        .map_or_else(|| format!("Choice {position}"), str::to_string);
-                    let option_key = EditorKey::OneOfOption { index: position, title };
-
-                    let mut attr = schema_to_attribute(option);
-
-                    if let Some(title) = option.get("title").and_then(|value| value.as_str()) {
-                        if title.contains("Point") || title.contains("LineString") || title.contains("Polygon") || title.contains("Multi") {
-                            attr.attribute_type = NgsiLdAttributeKind::GeoProperty;
-                        } else {
-                            let description = option.get("description").and_then(|value| value.as_str()).unwrap_or("");
-                            if description.contains("Relationship") {
-                                attr.attribute_type = NgsiLdAttributeKind::Relationship;
-                            }
-                        }
-                    }
-                    attr.transformation = admitted(attr.attribute_type, attr.transformation);
-
-                    let new_path = parent_path.child(option_key.clone());
-
-                    if attr.is_container() {
-                        let mut nested_map = IndexMap::new();
-                        let mut nested_req = HashSet::new();
-                        parse_node_recursive(option, &mut nested_map, &mut nested_req, details_map, &new_path);
-                        attr.mappings = nested_map;
-                    } else {
-                        parse_node_recursive(option, &mut IndexMap::new(), &mut HashSet::new(), details_map, &new_path);
-                    }
-
-                    sub_map.insert(option_key, attr);
-                }
-
-                parent_attr.mappings = sub_map;
-                map.insert(EditorKey::SchemaField(key.clone()), parent_attr);
-            } else {
-                let mut attr = schema_to_attribute(sub_schema);
-
-                let child_key = EditorKey::SchemaField(key.clone());
-                let new_path = path.child(child_key.clone());
-
-                if attr.is_container() {
-                    let mut sub_map = IndexMap::new();
-                    let mut sub_req = HashSet::new();
-                    parse_node_recursive(sub_schema, &mut sub_map, &mut sub_req, details_map, &new_path);
-                    attr.mappings = sub_map;
-                } else {
-                    parse_node_recursive(sub_schema, &mut IndexMap::new(), &mut HashSet::new(), details_map, &new_path);
-                }
-
-                map.insert(child_key, attr);
-            }
+            let child_key = EditorKey::SchemaField(key.clone());
+            let child_path = path.child(child_key.clone());
+            let attribute = match sub_schema.get("oneOf").and_then(|value| value.as_array()) {
+                Some(options) => parse_choice(sub_schema, options, details_map, &child_path, role),
+                None => parse_attribute(sub_schema, classify_attribute_kind(sub_schema), details_map, &child_path, role),
+            };
+            map.insert(child_key, attribute);
         }
     }
 
     if let Some(all_of) = schema.get("allOf").and_then(|value| value.as_array()) {
         for sub in all_of {
-            parse_node_recursive(sub, map, req_set, details_map, path);
+            parse_node_recursive(sub, map, req_set, details_map, path, role);
         }
     }
 }
 
-fn schema_to_attribute(schema: &Value) -> EditorAttribute {
-    let json_type = schema.get("type").and_then(|value| value.as_str());
-    let attribute_type = classify_attribute_kind(schema);
+/// The `oneOf` choice `schema` declares at `path`, one child per option of `options`, each in
+/// `role`, as the choice is written in its place.
+fn parse_choice(
+    schema: &Value,
+    options: &[Value],
+    details_map: &mut HashMap<NodePath, SchemaNodeDetails>,
+    path: &NodePath,
+    role: EditorRole,
+) -> EditorAttribute {
+    parse_node_recursive(schema, &mut IndexMap::new(), &mut HashSet::new(), details_map, path, role);
 
-    let transformation = match json_type {
-        Some("string") => match schema.get("format").and_then(|value| value.as_str()) {
-            Some("date-time") => Some(Transformation::DateTime),
-            Some("date") => Some(Transformation::Date),
-            Some("time") => Some(Transformation::Time),
-            Some("uri" | "iri") => Some(Transformation::Iri),
-            // `format` is an open string vocabulary; any other value is a plain string.
-            _ => Some(Transformation::String),
-        },
-        Some("number") => Some(Transformation::Float),
-        Some("integer") => Some(Transformation::Integer),
-        Some("boolean") => Some(Transformation::Boolean),
-        Some("array") => Some(Transformation::Array),
-        Some("object") => Some(Transformation::Object),
-        // `type` is an open string vocabulary; anything else carries no conversion.
-        _ => None,
+    let mut choice = EditorAttribute::new(NgsiLdAttributeKind::Property, NodeShape::OneOf, EditorReading::AsRead);
+    for (index, option) in options.iter().enumerate() {
+        let position = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        let title = option
+            .get("title")
+            .and_then(|value| value.as_str())
+            .map_or_else(|| format!("Choice {position}"), str::to_string);
+        let option_key = EditorKey::OneOfOption { index: position, title };
+        let option_path = path.child(option_key.clone());
+        let attribute = parse_attribute(option, option_kind(option), details_map, &option_path, role);
+        choice.children.insert(option_key, attribute);
+    }
+    choice
+}
+
+/// The attribute type of one `oneOf` option: a geometry for a title naming a geometry type, a
+/// relationship for a description saying so, and otherwise the type the option's schema describes.
+fn option_kind(option: &Value) -> NgsiLdAttributeKind {
+    let kind = classify_attribute_kind(option);
+    let Some(title) = option.get("title").and_then(|value| value.as_str()) else {
+        return kind;
     };
+    let description = option.get("description").and_then(|value| value.as_str()).unwrap_or("");
+    if ["Point", "LineString", "Polygon", "Multi"].iter().any(|geometry| title.contains(geometry)) {
+        NgsiLdAttributeKind::GeoProperty
+    } else if description.contains("Relationship") {
+        NgsiLdAttributeKind::Relationship
+    } else {
+        kind
+    }
+}
 
-    if let Some(title) = schema.get("title").and_then(|value| value.as_str()) {
-        let geometry = match title {
-            "GeoJSON Point" => Some(Transformation::Point),
-            "GeoJSON MultiPoint" => Some(Transformation::MultiPoint),
-            "GeoJSON LineString" => Some(Transformation::LineString),
-            "GeoJSON MultiLineString" => Some(Transformation::MultiLineString),
-            "GeoJSON Polygon" => Some(Transformation::Polygon),
-            "GeoJSON MultiPolygon" => Some(Transformation::MultiPolygon),
-            _ if attribute_type == NgsiLdAttributeKind::GeoProperty => Some(geojson_default_transformation()),
-            // Any other title leaves the JSON-type-derived conversion in place.
-            _ => transformation,
-        };
-
-        return EditorAttribute::new(attribute_type, admitted(attribute_type, geometry));
+/// The attribute of `kind`, in `role`, that `schema` describes at `path`, with its members when it
+/// is an object assembled from them.
+fn parse_attribute(
+    schema: &Value,
+    kind: NgsiLdAttributeKind,
+    details_map: &mut HashMap<NodePath, SchemaNodeDetails>,
+    path: &NodePath,
+    role: EditorRole,
+) -> EditorAttribute {
+    let offered = role.offered(kind);
+    let assembled = schema.get("properties").is_some_and(Value::is_object) && offered.contains(&EditorReading::Named(ReadingName::Object));
+    let mut children = IndexMap::new();
+    if assembled {
+        parse_node_recursive(schema, &mut children, &mut HashSet::new(), details_map, path, EditorRole::Member);
+    } else {
+        parse_node_recursive(schema, &mut IndexMap::new(), &mut HashSet::new(), details_map, path, role);
     }
 
-    let final_transform = if attribute_type == NgsiLdAttributeKind::GeoProperty {
-        Some(geojson_default_transformation())
+    let reading = if assembled {
+        EditorReading::AsRead
     } else {
-        transformation
+        schema_reading(schema)
+            .filter(|reading| offered.contains(reading))
+            .unwrap_or(EditorReading::AsRead)
     };
-
-    EditorAttribute::new(attribute_type, admitted(attribute_type, final_transform))
+    let shape = if assembled { NodeShape::Object } else { NodeShape::Sourced };
+    let mut attribute = EditorAttribute::new(kind, shape, reading);
+    attribute.children = children;
+    attribute.geometry = geometry_title(schema).filter(|_| role == EditorRole::Attribute && reads_geometry(kind, reading));
+    attribute
 }
 
-/// The conversion derived from a schema node, kept only when an attribute of `kind` read from a
-/// `source` admits it, so the wizard never writes a mapping that would be refused when it loads: a
-/// relationship's object is built from its `source` and `target`, and a `JsonProperty` holds no
-/// text, say. A dropped conversion leaves the attribute on its type's default.
-fn admitted(kind: NgsiLdAttributeKind, transformation: Option<Transformation>) -> Option<Transformation> {
-    transformation.filter(|transformation| Conversion::resolve(kind, Some(*transformation), DeclarationShape::Value(ValueOrigin::Sourced)).is_ok())
+/// The reading the JSON type and format of `schema` describe, before the attribute's type decides
+/// whether it is offered.
+fn schema_reading(schema: &Value) -> Option<EditorReading> {
+    match schema.get("type").and_then(|value| value.as_str())? {
+        "string" => Some(match schema.get("format").and_then(|value| value.as_str()) {
+            Some("date-time") => EditorReading::Time(TemporalValueType::DateTime),
+            Some("date") => EditorReading::Time(TemporalValueType::Date),
+            Some("time") => EditorReading::Time(TemporalValueType::Time),
+            Some("uri" | "iri") => EditorReading::Named(ReadingName::Iri),
+            // `format` is an open string vocabulary; any other value is a plain string.
+            Some(_) | None => EditorReading::Named(ReadingName::String),
+        }),
+        "number" => Some(EditorReading::Named(ReadingName::Number)),
+        "integer" => Some(EditorReading::Named(ReadingName::Integer)),
+        "boolean" => Some(EditorReading::Named(ReadingName::Boolean)),
+        "array" => Some(EditorReading::Named(ReadingName::Array)),
+        "object" => Some(EditorReading::Named(ReadingName::Object)),
+        // `type` is an open string vocabulary; anything else describes no reading.
+        _other => None,
+    }
 }
 
-/// The default geometry conversion for a `GeoProperty` whose specific geometry is not stated by a
-/// title. The wizard lets the user narrow it afterwards.
-const fn geojson_default_transformation() -> Transformation {
-    Transformation::Point
+/// The geometry type a `GeoJSON <Kind>` title names, such as `GeoJSON Polygon`.
+fn geometry_title(schema: &Value) -> Option<GeometryKind> {
+    let kind = schema.get("title").and_then(|value| value.as_str())?.strip_prefix("GeoJSON ")?;
+    GeometryKind::iter().find(|geometry| geometry.to_string() == kind)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{schema_parser::parse_schema, screen::wizard::editor_key::EditorKey};
-    use cassiopeia_mapping::transformation::Transformation;
-    use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
+    use crate::{
+        editor::{EditorAttribute, editor_reading::EditorReading, node_shape::NodeShape},
+        schema_parser::parse_schema,
+        screen::wizard::editor_key::EditorKey,
+    };
+    use cassiopeia_geometry::geometry::GeometryKind;
+    use cassiopeia_mapping::conversion::reading_name::ReadingName;
+    use cassiopeia_ngsi_ld::{entity::attribute::NgsiLdAttributeKind, value::types::TemporalValueType};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn field(name: &str) -> EditorKey {
         EditorKey::SchemaField(name.to_string())
+    }
+
+    /// The attribute the wizard derives for the one schema property `node`.
+    fn derived(node: &Value) -> EditorAttribute {
+        let parsed = parse_schema(&json!({"properties": {"field": node}}));
+        parsed.attributes[&field("field")].clone()
+    }
+
+    /// The type and reading the wizard derives for the one schema property `node`.
+    fn typed(node: &Value) -> (NgsiLdAttributeKind, EditorReading) {
+        let attribute = derived(node);
+        (attribute.attribute_type, attribute.reading)
     }
 
     #[test]
@@ -255,19 +266,123 @@ mod tests {
     }
 
     #[test]
-    fn a_relationship_is_detected_from_its_description() {
-        let schema = json!({"properties": {"refRoad": {"type": "string", "description": "Relationship. Points at a road."}}});
-
-        let parsed = parse_schema(&schema);
-
+    fn a_relationship_is_detected_from_its_description_and_reads_as_read() {
         assert_eq!(
-            parsed.attributes.get(&field("refRoad")).unwrap().attribute_type,
-            NgsiLdAttributeKind::Relationship
+            typed(&json!({"type": "string", "description": "Relationship. Points at a road."})),
+            (NgsiLdAttributeKind::Relationship, EditorReading::AsRead)
         );
     }
 
     #[test]
-    fn a_oneof_property_becomes_an_object_container_with_one_typed_option_per_choice() {
+    fn a_list_relationship_reads_as_read() {
+        assert_eq!(
+            typed(&json!({"type": "array", "items": {"anyOf": [{"type": "string", "format": "uri"}]}})),
+            (NgsiLdAttributeKind::ListRelationship, EditorReading::AsRead)
+        );
+    }
+
+    #[test]
+    fn a_property_reads_as_its_json_type_names() {
+        for (node, reading) in [
+            (json!({"type": "number"}), EditorReading::Named(ReadingName::Number)),
+            (json!({"type": "integer"}), EditorReading::Named(ReadingName::Integer)),
+            (json!({"type": "boolean"}), EditorReading::Named(ReadingName::Boolean)),
+            (json!({"type": "string"}), EditorReading::Named(ReadingName::String)),
+            (json!({"type": "string", "format": "email"}), EditorReading::Named(ReadingName::String)),
+            (json!({"type": "array"}), EditorReading::Named(ReadingName::Array)),
+        ] {
+            assert_eq!(typed(&node), (NgsiLdAttributeKind::Property, reading), "{node}");
+        }
+    }
+
+    #[test]
+    fn a_time_formatted_string_reads_as_the_time_its_value_type_names() {
+        for (format, time) in [
+            ("date-time", TemporalValueType::DateTime),
+            ("date", TemporalValueType::Date),
+            ("time", TemporalValueType::Time),
+        ] {
+            assert_eq!(
+                typed(&json!({"type": "string", "format": format})),
+                (NgsiLdAttributeKind::Property, EditorReading::Time(time)),
+                "{format}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_uri_formatted_string_reads_as_an_iri() {
+        for format in ["uri", "iri"] {
+            assert_eq!(
+                typed(&json!({"type": "string", "format": format})),
+                (NgsiLdAttributeKind::Property, EditorReading::Named(ReadingName::Iri)),
+                "{format}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reading_the_type_does_not_offer_is_dropped() {
+        assert_eq!(
+            typed(&json!({"type": "string", "description": "JsonProperty. A payload."})),
+            (NgsiLdAttributeKind::JsonProperty, EditorReading::AsRead)
+        );
+        assert_eq!(
+            typed(&json!({"type": "string", "description": "LanguageProperty. A name."})),
+            (NgsiLdAttributeKind::LanguageProperty, EditorReading::AsRead)
+        );
+        assert_eq!(
+            typed(&json!({"type": "string", "description": "VocabProperty. A level."})),
+            (NgsiLdAttributeKind::VocabProperty, EditorReading::AsRead)
+        );
+        assert_eq!(
+            typed(&json!({"type": "array", "description": "ListProperty. Codes."})),
+            (NgsiLdAttributeKind::ListProperty, EditorReading::AsRead)
+        );
+    }
+
+    #[test]
+    fn a_reading_the_type_offers_is_kept() {
+        assert_eq!(
+            typed(&json!({"type": "object", "description": "JsonProperty. A payload."})),
+            (NgsiLdAttributeKind::JsonProperty, EditorReading::Named(ReadingName::Object))
+        );
+        assert_eq!(
+            typed(&json!({"type": "string", "format": "uri", "description": "VocabProperty. A term."})),
+            (NgsiLdAttributeKind::VocabProperty, EditorReading::Named(ReadingName::Iri))
+        );
+    }
+
+    #[test]
+    fn an_object_with_properties_is_assembled_from_its_members() {
+        let address = derived(&json!({
+            "type": "object",
+            "properties": {"streetAddress": {"type": "string"}, "postalCode": {"type": "string", "format": "date"}},
+        }));
+
+        assert_eq!(address.shape, NodeShape::Object);
+        assert_eq!(address.reading, EditorReading::AsRead);
+        assert_eq!(
+            address.children.keys().map(ToString::to_string).collect::<Vec<_>>(),
+            ["streetAddress", "postalCode"]
+        );
+        assert_eq!(address.children[&field("streetAddress")].reading, EditorReading::Named(ReadingName::String));
+        assert_eq!(address.children[&field("postalCode")].reading, EditorReading::AsRead);
+    }
+
+    #[test]
+    fn a_coordinates_object_is_a_geo_property_keeping_its_geometry_type() {
+        let location = derived(&json!({"type": "object", "properties": {"coordinates": {"type": "array"}}}));
+
+        assert_eq!(
+            (location.attribute_type, location.shape, location.reading, location.geometry),
+            (NgsiLdAttributeKind::GeoProperty, NodeShape::Sourced, EditorReading::AsRead, None)
+        );
+        assert!(location.children.is_empty());
+    }
+
+    #[test]
+    fn a_oneof_property_becomes_a_choice_with_one_typed_option_per_choice() {
         let schema = json!({
             "properties": {
                 "location": {
@@ -280,83 +395,36 @@ mod tests {
         });
 
         let parsed = parse_schema(&schema);
-        let container = parsed.attributes.get(&field("location")).unwrap();
+        let choice = &parsed.attributes[&field("location")];
 
-        assert!(container.is_container());
-        assert_eq!(container.mappings.len(), 2);
-        assert!(container.mappings.keys().all(EditorKey::is_one_of_option));
-        assert_eq!(container.mappings.keys().next().unwrap().to_string(), "Option 1 - GeoJSON Point");
-    }
-
-    /// The type and conversion the wizard derives for the one schema property `node`.
-    fn derived(node: &serde_json::Value) -> (NgsiLdAttributeKind, Option<Transformation>) {
-        let parsed = parse_schema(&json!({"properties": {"field": node}}));
-        let attribute = parsed.attributes.get(&field("field")).unwrap();
-
-        (attribute.attribute_type, attribute.transformation)
+        assert_eq!(choice.shape, NodeShape::OneOf);
+        assert_eq!(choice.children.len(), 2);
+        assert!(choice.children.keys().all(EditorKey::is_one_of_option));
+        assert_eq!(choice.children.keys().next().unwrap().to_string(), "Option 1 - GeoJSON Point");
     }
 
     #[test]
-    fn a_relationship_schema_node_carries_no_transformation() {
-        assert_eq!(
-            derived(&json!({"type": "string", "description": "Relationship. Points at a road."})),
-            (NgsiLdAttributeKind::Relationship, None)
-        );
-    }
+    fn a_geojson_option_is_a_geo_property_of_the_geometry_type_its_title_names() {
+        let parsed = parse_schema(&json!({
+            "properties": {"location": {"oneOf": [{"title": "GeoJSON Point"}, {"title": "GeoJSON Polygon"}]}},
+        }));
+        let options: Vec<(NgsiLdAttributeKind, Option<GeometryKind>)> = parsed.attributes[&field("location")]
+            .children
+            .values()
+            .map(|option| (option.attribute_type, option.geometry))
+            .collect();
 
-    #[test]
-    fn a_list_relationship_schema_node_carries_no_transformation() {
         assert_eq!(
-            derived(&json!({"type": "array", "items": {"anyOf": [{"type": "string", "format": "uri"}]}})),
-            (NgsiLdAttributeKind::ListRelationship, None)
+            options,
+            [
+                (NgsiLdAttributeKind::GeoProperty, Some(GeometryKind::Point)),
+                (NgsiLdAttributeKind::GeoProperty, Some(GeometryKind::Polygon)),
+            ]
         );
     }
 
     #[test]
-    fn a_derived_transformation_the_type_does_not_admit_is_dropped() {
-        assert_eq!(
-            derived(&json!({"type": "string", "description": "JsonProperty. A payload."})),
-            (NgsiLdAttributeKind::JsonProperty, None)
-        );
-        assert_eq!(
-            derived(&json!({"type": "string", "description": "LanguageProperty. A name."})),
-            (NgsiLdAttributeKind::LanguageProperty, None)
-        );
-        assert_eq!(
-            derived(&json!({"type": "string", "description": "VocabProperty. A level."})),
-            (NgsiLdAttributeKind::VocabProperty, None)
-        );
-    }
-
-    #[test]
-    fn a_uri_formatted_string_reads_as_an_iri() {
-        for format in ["uri", "iri"] {
-            assert_eq!(
-                derived(&json!({"type": "string", "format": format})),
-                (NgsiLdAttributeKind::Property, Some(Transformation::Iri)),
-                "{format}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_derived_transformation_the_type_admits_is_kept() {
-        assert_eq!(
-            derived(&json!({"type": "object", "description": "JsonProperty. A payload."})),
-            (NgsiLdAttributeKind::JsonProperty, Some(Transformation::Object))
-        );
-        assert_eq!(
-            derived(&json!({"type": "string", "format": "uri", "description": "VocabProperty. A term."})),
-            (NgsiLdAttributeKind::VocabProperty, Some(Transformation::Iri))
-        );
-        assert_eq!(
-            derived(&json!({"type": "array", "description": "ListProperty. Codes."})),
-            (NgsiLdAttributeKind::ListProperty, Some(Transformation::Array))
-        );
-    }
-
-    #[test]
-    fn a_oneof_choice_retyped_as_a_relationship_carries_no_transformation() {
+    fn a_oneof_option_retyped_as_a_relationship_reads_as_read() {
         let parsed = parse_schema(&json!({
             "properties": {
                 "owner": {
@@ -364,9 +432,11 @@ mod tests {
                 },
             },
         }));
-        let container = parsed.attributes.get(&field("owner")).unwrap();
-        let choice = container.mappings.values().next().unwrap();
+        let option = parsed.attributes[&field("owner")].children.values().next().unwrap();
 
-        assert_eq!((choice.attribute_type, choice.transformation), (NgsiLdAttributeKind::Relationship, None));
+        assert_eq!(
+            (option.attribute_type, option.reading),
+            (NgsiLdAttributeKind::Relationship, EditorReading::AsRead)
+        );
     }
 }

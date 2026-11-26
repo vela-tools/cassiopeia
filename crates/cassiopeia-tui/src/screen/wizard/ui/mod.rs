@@ -73,7 +73,7 @@ fn render_header(frame: &mut Frame, state: &WizardState, area: Rect, theme: &The
     let title = match state.step {
         WizardStep::ModelSelection => "Model Selection".to_string(),
         WizardStep::DataModelNameInput => "New Data Model".to_string(),
-        WizardStep::IdentityForm => "Identity Configuration".to_string(),
+        WizardStep::IdentityForm => "Entity ID".to_string(),
         WizardStep::AttributeList => {
             if state.current_path.is_empty() {
                 state.target_model.as_ref().map(ToString::to_string).unwrap_or_default()
@@ -126,6 +126,8 @@ fn render_footer(frame: &mut Frame, state: &WizardState, area: Rect, theme: &The
         WizardStep::AttributeEditor => vec![
             Span::styled("[↑↓]", Style::default().fg(theme.border_secondary)),
             Span::raw(" Change Field  "),
+            Span::styled("[←→]", Style::default().fg(theme.border_secondary)),
+            Span::raw(" Change Choice  "),
             Span::styled("[Enter]", Style::default().fg(theme.border_secondary)),
             Span::raw(" Confirm  "),
             Span::styled("[Esc]", Style::default().fg(theme.border_secondary)),
@@ -177,4 +179,108 @@ fn attribute_list_footer<'a>(state: &WizardState, theme: &Theme) -> Vec<Span<'a>
     ]);
 
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        editor::{EditorAttribute, editor_reading::EditorReading, node_shape::NodeShape},
+        screen::wizard::{editor_key::EditorKey, state::WizardState, step::WizardStep, ui::ui},
+        theme::DARK,
+    };
+    use cassiopeia_mapping::template::TemplateSource;
+    use cassiopeia_ngsi_ld::{data_model::DataModel, entity::attribute::NgsiLdAttributeKind};
+    use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
+    use std::str::FromStr;
+
+    const WEATHER: &str = "dataModel.Weather/WeatherObserved";
+
+    /// The screen the wizard draws for `state` on a 100 by 30 terminal.
+    fn drawn(state: &mut WizardState) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| ui(frame, state, &DARK)).unwrap();
+        terminal
+    }
+
+    fn weather() -> WizardState {
+        let mut state = WizardState::new(vec![DataModel::from_str(WEATHER).unwrap()]);
+        state.load_schema(&json!({
+            "required": ["temperature"],
+            "properties": {
+                "temperature": {"type": "number", "description": "Property. Air temperature in degrees Celsius."},
+                "location": {"type": "object", "properties": {"coordinates": {"type": "array"}}, "description": "GeoProperty. Where it was observed."},
+            },
+        }));
+        state.choose_model(DataModel::from_str(WEATHER).unwrap());
+        state
+    }
+
+    #[test]
+    fn the_model_selection_lists_the_catalog_after_the_create_action() {
+        let mut state = WizardState::new(vec![
+            DataModel::from_str(WEATHER).unwrap(),
+            DataModel::from_str("dataModel.Transportation/Road").unwrap(),
+        ]);
+
+        insta::assert_snapshot!("model_selection", drawn(&mut state).backend());
+    }
+
+    #[test]
+    fn the_new_model_name_shows_the_typed_name() {
+        let mut state = WizardState::new(Vec::new());
+        state.step = WizardStep::DataModelNameInput;
+        state.new_model_input = "ExoPlanet".to_owned();
+
+        insta::assert_snapshot!("new_model_name", drawn(&mut state).backend());
+    }
+
+    #[test]
+    fn the_entity_id_step_is_prefilled_with_the_id_of_an_entity_of_the_type() {
+        let mut state = weather();
+
+        insta::assert_snapshot!("entity_id_prefilled", drawn(&mut state).backend());
+    }
+
+    #[test]
+    fn the_entity_id_step_shows_the_refusal_in_place() {
+        let mut state = weather();
+        state.identity_form.entity_id_template = "urn:ngsi-ld:Weather Observed:{{ id }}".to_owned();
+        state.confirm_entity_id();
+
+        insta::assert_snapshot!("entity_id_refused", drawn(&mut state).backend());
+    }
+
+    #[test]
+    fn the_attribute_list_shows_the_reading_in_the_wizard_info() {
+        let mut state = weather();
+        state.confirm_entity_id();
+
+        insta::assert_snapshot!("attribute_list", drawn(&mut state).backend());
+    }
+
+    #[test]
+    fn the_attribute_editor_shows_a_geo_property_with_two_tags() {
+        let mut state = weather();
+        state.confirm_entity_id();
+        let mut location = EditorAttribute::new(NgsiLdAttributeKind::GeoProperty, NodeShape::Sourced, EditorReading::AsRead);
+        location.source = vec![TemplateSource::new("{{ lon }}"), TemplateSource::new("{{ lat }}")];
+        state.root_attributes.insert(EditorKey::SchemaField("location".to_owned()), location);
+        state.attr_list_state.select(Some(1));
+        state.start_edit_attribute();
+
+        insta::assert_snapshot!("attribute_editor_geo_property", drawn(&mut state).backend());
+    }
+
+    #[test]
+    fn the_save_preview_shows_the_mapping_format_v5_text() {
+        let mut state = weather();
+        state.confirm_entity_id();
+        if let Some(temperature) = state.root_attributes.get_mut(&EditorKey::SchemaField("temperature".to_owned())) {
+            temperature.source = vec![TemplateSource::new("{{ t }}")];
+        }
+        state.open_save_preview();
+
+        insta::assert_snapshot!("save_preview", drawn(&mut state).backend());
+    }
 }

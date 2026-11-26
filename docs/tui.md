@@ -75,15 +75,15 @@ The first step uses the same searchable catalogue as the Explorer, with one addi
 
 ![Wizard model selection: a search box filtering the model list, with a create-new-model action at the top](assets/cassiopeia-wizard-1.png)
 
-### 2. Identity configuration
+### 2. Entity ID
 
-Next, the Wizard configures how each produced entity's ID is built. The **Entity ID Template** is the active field. It is a template such as `{{ id }}` that is filled per record, and it becomes the mapping's `identity.entityName`. Press `[Enter]` to move on to the attributes.
+Next, the Wizard asks for the `id` every produced entity is given. The **id (URI template)** field is prefilled with `urn:ngsi-ld:<Type>:{{ id }}`, the identifier of an entity of the model's type, such as `urn:ngsi-ld:WeatherObserved:{{ id }}`; edit it to read the column that identifies a record. The template follows the [URI template rules](templates.md#uri-templates): a value inserted into literal text is percent-encoded, so it never changes the structure of the URI. Press `[Enter]` to move on to the attributes. The Wizard reads the template exactly as `cassiopeia map` reads an entity's `id`, and when it refuses the template, such as for a space in the literal text, the step stays where it is and shows the reason in place. Typing clears it.
 
-![Wizard identity configuration: an active entity id template field showing double-brace id](assets/cassiopeia-wizard-2.png)
+![Wizard entity ID step: an id URI template field prefilled with the identifier of an entity of the model's type](assets/cassiopeia-wizard-2.png)
 
 ### 3. Attribute list
 
-This is the core of the Wizard. The left pane lists the model's attributes. The right pane shows the selected attribute's details, including a **Wizard Info** block with its NGSI-LD attribute type and current transformation. Each row carries a status dot: a filled dot means the attribute already has a source template, while an open dot means it is still unmapped. The type glyph and the `*` required marker appear as elsewhere.
+This is the core of the Wizard. The left pane lists the model's attributes. The right pane shows the selected attribute's details, including a **Wizard Info** block with its NGSI-LD attribute type, how its value is read (`as number`, a time such as `valueType DateTime`, or `as read`), its geometry type and target when it has one, and its source templates. Each row carries a status dot: a filled dot means the attribute already has a source template, while an open dot means it is still unmapped. The type glyph and the `*` required marker appear as elsewhere.
 
 The footer keys act on the selected attribute: `[A]` adds, `[D]` deletes, `[E]` edits, `[Enter]` navigates into a container attribute, and `[S]` saves the mapping. `[Esc]` quits.
 
@@ -91,14 +91,24 @@ The footer keys act on the selected attribute: `[A]` adds, `[D]` deletes, `[E]` 
 
 ### 4. Attribute editor
 
-Editing an attribute opens a small form with four fields: its **Name**, NGSI-LD **Type** (Property, Relationship, GeoProperty, and so on), the **Transformation** applied to the source value, and the **Source Template** that reads from the record. The source template uses the same language as other mappings. In the example, a GeoProperty is built from two placeholders, one for longitude and one for latitude. Move between fields with the arrow keys. `[Enter]` confirms, and `[Esc]` cancels back to the list.
+Editing an attribute opens a small form whose fields follow its NGSI-LD **Type**, as mapping format v5 reads a declaration of that type:
 
-![Wizard attribute editor: name, type, transformation, and a source template field building a point from longitude and latitude placeholders](assets/cassiopeia-wizard-4.png)
+- **Name** and **Type** (Property, Relationship, GeoProperty, and so on). An attribute from the model's schema keeps both.
+- **Reading**, for a type that reads its value one way: the `as` reading, such as `number` or `iri`, of the readings the type admits, and, on a `Property` or a `ListProperty`, the times `DateTime`, `Date` and `Time`, which are written as the `valueType` rather than as `as`. A number from the model's schema switches only between `number` and `integer`.
+- **Geometry**, for a `GeoProperty` and a value read as `geometry`: the geometry type the value is built as, or none to keep the geometry's own type.
+- The value member, titled after the type's own member: `value`, `languageMap`, `vocab`, `valueList`, `json`, `object` or `objectList`. Each source template entered becomes a tag. Several templates are written as an array, and a `GeoProperty` with two or three templates is written as a `Point` whose coordinates they are.
+- **Target**, for a `Relationship` and a `ListRelationship`: the model the objects belong to. Each object is then `urn:ngsi-ld:<Type>:` followed by its template, and `objectType` names the type; one template of a `ListRelationship` is the list of identifiers, one object per item.
+
+Inside an object, each member has only a **Name**, a **Reading** and a **value**, and the reading is applied through the `as_*` filter of the member's template, such as `{{ zip | as_integer }}`.
+
+In the example, a GeoProperty is built from two placeholders, one for longitude and one for latitude. Move between fields with the arrow keys, and change a type, reading or geometry with left and right. `[Enter]` confirms, and `[Esc]` cancels back to the list.
+
+![Wizard attribute editor: name, type, geometry, and a value field building a point from longitude and latitude placeholders](assets/cassiopeia-wizard-4.png)
 
 ### 5. Save
 
-The final step previews the mapping and writes it out. The output file is named for the model, uses the `.json5` extension, and is written into the mappings folder. `[Enter]` writes the file, and `[Esc]` cancels.
+The final step previews the mapping in format v5, with `version: "v5"` and one entity template labelled after the model, such as `weatherObserved`, and writes it out. Before it is shown, the preview is read back as `cassiopeia map` reads it, so a mapping the loader would refuse shows the refusal instead and is not written. The output file is named for the model, uses the `.json5` extension, and is written into the mappings folder. `[Enter]` writes the file, and `[Esc]` cancels.
 
-![Wizard save step: a save preview above the output file name ending in dot json5](assets/cassiopeia-wizard-5.png)
+![Wizard save step: the output file name ending in dot json5 above the mapping format v5 text](assets/cassiopeia-wizard-5.png)
 
 The saved `.json5` is an ordinary mapping. Run it against a source with `cassiopeia map`, just like a hand-written mapping. `cassiopeia map` compiles every template when it loads the mapping, so a template typed incorrectly in the Wizard stops the run with an error naming the attribute and the mapping file. See the [mapping guide](mapping.md) for the document shape and the [examples](https://github.com/vela-tools/cassiopeia-examples#the-examples) for complete runs.

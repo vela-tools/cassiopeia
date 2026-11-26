@@ -87,7 +87,7 @@ impl Labels {
 pub(crate) fn lower(mapping: &Mapping) -> Result<(MappingDocument, Vec<IgnoredKey>)> {
     let mut findings = Vec::new();
     let mut labels = Labels::default();
-    let main = labels.claim(&EntityLabel::spelled_from(&lowercase_first(mapping.data_model().entity_type())));
+    let main = labels.claim(&EntityLabel::of_type(mapping.data_model().entity_type()));
     let peers: Vec<Peer<'_>> = mapping
         .attributes()
         .iter()
@@ -119,16 +119,6 @@ pub(crate) fn lower(mapping: &Mapping) -> Result<(MappingDocument, Vec<IgnoredKe
         }
     }
     Ok((MappingDocument::new(TemplateNamespaces::V4, entities), distinct))
-}
-
-/// `name` with its first letter lowercased, as the label of the document's own entity spells its
-/// type.
-fn lowercase_first(name: &NameBuf) -> String {
-    let mut characters = name.as_str().chars();
-    characters
-        .next()
-        .map(|first| first.to_lowercase().chain(characters).collect())
-        .unwrap_or_default()
 }
 
 /// The `scope` a v4 scope lowers to: none for an empty list, which gives no scope.

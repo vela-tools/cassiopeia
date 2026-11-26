@@ -38,40 +38,12 @@ pub(crate) enum TemplateRole {
 
 /// The template the text at `path` is, refusing it when it reads a reserved name, `item` where no
 /// item is given, `ids` where no identifier is known yet, or a label no entity template of the
-/// document is declared under.
+/// document is declared under (see [`template_names`]).
 ///
 /// # Errors
 /// Returns the [`MappingError::Refused`] of the first such read.
 pub(crate) fn template(reader: &Reader<'_>, path: &DeclarationPath, text: String, role: TemplateRole) -> Result<TemplateSource, MappingError> {
-    for name in top_level_names(&text) {
-        if let Some(reserved) = RESERVED.iter().find(|reserved| **reserved == name) {
-            return Err(reader.refuse(path, RefusalReason::ReservedTemplateName { name: reserved }));
-        }
-        if name == ITEM {
-            match (role, reader.items()) {
-                (TemplateRole::Each, EntityItems::None | EntityItems::PerItem) => return Err(reader.refuse(path, RefusalReason::ItemInEach)),
-                (TemplateRole::Id | TemplateRole::Member, EntityItems::None) => return Err(reader.refuse(path, RefusalReason::ItemOutsideEach)),
-                (TemplateRole::Id | TemplateRole::Member, EntityItems::PerItem) | (TemplateRole::EachObject, EntityItems::None | EntityItems::PerItem) => {}
-            }
-        }
-    }
-    for read in ids_reads(&text) {
-        match (role, read) {
-            (TemplateRole::Id | TemplateRole::Each, IdsRead::Label(label)) => {
-                return Err(reader.refuse(
-                    path,
-                    RefusalReason::IdsBeforeIdentifiers {
-                        label: EntityLabel::new(label).ok(),
-                    },
-                ));
-            }
-            (TemplateRole::Id | TemplateRole::Each, IdsRead::Whole) => return Err(reader.refuse(path, RefusalReason::IdsBeforeIdentifiers { label: None })),
-            (TemplateRole::Member | TemplateRole::EachObject, IdsRead::Label(label)) if !reader.labels().iter().any(|declared| declared.as_str() == label) => {
-                return Err(reader.refuse(path, RefusalReason::UnknownLabel { label: Box::from(label) }));
-            }
-            (TemplateRole::Member | TemplateRole::EachObject, IdsRead::Label(_) | IdsRead::Whole) => {}
-        }
-    }
+    template_names(&text, role, reader.items(), reader.labels()).map_err(|reason| reader.refuse(path, reason))?;
     Ok(TemplateSource::new(text))
 }
 
@@ -82,7 +54,53 @@ pub(crate) fn template(reader: &Reader<'_>, path: &DeclarationPath, text: String
 /// a URI.
 pub(crate) fn uri_template(reader: &Reader<'_>, path: &DeclarationPath, text: String, role: TemplateRole) -> Result<UriTemplate, MappingError> {
     let source = template(reader, path, text, role)?;
-    UriTemplate::classify(&source, TemplateNamespaces::Entities).map_err(|source| reader.refuse(path, RefusalReason::Uri(source)))
+    classified(&source).map_err(|reason| reader.refuse(path, reason))
+}
+
+/// Checks the names the template `text` in `role` reads, for an entity template that declares
+/// `each` or not, as `items` says, in a document whose entity templates are declared under
+/// `labels`.
+///
+/// # Errors
+/// Returns the reason the first read is refused: a reserved name, `item` where no item is given,
+/// `ids` where no identifier is known yet, or a label none of `labels` is.
+pub(crate) fn template_names(text: &str, role: TemplateRole, items: EntityItems, labels: &[EntityLabel]) -> Result<(), RefusalReason> {
+    for name in top_level_names(text) {
+        if let Some(reserved) = RESERVED.iter().find(|reserved| **reserved == name) {
+            return Err(RefusalReason::ReservedTemplateName { name: reserved });
+        }
+        if name == ITEM {
+            match (role, items) {
+                (TemplateRole::Each, EntityItems::None | EntityItems::PerItem) => return Err(RefusalReason::ItemInEach),
+                (TemplateRole::Id | TemplateRole::Member, EntityItems::None) => return Err(RefusalReason::ItemOutsideEach),
+                (TemplateRole::Id | TemplateRole::Member, EntityItems::PerItem) | (TemplateRole::EachObject, EntityItems::None | EntityItems::PerItem) => {}
+            }
+        }
+    }
+    for read in ids_reads(text) {
+        match (role, read) {
+            (TemplateRole::Id | TemplateRole::Each, IdsRead::Label(label)) => {
+                return Err(RefusalReason::IdsBeforeIdentifiers {
+                    label: EntityLabel::new(label).ok(),
+                });
+            }
+            (TemplateRole::Id | TemplateRole::Each, IdsRead::Whole) => return Err(RefusalReason::IdsBeforeIdentifiers { label: None }),
+            (TemplateRole::Member | TemplateRole::EachObject, IdsRead::Label(label)) if !labels.iter().any(|declared| declared.as_str() == label) => {
+                return Err(RefusalReason::UnknownLabel { label: Box::from(label) });
+            }
+            (TemplateRole::Member | TemplateRole::EachObject, IdsRead::Label(_) | IdsRead::Whole) => {}
+        }
+    }
+    Ok(())
+}
+
+/// The URI template `source` is, classified into the form it takes, reading the namespaces of
+/// mapping format v5.
+///
+/// # Errors
+/// Returns [`RefusalReason::Uri`] for text that can never render a URI.
+pub(crate) fn classified(source: &TemplateSource) -> Result<UriTemplate, RefusalReason> {
+    UriTemplate::classify(source, TemplateNamespaces::Entities).map_err(RefusalReason::Uri)
 }
 
 /// Whether `text` holds template syntax, so it renders per record rather than standing as written.

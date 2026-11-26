@@ -1,4 +1,7 @@
-use cassiopeia_ngsi_ld::{entity::value_type::ValueType, value::types::TemporalValueType};
+use cassiopeia_ngsi_ld::{
+    entity::{attribute::NgsiLdAttributeKind, value_type::ValueType},
+    value::types::TemporalValueType,
+};
 
 /// The NGSI-LD core namespace the time data types are named in (ETSI GS CIM 009 v1.9.1 clause
 /// 4.6.3).
@@ -19,10 +22,28 @@ pub fn time_value_type(value_type: &ValueType) -> Option<TemporalValueType> {
         .find(|temporal| temporal.to_string() == term)
 }
 
+/// Whether a declaration of `kind` reads the time a time `valueType` names: a `Property` reads its
+/// value, and a `ListProperty` each item, as that time; no other type reads one.
+#[must_use]
+pub const fn holds_time(kind: NgsiLdAttributeKind) -> bool {
+    match kind {
+        NgsiLdAttributeKind::Property | NgsiLdAttributeKind::ListProperty => true,
+        NgsiLdAttributeKind::GeoProperty
+        | NgsiLdAttributeKind::LanguageProperty
+        | NgsiLdAttributeKind::VocabProperty
+        | NgsiLdAttributeKind::JsonProperty
+        | NgsiLdAttributeKind::Relationship
+        | NgsiLdAttributeKind::ListRelationship => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::time_value_type::time_value_type;
-    use cassiopeia_ngsi_ld::{entity::value_type::ValueType, value::types::TemporalValueType};
+    use crate::time_value_type::{holds_time, time_value_type};
+    use cassiopeia_ngsi_ld::{
+        entity::{attribute::NgsiLdAttributeKind, value_type::ValueType},
+        value::types::TemporalValueType,
+    };
     use pretty_assertions::assert_eq;
 
     fn of(text: &str) -> Option<TemporalValueType> {
@@ -42,6 +63,22 @@ mod tests {
     fn another_type_names_no_time() {
         for text in ["xsd:dateTime", "Text", "https://example.org/DateTime"] {
             assert_eq!(of(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_property_and_a_list_property_hold_a_time() {
+        for (kind, holds) in [
+            (NgsiLdAttributeKind::Property, true),
+            (NgsiLdAttributeKind::ListProperty, true),
+            (NgsiLdAttributeKind::GeoProperty, false),
+            (NgsiLdAttributeKind::LanguageProperty, false),
+            (NgsiLdAttributeKind::VocabProperty, false),
+            (NgsiLdAttributeKind::JsonProperty, false),
+            (NgsiLdAttributeKind::Relationship, false),
+            (NgsiLdAttributeKind::ListRelationship, false),
+        ] {
+            assert_eq!(holds_time(kind), holds, "{kind}");
         }
     }
 }

@@ -266,7 +266,7 @@ The transformation determines the value Cassiopeia builds. If you omit it, the a
 | `VocabProperty` | `iri`, `urn` (see [VocabProperty](#vocabproperty)). |
 | `Relationship`, `ListRelationship` | None: the target entity is built from the `source` and `target` (see [Relationship](#relationship)). |
 
-An attribute built from nested `mappings` accepts only a transformation that can apply to an object (see [Build nested values](#build-nested-values)). The rules hold for a top-level attribute, a sub-attribute, each `languageMap` entry, and an attribute of a synthetic entity alike, and for a mapping saved by the TUI wizard, which offers only the transformations the selected type accepts.
+An attribute built from nested `mappings` accepts only a transformation that can apply to an object (see [Build nested values](#build-nested-values)). The rules hold for a top-level attribute, a sub-attribute, each `languageMap` entry, and an attribute of a synthetic entity alike.
 
 Every transformation reads its type from text, which is how every value arrives from a CSV source: `integer` turns `"12"` into `12`, `array` and `object` read JSON text such as `[1,2]` as the array or object it encodes, and `json` reads JSON text as whatever value it encodes.
 

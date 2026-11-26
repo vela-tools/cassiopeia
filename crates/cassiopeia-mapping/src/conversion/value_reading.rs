@@ -1,3 +1,4 @@
+use crate::conversion::reading_name::ReadingName;
 use cassiopeia_geometry::target::GeometryTarget;
 use cassiopeia_ngsi_ld::value::types::TemporalValueType;
 
@@ -8,6 +9,28 @@ pub enum IdentifierReading {
     Iri,
     /// A URN (RFC 8141 clause 2).
     Urn,
+}
+
+impl IdentifierReading {
+    /// The identifier a `VocabProperty` reads each value as, when `reading` names one.
+    #[must_use]
+    pub const fn named(reading: Option<ReadingName>) -> Option<IdentifierReading> {
+        match reading {
+            Some(ReadingName::Iri) => Some(IdentifierReading::Iri),
+            Some(ReadingName::Urn) => Some(IdentifierReading::Urn),
+            Some(
+                ReadingName::String
+                | ReadingName::Number
+                | ReadingName::Integer
+                | ReadingName::Boolean
+                | ReadingName::Json
+                | ReadingName::Array
+                | ReadingName::Object
+                | ReadingName::Geometry,
+            )
+            | None => None,
+        }
+    }
 }
 
 /// How one value read from a source, or assembled from nested `mappings`, becomes a single NGSI-LD
@@ -38,6 +61,24 @@ pub enum ValueReading {
 }
 
 impl ValueReading {
+    /// The reading of one value `reading` names, a geometry built as `target` names. `array`
+    /// gathers the parts of a declaration rather than reading one value, so one value it reads is
+    /// read as JSON.
+    #[must_use]
+    pub const fn named(reading: ReadingName, target: GeometryTarget) -> ValueReading {
+        match reading {
+            ReadingName::String => ValueReading::Text,
+            ReadingName::Number => ValueReading::Float,
+            ReadingName::Integer => ValueReading::Integer,
+            ReadingName::Boolean => ValueReading::Boolean,
+            ReadingName::Json | ReadingName::Array => ValueReading::Json,
+            ReadingName::Object => ValueReading::Object,
+            ReadingName::Iri => ValueReading::Identifier(IdentifierReading::Iri),
+            ReadingName::Urn => ValueReading::Identifier(IdentifierReading::Urn),
+            ReadingName::Geometry => ValueReading::Geometry(target),
+        }
+    }
+
     /// Whether this reading can turn a JSON object into a value.
     ///
     /// An object keeps itself under `object` and `json`, becomes its compact JSON text under
@@ -90,7 +131,10 @@ impl ValueReading {
 
 #[cfg(test)]
 mod tests {
-    use crate::conversion::value_reading::{IdentifierReading, ValueReading};
+    use crate::conversion::{
+        reading_name::ReadingName,
+        value_reading::{IdentifierReading, ValueReading},
+    };
     use cassiopeia_geometry::{geometry::GeometryKind, target::GeometryTarget};
     use cassiopeia_ngsi_ld::value::types::TemporalValueType;
     use pretty_assertions::assert_eq;
@@ -113,5 +157,23 @@ mod tests {
         ] {
             assert_eq!(reading.applies_to_object(), applies, "{reading:?}");
         }
+    }
+
+    #[test]
+    fn the_iri_and_urn_readings_name_their_identifier_and_no_other_reading_does() {
+        assert_eq!(IdentifierReading::named(Some(ReadingName::Iri)), Some(IdentifierReading::Iri));
+        assert_eq!(IdentifierReading::named(Some(ReadingName::Urn)), Some(IdentifierReading::Urn));
+        assert_eq!(IdentifierReading::named(Some(ReadingName::String)), None);
+        assert_eq!(IdentifierReading::named(None), None);
+    }
+
+    #[test]
+    fn a_named_reading_reads_one_value_as_it_names() {
+        assert_eq!(ValueReading::named(ReadingName::Number, GeometryTarget::Preserve), ValueReading::Float);
+        assert_eq!(ValueReading::named(ReadingName::String, GeometryTarget::Preserve), ValueReading::Text);
+        assert_eq!(
+            ValueReading::named(ReadingName::Geometry, GeometryTarget::Coerce(GeometryKind::Polygon)),
+            ValueReading::Geometry(GeometryTarget::Coerce(GeometryKind::Polygon))
+        );
     }
 }
