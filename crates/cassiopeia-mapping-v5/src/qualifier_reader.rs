@@ -18,7 +18,7 @@ use cassiopeia_ngsi_ld::entity::value_type::ValueType;
 
 /// The JSON-LD keyword a `datasetId` names the default instance with (ETSI GS CIM 009 v1.9.1 clause
 /// 4.5.5.1).
-const DEFAULT_INSTANCE: &str = "@none";
+pub(crate) const DEFAULT_INSTANCE: &str = "@none";
 
 /// The members of a declaration read besides its value member.
 pub(crate) struct ReadMembers {

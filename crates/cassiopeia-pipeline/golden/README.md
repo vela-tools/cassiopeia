@@ -8,7 +8,9 @@ Each case is a directory `<group>/<case>/`, such as `values/json-property/`. It 
 
 The corpus holds every mapping the end-to-end tests in `src/end_to_end/` run, with the records those tests feed it. A new end-to-end test that runs a mapping no case holds adds a case for it.
 
-The test writes each case once per view: the current state and, when any of its mappings declares an `observedAt`, the series, each in the normalized, concise and simplified representations. A view writes its files with both entity stores, which have to write the same entities and report the same diagnostics, and its records are extracted on one thread, so every run writes the same files. The three representations of a history have to report the same diagnostics.
+The test `end_to_end::golden::migration::every_golden_case_migrated_to_v5_writes_the_entities_its_snapshots_record` runs every case again with each v4 mapping migrated to format v5 by `cassiopeia mapping migrate`, and checks that it writes the entities its snapshots record. It skips a case whose migration lists a `changed` finding, and, for a case listed in its `EDGE_INPUTS`, which exercises an input the migration guide lists as read differently by v5, it checks that the case differs only at the member listed. It compares entities alone, since a migrated mapping reports some diagnostics differently.
+
+The snapshot test writes each case once per view: the current state and, when any of its mappings declares an `observedAt`, the series, each in the normalized, concise and simplified representations. A view writes its files with both entity stores, which have to write the same entities and report the same diagnostics, and its records are extracted on one thread, so every run writes the same files. The three representations of a history have to report the same diagnostics.
 
 | Snapshot | Content |
 | --- | --- |

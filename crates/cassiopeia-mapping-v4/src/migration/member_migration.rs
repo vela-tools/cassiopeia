@@ -1,0 +1,179 @@
+//! The members of a structured value a lowered v4 document builds one by one, in mapping format v5:
+//! each member's template filtered by its reading.
+
+use crate::migration::{entity_migration::EntityMigration, value_migration::PartsMerge};
+use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
+use cassiopeia_mapping::{
+    conversion::{
+        json_conversion::JsonConversion,
+        property_conversion::PropertyConversion,
+        value_reading::{IdentifierReading, ValueReading},
+    },
+    document::{
+        language_property_declaration::LanguageValue,
+        member_declaration::MemberDeclaration,
+        member_name::MemberName,
+        template_form::Written,
+        value_declaration::ValueDeclaration,
+        vocab_property_declaration::VocabPropertyValue,
+    },
+    refusal::declaration_path::DeclarationPath,
+    template::{
+        TemplateSource,
+        filter::direct_filter::DirectFilter,
+        source_rewrite::with_trailing_filter,
+        template_namespaces::TemplateNamespaces,
+        template_shape::TemplateShape,
+    },
+};
+use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use indexmap::IndexMap;
+use serde_json::Value as JsonValue;
+
+/// Why a member's reading is lost.
+const MEMBER_READING_CAUSE: &str = "v5 has no filter for this member's reading, so it is written as the source holds it, where v4 read and checked it";
+
+/// How a member of a structured value is read in v5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemberReading {
+    /// By the filter that reads as its v4 reading.
+    Filter(DirectFilter),
+    /// As it is, as v4 read it.
+    AsIs,
+    /// By no filter: v5 reads it as it is, where v4 read it otherwise.
+    Unwritable,
+}
+
+/// How a member a `Property` reads as `reading`, under `policy`, is read in v5.
+fn property_member_reading(reading: PropertyConversion, policy: GeometryPolicy) -> MemberReading {
+    let filter = match reading {
+        PropertyConversion::Array => DirectFilter::AsArray,
+        PropertyConversion::One(ValueReading::Text) => DirectFilter::AsString,
+        PropertyConversion::One(ValueReading::Float) => DirectFilter::AsNumber,
+        PropertyConversion::One(ValueReading::Integer) => DirectFilter::AsInteger,
+        PropertyConversion::One(ValueReading::Boolean) => DirectFilter::AsBoolean,
+        PropertyConversion::One(ValueReading::Json) => DirectFilter::AsJson,
+        PropertyConversion::One(ValueReading::Object) => DirectFilter::AsObject,
+        PropertyConversion::One(ValueReading::Identifier(IdentifierReading::Iri)) => DirectFilter::AsIri,
+        PropertyConversion::One(ValueReading::Identifier(IdentifierReading::Urn)) => DirectFilter::AsUrn,
+        PropertyConversion::One(ValueReading::Geometry(GeometryTarget::Preserve)) if policy == GeometryPolicy::default() => DirectFilter::AsGeometry,
+        PropertyConversion::One(ValueReading::AsRead) => return MemberReading::AsIs,
+        PropertyConversion::One(ValueReading::Geometry(_) | ValueReading::Temporal(_)) => return MemberReading::Unwritable,
+    };
+    MemberReading::Filter(filter)
+}
+
+/// The filter reading a vocab value as `reading` reads it.
+const fn identifier_filter(reading: IdentifierReading) -> DirectFilter {
+    match reading {
+        IdentifierReading::Iri => DirectFilter::AsIri,
+        IdentifierReading::Urn => DirectFilter::AsUrn,
+    }
+}
+
+impl EntityMigration<'_> {
+    /// The object nested v4 `mappings` at `path` build member by member, each member's template
+    /// filtered by its reading.
+    pub(crate) fn members(&mut self, path: &DeclarationPath, members: &IndexMap<NameBuf, MemberDeclaration<Written>>) -> ValueDeclaration<Written> {
+        ValueDeclaration::Object(
+            members
+                .iter()
+                .filter_map(|(name, member)| Some((MemberName::from(name.to_string()), self.member(&path.key(name.as_str()), member)?)))
+                .collect(),
+        )
+    }
+
+    /// The value declaration one member at `path` converts to.
+    fn member(&mut self, path: &DeclarationPath, member: &MemberDeclaration<Written>) -> Option<ValueDeclaration<Written>> {
+        let (value, reading) = match member {
+            MemberDeclaration::Property(property) => (property.value(), property_member_reading(property.reading(), property.geometry())),
+            MemberDeclaration::GeoProperty(geo) => (
+                geo.value(),
+                match geo.target() {
+                    GeometryTarget::Preserve if geo.geometry() == GeometryPolicy::default() => MemberReading::Filter(DirectFilter::AsGeometry),
+                    GeometryTarget::Preserve | GeometryTarget::Coerce(_) => MemberReading::Unwritable,
+                },
+            ),
+            MemberDeclaration::ListProperty(list) => (list.value(), MemberReading::Unwritable),
+            MemberDeclaration::JsonProperty(json) => (
+                json.value(),
+                MemberReading::Filter(match json.reading() {
+                    JsonConversion::Json => DirectFilter::AsJson,
+                    JsonConversion::Object => DirectFilter::AsObject,
+                    JsonConversion::Array => DirectFilter::AsArray,
+                }),
+            ),
+            MemberDeclaration::VocabProperty(VocabPropertyValue::V4 { value, reading }) => (value, MemberReading::Filter(identifier_filter(*reading))),
+            MemberDeclaration::VocabProperty(VocabPropertyValue::Terms { .. }) => {
+                self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                return None;
+            }
+            MemberDeclaration::LanguageProperty(LanguageValue::Whole(value)) => (value, MemberReading::Unwritable),
+            MemberDeclaration::LanguageProperty(LanguageValue::Map(entries)) => {
+                self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                return Some(ValueDeclaration::Object(
+                    entries
+                        .iter()
+                        .filter_map(|(language, entry)| {
+                            let entry = self.value(&path.key(language.as_str()), entry, PartsMerge::Joined)?;
+                            Some((MemberName::from(language.as_str().to_owned()), entry))
+                        })
+                        .collect(),
+                ));
+            }
+        };
+        self.member_value(path, value, reading)
+    }
+
+    /// The value declaration of a member at `path` read as `reading`.
+    fn member_value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, reading: MemberReading) -> Option<ValueDeclaration<Written>> {
+        match (value, reading) {
+            (ValueDeclaration::Template(template), _) => {
+                let template = self.templates.value(template);
+                Some(ValueDeclaration::Template(match reading {
+                    MemberReading::AsIs => template,
+                    MemberReading::Filter(filter) => match with_trailing_filter(&template, filter) {
+                        Some(filtered) => filtered,
+                        None if filter == DirectFilter::AsString
+                            && !matches!(TemplateShape::of(&template, TemplateNamespaces::Entities), TemplateShape::Engine) =>
+                        {
+                            template
+                        }
+                        None => {
+                            self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                            template
+                        }
+                    },
+                    MemberReading::Unwritable => {
+                        self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                        template
+                    }
+                }))
+            }
+            (ValueDeclaration::Members(members), MemberReading::Filter(DirectFilter::AsObject | DirectFilter::AsJson) | MemberReading::AsIs) => {
+                Some(self.members(path, members))
+            }
+            (ValueDeclaration::Members(members), MemberReading::Filter(_) | MemberReading::Unwritable) => {
+                self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                Some(self.members(path, members))
+            }
+            (ValueDeclaration::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_))), MemberReading::Filter(DirectFilter::AsString)) => {
+                Some(ValueDeclaration::Template(TemplateSource::new(literal.to_string())))
+            }
+            (ValueDeclaration::Parts(parts), MemberReading::Filter(DirectFilter::AsString) | MemberReading::AsIs) => {
+                self.parts(path, parts, PartsMerge::Joined)
+            }
+            (ValueDeclaration::Parts(parts), MemberReading::Filter(_) | MemberReading::Unwritable) => {
+                self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                self.parts(path, parts, PartsMerge::Joined)
+            }
+            (ValueDeclaration::Literal(_), MemberReading::AsIs) | (ValueDeclaration::Object(_) | ValueDeclaration::Array(_), _) => {
+                self.value(path, value, PartsMerge::Joined)
+            }
+            (ValueDeclaration::Literal(_), MemberReading::Filter(_) | MemberReading::Unwritable) => {
+                self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                self.value(path, value, PartsMerge::Joined)
+            }
+        }
+    }
+}

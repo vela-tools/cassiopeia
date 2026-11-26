@@ -4,7 +4,7 @@ use tera::{Error, Kwargs, State, TeraResult, Value};
 
 /// The name the filter is registered under, which only a template compiled under
 /// [`TemplateNamespaces::V4`](crate::template::template_namespaces::TemplateNamespaces::V4) may call.
-pub(crate) const JSON_DECODE: &str = "json_decode";
+pub const JSON_DECODE: &str = "json_decode";
 
 /// Registers the `json_decode` filter on a Tera engine.
 ///

@@ -19,7 +19,7 @@ pub(crate) fn print_mismatch<T: Serialize>(case: &GoldenCase, name: &str, writte
 }
 
 /// The value the snapshot `name` of `case` stores, or `None` when the case has no such snapshot yet.
-fn stored_value(case: &GoldenCase, name: &str) -> Option<Value> {
+pub(crate) fn stored_value(case: &GoldenCase, name: &str) -> Option<Value> {
     let path = case.directory().join(format!("{name}.snap"));
     path.exists().then(|| {
         let snapshot = Snapshot::from_file(&path).unwrap();

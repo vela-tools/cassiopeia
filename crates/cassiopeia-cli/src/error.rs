@@ -1,5 +1,7 @@
 use cassiopeia_collector::error::CollectorError;
 use cassiopeia_data_profiler::error::DataProfilerError;
+use cassiopeia_manifest::error::ManifestError;
+use cassiopeia_mapping_v4::migration::migration_error::MigrationError;
 use cassiopeia_ngsi_ld::data_model::DataModel;
 use cassiopeia_sensorthings::{offered_readings::error::OfferedReadingError, time_point::TimePoint};
 use cassiopeia_sensorthings_cursor::cursor_store_error::CursorStoreError;
@@ -54,6 +56,25 @@ pub enum CliError {
 
     #[error("Mapping not found at '{}'", path.display())]
     MappingNotFound { path: PathBuf },
+
+    /// A mapping cannot be migrated to mapping format v5.
+    #[error("Failed to migrate the mapping at '{}' to mapping format v5", path.display())]
+    MigrateMapping {
+        /// The mapping.
+        path: PathBuf,
+        /// Why it cannot be migrated, boxed so this variant does not enlarge every `Result` carrying
+        /// the error.
+        source: Box<MigrationError>,
+    },
+
+    /// A manifest naming the mappings to migrate cannot be read.
+    #[error("Failed to read the manifest at '{}'", path.display())]
+    ReadManifest {
+        /// The manifest.
+        path: PathBuf,
+        /// Why it cannot be read.
+        source: ManifestError,
+    },
 
     #[error("Schema file not found at '{}'", path.display())]
     SchemaFileNotFound { path: PathBuf },

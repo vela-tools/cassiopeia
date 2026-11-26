@@ -1,4 +1,5 @@
-use crate::template::{TemplateSource, filter::direct_filter::DirectFilter};
+use crate::template::{TemplateSource, filter::direct_filter::DirectFilter, source_rewrite::with_safe_expressions};
+use std::fmt;
 use vec1::Vec1;
 
 /// A `{% filter <name> %}…{% endfilter %}` section of a composite URI template whose every
@@ -35,5 +36,17 @@ impl FilterSection {
     #[must_use]
     pub const fn body(&self) -> &Vec1<TemplateSource> {
         &self.body
+    }
+}
+
+// Manual because the section is written as the statements around its body, each expression of which
+// is marked raw again, which no derive writes.
+impl fmt::Display for FilterSection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{{% filter {} %}}", self.filter)?;
+        self.body
+            .iter()
+            .try_for_each(|template| formatter.write_str(with_safe_expressions(template).as_str()))?;
+        formatter.write_str("{% endfilter %}")
     }
 }

@@ -1,3 +1,6 @@
+//! What each key of an attribute declaration is, decided by the declaration's type alone: the one
+//! place the member tables of ETSI GS CIM 009 v1.9.1 and the admission of directives are encoded.
+
 use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf, reserved_member::ReservedName};
 
 /// The members every attribute type takes besides its value member (ETSI GS CIM 009 v1.9.1 clauses
@@ -42,7 +45,7 @@ const MEMBERS_OF_SOME_TYPE: [&str; 10] = [
 /// A directive: Cassiopeia's own instruction in an attribute declaration, for what NGSI-LD has no
 /// member for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Directive {
+pub enum Directive {
     /// `as`, the reading of the value.
     As,
     /// `geometry`, the geometry a value is built as.
@@ -51,7 +54,7 @@ pub(crate) enum Directive {
 
 /// What one key of an attribute declaration is, decided by the declaration's type alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KeyClass {
+pub enum KeyClass {
     /// `type`.
     Type,
     /// The value member of the type.
@@ -77,7 +80,8 @@ pub(crate) enum KeyClass {
 }
 
 /// The value member of `kind` (Tables 5.2.5-1 to 5.2.38-1).
-pub(crate) const fn value_member(kind: NgsiLdAttributeKind) -> &'static str {
+#[must_use]
+pub const fn value_member(kind: NgsiLdAttributeKind) -> &'static str {
     match kind {
         NgsiLdAttributeKind::Property | NgsiLdAttributeKind::GeoProperty => "value",
         NgsiLdAttributeKind::LanguageProperty => "languageMap",
@@ -114,7 +118,8 @@ const fn directives(kind: NgsiLdAttributeKind) -> &'static [Directive] {
 
 /// What `key` is in a declaration of `kind`: the one place the member tables of ETSI GS CIM 009
 /// v1.9.1 and the admission of directives are encoded.
-pub(crate) fn classify(kind: NgsiLdAttributeKind, key: &str) -> KeyClass {
+#[must_use]
+pub fn classify(kind: NgsiLdAttributeKind, key: &str) -> KeyClass {
     let directive = match key {
         "as" => Some(Directive::As),
         "geometry" => Some(Directive::Geometry),

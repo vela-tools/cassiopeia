@@ -10,6 +10,7 @@ use crate::{
         resolver::RECORD_VARIABLE,
         template_namespaces::TemplateNamespaces,
         template_origin::TemplateOrigin,
+        template_shape::{ShapePiece, TemplateShape},
     },
     template_location::TemplateLocation,
 };
@@ -41,53 +42,46 @@ const BOOLEAN_SEGMENTS: [&str; 4] = ["true", "True", "false", "False"];
 /// Compiles a template that resolves without the templating engine, or returns `None` when it needs
 /// Tera.
 ///
-/// A template resolves directly when it holds no `{%` tag and no `{#` comment, and every `{{` is
-/// closed by a `}}` around exactly one plain reference (see [`field_reference`]). Text outside the
-/// delimiters is literal, exactly as Tera emits it. Anything else, malformed templates included, is
-/// left to Tera, which either evaluates it or reports why it cannot. This is the one definition of
-/// the direct forms; classifying a template and splitting it are the same pass, so they cannot
-/// disagree.
+/// A template resolves directly when its shape (see [`TemplateShape`]) is a literal, one plain
+/// reference, or a composite of both; anything else, malformed templates included, is left to Tera,
+/// which either evaluates it or reports why it cannot.
 ///
 /// A plain reference keeps `source` and `location` as its origin, since a reading filter it applies
 /// can fail for one record, and reads its path under `namespaces`.
 pub(crate) fn compile(source: &TemplateSource, location: &TemplateLocation, namespaces: TemplateNamespaces) -> Option<CompiledTemplate> {
-    let text = source.as_str();
-    if text.contains("{%") || text.contains("{#") {
-        return None;
-    }
-
     // The compiled template outlives the mapping the source and its location are borrowed from.
     let origin = || TemplateOrigin::new(source.clone(), location.clone());
-    let mut parts = Vec::new();
-    let mut rest = text;
-    while let Some((literal, opened)) = rest.split_once("{{") {
-        let (body, closed) = opened.split_once("}}")?;
-        if !literal.is_empty() {
-            parts.push(TemplatePart::Static(literal.to_string()));
-        }
-        parts.push(TemplatePart::Dynamic(field_reference(body, namespaces)?));
-        rest = closed;
-    }
-    if !rest.is_empty() {
-        parts.push(TemplatePart::Static(rest.to_string()));
-    }
-
-    Some(match <[TemplatePart; 1]>::try_from(parts) {
-        Ok([TemplatePart::Static(literal)]) => CompiledTemplate::Static(literal),
-        Ok([TemplatePart::Dynamic(reference)]) => CompiledTemplate::Simple { reference, origin: origin() },
-        Err(parts) if parts.is_empty() => CompiledTemplate::Static(String::new()),
-        Err(parts) => CompiledTemplate::Composite { parts, origin: origin() },
+    Some(match TemplateShape::of(source, namespaces) {
+        TemplateShape::Literal(literal) => CompiledTemplate::Static(literal.to_owned()),
+        TemplateShape::Reference(reference) => CompiledTemplate::Simple {
+            reference: reference.into_reference(),
+            origin: origin(),
+        },
+        TemplateShape::Composite(pieces) => CompiledTemplate::Composite {
+            parts: pieces.into_iter().map(part).collect(),
+            origin: origin(),
+        },
+        TemplateShape::Engine => return None,
     })
 }
 
-/// Reads the body of one `{{ }}` as a plain reference, or returns `None` when it is any other
-/// expression.
+/// The part of a composite one piece of its shape compiles to.
+fn part(piece: ShapePiece<'_>) -> TemplatePart {
+    match piece {
+        ShapePiece::Literal(literal) => TemplatePart::Static(literal.to_owned()),
+        ShapePiece::Reference(reference) => TemplatePart::Dynamic(reference.into_reference()),
+    }
+}
+
+/// Reads the body of one `{{ }}` as a plain reference, with the text of its field path, or returns
+/// `None` when it is any other expression.
 ///
 /// A plain reference is a field path (see [`field_path`]) followed by any number of
 /// [`DirectFilter`]s, each written as `|` and the filter's name with no arguments, with the ASCII
 /// whitespace Tera skips around them: `code | ascii_id`, `codes|tokens`. The filters are read from
-/// the end of the body, so a `|` inside a quoted `this['a|b']` key is never taken for one.
-fn field_reference(body: &str, namespaces: TemplateNamespaces) -> Option<FieldReference> {
+/// the end of the body, so a `|` inside a quoted `this['a|b']` key is never taken for one. The path's
+/// text is written without the whitespace around it.
+pub(crate) fn field_reference(body: &str, namespaces: TemplateNamespaces) -> Option<(FieldReference, &str)> {
     let mut filters = Vec::new();
     let mut rest = body;
     while let Some((head, name)) = rest.rsplit_once('|')
@@ -98,7 +92,11 @@ fn field_reference(body: &str, namespaces: TemplateNamespaces) -> Option<FieldRe
     }
     filters.reverse();
 
-    Some(FieldReference::new(field_path(rest, namespaces)?, filters))
+    let path = field_path(rest, namespaces)?;
+    Some((
+        FieldReference::new(path, filters),
+        rest.trim_matches(|character: char| character.is_ascii_whitespace()),
+    ))
 }
 
 /// Reads a field path, or returns `None` when the text is any other expression.
@@ -169,7 +167,7 @@ mod tests {
 
     /// The plain reference a body holds, as text, or `None` when it is not a plain reference.
     fn reference(body: &str) -> Option<String> {
-        field_reference(body, TemplateNamespaces::V4).map(|reference| reference.to_string())
+        field_reference(body, TemplateNamespaces::V4).map(|(reference, _)| reference.to_string())
     }
 
     #[test]
@@ -257,10 +255,10 @@ mod tests {
     #[test]
     fn a_vars_key_on_this_reads_the_record_while_a_bare_vars_path_reads_the_run_variables() {
         assert_eq!(
-            field_reference("this['vars']", TemplateNamespaces::V4).unwrap().path().record_key(),
+            field_reference("this['vars']", TemplateNamespaces::V4).unwrap().0.path().record_key(),
             Some("vars")
         );
-        assert_eq!(field_reference("vars.network", TemplateNamespaces::V4).unwrap().path().record_key(), None);
+        assert_eq!(field_reference("vars.network", TemplateNamespaces::V4).unwrap().0.path().record_key(), None);
     }
 
     #[test]
@@ -418,23 +416,23 @@ mod tests {
     #[test]
     fn a_bar_inside_a_quoted_key_is_part_of_the_key() {
         assert_eq!(
-            field_reference("this['a|ascii_id']", TemplateNamespaces::V4).unwrap().path().as_str(),
+            field_reference("this['a|ascii_id']", TemplateNamespaces::V4).unwrap().0.path().as_str(),
             "a|ascii_id"
         );
 
-        let filtered = field_reference("this['a|b'] | tokens", TemplateNamespaces::V4).unwrap();
+        let filtered = field_reference("this['a|b'] | tokens", TemplateNamespaces::V4).unwrap().0;
         assert_eq!(filtered.path().as_str(), "a|b");
-        assert_eq!(filtered, field_reference("this['a|b']|tokens", TemplateNamespaces::V4).unwrap());
+        assert_eq!(filtered, field_reference("this['a|b']|tokens", TemplateNamespaces::V4).unwrap().0);
     }
 
     #[test]
     fn a_filtered_reference_holds_its_filters_in_written_order() {
-        let reference = field_reference("codes | tokens | ascii_id", TemplateNamespaces::V4).unwrap();
+        let reference = field_reference("codes | tokens | ascii_id", TemplateNamespaces::V4).unwrap().0;
 
         assert_eq!(reference.to_string(), "codes | tokens | ascii_id");
-        assert_ne!(reference, field_reference("codes | ascii_id | tokens", TemplateNamespaces::V4).unwrap());
+        assert_ne!(reference, field_reference("codes | ascii_id | tokens", TemplateNamespaces::V4).unwrap().0);
         assert_eq!(
-            field_reference("code | ascii_id", TemplateNamespaces::V4).unwrap().to_string(),
+            field_reference("code | ascii_id", TemplateNamespaces::V4).unwrap().0.to_string(),
             format!("code | {}", DirectFilter::AsciiId)
         );
     }

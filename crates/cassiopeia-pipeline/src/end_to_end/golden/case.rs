@@ -7,6 +7,7 @@ use cassiopeia_mapping::template::runner::TemplateRunner;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -83,6 +84,56 @@ impl GoldenCase {
     /// mappings declares an `observedAt`.
     pub(crate) const fn histories(&self) -> &'static [History] {
         self.histories
+    }
+
+    /// Every mapping path the case's manifest names, as it writes it, each once, in order.
+    pub(crate) fn mapping_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = Vec::new();
+        for input in self.document.get("inputs").and_then(Value::as_array).into_iter().flatten() {
+            let collections = input.get("mappings").and_then(Value::as_array).into_iter().flatten();
+            for mapping in input
+                .get("mapping")
+                .into_iter()
+                .chain(collections.filter_map(|collection| collection.get("mapping")))
+            {
+                if let Some(path) = mapping.as_str()
+                    && !paths.iter().any(|known| known == path)
+                {
+                    paths.push(path.to_owned());
+                }
+            }
+        }
+        paths
+    }
+
+    /// This case with every mapping path its manifest names that `mappings` holds replaced by the
+    /// path `mappings` gives for it.
+    pub(crate) fn with_mappings(&self, mappings: &BTreeMap<String, PathBuf>) -> GoldenCase {
+        // The case with replaced mappings owns a document of its own, apart from this case's.
+        let mut document = self.document.clone();
+        let replace = |mapping: &mut Value| {
+            if let Some(replacement) = mapping.as_str().and_then(|path| mappings.get(path)) {
+                *mapping = Value::String(replacement.display().to_string());
+            }
+        };
+        for input in document.get_mut("inputs").and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(mapping) = input.get_mut("mapping") {
+                replace(mapping);
+            }
+            for collection in input.get_mut("mappings").and_then(Value::as_array_mut).into_iter().flatten() {
+                if let Some(mapping) = collection.get_mut("mapping") {
+                    replace(mapping);
+                }
+            }
+        }
+        // The case with replaced mappings names and lives where this one does.
+        GoldenCase {
+            name: self.name.clone(),
+            directory: self.directory.clone(),
+            origin: self.origin.clone(),
+            document,
+            histories: self.histories,
+        }
     }
 
     /// The case's manifest, writing `view` as files into `directory`.

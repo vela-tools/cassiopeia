@@ -16,7 +16,7 @@ pub(crate) fn finding(ignored: &IgnoredKey) -> MappingFinding {
 }
 
 /// The declaration holding the key, the key, and what to do about it.
-fn cause(ignored: &IgnoredKey) -> String {
+pub(crate) fn cause(ignored: &IgnoredKey) -> String {
     let site = ignored.site();
     match ignored.kind() {
         IgnoredKeyKind::Unknown(key) => format!("{site} declares `{key}`, which it does not read: correct the key or remove it"),

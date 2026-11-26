@@ -2,7 +2,8 @@
 //!
 //! A v4 document is read into its own types, checked as v4 checks it, and lowered into the mapping
 //! model every pipeline stage runs (see [`read::read`]). Nothing outside this crate reads a v4 type,
-//! except the mapping wizard, which still builds v4 documents.
+//! except the mapping wizard, which still builds v4 documents. A v4 document is migrated to mapping
+//! format v5 through the same lowering (see [`migration::migrate::migrate`]).
 //!
 //! Exists for mapping format v4 only, and is removed with it.
 
@@ -19,6 +20,7 @@ mod ignored_keys;
 pub mod instance_placement;
 mod lowering;
 pub mod mapping;
+pub mod migration;
 pub mod read;
 mod reserved_names;
 pub mod scope;
