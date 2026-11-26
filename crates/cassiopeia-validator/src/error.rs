@@ -1,10 +1,10 @@
-use crate::schema_violations::SchemaViolations;
+use crate::{schema_location::SchemaLocation, schema_violations::SchemaViolations};
 use cassiopeia_common::error::io::IoError;
 use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, error::NgsiLdError, ngsi_ld_uri::NgsiLdUri};
 use jsonschema::ValidationError;
 use serde_json::Error as JsonError;
 use simd_json::Error as SimdJsonError;
-use std::{path::PathBuf, result};
+use std::{path::PathBuf, result, sync::Arc};
 use thiserror::Error;
 
 /// Failures raised while validating an entity against its JSON Schema.
@@ -42,16 +42,18 @@ pub enum ValidatorError {
         entity_type: EntityTypes,
     },
 
-    /// The entity failed schema validation.
+    /// The entity failed one of its schemas.
     ///
-    /// The message is one line naming the entity and its first violation; the structured list is
-    /// carried alongside for anything that wants to report more than a line.
-    #[error("Entity {entity_id} of type '{entity_type}' does not conform to its schema: {violations}")]
+    /// The message is one line naming the entity, the schema and its first violation; the structured
+    /// list is carried alongside for anything that wants to report more than a line.
+    #[error("Entity {entity_id} of type '{entity_type}' does not conform to {}: {violations}", schema.phrase())]
     ValidationFailed {
         /// The entity that failed validation.
         entity_id: NgsiLdUri,
         /// Its type.
         entity_type: EntityTypes,
+        /// The schema it failed, shared with the check that found the failure.
+        schema: Arc<SchemaLocation>,
         /// How it broke the schema.
         violations: SchemaViolations,
     },
@@ -101,12 +103,12 @@ pub type Result<T> = result::Result<T, ValidatorError>;
 
 #[cfg(test)]
 mod tests {
-    use crate::{error::ValidatorError, schema_violations::SchemaViolations};
+    use crate::{error::ValidatorError, schema_location::SchemaLocation, schema_violations::SchemaViolations};
     use cassiopeia_common::error::io::{IoAction, IoError};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::{entity::name::NameBuf, qualified_data_model::QualifiedDataModel};
     use jsonschema::Validator;
     use serde_json::json;
-    use std::{io::Error as StdIoError, path::PathBuf};
+    use std::{io::Error as StdIoError, path::PathBuf, str::FromStr, sync::Arc};
 
     #[test]
     fn an_io_failure_is_wrapped_transparently() {
@@ -120,19 +122,37 @@ mod tests {
         assert!(error.to_string().contains("Sensor.json"));
     }
 
-    #[test]
-    fn a_validation_failure_names_the_entity_the_type_and_its_first_violation() {
+    /// The failure of the entity `urn:ngsi-ld:Sensor:1` against `schema`, lacking two members.
+    fn failure(schema: SchemaLocation) -> ValidatorError {
+        let schema = Arc::new(schema);
         let validator = Validator::new(&json!({"type": "object", "required": ["temperature", "id"]})).unwrap();
-        let error = ValidatorError::ValidationFailed {
+        ValidatorError::ValidationFailed {
             entity_id: "urn:ngsi-ld:Sensor:1".parse().unwrap(),
             entity_type: NameBuf::new("Sensor").unwrap().into(),
+            schema,
             violations: SchemaViolations::collect(&validator, &json!({})),
-        };
-        let message = error.to_string();
+        }
+    }
+
+    #[test]
+    fn a_validation_failure_names_the_entity_the_type_and_its_first_violation() {
+        let message = failure(SchemaLocation::Folder(PathBuf::from("/schemas/Sensor.json"))).to_string();
 
         assert!(message.contains("urn:ngsi-ld:Sensor:1"));
         assert!(message.contains("Sensor"));
+        assert!(message.contains("the schema at '/schemas/Sensor.json'"), "{message}");
         assert!(message.contains('2'));
         assert!(!message.contains('\n'));
+    }
+
+    #[test]
+    fn a_validation_failure_against_the_schema_of_a_model_names_the_model() {
+        let message = failure(SchemaLocation::Model {
+            model: QualifiedDataModel::from_str("dataModel.Device/Sensor").unwrap(),
+            path: PathBuf::from("/schemas/dataModel.Device/Sensor.json"),
+        })
+        .to_string();
+
+        assert!(message.contains("does not conform to the schema of 'dataModel.Device/Sensor'"), "{message}");
     }
 }

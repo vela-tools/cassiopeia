@@ -1,16 +1,19 @@
 //! Validation stage for the Cassiopeia pipeline.
 //!
-//! Checks NGSI-LD entities against JSON Schema definitions, one schema per entity type. Schemas are
-//! loaded from disk on first use and cached for the lifetime of the validator, and an entity type
-//! with no schema file yields [`SchemaVerdict::Absent`](schema_verdict::SchemaVerdict) (validation
-//! is opt-in per type). The [`SchemaValidator`](schema_validator::SchemaValidator) is the standard
+//! Checks NGSI-LD entities against JSON Schema definitions: one schema per Smart Data Model an
+//! entity follows, the custom schema its type requested, or the schema named after its type. Schemas
+//! are loaded from disk on first use and cached for the lifetime of the validator, and a schema file
+//! that does not exist yields [`SchemaVerdict::Absent`](schema_verdict::SchemaVerdict) (validation is
+//! opt-in). The [`SchemaValidator`](schema_validator::SchemaValidator) is the standard
 //! implementation, backed by the [`jsonschema`] crate.
 
 pub mod carried_members;
+mod entity_check;
 pub mod error;
 pub mod report;
 pub mod required_members;
 pub mod retriever;
+pub mod schema_check;
 pub mod schema_file;
 pub mod schema_location;
 pub mod schema_validator;
@@ -41,7 +44,6 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let validator = SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: directory.path().to_path_buf(),
-            repositories: HashMap::new(),
             custom_schemas: HashMap::new(),
             representation: NgsiLdRepresentation::Normalized,
         });

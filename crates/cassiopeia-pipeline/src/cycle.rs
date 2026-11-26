@@ -27,14 +27,10 @@ use cassiopeia_mapping::{
     template::runner::TemplateRunner,
     value_type_agreement::check_value_types,
 };
-use cassiopeia_ngsi_ld::{
-    data_model::DataModelRepository,
-    entity::{context::ContextSource, entity_types::EntityTypes},
-};
+use cassiopeia_ngsi_ld::entity::context::ContextSource;
 use cassiopeia_value_type_expansion::value_type_expander::ValueTypeExpander;
 use indexmap::IndexMap;
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -80,18 +76,6 @@ impl Pipeline {
         let fragment_resolver = self.create_resolver(template_resolver.clone())?;
         let writer = self.create_writer(context)?;
 
-        // Each qualified data model tells the validator which repository subdirectory holds its
-        // schema, so a catalog schema at `<folder>/<repository>/<Type>.json` is found rather than
-        // only a flat file at the folder root.
-        let repositories: HashMap<EntityTypes, DataModelRepository> = compiled
-            .values()
-            .flat_map(|loaded| loaded.mapping.own_entities())
-            .filter_map(|template| {
-                let repository = template.data_model().as_ref()?.repository()?;
-                Some((template.entity_type().clone(), repository.clone()))
-            })
-            .collect();
-
         // Custom schemas are resolved once here: a remote source is downloaded to a temp file whose
         // directory `resolved_schemas` owns. That binding is held until after `run_phase2` returns so
         // the temp files outlive the validator's lazy, first-use schema compilation.
@@ -102,7 +86,7 @@ impl Pipeline {
             &self.config.default_user_agent,
             self.context.shutdown,
         )?;
-        let validator = self.create_validator(repositories, resolved_schemas.by_type);
+        let validator = self.create_validator(resolved_schemas.by_type);
 
         // One cancellation source per cycle is shared by all pipeline stages; it reads the
         // process-lifetime shutdown flag set by the signal handler.

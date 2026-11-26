@@ -164,7 +164,7 @@ The `context` setting controls how Cassiopeia obtains the JSON-LD context used b
 | Value | Meaning |
 | --- | --- |
 | `none` | Do not attach an `@context`. |
-| `default` | Resolve the context URL from the local Smart Data Models catalog for the mapped data model. |
+| `default` | Resolve each entity's context from the local Smart Data Models catalog: the context published for each data model its entity template follows. An entity of a template that follows no model gets none. |
 | A remote URL | Use that URL as the context. |
 | A local path | Read `@context` from the local JSON-LD file. |
 
@@ -178,7 +178,9 @@ output: {
 }
 ~~~
 
-You can also select the context mode at input level when different inputs need different contexts. Cassiopeia resolves the effective context per entity type when a run uses multiple mappings or overrides.
+You can also select the context mode at input level when different inputs need different contexts. Cassiopeia resolves the context of each entity template under the mode of its input. When every template resolves to the same context, every entity is written with it; otherwise each entity is written with the context of its own template, so two templates of one type that follow different data models, such as `dataModel.Building/Building` and `dataModel.S4BLDG/Building`, are each written with their own model's context.
+
+In the `default` mode, a template that follows one data model is written with the context the catalog publishes for that model's repository, and a template that follows several is written with an array of their contexts, in the order it declares the models and each once (ETSI GS CIM 009 v1.9.1 clause 4.4). A model the catalog publishes no context for adds none. A mapping names the models a template follows with `dataModel` (see [Bind a Smart Data Model](mapping.md#bind-a-smart-data-model)).
 
 ### Local context files
 

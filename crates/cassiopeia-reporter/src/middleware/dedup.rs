@@ -132,6 +132,7 @@ mod tests {
         diagnostic_builder::DiagnosticBuilder,
         entity_template_name::EntityTemplateName,
         reason::Reason,
+        schema_label::SchemaLabel,
         severity::Severity,
     };
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
@@ -307,6 +308,34 @@ mod tests {
         assert_eq!(
             *harness.headlines.lock(),
             ["Attribute `flight[1].code` dropped", "Attribute `models[2].code` dropped"]
+        );
+    }
+
+    /// The warning that the entities of the type `Building` do not conform to the schema `schema`.
+    fn nonconformant_buildings(schema: &str) -> Diagnostic {
+        DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Schema(SchemaCode::Nonconformant),
+            format!("'Building' entities do not conform to the schema of '{schema}'"),
+        )
+        .with_context(ContextField::Schema(SchemaLabel::new(schema)))
+        .build()
+    }
+
+    #[test]
+    fn the_same_warning_about_two_schemas_renders_once_per_schema() {
+        let harness = harness();
+
+        harness.dedup.report(&nonconformant_buildings("dataModel.Building/Building"));
+        harness.dedup.report(&nonconformant_buildings("dataModel.S4BLDG/Building"));
+        harness.dedup.report(&nonconformant_buildings("dataModel.Building/Building"));
+
+        assert_eq!(
+            *harness.headlines.lock(),
+            [
+                "'Building' entities do not conform to the schema of 'dataModel.Building/Building'",
+                "'Building' entities do not conform to the schema of 'dataModel.S4BLDG/Building'"
+            ]
         );
     }
 

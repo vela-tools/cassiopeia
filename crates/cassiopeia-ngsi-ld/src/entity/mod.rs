@@ -20,14 +20,17 @@ pub mod type_name;
 pub mod validation;
 pub mod value_type;
 
-use crate::entity::{
-    attribute::Attributes,
-    context::NgsiLdContext,
-    entity_types::EntityTypes,
-    error::Result as NgsiLdResult,
-    ngsi_ld_uri::NgsiLdUri,
-    representation::{DisplayStr, JsonLayout, NgsiLdSerializable, ReprAdapter, SerializeRepr, qualifiers::serialize_expires_at},
-    scope::NgsiLdScope,
+use crate::{
+    data_models::DataModels,
+    entity::{
+        attribute::Attributes,
+        context::NgsiLdContext,
+        entity_types::EntityTypes,
+        error::Result as NgsiLdResult,
+        ngsi_ld_uri::NgsiLdUri,
+        representation::{DisplayStr, JsonLayout, NgsiLdSerializable, ReprAdapter, SerializeRepr, qualifiers::serialize_expires_at},
+        scope::NgsiLdScope,
+    },
 };
 use cassiopeia_common::representation::NgsiLdRepresentation;
 use chrono::{DateTime, Utc};
@@ -69,6 +72,12 @@ pub struct NgsiLdEntity {
     #[serde(flatten)]
     #[builder(default)]
     pub attributes: Attributes,
+    /// The Smart Data Models the entity follows, which select the schemas it is checked against and
+    /// the `@context` it is written with. They are Cassiopeia's own record of the entity template the
+    /// entity came from, never a member of the entity, so no representation writes them.
+    #[serde(skip)]
+    #[builder(default)]
+    pub data_models: DataModels,
 }
 
 impl NgsiLdEntity {

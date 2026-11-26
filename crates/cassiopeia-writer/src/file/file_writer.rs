@@ -135,7 +135,7 @@ impl FileWriter {
         framing: FileFraming,
         capacity_hint: usize,
     ) -> Result<PreparedEntity> {
-        if let Some(context) = context.resolve(&entity.entity_type) {
+        if let Some(context) = context.resolve(&entity.entity_type, &entity.data_models) {
             entity.context = Some(context.clone());
         }
 

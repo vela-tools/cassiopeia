@@ -154,12 +154,14 @@ mod tests {
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_manifest::output::validation_mode::ValidationMode;
     use cassiopeia_ngsi_ld::{
+        data_models::DataModels,
         entity::{
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty},
             name::NameBuf,
             ngsi_ld_uri::NgsiLdUri,
         },
+        qualified_data_model::QualifiedDataModel,
         value::types::Value,
     };
     use cassiopeia_reporter::{backend::noop::NoopReporter, reporter::Reporter};
@@ -174,8 +176,9 @@ mod tests {
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{collections::HashMap, fs, num::NonZeroUsize, sync::Arc};
+    use std::{collections::HashMap, fs, num::NonZeroUsize, str::FromStr, sync::Arc};
     use temp_dir::TempDir;
+    use vec1::vec1;
 
     static NOOP: NoopReporter = NoopReporter::new();
 
@@ -231,18 +234,27 @@ mod tests {
         }
     }
 
-    /// Lets `entities` through a validator whose `TropicalCyclone` schema requires `maxSustainedWind`
-    /// and `location`, as a series run does, each carrying the members it lacks.
+    /// Lets `entities`, following the model `dataModel.Weather/TropicalCyclone`, through a validator
+    /// whose schema of the model requires `maxSustainedWind` and `location`, as a series run does,
+    /// each carrying the members it lacks.
     fn checked(entities: Vec<NgsiLdEntity>) -> Vec<RecordEntity> {
+        let models = DataModels::from(vec1![QualifiedDataModel::from_str("dataModel.Weather/TropicalCyclone").unwrap()]);
+        let entities: Vec<NgsiLdEntity> = entities
+            .into_iter()
+            .map(|mut entity| {
+                entity.data_models = models.clone();
+                entity
+            })
+            .collect();
         let schemas = TempDir::new().unwrap();
+        fs::create_dir(schemas.path().join("dataModel.Weather")).unwrap();
         fs::write(
-            schemas.path().join("TropicalCyclone.json"),
+            schemas.path().join("dataModel.Weather/TropicalCyclone.json"),
             r#"{"type": "object", "properties": {"maxSustainedWind": {"type": "number"}}, "required": ["id", "type", "maxSustainedWind", "location"]}"#,
         )
         .unwrap();
         let validator = SchemaValidator::new(SchemaValidatorConfig {
             schemas_folder: schemas.path().to_path_buf(),
-            repositories: HashMap::new(),
             custom_schemas: HashMap::new(),
             representation: NgsiLdRepresentation::Simplified,
         });
@@ -449,7 +461,7 @@ mod tests {
             assert_eq!(
                 error_message(&run.output),
                 [
-                    r#"Entity urn:ngsi-ld:TropicalCyclone:A of type 'TropicalCyclone' does not conform to its schema: 1 violation(s), first at '': "location" is a required property"#
+                    r#"Entity urn:ngsi-ld:TropicalCyclone:A of type 'TropicalCyclone' does not conform to the schema of 'dataModel.Weather/TropicalCyclone': 1 violation(s), first at '': "location" is a required property"#
                 ],
                 "{mode:?}"
             );
@@ -481,7 +493,7 @@ mod tests {
         assert_eq!(diagnostics[0].occurrences, 1);
         assert_eq!(
             diagnostics[0].headline,
-            "1 'TropicalCyclone' entities do not conform to their schema (first: urn:ngsi-ld:TropicalCyclone:A)"
+            "1 'TropicalCyclone' entities do not conform to the schema of 'dataModel.Weather/TropicalCyclone' (first: urn:ngsi-ld:TropicalCyclone:A)"
         );
     }
 

@@ -164,8 +164,9 @@ mod tests {
     use cassiopeia_ir::payload_origin::PayloadOrigin;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_profiler::error::ProfilerError;
+    use cassiopeia_validator::schema_location::SchemaLocation;
     use pretty_assertions::assert_eq;
-    use std::path::PathBuf;
+    use std::{path::PathBuf, sync::Arc};
 
     #[test]
     fn a_stage_panic_is_a_run_failure() {
@@ -207,6 +208,7 @@ mod tests {
         let error = PipelineError::ValidationSchemaMissing {
             entity_id: "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap(),
             entity_type: NameBuf::new("Sensor").unwrap().into(),
+            schema: Arc::new(SchemaLocation::Folder(PathBuf::from("/schemas/Sensor.json"))),
         };
 
         assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Schema(SchemaCode::Absent));

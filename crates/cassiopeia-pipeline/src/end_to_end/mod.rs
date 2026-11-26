@@ -1,3 +1,4 @@
+mod data_models;
 mod data_stream_extents;
 mod dataset_ids;
 mod entity_links;

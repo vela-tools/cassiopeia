@@ -64,6 +64,7 @@ mod tests {
         detail::Detail,
         diagnostic_identity::DiagnosticIdentity,
         entity_template_name::EntityTemplateName,
+        schema_label::SchemaLabel,
         severity::Severity,
     };
     use http::StatusCode;
@@ -127,6 +128,15 @@ mod tests {
 
         assert_ne!(flight, models);
         assert_eq!(flight, rejection(vec![template("flight"), status()], Vec::new()));
+    }
+
+    #[test]
+    fn a_differing_schema_is_a_different_identity() {
+        let schema = |label: &str| ContextField::Schema(SchemaLabel::new(label));
+        let building = rejection(vec![status(), schema("dataModel.Building/Building")], Vec::new());
+        let saref = rejection(vec![status(), schema("dataModel.S4BLDG/Building")], Vec::new());
+
+        assert_ne!(building, saref);
     }
 
     #[test]

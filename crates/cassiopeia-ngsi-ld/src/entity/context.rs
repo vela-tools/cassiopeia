@@ -1,4 +1,7 @@
-use crate::entity::{context_document_error::ContextDocumentError, entity_types::EntityTypes};
+use crate::{
+    data_models::DataModels,
+    entity::{context_document_error::ContextDocumentError, entity_types::EntityTypes},
+};
 use jsonld_syntax::{Context, ContextEntry, TryFromJson, Value as JsonLdValue, context::Definition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -104,31 +107,40 @@ pub enum ContextSource {
     None,
     /// A single context applied to every entity.
     Static(NgsiLdContext),
-    /// A context per entity type, keyed by the types an entity carries.
-    PerEntityType(HashMap<EntityTypes, NgsiLdContext>),
+    /// A context per entity template, keyed by the types its entities carry and then by the data
+    /// models they follow, since two templates of one type may follow different models.
+    PerTypeAndModels(HashMap<EntityTypes, HashMap<DataModels, NgsiLdContext>>),
 }
 
 impl ContextSource {
-    /// Looks up the context for a given entity type.
+    /// Looks up the context for an entity of `entity_type` following `data_models`.
     #[must_use]
-    pub fn resolve(&self, entity_type: &EntityTypes) -> Option<&NgsiLdContext> {
+    pub fn resolve(&self, entity_type: &EntityTypes, data_models: &DataModels) -> Option<&NgsiLdContext> {
         match self {
             ContextSource::None => None,
             ContextSource::Static(context) => Some(context),
-            ContextSource::PerEntityType(map) => map.get(entity_type),
+            ContextSource::PerTypeAndModels(map) => map.get(entity_type)?.get(data_models),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::{
-        context::{NgsiLdContext, NgsiLdContextEntry},
-        context_document_error::ContextDocumentError,
+    use crate::{
+        data_models::DataModels,
+        entity::{
+            context::{ContextSource, NgsiLdContext, NgsiLdContextEntry},
+            context_document_error::ContextDocumentError,
+            entity_types::EntityTypes,
+            name::NameBuf,
+        },
+        qualified_data_model::QualifiedDataModel,
     };
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
+    use std::{collections::HashMap, str::FromStr};
     use url::Url;
+    use vec1::vec1;
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
@@ -137,6 +149,40 @@ mod tests {
     fn read_and_write_back(document: &JsonValue) -> JsonValue {
         let context = NgsiLdContext::from_document(&document.to_string()).unwrap();
         serde_json::to_value(&context).unwrap()
+    }
+
+    fn building() -> EntityTypes {
+        EntityTypes::from(NameBuf::new("Building").unwrap())
+    }
+
+    fn following(model: &str) -> DataModels {
+        DataModels::from(vec1![QualifiedDataModel::from_str(model).unwrap()])
+    }
+
+    #[test]
+    fn two_templates_of_one_type_following_different_models_resolve_their_own_contexts() {
+        let fiware = NgsiLdContext::remote(url("https://example.org/building.jsonld"));
+        let saref = NgsiLdContext::remote(url("https://example.org/s4bldg.jsonld"));
+        let source = ContextSource::PerTypeAndModels(HashMap::from([(
+            building(),
+            HashMap::from([
+                (following("dataModel.Building/Building"), fiware.clone()),
+                (following("dataModel.S4BLDG/Building"), saref.clone()),
+            ]),
+        )]));
+
+        assert_eq!(source.resolve(&building(), &following("dataModel.Building/Building")), Some(&fiware));
+        assert_eq!(source.resolve(&building(), &following("dataModel.S4BLDG/Building")), Some(&saref));
+        assert_eq!(source.resolve(&building(), &DataModels::default()), None);
+    }
+
+    #[test]
+    fn a_static_context_ignores_the_type_and_the_models() {
+        let context = NgsiLdContext::remote(url("https://example.org/ctx.jsonld"));
+        let source = ContextSource::Static(context.clone());
+
+        assert_eq!(source.resolve(&building(), &following("dataModel.Building/Building")), Some(&context));
+        assert_eq!(source.resolve(&building(), &DataModels::default()), Some(&context));
     }
 
     #[test]

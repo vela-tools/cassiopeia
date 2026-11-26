@@ -7,6 +7,7 @@
 //! so a key that fits none of them refuses the document rather than loading without effect.
 
 mod attribute_reader;
+mod data_models_reader;
 mod document_reader;
 mod entity_reader;
 mod geometry_reader;

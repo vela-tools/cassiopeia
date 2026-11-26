@@ -267,6 +267,7 @@ mod parity_tests {
     use cassiopeia_common::{file_framing::FileFraming, representation::NgsiLdRepresentation};
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ngsi_ld::{
+        data_models::DataModels,
         entity::{
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty, relationship::NgsiLdRelationship},
@@ -346,6 +347,7 @@ mod parity_tests {
             scope: None,
             expires_at: None,
             attributes,
+            data_models: DataModels::default(),
         }
     }
 

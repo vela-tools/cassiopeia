@@ -11,10 +11,10 @@ use cassiopeia_resolver::{entity_store::error::EntityStoreError, error::Resolver
 use cassiopeia_sensorthings::{read_kind::ReadKind, service_root::ServiceRoot};
 use cassiopeia_sensorthings_cursor::cursor_store_error::CursorStoreError;
 use cassiopeia_transformer::error::TransformationError;
-use cassiopeia_validator::error::ValidatorError;
+use cassiopeia_validator::{error::ValidatorError, schema_location::SchemaLocation};
 use cassiopeia_value_type_expansion::error::ExpansionError;
 use cassiopeia_writer::error::WriterError;
-use std::{io, path::PathBuf, result};
+use std::{io, path::PathBuf, result, sync::Arc};
 use thiserror::Error;
 use url::Url;
 
@@ -74,14 +74,16 @@ pub enum PipelineError {
     #[error(transparent)]
     Validation(#[from] ValidatorError),
 
-    /// An entity type had no schema file under the strict validation mode, which forbids made-up
-    /// data models.
-    #[error("No schema found for entity {entity_id} of type '{entity_type}' under strict validation")]
+    /// A schema an entity is checked against had no file under the strict validation mode, which
+    /// forbids made-up data models.
+    #[error("No schema found for entity {entity_id} of type '{entity_type}' under strict validation: {} does not exist", schema.phrase())]
     ValidationSchemaMissing {
-        /// The entity whose type had no schema.
+        /// The entity whose schema was absent.
         entity_id: NgsiLdUri,
-        /// The entity type whose schema was absent.
+        /// Its type.
         entity_type: EntityTypes,
+        /// The schema that was absent, shared with the check that found it absent.
+        schema: Arc<SchemaLocation>,
     },
 
     /// A series temporal representation was configured against a Context Broker whose operation is not

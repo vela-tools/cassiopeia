@@ -123,6 +123,18 @@ pub enum NgsiLdError {
         rejected: Box<str>,
     },
 
+    /// A Smart Data Model was named without the repository that publishes it.
+    ///
+    /// The rejected text is kept as-is, for the reason [`NgsiLdError::InvalidAttributeName`] keeps
+    /// its own.
+    #[error(
+        "'{rejected}' names no Smart Data Models repository: a qualified data model is written '<repository>/<name>', such as 'dataModel.Weather/WeatherObserved'"
+    )]
+    UnqualifiedDataModel {
+        /// The value that was rejected.
+        rejected: Box<str>,
+    },
+
     /// An entity or attribute could not be serialized to JSON.
     #[error("The entity or attribute could not be serialized to JSON")]
     SerializationError(#[from] serde_json::Error),

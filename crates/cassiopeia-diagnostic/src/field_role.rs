@@ -27,6 +27,7 @@ impl ContextField {
             | ContextFieldKind::ProblemType
             | ContextFieldKind::EntityType
             | ContextFieldKind::EntityTemplate
+            | ContextFieldKind::Schema
             | ContextFieldKind::Attribute
             | ContextFieldKind::InstancePath
             | ContextFieldKind::SchemaPath
@@ -55,6 +56,7 @@ mod tests {
         field_role::FieldRole,
         json_pointer::JsonPointer,
         schema_keyword::SchemaKeyword,
+        schema_label::SchemaLabel,
         unit_text::UnitText,
     };
     use cassiopeia_common::{captured_body::CapturedBody, input::Input, masked_url::MaskedUrl};
@@ -75,6 +77,7 @@ mod tests {
             ContextField::ProblemType("about:blank".parse().unwrap()),
             ContextField::EntityType(NameBuf::new("AirQualityObserved").unwrap().into()),
             ContextField::EntityTemplate(EntityTemplateName::new("flight")),
+            ContextField::Schema(SchemaLabel::new("dataModel.Environment/AirQualityObserved")),
             ContextField::Attribute(AttributePath::top_level(NameBuf::new("dateObserved").unwrap())),
             ContextField::InstancePath(JsonPointer::new("/dateObserved")),
             ContextField::SchemaPath(JsonPointer::new("/properties/dateObserved/format")),

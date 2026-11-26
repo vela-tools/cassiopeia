@@ -12,7 +12,7 @@ use crate::{
     template::{CompiledTemplate, binding_reads::BindingReads, uri::compiled_uri_template::CompiledUriTemplate},
 };
 use cassiopeia_ngsi_ld::{
-    data_model::DataModel,
+    data_models::DataModels,
     entity::{entity_types::EntityTypes, name::NameBuf},
 };
 use getset::Getters;
@@ -32,9 +32,9 @@ pub struct CompiledEntityTemplate {
     id: CompiledUriTemplate,
     /// The entity's type or types, written exactly as declared.
     entity_type: EntityTypes,
-    /// The Smart Data Model the entity follows, which selects its schema and `@context`; a custom
-    /// type follows none.
-    data_model: Option<DataModel>,
+    /// The Smart Data Models the entity follows, in declaration order, which select its schemas and
+    /// `@context`; a custom type follows none.
+    data_models: DataModels,
     /// The `scope`.
     scope: Option<CompiledScope>,
     /// The entity `expiresAt` template.

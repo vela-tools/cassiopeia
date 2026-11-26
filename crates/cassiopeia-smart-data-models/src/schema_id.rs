@@ -1,4 +1,4 @@
-use cassiopeia_ngsi_ld::{data_model::DataModel, entity::error::NgsiLdError};
+use cassiopeia_ngsi_ld::{entity::error::NgsiLdError, qualified_data_model::QualifiedDataModel};
 use derive_more::Display;
 use lazy_regex::regex_is_match;
 use serde_with::{DeserializeFromStr, SerializeDisplay};
@@ -113,16 +113,14 @@ impl SchemaId {
     }
 }
 
-impl TryFrom<&DataModel> for SchemaId {
+impl TryFrom<&QualifiedDataModel> for SchemaId {
     type Error = SchemaIdError;
 
-    fn try_from(model: &DataModel) -> Result<SchemaId, Self::Error> {
-        let name = SchemaName::new(model.entity_type().as_str())?;
-
-        match model.repository() {
-            Some(repository) => Ok(SchemaId::in_repository(SchemaName::new(repository.as_str())?, name)),
-            None => Ok(SchemaId::shared(name)),
-        }
+    fn try_from(model: &QualifiedDataModel) -> Result<SchemaId, Self::Error> {
+        Ok(SchemaId::in_repository(
+            SchemaName::new(model.repository().as_str())?,
+            SchemaName::new(model.name().as_str())?,
+        ))
     }
 }
 
@@ -140,7 +138,7 @@ impl FromStr for SchemaId {
 #[cfg(test)]
 mod tests {
     use crate::schema_id::{SchemaId, SchemaName};
-    use cassiopeia_ngsi_ld::data_model::DataModel;
+    use cassiopeia_ngsi_ld::qualified_data_model::QualifiedDataModel;
     use pretty_assertions::assert_eq;
     use std::str::FromStr;
 
@@ -180,11 +178,12 @@ mod tests {
     }
 
     #[test]
-    fn a_data_model_converts_to_the_identifier_of_its_schema() {
-        let model = DataModel::from_str("dataModel.Weather/WeatherObserved").unwrap();
+    fn a_qualified_data_model_converts_to_the_identifier_of_its_schema() {
+        let model = QualifiedDataModel::from_str("dataModel.UrbanMobility/GtfsStop").unwrap();
         let id = SchemaId::try_from(&model).unwrap();
 
-        assert_eq!(id.to_string(), "dataModel.Weather/WeatherObserved");
+        assert_eq!(id.repository().map(SchemaName::as_str), Some("dataModel.UrbanMobility"));
+        assert_eq!(id.to_string(), "dataModel.UrbanMobility/GtfsStop");
     }
 
     #[test]

@@ -1,0 +1,54 @@
+use crate::reader::Reader;
+use cassiopeia_mapping::{
+    error::Result,
+    refusal::{declaration_path::DeclarationPath, refusal_reason::RefusalReason},
+};
+use cassiopeia_ngsi_ld::{data_models::DataModels, entity::error::NgsiLdError, qualified_data_model::QualifiedDataModel};
+use serde_json::Value as JsonValue;
+use std::str::FromStr;
+use vec1::Vec1;
+
+/// Reads the `dataModel` at `path`: one qualified Smart Data Model identifier, or an array of them,
+/// in the order the entity template follows them. An attribute declaration in its place is refused,
+/// since no attribute takes the name of a directive.
+///
+/// # Errors
+/// Returns [`MappingError::Refused`](cassiopeia_mapping::error::MappingError::Refused) for an
+/// object, a value that is no text, an identifier without a repository, a malformed one, a model
+/// named twice, and an empty array.
+pub(crate) fn read_data_models(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue) -> Result<DataModels> {
+    let models = match value {
+        JsonValue::Array(items) => {
+            let mut models: Vec<QualifiedDataModel> = Vec::with_capacity(items.len());
+            for (index, item) in items.into_iter().enumerate() {
+                let item_path = path.element(index);
+                let model = read_data_model(reader, &item_path, item)?;
+                if models.contains(&model) {
+                    return Err(reader.refuse(&item_path, RefusalReason::RepeatedDataModel { model }));
+                }
+                models.push(model);
+            }
+            models
+        }
+        JsonValue::Object(_) => return Err(reader.refuse(path, RefusalReason::EntityDirectiveName)),
+        single @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_)) => {
+            vec![read_data_model(reader, path, single)?]
+        }
+    };
+    Vec1::try_from_vec(models)
+        .map(DataModels::from)
+        .map_err(|_| reader.refuse(path, RefusalReason::EmptyDataModels))
+}
+
+/// The one qualified data model at `path`.
+fn read_data_model(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue) -> Result<QualifiedDataModel> {
+    let text = reader.text(path, value)?;
+    QualifiedDataModel::from_str(&text).map_err(|source| {
+        let reason = if let NgsiLdError::UnqualifiedDataModel { .. } = source {
+            RefusalReason::UnqualifiedDataModel
+        } else {
+            RefusalReason::InvalidDataModel(source)
+        };
+        reader.refuse(path, reason)
+    })
+}

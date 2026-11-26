@@ -21,10 +21,11 @@ mod tests {
     };
     use cassiopeia_mapping_v5::read::{compile, read};
     use cassiopeia_ngsi_ld::{
-        entity::{attribute::NgsiLdAttributeKind, reserved_member::ReservedName},
+        entity::{attribute::NgsiLdAttributeKind, reserved_member::ReservedName, type_name::TypeName},
         value::types::TemporalValueType,
     };
     use pretty_assertions::assert_eq;
+    use serde_json::{Value as JsonValue, json};
     use std::path::Path;
 
     /// `document` read as `m.json5`.
@@ -35,6 +36,22 @@ mod tests {
     /// A document of one entity template `s` declaring `attributes`, a JSON5 object's members.
     fn entity(attributes: &str) -> String {
         format!(r#"{{ version: "v5", entities: {{ s: {{ id: "urn:ngsi-ld:T:1", type: "T", {attributes} }} }} }}"#)
+    }
+
+    /// A document of one entity template `s` declaring `members`, a JSON5 object's members, beside its
+    /// `id`.
+    fn modelled(members: &str) -> String {
+        format!(r#"{{ version: "v5", entities: {{ s: {{ id: "urn:ngsi-ld:T:1", {members} }} }} }}"#)
+    }
+
+    /// The types and the data models the one entity template of `document` loads with.
+    fn types_and_models(document: &str) -> (JsonValue, Vec<String>) {
+        let document = loaded(document).unwrap();
+        let template = &document.entities()[0];
+        (
+            serde_json::to_value(template.entity_type()).unwrap(),
+            template.data_models().iter().map(ToString::to_string).collect(),
+        )
     }
 
     /// The path and the reason `document` is refused for.
@@ -153,6 +170,108 @@ mod tests {
             assert_eq!(path, format!("`s.{name}`"));
             assert!(matches!(reason, RefusalReason::EntityDirectiveName), "{name}");
         }
+    }
+
+    #[test]
+    fn a_template_declaring_neither_a_type_nor_a_data_model_is_refused_for_its_missing_type() {
+        let (path, reason) = refusal(&modelled(""));
+
+        assert_eq!(path, "`s`");
+        assert!(matches!(reason, RefusalReason::MissingEntityMember { member: "type" }), "{reason:?}");
+    }
+
+    #[test]
+    fn a_data_model_without_a_type_gives_the_entity_the_type_of_the_model() {
+        assert_eq!(
+            types_and_models(&modelled(r#"dataModel: "dataModel.UrbanMobility/GtfsStop""#)),
+            (json!("GtfsStop"), vec!["dataModel.UrbanMobility/GtfsStop".to_owned()])
+        );
+    }
+
+    #[test]
+    fn several_data_models_without_a_type_give_the_entity_the_types_of_the_models_in_order() {
+        assert_eq!(
+            types_and_models(&modelled(
+                r#"dataModel: ["dataModel.Building/Building", "dataModel.PointOfInterest/PointOfInterest"]"#
+            )),
+            (
+                json!(["Building", "PointOfInterest"]),
+                vec!["dataModel.Building/Building".to_owned(), "dataModel.PointOfInterest/PointOfInterest".to_owned()]
+            )
+        );
+    }
+
+    #[test]
+    fn a_declared_type_naming_the_model_by_its_name_or_its_iri_is_kept_as_declared() {
+        for (declared, written) in [
+            (r#""WeatherObserved""#, json!("WeatherObserved")),
+            (
+                r#""https://smartdatamodels.org/dataModel.Weather/WeatherObserved""#,
+                json!("https://smartdatamodels.org/dataModel.Weather/WeatherObserved"),
+            ),
+            (r#"["Station", "WeatherObserved"]"#, json!(["Station", "WeatherObserved"])),
+        ] {
+            let document = loaded(&modelled(&format!(r#"type: {declared}, dataModel: "dataModel.Weather/WeatherObserved""#))).unwrap();
+            let template = &document.entities()[0];
+
+            assert_eq!(serde_json::to_value(template.entity_type()).unwrap(), written, "{declared}");
+            assert_eq!(template.data_models().iter().count(), 1, "{declared}");
+        }
+        let iri = loaded(&modelled(
+            r#"type: "https://smartdatamodels.org/dataModel.Weather/WeatherObserved", dataModel: "dataModel.Weather/WeatherObserved""#,
+        ))
+        .unwrap();
+        assert!(matches!(iri.entities()[0].entity_type().first(), TypeName::Iri(_)));
+    }
+
+    #[test]
+    fn a_declared_type_naming_no_type_of_a_data_model_is_refused_naming_the_types_that_would() {
+        let (path, reason) = refusal(&modelled(r#"type: "Station", dataModel: "dataModel.Weather/WeatherObserved""#));
+
+        assert_eq!(path, "`s.type`");
+        assert!(matches!(reason, RefusalReason::TypeOmitsDataModel { .. }), "{reason:?}");
+        let message = reason.to_string();
+        assert!(message.contains("`WeatherObserved`"), "{message}");
+        assert!(message.contains("`https://smartdatamodels.org/dataModel.Weather/WeatherObserved`"), "{message}");
+    }
+
+    #[test]
+    fn a_data_model_without_a_repository_is_refused_naming_the_qualified_form() {
+        let (path, reason) = refusal(&modelled(r#"dataModel: "WeatherObserved""#));
+
+        assert_eq!(path, "`s.dataModel`");
+        assert!(matches!(reason, RefusalReason::UnqualifiedDataModel), "{reason:?}");
+        assert!(reason.to_string().contains("`dataModel.<Repository>/<Type>`"), "{reason}");
+    }
+
+    #[test]
+    fn a_data_model_no_downloaded_catalog_publishes_loads() {
+        assert_eq!(
+            types_and_models(&modelled(r#"dataModel: "dataModel.Nope/Gauge""#)),
+            (json!("Gauge"), vec!["dataModel.Nope/Gauge".to_owned()])
+        );
+    }
+
+    #[test]
+    fn an_empty_a_repeated_a_non_text_and_a_malformed_data_model_are_refused() {
+        let (path, reason) = refusal(&modelled("dataModel: []"));
+        assert_eq!(path, "`s.dataModel`");
+        assert!(matches!(reason, RefusalReason::EmptyDataModels), "{reason:?}");
+
+        let (path, reason) = refusal(&modelled(r#"dataModel: ["dataModel.Building/Building", "dataModel.Building/Building"]"#));
+        assert_eq!(path, "`s.dataModel[2]`");
+        assert!(
+            matches!(&reason, RefusalReason::RepeatedDataModel { model } if model.to_string() == "dataModel.Building/Building"),
+            "{reason:?}"
+        );
+
+        let (path, reason) = refusal(&modelled("dataModel: 7"));
+        assert_eq!(path, "`s.dataModel`");
+        assert!(matches!(reason, RefusalReason::NotText { found: JsonShape::Number }), "{reason:?}");
+
+        let (path, reason) = refusal(&modelled(r#"dataModel: "dataModel.9x/Y""#));
+        assert_eq!(path, "`s.dataModel`");
+        assert!(matches!(reason, RefusalReason::InvalidDataModel(_)), "{reason:?}");
     }
 
     #[test]

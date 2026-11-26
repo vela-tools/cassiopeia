@@ -12,6 +12,7 @@ mod tests {
     };
     use cassiopeia_mapping_v5::read::compile;
     use cassiopeia_ngsi_ld::{
+        data_models::DataModels,
         entity::{attribute::NgsiLdAttributeKind, context::ContextSource, entity_types::EntityTypes, name::NameBuf},
         value::types::TemporalValueType,
     };
@@ -28,7 +29,10 @@ mod tests {
     /// `attributes` checked against a `@context` that maps the term `Due` to the core `DateTime`.
     fn checked_with_due(attributes: &str) -> Result<(), MappingError> {
         let context = serde_json::from_value(json!({ "Due": "https://uri.etsi.org/ngsi-ld/DateTime" })).unwrap();
-        let contexts = ContextSource::PerEntityType(HashMap::from([(EntityTypes::from(NameBuf::new("Alert").unwrap()), context)]));
+        let contexts = ContextSource::PerTypeAndModels(HashMap::from([(
+            EntityTypes::from(NameBuf::new("Alert").unwrap()),
+            HashMap::from([(DataModels::default(), context)]),
+        )]));
         let expander = ValueTypeExpander::new(&UserAgent::from("test".to_owned())).unwrap();
         check_value_types(&mapping(attributes), &expander, &contexts)
     }
