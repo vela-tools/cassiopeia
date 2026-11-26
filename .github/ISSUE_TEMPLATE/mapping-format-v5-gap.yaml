@@ -1,0 +1,40 @@
+name: Mapping format v5 gap
+description: Something a mapping in format v4 relies on that mapping format v5 cannot express.
+labels: [feature, area:mapping, track:mapping-v5]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not use this form to report a security vulnerability. Follow the [Cassiopeia security policy](https://github.com/vela-tools/cassiopeia/security/policy) instead.
+
+        Mapping format v4 is removed only once no gap report is open. Run `cassiopeia mapping migrate` on the mapping first: it converts a format v4 mapping into format v5 and lists anything it does not convert exactly.
+  - type: textarea
+    id: mapping
+    attributes:
+      label: The v4 mapping
+      description: The format v4 mapping, or the excerpt of it that format v5 cannot express. Remove credentials, tokens and private data first.
+      render: json5
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: The `mapping migrate` report
+      description: What `cassiopeia mapping migrate` printed for the mapping, its report included.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+      description: What the mapping does with your source data that format v5 cannot, and what the entities it writes have to hold.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true

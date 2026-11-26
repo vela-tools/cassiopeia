@@ -4,7 +4,7 @@ A mapping answers one question: what should one input record become? It is a JSO
 
 A mapping does not describe where the input comes from or where the output goes. Run one directly from the command line, or put it in a manifest when you want to repeat or schedule the work. The manifest is optional, but it packages the mapping with its inputs and run settings.
 
-This page describes mapping format v5, which a document declaring `version: "v5"` is read as. A document declaring `version: "v4"` is read as format v4, which [Write a mapping in format v4](mapping-v4.md) describes; one run can mix mappings of both formats. `cassiopeia mapping migrate` converts a format v4 mapping into format v5; see [Migrate a mapping to format v5](mapping-migration.md).
+This page describes mapping format v5, which a document declaring `version: "v5"` is read as. A document declaring `version: "v4"` is read as format v4, which [Write a mapping in format v4](mapping-v4.md) describes; one run can mix mappings of both formats. `cassiopeia mapping migrate` converts a format v4 mapping into format v5; see [Migrate a mapping to format v5](mapping-migration.md). Format v4 is deprecated; see [Mapping format support](mapping-format-support.md).
 
 ## Start with the result
 

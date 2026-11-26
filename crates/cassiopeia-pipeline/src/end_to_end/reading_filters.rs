@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunInput, RunOutcome, STORES, run_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, RunOutcome, STORES, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use cassiopeia_common::store_kind::StoreKind;
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
 use pretty_assertions::assert_eq;
@@ -57,7 +60,7 @@ fn values_read_through_reading_filters_are_written_as_their_transformations_read
         assert_eq!(gate["tags"]["value"], r#"["a"]"#, "{store:?}");
         let dropped = outcome.coded(DiagnosticCode::Extractor(ExtractorCode::NullDropped));
         assert_eq!(dropped.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
-        assert_eq!(outcome.warnings, 1, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -91,7 +94,7 @@ fn a_value_a_reading_filter_refuses_drops_its_attribute_under_the_readers_code_q
             outcome.coded(DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable)).is_empty(),
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 3, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 3 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -114,7 +117,7 @@ fn a_plain_reference_read_through_a_reading_filter_over_a_missing_null_or_empty_
             }
             assert_eq!(gate["state"]["value"], "open", "{store:?}");
         }
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -164,6 +167,6 @@ fn as_json_as_string_and_a_reading_filter_inside_tera_are_read_end_to_end() {
         let json = outcome.coded(DiagnosticCode::Extractor(ExtractorCode::JsonTextUnreadable));
         assert_eq!(json.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert!(json[0].causes.iter().any(|cause| cause == "`{oops` is not JSON"), "{store:?}: {:?}", json[0]);
-        assert_eq!(outcome.warnings, 2, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 2 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }

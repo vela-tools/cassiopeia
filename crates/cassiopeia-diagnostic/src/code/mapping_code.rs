@@ -1,6 +1,6 @@
 use strum::{Display, EnumCount, EnumIter};
 
-/// Why a key a mapping document declares has no effect, found when the mapping loads.
+/// What loading a mapping document finds that does not stop the run.
 ///
 /// Each code names the mapping format it belongs to, since what a key means, and whether it means
 /// anything, is fixed by that format.
@@ -15,6 +15,11 @@ pub enum MappingCode {
     /// that no entity is written from.
     #[strum(serialize = "v4-key-without-effect")]
     V4KeyWithoutEffect,
+    /// A mapping document is written in mapping format v4, which a later release removes.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
+    #[strum(serialize = "format-deprecated")]
+    FormatDeprecated,
 }
 
 #[cfg(test)]
@@ -23,11 +28,12 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn each_reason_a_mapping_key_has_no_effect_renders_its_own_code() {
+    fn each_mapping_code_renders_its_own_token() {
         assert_eq!(DiagnosticCode::Mapping(MappingCode::V4UnknownKey).to_string(), "mapping-v4-unknown-key");
         assert_eq!(
             DiagnosticCode::Mapping(MappingCode::V4KeyWithoutEffect).to_string(),
             "mapping-v4-key-without-effect"
         );
+        assert_eq!(DiagnosticCode::Mapping(MappingCode::FormatDeprecated).to_string(), "mapping-format-deprecated");
     }
 }

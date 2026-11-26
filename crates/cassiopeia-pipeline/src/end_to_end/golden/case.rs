@@ -160,5 +160,5 @@ fn mappings_declare_observed_at(manifest: &Path) -> bool {
             MappingBinding::Single { mapping } => vec![mapping.as_path()],
             MappingBinding::Collections { mappings } => mappings.iter().map(|collection| collection.mapping().as_path()).collect(),
         })
-        .any(|mapping| load_mapping(mapping, &mut runner).is_ok_and(|(mapping, _)| mapping.is_temporal()))
+        .any(|mapping| load_mapping(mapping, &mut runner).is_ok_and(|loaded| loaded.mapping.is_temporal()))
 }

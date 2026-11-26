@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunInput, RunOutcome, STORES, entity_ids, run_csv_end_to_end, run_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, RunOutcome, STORES, entity_ids, run_csv_end_to_end, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -48,7 +51,7 @@ fn an_unreadable_integer_is_dropped_with_a_warning_naming_the_attribute_and_the_
         assert_eq!(unreadable.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert_eq!(unreadable[0].headline, "Attribute `count` dropped: `abc` is not an integer", "{store:?}");
         assert_eq!(unreadable[0].occurrences, 1, "{store:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -88,7 +91,7 @@ fn a_language_property_with_one_source_reads_its_map_by_default() {
             "{store:?}"
         );
         assert_eq!(rijks["name"]["languageMap"], json!({ "nl": "Rijksmuseum" }), "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -134,7 +137,7 @@ fn a_json_property_under_object_keeps_the_nulls_its_source_holds() {
             assert_eq!(device["raw"]["json"], json!({ "maybe": null, "k": 1 }), "{store}");
             assert_eq!(device["params"]["value"], json!({ "k": 1 }), "{store}");
             assert_eq!(outcome.coded(DiagnosticCode::Extractor(ExtractorCode::NullDropped)).len(), 1, "{store}");
-            assert_eq!(outcome.warnings, 1, "{store}: {:?}", outcome.diagnostics);
+            assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store}: {:?}", outcome.diagnostics);
         },
     );
 }
@@ -156,7 +159,7 @@ fn a_property_whose_object_holds_only_nulls_is_dropped_with_a_warning() {
                 "{store}"
             );
             assert!(outcome.coded(DiagnosticCode::Extractor(ExtractorCode::NullDropped)).is_empty(), "{store}");
-            assert_eq!(outcome.warnings, 1, "{store}: {:?}", outcome.diagnostics);
+            assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store}: {:?}", outcome.diagnostics);
         },
     );
 }
@@ -170,7 +173,7 @@ fn a_json_property_built_from_mappings_keeps_a_member_s_null() {
 
             assert_eq!(device["payload"]["type"], "JsonProperty", "{store}: {device:?}");
             assert_eq!(device["payload"]["json"], json!({ "info": { "x": null } }), "{store}");
-            assert_eq!(outcome.warnings, 0, "{store}: {:?}", outcome.diagnostics);
+            assert_eq!(outcome.warnings, V4_DEPRECATION, "{store}: {:?}", outcome.diagnostics);
         },
     );
 }
@@ -201,7 +204,7 @@ E1,"{""source"":""aodb"",""rev"":3}"
             json!({ "type": "JsonProperty", "json": { "source": "aodb", "rev": 3 } }),
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -222,7 +225,7 @@ fn a_json_property_with_no_transformation_drops_csv_text_that_is_no_payload_unde
         let unreadable = outcome.coded(DiagnosticCode::Extractor(ExtractorCode::JsonTextUnreadable));
         assert_eq!(unreadable.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert_eq!(unreadable[0].occurrences, 1, "{store:?}");
-        assert_eq!(outcome.warnings, 2, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 2 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -253,7 +256,7 @@ fn a_list_property_under_integer_types_each_item() {
         let route = entity(&outcome.entities, "urn:ngsi-ld:Route:a");
         assert_eq!(route["codes"]["type"], "ListProperty", "{store:?}: {route:?}");
         assert_eq!(route["codes"]["valueList"], json!([1, 2]), "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -277,7 +280,7 @@ fn a_list_property_with_an_unreadable_item_is_dropped_with_a_warning() {
         let unreadable = outcome.coded(DiagnosticCode::Extractor(ExtractorCode::NumberUnreadable));
         assert_eq!(unreadable.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert_eq!(unreadable[0].headline, "Attribute `codes` dropped: `x` is not an integer", "{store:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -309,7 +312,7 @@ fn a_property_under_geometry_keeps_a_geometry_collection() {
         let site = entity(&outcome.entities, "urn:ngsi-ld:Site:a");
         assert_eq!(site["shape"]["type"], "Property", "{store:?}: {site:?}");
         assert_eq!(site["shape"]["value"], collection, "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -350,7 +353,7 @@ fn a_vocab_property_writes_its_iri_normalized() {
 
             assert_eq!(building["level"]["type"], "VocabProperty", "{store}: {building:?}");
             assert_eq!(building["level"]["vocab"], "https://example.org/x", "{store}");
-            assert_eq!(outcome.warnings, 0, "{store}: {:?}", outcome.diagnostics);
+            assert_eq!(outcome.warnings, V4_DEPRECATION, "{store}: {:?}", outcome.diagnostics);
         },
     );
 }
@@ -363,7 +366,7 @@ fn a_property_under_urn_writes_the_normalized_urn() {
             let building = entity(&outcome.entities, "urn:ngsi-ld:Building:a");
 
             assert_eq!(building["reference"]["value"], "urn:ngsi-ld:Building:B-12", "{store}: {building:?}");
-            assert_eq!(outcome.warnings, 0, "{store}: {:?}", outcome.diagnostics);
+            assert_eq!(outcome.warnings, V4_DEPRECATION, "{store}: {:?}", outcome.diagnostics);
         },
     );
 }
@@ -430,7 +433,7 @@ fn splitting_text_into_a_list_leaves_out_its_empty_pieces_and_blank_text_gives_n
         let split = entity(&outcome.entities, "urn:ngsi-ld:Thing:D");
         assert_eq!(split["codes"]["valueList"], json!(["BS", "IN"]), "{store:?}");
         assert_eq!(split["tags"]["value"], json!(["BS", "IN"]), "{store:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -481,6 +484,6 @@ fn a_list_source_whose_fields_are_all_absent_gives_no_attribute_while_a_partial_
         for thing in [full, partial, empty] {
             assert_eq!(thing["kind"]["value"], "fixed site", "{store:?}");
         }
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }

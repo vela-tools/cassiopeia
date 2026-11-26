@@ -1,5 +1,6 @@
 use crate::end_to_end::{
     harness::{RunOutcome, RunSchemas, STORES, attempt_file_end_to_end, entity_ids},
+    mapping_format_deprecation::FORMAT_DEPRECATED,
     sensorthings::{entity, fixture},
 };
 use cassiopeia_common::store_kind::StoreKind;
@@ -62,7 +63,7 @@ fn a_station_last_reported_at_the_end_of_its_data_stream_s_phenomenon_time() {
             "{store:?}"
         );
         assert_eq!(entity(&outcome, UNREPORTED).get("dateLastValueReported"), None, "{store:?}");
-        assert!(outcome.diagnostics.is_empty(), "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.codes(), [FORMAT_DEPRECATED], "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -85,6 +86,6 @@ fn a_frost_snapshot_recorded_before_the_members_were_read_gives_each_station_its
                 "{store:?} {station}"
             );
         }
-        assert!(outcome.diagnostics.is_empty(), "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.codes(), [FORMAT_DEPRECATED], "{store:?}: {:?}", outcome.diagnostics);
     }
 }

@@ -12,9 +12,9 @@ pub(crate) enum CycleOrder {
 /// Which cycle of a run starts first, so the work a run does once, whatever its schedule, is done
 /// by that cycle alone.
 ///
-/// A run warns about the keys its mappings declare without effect once, and makes its check for the
-/// `MultiDatastreams` its SensorThings inputs read none of once, so a scheduled run asks each of its
-/// servers at most once. Every cycle loads its mappings and builds its collectors anew, so the run
+/// A run warns about the mappings it reads in a deprecated mapping format and about the keys its
+/// mappings declare without effect once, and makes its check for the `MultiDatastreams` its
+/// SensorThings inputs read none of once, so a scheduled run asks each of its servers at most once. Every cycle loads its mappings and builds its collectors anew, so the run
 /// keeps this beside its cursor stores.
 #[derive(Debug, Default)]
 pub(crate) struct FirstCycle {

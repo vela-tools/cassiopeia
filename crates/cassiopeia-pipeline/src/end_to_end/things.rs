@@ -1,5 +1,6 @@
 use crate::end_to_end::{
     harness::{RunSchemas, STORES, attempt_declared_end_to_end, entity_ids},
+    mapping_format_deprecation::FORMAT_DEPRECATED,
     sensorthings::{entity, fixture},
 };
 use cassiopeia_diagnostic::code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode};
@@ -86,7 +87,7 @@ fn a_station_without_data_streams_is_written_beside_the_stations_with_readings()
                 "{store:?} {id}"
             );
         }
-        assert!(outcome.diagnostics.is_empty(), "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.codes(), [FORMAT_DEPRECATED], "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 

@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunInput, STORES, entity_ids, run_csv_end_to_end, run_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, STORES, entity_ids, run_csv_end_to_end, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode};
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -31,7 +34,7 @@ fn a_relationship_whose_source_template_fails_is_left_out_with_a_warning_and_the
         assert!(beta.get("refRoad").is_none(), "{store:?}: {beta:?}");
         let alpha = outcome.entities.iter().find(|entity| entity["id"] == "urn:ngsi-ld:Thing:A").unwrap();
         assert_eq!(alpha["refRoad"]["object"], "urn:ngsi-ld:Road:r1", "{store:?}: {alpha:?}");
-        assert_eq!(outcome.warnings, 1, "{store:?}");
+        assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -63,7 +66,7 @@ fn a_list_relationship_is_written_with_each_target_as_an_object_member_in_the_no
             })],
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -132,6 +135,6 @@ fn each_entity_of_a_record_is_written_on_its_own_when_another_entity_of_the_reco
         assert_eq!(illegal_scope.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert!(illegal_scope[0].headline.contains("/Graz Mitte"), "{store:?}: {}", illegal_scope[0].headline);
         assert_eq!(illegal_scope[0].occurrences, 1, "{store:?}");
-        assert_eq!(outcome.warnings, 2, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 2 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }

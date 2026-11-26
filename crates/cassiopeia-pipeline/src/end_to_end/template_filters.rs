@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunInput, RunOutcome, STORES, entity_ids, run_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, RunOutcome, STORES, entity_ids, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use cassiopeia_common::store_kind::StoreKind;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -51,7 +54,7 @@ fn a_list_property_read_through_tokens_writes_one_item_per_code() {
             json!({ "type": "ListProperty", "valueList": ["744", "777", "320"] }),
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -65,7 +68,7 @@ fn a_dataset_id_read_through_ascii_id_writes_the_cleaned_name() {
             "urn:ngsi-ld:Dataset:MunchenHbf",
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
 
@@ -100,6 +103,6 @@ fn a_missing_null_or_empty_field_read_through_tokens_or_ascii_id_gives_nothing_w
             assert!(station["temperature"].get("value").is_some(), "{store:?}: {station:?}");
             assert!(station["temperature"].get("datasetId").is_none(), "{store:?}: {station:?}");
         }
-        assert_eq!(outcome.warnings, 0, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }

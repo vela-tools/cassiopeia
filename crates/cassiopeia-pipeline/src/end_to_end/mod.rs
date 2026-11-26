@@ -15,6 +15,7 @@ mod inputs_sharing_a_mapping;
 mod json_collections;
 mod local_contexts;
 mod locations;
+mod mapping_format_deprecation;
 mod mapping_keys;
 mod mapping_migration;
 mod mapping_v5;

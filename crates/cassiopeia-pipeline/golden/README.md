@@ -16,7 +16,7 @@ The snapshot test writes each case once per view: the current state and, when an
 | --- | --- |
 | `current-normalized.snap`, `current-concise.snap`, `current-simplified.snap` | Every entity the current-state run wrote, file by file in the order of their names. |
 | `series-normalized.snap`, `series-concise.snap`, `series-simplified.snap` | Every entity the series run wrote, for a case whose mappings declare an `observedAt`. |
-| `current-diagnostics.snap`, `series-diagnostics.snap` | The failure that ended the run, if it failed, and every diagnostic it reported, with its code, its count and its message, ordered by code and message. `schema-absent` is left out, since a case declares no schema. |
+| `current-diagnostics.snap`, `series-diagnostics.snap` | The failure that ended the run, if it failed, and every diagnostic it reported, with its code, its count and its message, ordered by code and message. `schema-absent` is left out, since a case declares no schema, and so is `mapping-format-deprecated`, since every case reads a format v4 mapping. |
 
 Folders a message names are written as `[case]`, the case's directory, and `[run]`, the run's temporary folder.
 

@@ -1,5 +1,6 @@
 use crate::end_to_end::{
     harness::{RunOutcome, RunSchemas, STORES, attempt_file_end_to_end, entity_ids},
+    mapping_format_deprecation::FORMAT_DEPRECATED,
     sensorthings::{entity, fixture},
 };
 use cassiopeia_common::store_kind::StoreKind;
@@ -47,6 +48,6 @@ fn each_station_is_placed_at_its_geojson_location_and_addressed_by_its_first_loc
             "{store:?}"
         );
         assert_eq!(kanaaldijk["address"]["value"], json!({"streetAddress": "Kanaaldijk 5, Helmond"}), "{store:?}");
-        assert!(outcome.diagnostics.is_empty(), "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.codes(), [FORMAT_DEPRECATED], "{store:?}: {:?}", outcome.diagnostics);
     }
 }

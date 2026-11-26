@@ -1182,6 +1182,7 @@ dependencies = [
  "memory-stats",
  "mockito",
  "pretty_assertions",
+ "semver",
  "serde",
  "serde_json",
  "serde_json5",

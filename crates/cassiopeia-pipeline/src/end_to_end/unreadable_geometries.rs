@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunInput, RunOutcome, STORES, entity_ids, run_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, RunOutcome, STORES, entity_ids, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use cassiopeia_common::store_kind::StoreKind;
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
 use pretty_assertions::assert_eq;
@@ -63,7 +66,7 @@ fn a_geo_property_over_a_value_that_is_no_geometry_is_dropped_with_a_warning_nam
             ],
             "{store:?}"
         );
-        assert_eq!(outcome.warnings, 4, "{store:?}");
+        assert_eq!(outcome.warnings, 4 + V4_DEPRECATION, "{store:?}");
     }
 }
 
@@ -85,6 +88,6 @@ fn a_geo_property_over_a_missing_null_or_blank_value_is_absent_without_a_warning
         }
         assert_eq!(entity["temperature"]["value"], "20", "{store:?} {record}: {entity:?}");
         assert!(entity["temperature"].get("where").is_none(), "{store:?} {record}: {entity:?}");
-        assert_eq!(outcome.warnings, 0, "{store:?} {record}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?} {record}: {:?}", outcome.diagnostics);
     }
 }

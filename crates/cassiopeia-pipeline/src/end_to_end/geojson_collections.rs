@@ -1,4 +1,7 @@
-use crate::end_to_end::harness::{RunBinding, RunInput, STORES, entity_ids, run_end_to_end};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, STORES, entity_ids, run_end_to_end},
+    mapping_format_deprecation::V4_DEPRECATION,
+};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -54,6 +57,6 @@ fn a_feature_reads_the_observation_time_its_feature_collection_states_once() {
         for entity in &outcome.entities {
             assert_eq!(entity["temperature"]["observedAt"], "2026-10-25T07:50:00Z", "{store:?}: {entity:?}");
         }
-        assert_eq!(outcome.warnings, 0, "{store:?}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}");
     }
 }
