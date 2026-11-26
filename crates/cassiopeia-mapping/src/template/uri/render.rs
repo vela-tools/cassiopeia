@@ -55,22 +55,10 @@ impl TemplateResolver {
         }
     }
 
-    /// Renders a URI template in a list position into the URIs it names, in order: a whole
-    /// expression whose value is an array names one URI per item, a missing, null or empty item none;
-    /// any other template the one URI, or none, [`resolve_uri`](Self::resolve_uri) gives.
-    ///
-    /// # Errors
-    /// Returns the errors of [`resolve_uri`](Self::resolve_uri), for the first item that fails.
-    pub fn resolve_uri_list(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Vec<NgsiLdUri>, UriFailure> {
-        self.resolve_uri_text_list(template, input)?
-            .into_iter()
-            .map(|text| Ok(NgsiLdUri::parse(text)?))
-            .collect()
-    }
-
-    /// Renders a URI template in a list position into the texts it assembles, as
-    /// [`resolve_uri_list`](Self::resolve_uri_list) does, without validating them as URIs (see
-    /// [`resolve_uri_text`](Self::resolve_uri_text)).
+    /// Renders a URI template in a list position into the texts it assembles, in order, without
+    /// validating them as URIs: a whole expression whose value is an array gives one text per item, a
+    /// missing, null or empty item none; any other template the one text, or none,
+    /// [`resolve_uri_text`](Self::resolve_uri_text) gives.
     ///
     /// # Errors
     /// Returns the errors of [`resolve_uri_text`](Self::resolve_uri_text), for the first item that

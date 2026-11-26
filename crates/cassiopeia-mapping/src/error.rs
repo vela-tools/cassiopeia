@@ -57,8 +57,9 @@ pub enum MappingError {
     /// A template in the mapping cannot be compiled, so no record could ever render it.
     #[error("The {location} cannot be compiled")]
     UncompilableTemplate {
-        /// Where the template is declared: the document and the declaration within it.
-        location: TemplateLocation,
+        /// Where the template is declared: the document and the declaration within it. Boxed, as the
+        /// source is, so this variant does not enlarge every `Result` carrying the error.
+        location: Box<TemplateLocation>,
         /// The compilation failure, naming the template and what to change, and chaining Tera's own
         /// report where Tera refused it. Boxed so this variant does not enlarge every `Result`
         /// carrying the error past the large-error threshold.
@@ -70,8 +71,9 @@ pub enum MappingError {
     /// every record would be skipped for it.
     #[error("The {location} can never be an entity's scope")]
     UnwritableScope {
-        /// Where the literal scope is declared: the document and the `scope` member within it.
-        location: TemplateLocation,
+        /// Where the literal scope is declared: the document and the `scope` member within it. Boxed
+        /// so this variant does not enlarge every `Result` carrying the error.
+        location: Box<TemplateLocation>,
         /// Why the literal cannot be an entity's scope.
         #[source]
         source: NgsiLdError,
@@ -284,6 +286,8 @@ pub enum MappingError {
     ///
     /// A `DateTime`, `Date` or `Time` value has to be in the form ETSI GS CIM 009 v1.9.1 clause 4.6.3
     /// gives it, which only the matching transformation guarantees.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[error(
         "Attribute `{attribute}` declares `valueType: \"{value_type}\"`, which names a `{named}`, but its value is not read as one; add `transformation: \"{needed}\"`"
     )]
@@ -298,6 +302,40 @@ pub enum MappingError {
         named: TemporalValueType,
         /// The transformation that reads a value as that data type.
         needed: Transformation,
+    },
+
+    /// A mapping format v5 `valueType` names a time value data type in a spelling the mapping does
+    /// not read its value as one by.
+    ///
+    /// A mapping format v5 value is read as a time when its `valueType` is written as the core term,
+    /// the `ngsi-ld:` compact IRI, or the core IRI, which the mapping knows when it loads; another
+    /// spelling that the `@context` expands to the same IRI is found only when the run starts.
+    #[error(
+        "Attribute `{attribute}` declares `valueType: \"{value_type}\"`, which names a `{named}`, but its value is read as a `{named}` only when the valueType is written `{named}`, `ngsi-ld:{named}` or `https://uri.etsi.org/ngsi-ld/{named}`"
+    )]
+    TimeValueTypeSpelling {
+        /// Where the attribute sits, from its top-level attribute down.
+        attribute: AttributePath,
+        /// The value type as declared, boxed as in the other value type refusals.
+        value_type: Box<ValueType>,
+        /// The time value data type it names.
+        named: TemporalValueType,
+    },
+
+    /// A mapping format v5 `valueType` names a time value data type on an attribute whose type holds
+    /// no such value.
+    #[error(
+        "Attribute `{attribute}` declares `valueType: \"{value_type}\"`, which names a `{named}`, but a `{kind}` does not hold one; only a `Property` or a `ListProperty` reads its value as one"
+    )]
+    TimeValueTypeNotHeld {
+        /// Where the attribute sits, from its top-level attribute down.
+        attribute: AttributePath,
+        /// The value type as declared, boxed as in the other value type refusals.
+        value_type: Box<ValueType>,
+        /// The time value data type it names.
+        named: TemporalValueType,
+        /// The attribute's type.
+        kind: NgsiLdAttributeKind,
     },
 
     /// A `LanguageProperty` declares a `valueType` other than `langString`.
@@ -334,10 +372,11 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::{
         error::Error,
-        io,
+        io::Error as StdIoError,
         path::{Path, PathBuf},
         sync::Arc,
     };
+    use tera::Error as TeraError;
 
     fn temperature() -> TemplateLocation {
         TemplateLocation::new(
@@ -349,10 +388,10 @@ mod tests {
     #[test]
     fn an_uncompilable_template_names_the_document_and_the_site_and_chains_the_template() {
         let error = MappingError::UncompilableTemplate {
-            location: temperature(),
+            location: Box::new(temperature()),
             source: Box::new(TemplateCompileError::Syntax {
                 template: TemplateSource::new("{{ t | upper "),
-                source: EngineReport::unlocated(tera::Error::message("Unexpected end of input")),
+                source: EngineReport::unlocated(TeraError::message("Unexpected end of input")),
             }),
         };
 
@@ -371,7 +410,7 @@ mod tests {
     #[test]
     fn an_ambiguous_hyphen_is_reported_under_the_template_headline_with_the_hint_as_its_cause() {
         let error = MappingError::UncompilableTemplate {
-            location: temperature(),
+            location: Box::new(temperature()),
             source: Box::new(TemplateCompileError::AmbiguousHyphen {
                 template: TemplateSource::new("{{ station-id }}"),
                 reference: ambiguous_hyphen("{{ station-id }}").unwrap(),
@@ -387,7 +426,7 @@ mod tests {
     #[test]
     fn an_unwritable_scope_names_the_document_and_chains_why_the_literal_is_no_scope() {
         let error = MappingError::UnwritableScope {
-            location: TemplateLocation::new(Arc::from(Path::new("/maps/thing.json5")), TemplateSite::Scope),
+            location: Box::new(TemplateLocation::new(Arc::from(Path::new("/maps/thing.json5")), TemplateSite::Scope)),
             source: NgsiLdError::NullScope,
         };
 
@@ -401,7 +440,7 @@ mod tests {
     #[test]
     fn an_io_failure_is_wrapped_transparently() {
         let io = IoError::FileOperation {
-            source: io::Error::other("boom"),
+            source: StdIoError::other("boom"),
             path: PathBuf::from("/maps/sensor.json5"),
             action: IoAction::Read,
         };

@@ -16,3 +16,4 @@ pub mod value_admission;
 pub mod value_read;
 pub mod value_reader;
 pub mod value_refusal;
+pub mod vocab_value;

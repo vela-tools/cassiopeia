@@ -136,7 +136,7 @@ mod tests {
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use cassiopeia_validator::report::ValidationReportEntry;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Value as JsonValue, json};
     use std::fs;
     use temp_dir::TempDir;
 
@@ -174,7 +174,7 @@ mod tests {
         let written: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(written.get("totalEntities"), Some(&json!(4)));
         assert_eq!(written.get("failedEntities"), Some(&json!(1)));
-        assert_eq!(written.get("failures").and_then(serde_json::Value::as_array).map(Vec::len), Some(1));
+        assert_eq!(written.get("failures").and_then(JsonValue::as_array).map(Vec::len), Some(1));
     }
 
     #[test]

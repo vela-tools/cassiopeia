@@ -184,6 +184,7 @@ impl RecordExpansion<'_> {
                 IdError::Absent {
                     // The error owns the type name past the record it was met on.
                     entity_type: template.entity_type().clone(),
+                    namespaces: template.id().namespaces(),
                 }
                 .into(),
             )),

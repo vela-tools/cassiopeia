@@ -381,3 +381,57 @@ fn the_objects_of_several_records_are_joined_and_text_is_never_split_implicitly(
         );
     }
 }
+
+/// A forecast of two models, each instance measured by its own sensor, with a relationship whose
+/// objects come from a list.
+const MEASURED: &str = r#"{
+    version: "v5",
+    entities: {
+        forecast: {
+            id: "urn:ngsi-ld:Forecast:{{ id }}",
+            type: "Forecast",
+            temperature: [
+                {
+                    value: "{{ a }}",
+                    datasetId: "urn:ngsi-ld:D:a",
+                    measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Sensor:{{ sa }}" },
+                },
+                {
+                    value: "{{ b }}",
+                    datasetId: "urn:ngsi-ld:D:b",
+                    measuredBy: { type: "Relationship", object: ["urn:ngsi-ld:Sensor:{{ sb }}", "urn:ngsi-ld:Sensor:{{ sc }}"] },
+                },
+            ],
+            zones: { type: "Relationship", object: ["{{ zones }}", "urn:ngsi-ld:Zone:{{ extra }}"] },
+            spot: { type: "GeoProperty", value: { type: "Point", coordinates: ["{{ lon }}", "{{ lat }}"] } },
+        },
+    },
+}"#;
+
+#[test]
+fn a_relationship_nested_beneath_an_instance_names_that_instance_s_objects_and_lists_give_one_object_per_item() {
+    let records = json!([{
+        "id": "1", "a": 1, "b": 2, "sa": "A", "sb": "B", "sc": "C",
+        "zones": ["urn:ngsi-ld:Zone:1", "urn:ngsi-ld:Zone:2"], "extra": "3", "lat": "48.2",
+    }]);
+    for outcome in run(MEASURED, &records, &["Forecast"], r#", representation: "concise""#) {
+        let forecast = entity(&outcome, "urn:ngsi-ld:Forecast:1");
+        assert_eq!(
+            forecast["temperature"],
+            json!([
+                { "value": 1, "datasetId": "urn:ngsi-ld:D:a", "measuredBy": "urn:ngsi-ld:Sensor:A" },
+                { "value": 2, "datasetId": "urn:ngsi-ld:D:b", "measuredBy": { "object": ["urn:ngsi-ld:Sensor:B", "urn:ngsi-ld:Sensor:C"] } },
+            ])
+        );
+        assert_eq!(
+            forecast["zones"],
+            json!({ "object": ["urn:ngsi-ld:Zone:1", "urn:ngsi-ld:Zone:2", "urn:ngsi-ld:Zone:3"] })
+        );
+        assert!(forecast.get("spot").is_none(), "{forecast}");
+        assert!(
+            outcome.coded(DiagnosticCode::Extractor(ExtractorCode::GeometryUnreadable)).is_empty(),
+            "{:?}",
+            outcome.diagnostics
+        );
+    }
+}

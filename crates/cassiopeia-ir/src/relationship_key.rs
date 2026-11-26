@@ -1,16 +1,13 @@
-use crate::{instance_index::InstanceIndex, relationship_key_error::RelationshipKeyError, relationship_path::RelationshipPath};
+use crate::{
+    instance_index::InstanceIndex,
+    path_step::{INSTANCE_SEPARATOR, PathStep},
+    relationship_key_error::RelationshipKeyError,
+    relationship_path::{RelationshipPath, SEGMENT_SEPARATOR},
+};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
-
-/// The separator between an attribute name and an instance index in a [`RelationshipKey`]'s text
-/// form.
-///
-/// A [`NameBuf`]'s grammar (ETSI GS CIM 009 v1.9.1 clause 4.6.2) forbids `#`, and so does a
-/// [`RelationshipPath`] built from names, so the text form of an instance key can never be mistaken
-/// for a path and decodes back into the very same name and index.
-const INSTANCE_SEPARATOR: char = '#';
 
 /// Where a minted relationship object is recorded on the entity that carries the relationship.
 ///
@@ -46,15 +43,18 @@ impl FromStr for RelationshipKey {
     type Err = RelationshipKeyError;
 
     fn from_str(value: &str) -> Result<RelationshipKey, RelationshipKeyError> {
-        match value.split_once(INSTANCE_SEPARATOR) {
-            Some((attribute, index)) => Ok(RelationshipKey::Instance {
-                attribute: NameBuf::new(attribute)?,
-                index: index.parse().map_err(|source| RelationshipKeyError::InstanceIndex {
-                    rejected: index.into(),
-                    source,
-                })?,
+        // A path of several steps may name instances along the way; only a lone step that names one
+        // is the key of a multi-attribute relationship's own objects.
+        if value.contains(SEGMENT_SEPARATOR) || !value.contains(INSTANCE_SEPARATOR) {
+            return Ok(RelationshipKey::Path(value.parse()?));
+        }
+        let step = value.parse::<PathStep>()?;
+        match step.instance() {
+            Some(index) => Ok(RelationshipKey::Instance {
+                attribute: step.into_name(),
+                index,
             }),
-            None => Ok(RelationshipKey::Path(value.parse()?)),
+            None => Ok(RelationshipKey::Path(RelationshipPath::flat(step.into_name()))),
         }
     }
 }
@@ -63,12 +63,14 @@ impl FromStr for RelationshipKey {
 mod tests {
     use crate::{
         instance_index::InstanceIndex,
+        path_step::PathStep,
         relationship_key::RelationshipKey,
         relationship_key_error::RelationshipKeyError,
         relationship_path::RelationshipPath,
     };
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
+    use vec1::vec1;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
@@ -112,6 +114,16 @@ mod tests {
     }
 
     #[test]
+    fn a_path_through_an_instance_is_a_path_key_and_round_trips() {
+        let key = RelationshipKey::Path(
+            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(1))]).push(name("measuredBy")),
+        );
+
+        assert_eq!(key.to_string(), "forecast#1.measuredBy");
+        assert_eq!("forecast#1.measuredBy".parse::<RelationshipKey>().unwrap(), key);
+    }
+
+    #[test]
     fn an_instance_key_whose_index_is_not_a_count_is_rejected() {
         let error = "servesAirports#first".parse::<RelationshipKey>().unwrap_err();
 
@@ -120,7 +132,7 @@ mod tests {
 
     #[test]
     fn an_instance_key_whose_attribute_is_not_a_name_is_rejected() {
-        let error = "serves.Airports#0".parse::<RelationshipKey>().unwrap_err();
+        let error = "9serves#0".parse::<RelationshipKey>().unwrap_err();
 
         assert!(matches!(error, RelationshipKeyError::Name(_)));
     }

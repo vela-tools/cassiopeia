@@ -135,12 +135,12 @@ pub type Result<T> = result::Result<T, WriterError>;
 mod tests {
     use crate::error::WriterError;
     use cassiopeia_common::error::io::{IoAction, IoError};
-    use std::{error::Error, io, path::PathBuf};
+    use std::{error::Error, io::Error as StdIoError, path::PathBuf};
 
     #[test]
     fn an_io_failure_is_wrapped_transparently() {
         let io = IoError::FileOperation {
-            source: io::Error::other("boom"),
+            source: StdIoError::other("boom"),
             path: PathBuf::from("/out/Sensor.json"),
             action: IoAction::Write,
         };

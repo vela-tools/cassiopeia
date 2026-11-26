@@ -78,6 +78,10 @@ pub(crate) fn read_typed(reader: &Reader<'_>, path: &DeclarationPath, mut partit
     if reading.is_some() && time.is_some() {
         return Err(reader.refuse(&path.key("as"), RefusalReason::ReadingWithTimeValueType));
     }
+    let reads_time = matches!(kind, NgsiLdAttributeKind::Property | NgsiLdAttributeKind::ListProperty);
+    if let Some(time) = time.filter(|_| !reads_time) {
+        return Err(reader.refuse(&path.key("valueType"), RefusalReason::TimeValueTypeNotHeld { time, kind }));
+    }
     let declared = Declared {
         value: partition.value,
         value_path: path.key(value_member(kind)),
@@ -154,11 +158,12 @@ fn language_property(reader: &Reader<'_>, declared: Declared) -> Result<Attribut
 
 /// A `VocabProperty` (Table 5.2.35-1).
 fn vocab_property(reader: &Reader<'_>, declared: Declared) -> Result<AttributeDeclaration<Written>> {
+    let reading = vocab_reading(declared.reading);
     Ok(AttributeDeclaration::VocabProperty(
         VocabPropertyDeclaration::builder()
             .value(VocabPropertyValue::Terms {
-                terms: read_vocab(reader, &declared.value_path, declared.value)?,
-                reading: vocab_reading(declared.reading),
+                terms: read_vocab(reader, &declared.value_path, declared.value, reading)?,
+                reading,
             })
             .value_type(declared.read.value_type)
             .qualifiers(declared.read.qualifiers)

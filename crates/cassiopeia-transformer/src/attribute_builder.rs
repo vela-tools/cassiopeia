@@ -280,9 +280,9 @@ mod tests {
     use chrono::{DateTime, TimeZone, Utc};
     use indexmap::IndexMap;
     use iri_rs::IriBuf;
-
     use pretty_assertions::assert_eq;
     use serde_json::json;
+    use vec1::Vec1;
 
     fn empty_meta() -> MetadataSummary {
         MetadataSummary {
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(property.expires_at, Some(expires_at));
 
         let object = "urn:ngsi-ld:Vehicle:car123".parse::<NgsiLdUri>().unwrap();
-        let NgsiLdAttributeWrapper::Single(relationship) = build_relationship(vec1::Vec1::new(object), None, expiring_meta(expires_at)) else {
+        let NgsiLdAttributeWrapper::Single(relationship) = build_relationship(Vec1::new(object), None, expiring_meta(expires_at)) else {
             panic!("expected a single relationship");
         };
         let NgsiLdAttribute::Relationship(relationship) = relationship.as_ref() else {
@@ -418,7 +418,7 @@ mod tests {
     fn a_vocab_property_carries_the_iri_it_was_built_around() {
         let iri = IriBuf::new("https://example.org/level/high".to_owned()).unwrap();
 
-        let NgsiLdAttributeWrapper::Single(attr) = build_vocab_property(vec1::Vec1::new(VocabTerm::from(iri.clone())), empty_meta()) else {
+        let NgsiLdAttributeWrapper::Single(attr) = build_vocab_property(Vec1::new(VocabTerm::from(iri.clone())), empty_meta()) else {
             panic!("expected a single vocab property");
         };
         let NgsiLdAttribute::VocabProperty(property) = attr.as_ref() else {
@@ -567,7 +567,7 @@ mod tests {
 
         let vocab = build_sub_attribute(
             NgsiLdAttributeKind::VocabProperty,
-            AttributeContent::Vocab(vec1::Vec1::new(VocabTerm::from(iri))),
+            AttributeContent::Vocab(Vec1::new(VocabTerm::from(iri))),
             None,
             empty_meta(),
         )
@@ -592,7 +592,7 @@ mod tests {
         assert!(
             build_sub_attribute(
                 NgsiLdAttributeKind::Property,
-                AttributeContent::Vocab(vec1::Vec1::new(VocabTerm::from(iri.clone()))),
+                AttributeContent::Vocab(Vec1::new(VocabTerm::from(iri.clone()))),
                 None,
                 empty_meta()
             )
@@ -601,7 +601,7 @@ mod tests {
         assert!(
             build_sub_attribute(
                 NgsiLdAttributeKind::LanguageProperty,
-                AttributeContent::Vocab(vec1::Vec1::new(VocabTerm::from(iri))),
+                AttributeContent::Vocab(Vec1::new(VocabTerm::from(iri))),
                 None,
                 empty_meta()
             )
@@ -630,10 +630,9 @@ mod tests {
         };
         assert_eq!(list.value_type.as_ref(), Some(&declared));
 
-        let NgsiLdAttributeWrapper::Single(vocab) = build_vocab_property(
-            vec1::Vec1::new(VocabTerm::from(IriBuf::new("https://example.org/x".to_owned()).unwrap())),
-            meta(),
-        ) else {
+        let NgsiLdAttributeWrapper::Single(vocab) =
+            build_vocab_property(Vec1::new(VocabTerm::from(IriBuf::new("https://example.org/x".to_owned()).unwrap())), meta())
+        else {
             panic!("expected a single vocab property");
         };
         let NgsiLdAttribute::VocabProperty(vocab) = *vocab else {

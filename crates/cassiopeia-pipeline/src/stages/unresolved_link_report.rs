@@ -44,16 +44,12 @@ pub(crate) fn unresolved_link_diagnostic(
     let headline = headline(&relationship, record);
     // The top-level attribute is the context, as for every other attribute-level diagnostic; a path
     // always has one, since every path is built from the attribute it starts at.
-    let attribute = match relationship {
-        RelationshipPath::Flat(attribute) => Some(attribute),
-        RelationshipPath::Nested(segments) => segments.into_vec().into_iter().next(),
-    }
-    .map(|root| ContextField::Attribute(AttributePath::top_level(root)));
+    let attribute = ContextField::Attribute(AttributePath::top_level(relationship.into_root()));
 
     let code = reading_code(&record.error).unwrap_or(DiagnosticCode::Expander(ExpanderCode::RelationshipUnresolvable));
     DiagnosticBuilder::new(Severity::Warning, code, headline)
         .with_causes(causes_of(&record.error))
-        .with_optional_context(attribute)
+        .with_context(attribute)
         .with_optional_context(entities)
         .with_occurrences(record.occurrences)
         .build()
@@ -131,7 +127,7 @@ mod tests {
         let sink = RecordingReporter::new();
         let unresolved = UnresolvedTemplates::new();
         unresolved.record(
-            &RelationshipPath::from_segments(vec![name("hasLeadActor"), name("playsCharacter")]),
+            &RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter")),
             &urn("urn:ngsi-ld:Movie:M-1"),
             failure(),
         );

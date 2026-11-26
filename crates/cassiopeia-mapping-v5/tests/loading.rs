@@ -5,8 +5,15 @@
 mod tests {
     use cassiopeia_mapping::{
         conversion::{property_conversion::PropertyConversion, reading_name::ReadingName, value_reading::ValueReading},
-        document::{attribute_declaration::AttributeDeclaration, mapping_document::MappingDocument, template_form::Written},
+        document::{
+            attribute_declaration::AttributeDeclaration,
+            mapping_document::MappingDocument,
+            template_form::Written,
+            vocab_property_declaration::VocabPropertyValue,
+            vocab_template::VocabTemplate,
+        },
         error::MappingError,
+        reading::required_value::RequiredValue,
         refusal::{json_shape::JsonShape, refusal_reason::RefusalReason, specification_table::SpecificationTable},
         template::{compile_error::TemplateCompileError, runner::TemplateRunner},
     };
@@ -58,6 +65,17 @@ mod tests {
         let (path, reason) = refusal(r#"{ version: "v5", entities: {} }"#);
         assert_eq!(path, "`entities`");
         assert!(matches!(reason, RefusalReason::NoEntityTemplate));
+    }
+
+    #[test]
+    fn a_label_or_an_attribute_declared_twice_is_refused_rather_than_read_once() {
+        for document in [
+            r#"{ version: "v5", entities: { s: { id: "urn:ngsi-ld:T:1", type: "T" }, s: { id: "urn:ngsi-ld:T:2", type: "T" } } }"#,
+            r#"{ version: "v5", entities: { s: { id: "urn:ngsi-ld:T:1", type: "T", p: { value: 1 }, p: { value: 2 } } } }"#,
+        ] {
+            let error = loaded(document).unwrap_err();
+            assert!(matches!(error, MappingError::Parse { .. }), "{error:?}");
+        }
     }
 
     #[test]
@@ -313,6 +331,27 @@ mod tests {
     }
 
     #[test]
+    fn a_time_value_type_on_a_type_holding_no_time_is_refused() {
+        for (attributes, kind) in [
+            (
+                r#"g: { type: "GeoProperty", value: "{{ g }}", valueType: "DateTime" }"#,
+                NgsiLdAttributeKind::GeoProperty,
+            ),
+            (
+                r#"g: { type: "JsonProperty", json: "{{ g }}", valueType: "ngsi-ld:Date" }"#,
+                NgsiLdAttributeKind::JsonProperty,
+            ),
+        ] {
+            let (path, reason) = refusal(&entity(attributes));
+            assert_eq!(path, "`s.g.valueType`");
+            assert!(
+                matches!(reason, RefusalReason::TimeValueTypeNotHeld { kind: refused, .. } if refused == kind),
+                "{reason:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_time_value_type_reads_the_value_with_its_reader() {
         for (value_type, temporal) in [
             ("DateTime", TemporalValueType::DateTime),
@@ -418,6 +457,26 @@ mod tests {
                 r#"l: { type: "ListRelationship", objectList: { each: "{{ c | tokens }}", object: "urn:ngsi-ld:L:{{ item }}" } }"#
             ))
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_literal_vocab_value_under_a_reading_is_held_in_its_normal_form_or_refused() {
+        let AttributeDeclaration::VocabProperty(declared) =
+            declaration(&entity(r#"v: { type: "VocabProperty", vocab: "HTTP://Example.org:80", as: "iri" }"#), "v")
+        else {
+            panic!("expected a VocabProperty");
+        };
+        let VocabPropertyValue::Terms { terms, .. } = declared.value() else {
+            panic!("expected vocab terms");
+        };
+        assert!(matches!(terms.first(), VocabTemplate::Literal(term) if term.to_string() == "http://example.org/"));
+
+        let (path, reason) = refusal(&entity(r#"v: { type: "VocabProperty", vocab: ["urn:ex:a", "scheduled"], as: "urn" }"#));
+        assert_eq!(path, "`s.v.vocab[2]`");
+        assert!(
+            matches!(reason, RefusalReason::VocabLiteralUnread { required: RequiredValue::Urn }),
+            "{reason:?}"
         );
     }
 

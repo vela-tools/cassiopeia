@@ -18,6 +18,7 @@ pub mod instance_index;
 pub mod mapped;
 pub mod metadata;
 pub mod observed_records;
+pub mod path_step;
 pub mod payload;
 pub mod payload_origin;
 pub mod qualifier_values;

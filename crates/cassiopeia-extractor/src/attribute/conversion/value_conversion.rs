@@ -107,7 +107,6 @@ mod tests {
             types::{Number, Value},
         },
     };
-
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use smallvec::smallvec;

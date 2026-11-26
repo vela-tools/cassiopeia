@@ -37,9 +37,9 @@ use chrono::{Duration, TimeZone, Utc};
 use compact_str::CompactString;
 use indexmap::IndexMap;
 use pretty_assertions::assert_eq;
-use serde_json::{Value as JsonValue, json};
+use serde_json::{Number, Value as JsonValue, json};
 use url::Url;
-use vec1::vec1;
+use vec1::{Vec1, vec1};
 
 /// A single-remote-URL `@context` built from a string literal.
 fn url_ctx(s: &str) -> NgsiLdContext {
@@ -431,7 +431,7 @@ mod relationship_tests {
     #[test]
     fn test_simple_relationship_all_modes() {
         let rel = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Vehicle:car123".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Vehicle:car123".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: None,
@@ -456,7 +456,7 @@ mod relationship_tests {
     fn a_relationship_serializes_its_expires_at_next_to_its_object() {
         let dt = Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap();
         let rel = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Vehicle:car123".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Vehicle:car123".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: Some(dt),
@@ -498,7 +498,7 @@ mod relationship_tests {
         rel_props.insert(NameBuf::new("count").unwrap(), Box::new(NgsiLdAttributeWrapper::single(count_prop)));
 
         let rel = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Organization:Beatles".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Organization:Beatles".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: Some(dt),
             expires_at: None,
@@ -714,7 +714,7 @@ mod list_relationship_tests {
         attributes.insert(
             NameBuf::new("playsCharacter").unwrap(),
             Box::new(NgsiLdAttributeWrapper::single(NgsiLdAttribute::Relationship(NgsiLdRelationship {
-                object: vec1::Vec1::new("urn:ngsi-ld:Character:JackSparrow".parse::<NgsiLdUri>().unwrap()),
+                object: Vec1::new("urn:ngsi-ld:Character:JackSparrow".parse::<NgsiLdUri>().unwrap()),
                 object_type: Some(NameBuf::new("Character").unwrap().into()),
                 observed_at: None,
                 expires_at: None,
@@ -724,7 +724,7 @@ mod list_relationship_tests {
             }))),
         );
         let relationship = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Person:31".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Person:31".parse::<NgsiLdUri>().unwrap()),
             object_type: Some(NameBuf::new("Person").unwrap().into()),
             observed_at: None,
             expires_at: None,
@@ -958,7 +958,7 @@ mod multi_attribute_tests {
     #[test]
     fn test_multi_relationship() {
         let rel1 = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Person:John".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Person:John".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: None,
@@ -967,7 +967,7 @@ mod multi_attribute_tests {
             attributes: IndexMap::default(),
         });
         let rel2 = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Person:Paul".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Person:Paul".parse::<NgsiLdUri>().unwrap()),
             object_type: None,
             observed_at: None,
             expires_at: None,
@@ -1005,7 +1005,7 @@ mod multi_attribute_tests {
     #[test]
     fn test_multi_relationship_carries_object_type_and_dataset_id_per_instance() {
         let departure = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Airport:535".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Airport:535".parse::<NgsiLdUri>().unwrap()),
             object_type: Some(NameBuf::new("Airport").unwrap().into()),
             observed_at: None,
             expires_at: None,
@@ -1014,7 +1014,7 @@ mod multi_attribute_tests {
             attributes: IndexMap::default(),
         });
         let arrival = NgsiLdAttribute::Relationship(NgsiLdRelationship {
-            object: vec1::Vec1::new("urn:ngsi-ld:Airport:340".parse::<NgsiLdUri>().unwrap()),
+            object: Vec1::new("urn:ngsi-ld:Airport:340".parse::<NgsiLdUri>().unwrap()),
             object_type: Some(NameBuf::new("Airport").unwrap().into()),
             observed_at: None,
             expires_at: None,
@@ -1253,7 +1253,7 @@ mod edge_case_tests {
         attributes.insert(
             NameBuf::new("knows").unwrap(),
             NgsiLdAttributeWrapper::single(NgsiLdAttribute::Relationship(NgsiLdRelationship {
-                object: vec1::Vec1::new("urn:ngsi-ld:Person:Other".parse::<NgsiLdUri>().unwrap()),
+                object: Vec1::new("urn:ngsi-ld:Person:Other".parse::<NgsiLdUri>().unwrap()),
                 object_type: None,
                 observed_at: None,
                 expires_at: None,
@@ -1397,7 +1397,7 @@ mod edge_case_tests {
     fn test_large_numbers_and_precision() {
         let prop = NgsiLdAttribute::Property(NgsiLdProperty {
             value_type: None,
-            value: Value::try_from(JsonValue::Number(serde_json::Number::from_f64(123_456_789.987_654_33).unwrap())).unwrap(),
+            value: Value::try_from(JsonValue::Number(Number::from_f64(123_456_789.987_654_33).unwrap())).unwrap(),
             observed_at: None,
             expires_at: None,
             unit_code: None,

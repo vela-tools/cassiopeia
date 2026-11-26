@@ -1,6 +1,11 @@
-use crate::mapping_version::MappingVersion;
 use cassiopeia_common::error::io::{IoAction, IoError};
-use cassiopeia_mapping::{compiled::compiled_mapping::CompiledMapping, error::Result, mapping_finding::MappingFinding, template::runner::TemplateRunner};
+use cassiopeia_mapping::{
+    compiled::compiled_mapping::CompiledMapping,
+    error::Result,
+    mapping_finding::MappingFinding,
+    mapping_version::MappingVersion,
+    template::runner::TemplateRunner,
+};
 use cassiopeia_mapping_v4::read as v4;
 use cassiopeia_mapping_v5::read as v5;
 use std::{fs::read_to_string, path::Path};

@@ -47,6 +47,7 @@ mod tests {
     use crate::uri_assembly::UriAssembly;
     use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
+    use urn_rs::UrnBuilder;
 
     #[test]
     fn literal_text_and_an_encoded_value_assemble_into_a_urn() {
@@ -77,7 +78,7 @@ mod tests {
 
         assert_eq!(
             NgsiLdUri::parse(assembly.into_text()),
-            Ok(NgsiLdUri::parse(urn_rs::UrnBuilder::new("ngsi-ld", "WeatherObserved:E7W").build().unwrap().into_string()).unwrap())
+            Ok(NgsiLdUri::parse(UrnBuilder::new("ngsi-ld", "WeatherObserved:E7W").build().unwrap().into_string()).unwrap())
         );
     }
 }

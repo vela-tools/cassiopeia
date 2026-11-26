@@ -238,6 +238,7 @@ mod tests {
     use serde_json::{Map, Value as JsonValue, json};
     use smallvec::smallvec;
     use std::{path::Path, sync::Arc};
+    use vec1::Vec1;
 
     /// Reads and compiles a mapping format v4 document, returning both the shared resolver and the
     /// template of the mapping's own entity: the same preparation the pipeline performs before
@@ -279,7 +280,8 @@ mod tests {
     }
 
     fn nested_path(segments: &[&str]) -> RelationshipPath {
-        RelationshipPath::from_segments(segments.iter().map(|segment| name(segment)).collect())
+        let names = segments.iter().map(|segment| name(segment)).collect::<Vec<NameBuf>>();
+        RelationshipPath::from_segments(Vec1::try_from_vec(names).unwrap())
     }
 
     /// The objects each listed instance of one multi-attribute relationship minted, by declaration

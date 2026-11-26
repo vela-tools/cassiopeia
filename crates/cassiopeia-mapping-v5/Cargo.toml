@@ -19,6 +19,8 @@ strum = "0.28.0"
 vec1 = "1.12.1"
 
 [dev-dependencies]
+cassiopeia-common.workspace = true
+cassiopeia-value-type-expansion.workspace = true
 pretty_assertions = "1.4.1"
 
 [lints]

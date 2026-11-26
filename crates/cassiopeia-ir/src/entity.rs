@@ -153,6 +153,7 @@ mod tests {
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::json;
+    use vec1::vec1;
 
     fn urn() -> NgsiLdUri {
         "urn:ngsi-ld:Device:1".parse::<NgsiLdUri>().expect("valid urn")
@@ -207,7 +208,10 @@ mod tests {
 
         let mut nested = IndexMap::default();
         nested.insert(
-            RelationshipPath::from_segments(vec![NameBuf::new("directedBy").expect("valid"), NameBuf::new("playsCharacter").expect("valid")]),
+            RelationshipPath::from_segments(vec1![
+                NameBuf::new("directedBy").expect("valid"),
+                NameBuf::new("playsCharacter").expect("valid")
+            ]),
             vec![urn()],
         );
         entity.set_nested_relationships(Some(nested.clone()));

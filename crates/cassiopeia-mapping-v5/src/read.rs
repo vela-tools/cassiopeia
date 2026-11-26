@@ -1,4 +1,4 @@
-use crate::{document_reader::read_document, reader::Reader};
+use crate::{document_reader::read_document, reader::Reader, unique_keys::UniqueKeys};
 use cassiopeia_mapping::{
     compiled::compiled_mapping::CompiledMapping,
     document::mapping_document::MappingDocument,
@@ -6,7 +6,6 @@ use cassiopeia_mapping::{
     mapping_finding::MappingFinding,
     template::runner::TemplateRunner,
 };
-use serde_json::Value as JsonValue;
 use std::path::Path;
 
 /// Reads a mapping format v5 document held in memory into a mapping document of the model.
@@ -16,7 +15,7 @@ use std::path::Path;
 /// Returns [`MappingError::Parse`] when the content is no JSON5, and [`MappingError::Refused`]
 /// naming the declaration that cannot load and why.
 pub fn read(content: &str, origin: &Path) -> Result<MappingDocument> {
-    let document = serde_json5::from_str::<JsonValue>(content).map_err(|source| MappingError::Parse {
+    let UniqueKeys(document) = serde_json5::from_str::<UniqueKeys>(content).map_err(|source| MappingError::Parse {
         path: origin.to_path_buf(),
         source,
     })?;

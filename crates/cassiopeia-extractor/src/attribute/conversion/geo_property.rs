@@ -63,7 +63,8 @@ impl AttributeConversion for TextCoordinates {
 }
 
 /// `value`, a `GeoJSON` object, with every coordinate written as text read as the number it spells,
-/// in its own `coordinates` and in those of the geometries a collection holds.
+/// and coordinates written as JSON text decoded, in its own `coordinates` and in those of the
+/// geometries a collection holds (RFC 7946 clause 3.1.1: positions are numbers).
 fn numbered(value: JsonValue) -> JsonValue {
     let JsonValue::Object(mut object) = value else {
         return value;
@@ -79,14 +80,18 @@ fn numbered(value: JsonValue) -> JsonValue {
     JsonValue::Object(object)
 }
 
-/// Reads every coordinate of `coordinates` that is text as the number it spells, leaving text that
-/// spells none as it is, for the geometry reading to refuse.
+/// Reads every coordinate of `coordinates` that is text as the number it spells, and text that is
+/// the JSON of an array of coordinates, such as a ring a field holds, as that array, leaving text
+/// that is neither as it is, for the geometry reading to refuse.
 fn numbered_coordinates(coordinates: &mut JsonValue) {
     match coordinates {
         JsonValue::Array(items) => items.iter_mut().for_each(numbered_coordinates),
         JsonValue::String(text) => {
             if let Some(number) = text.trim().parse::<f64>().ok().and_then(Number::from_f64) {
                 *coordinates = JsonValue::Number(number);
+            } else if let Ok(decoded @ JsonValue::Array(_)) = serde_json::from_str::<JsonValue>(text) {
+                *coordinates = decoded;
+                numbered_coordinates(coordinates);
             }
         }
         JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_) => {}
@@ -95,13 +100,36 @@ fn numbered_coordinates(coordinates: &mut JsonValue) {
 
 #[cfg(test)]
 mod tests {
-    use crate::attribute::conversion::fixtures::{apply, converted, default_of};
+    use crate::attribute::conversion::{
+        fixtures::{apply, converted, default_of},
+        geo_property::numbered,
+    };
     use cassiopeia_geometry::{error::GeometryError, geometry::NgsiLdGeometry, policy::GeometryPolicy, refusal::GeometryRefusal, strategy::ConversionStrategy};
     use cassiopeia_mapping::reading::{required_value::RequiredValue, value_refusal::ValueRefusal};
     use cassiopeia_ngsi_ld::{entity::attribute::NgsiLdAttributeKind, value::types::Value};
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use smallvec::smallvec;
+
+    #[test]
+    fn coordinates_written_as_text_are_read_as_numbers_and_json_text_as_the_array_it_encodes() {
+        assert_eq!(
+            numbered(json!({ "type": "Point", "coordinates": ["16.37", " 48.2 "] })),
+            json!({ "type": "Point", "coordinates": [16.37, 48.2] })
+        );
+        assert_eq!(
+            numbered(json!({ "type": "Polygon", "coordinates": "[[[0,0],[1,0],[1,1],[0,0]]]" })),
+            json!({ "type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]] })
+        );
+        assert_eq!(
+            numbered(json!({ "type": "LineString", "coordinates": ["[0,\"1.5\"]", [2, 3]] })),
+            json!({ "type": "LineString", "coordinates": [[0, 1.5], [2, 3]] })
+        );
+        assert_eq!(
+            numbered(json!({ "type": "Point", "coordinates": ["east", "48.2"] })),
+            json!({ "type": "Point", "coordinates": ["east", 48.2] })
+        );
+    }
 
     #[test]
     fn a_geojson_object_under_the_geo_property_default_is_kept_as_its_geometry() {

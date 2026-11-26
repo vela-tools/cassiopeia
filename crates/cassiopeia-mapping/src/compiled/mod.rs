@@ -6,3 +6,5 @@ pub mod compiled_mapping;
 pub mod compiled_scope;
 pub(crate) mod declaration_compilation;
 pub(crate) mod entity_compilation;
+pub(crate) mod qualifier_compilation;
+pub(crate) mod value_compilation;

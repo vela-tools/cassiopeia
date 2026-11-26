@@ -81,7 +81,7 @@ A document has exactly two top-level keys:
 | `version` | `"v5"`. Cassiopeia reads this key first and reads the rest of the document as the format it names: `v4` or `v5`. A document that names another version, or none, does not load, and the error names both versions Cassiopeia reads. |
 | `entities` | An object from entity label to entity template, with at least one entry. Every entity template is applied to every record. |
 
-Any other top-level key stops the mapping from loading, naming the key.
+Any other top-level key stops the mapping from loading, naming the key. So does a key declared twice in one object at any depth, such as an entity label or an attribute name, since only one of the two could be read.
 
 An entity label names one entity template inside the document. It is an ASCII letter followed by ASCII letters, digits, and underscores, such as `station` or `aircraft_models`, and it is never written to an entity. Entities are produced in the order their labels are declared, and a load error names a declaration by its label and path, such as `station.temperature.accuracy`.
 
@@ -305,7 +305,7 @@ A date or time is read through `valueType`, not through `as`:
 departureTime: { value: "{{ std }}", valueType: "DateTime" },
 ~~~
 
-A `valueType` of `DateTime`, `Date`, or `Time`, written as the bare name, as `ngsi-ld:DateTime`, or as the full IRI `https://uri.etsi.org/ngsi-ld/DateTime`, reads the value with the matching reader. The readers accept every spelling the format v4 `datetime`, `date`, and `time` transformations read (see [Convert values](mapping-v4.md#convert-values) there): RFC 3339 text, ISO 8601 basic offsets, space-separated stamps, RFC 9557 bracketed zones, `Y-m-d` and `d/m/Y` dates, bare dates, and Unix epochs in seconds, milliseconds, or nanoseconds. Offsets are applied, the result is UTC, and at most six fractional digits are kept (ETSI GS CIM 009 v1.9.1 clause 4.6.3). A `DateTime` is written as `2026-03-01T11:04:35Z`, a `Date` as `2026-03-01`, and a `Time` as `11:04:35Z`, and `valueType` is written as declared. On a `ListProperty`, every item is read. Text that reads as no date or time drops the attribute under `extractor-timestamp-unreadable`. A time `valueType` beside `as` stops the mapping from loading, since the reader is already implied. Without such a `valueType`, a timestamp is text and is written as text.
+A `valueType` of `DateTime`, `Date`, or `Time`, written as the bare name, as `ngsi-ld:DateTime`, or as the full IRI `https://uri.etsi.org/ngsi-ld/DateTime`, reads the value with the matching reader. The readers accept every spelling the format v4 `datetime`, `date`, and `time` transformations read (see [Convert values](mapping-v4.md#convert-values) there): RFC 3339 text, ISO 8601 basic offsets, space-separated stamps, RFC 9557 bracketed zones, `Y-m-d` and `d/m/Y` dates, bare dates, and Unix epochs in seconds, milliseconds, or nanoseconds. Offsets are applied, the result is UTC, and at most six fractional digits are kept (ETSI GS CIM 009 v1.9.1 clause 4.6.3). A `DateTime` is written as `2026-03-01T11:04:35Z`, a `Date` as `2026-03-01`, and a `Time` as `11:04:35Z`, and `valueType` is written as declared. On a `ListProperty`, every item is read. Text that reads as no date or time drops the attribute under `extractor-timestamp-unreadable`. A time `valueType` beside `as` stops the mapping from loading, since the reader is already implied, and so does a time `valueType` on a `GeoProperty`, `LanguageProperty`, `VocabProperty`, or `JsonProperty`, which hold no time value. Without such a `valueType`, a timestamp is text and is written as text. A `valueType` in another spelling that the run's `@context` expands to a core time IRI, such as a term the context maps to `https://uri.etsi.org/ngsi-ld/DateTime`, is not read as a time: the run stops before any record is read, naming the three spellings that are.
 
 `observedAt` and `expiresAt` are always read as a `DateTime` and declare no `valueType`.
 
@@ -333,7 +333,7 @@ refDevice: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device_id }}",
 servedBy: { type: "Relationship", object: ["urn:ngsi-ld:Line:{{ first }}", "urn:ngsi-ld:Line:{{ second }}"] },
 ~~~
 
-An `object` is rendered by the rules of [URI templates](templates.md#uri-templates). An object that resolves to nothing is left out with no warning; with none left, the relationship is left out and the entity is still written. A rendered object that is no absolute URI is left out under `expander-object-not-a-uri`, and one into which a boolean, an array, or an object is inserted is left out under `expander-uri-value-not-text`; the other objects, and the entity, are kept. A template that fails to render leaves the relationship out under `expander-relationship-unresolvable`.
+An `object` is rendered by the rules of [URI templates](templates.md#uri-templates). A single `object` names one entity, so a whole expression whose value is an array is refused there; each element of an `object` array is in a list position, so a whole expression whose value is an array gives one object per item. An object that resolves to nothing is left out with no warning; with none left, the relationship is left out and the entity is still written. A rendered object that is no absolute URI is left out under `expander-object-not-a-uri`, and one into which a boolean, an array, or an object is inserted is left out under `expander-uri-value-not-text`; the other objects, and the entity, are kept. A template that fails to render leaves the relationship out under `expander-relationship-unresolvable`.
 
 A relationship of one object is written with a string `object`, and one of several with an array. When several records resolve to the same entity, a relationship declared with one object keeps the object of the first record in the source that names one, and one declared with an array of objects keeps every distinct object the records name, in the order of the source.
 
@@ -352,7 +352,7 @@ gate: { type: "GeoProperty", value: { type: "Point", coordinates: ["{{ gate_lon 
 area: { type: "GeoProperty", value: { type: "Polygon", coordinates: "{{ ring_json }}" } },
 ~~~
 
-Positions are numbers (RFC 7946 clause 3.1.1), so a coordinate template whose value is text is read as a number, and a `coordinates` template whose value is JSON text is decoded. A value that is there but spells no geometry drops the attribute under `extractor-geometry-unreadable`, and a position outside WGS 84 drops it under `geometry-coordinates-out-of-range`.
+Positions are numbers (RFC 7946 clause 3.1.1), so a coordinate template whose value is text is read as a number, and a `coordinates` template whose value is JSON text is decoded. A position is never written partial: when any member of a GeoJSON geometry template resolves to nothing, such as a coordinate whose field is missing, the template gives no geometry, and the attribute is left out with no warning. A value that is there but spells no geometry drops the attribute under `extractor-geometry-unreadable`, and a position outside WGS 84 drops it under `geometry-coordinates-out-of-range`.
 
 #### Convert between geometry types
 
@@ -400,7 +400,7 @@ amenity: { type: "VocabProperty", vocab: "https://wiki.openstreetmap.org/wiki/Ta
 
 - A value is text without whitespace that does not start with `@`. Other text drops the attribute under `extractor-vocab-unreadable`, naming the value, and a boolean, an array, or an object inserted into the template drops it under `extractor-uri-value-not-text`.
 - A value is written as it resolves, without normalization, since normalizing a compact IRI could change the prefix it names.
-- `as: "iri"` admits only an absolute IRI and writes its normal form, and `as: "urn"` admits only a URN.
+- `as: "iri"` admits only an absolute IRI and writes its normal form, and `as: "urn"` admits only a URN. A literal value is read this way when the mapping loads, so `vocab: "HTTP://Example.org:80", as: "iri"` writes `http://example.org/`, and a literal that is not the identifier `as` names stops the mapping from loading.
 - `vocab` is a URI position, so a value inserted into literal text is encoded: `amenity=ice cream` gives `amenity=ice%20cream`.
 - An array, or a whole-expression template that resolves to a list, gives several values. A value that resolves to nothing is left out, and with none left the attribute is left out.
 
@@ -448,7 +448,7 @@ servedBy: {
 },
 ~~~
 
-- A whole-expression template gives one object per item of the list it resolves to. Text is never split into several objects; split it with a filter such as [`tokens`](templates.md#tokens).
+- A whole-expression template, alone or as one element of an `objectList` array, gives one object per item of the list it resolves to. Text is never split into several objects; split it with a filter such as [`tokens`](templates.md#tokens).
 - In the `each` form, `each` resolves to a list, and `object` is rendered once per item, with the item as `{{ item }}`. `item` is read nowhere else, and a template that reads it anywhere else stops the mapping from loading.
 - An element that resolves to nothing is left out, and with none left the relationship is left out. An element that is no absolute URI is left out under `expander-object-not-a-uri`, and one into which a boolean, an array, or an object is inserted under `expander-uri-value-not-text`.
 - When several records resolve to the same entity, their objects are joined as a union in the order of the source: each object appears once, at the place of the earliest record that names it.
@@ -465,7 +465,7 @@ temperature: {
 },
 ~~~
 
-A sub-attribute is declared exactly like an attribute, with every type and every member that type takes, to any depth: a Property may carry Relationships, and a Relationship may carry Properties. It reads the same record as its parent. A sub-attribute that cannot be built is dropped on its own; the attribute carrying it is written, and the warning names it by its path, such as `temperature.accuracy`.
+A sub-attribute is declared exactly like an attribute, with every type and every member that type takes, to any depth: a Property may carry Relationships, and a Relationship may carry Properties. It reads the same record as its parent. A nested `Relationship` keeps its objects as a top-level one does: the first record's object for one declared with a single `object`, every object for one declared with an array of them. Each instance of a [multi-attribute](#carry-several-instances-under-one-name) has its own sub-attributes, so a relationship nested beneath one instance names its own objects, not another instance's. A sub-attribute that cannot be built is dropped on its own; the attribute carrying it is written, and the warning names it by its path, such as `temperature.accuracy`.
 
 `observedAt` and `expiresAt` are members every type takes. They are read as a `DateTime` (see [Read dates and times](#read-dates-and-times)); an absent value gives no member, and text that reads as no instant keeps the attribute without it, with a warning.
 
@@ -512,7 +512,7 @@ Cassiopeia reads the whole document when it loads the mapping, before any record
 The mapping document at 'stations.json5' cannot load: `station.temperature.obsevedAt` is a string, but a sub-attribute is an attribute declaration object, or an array of them
 ~~~
 
-A template that cannot compile is reported as in format v4 (see [Mapping problems](running.md#mapping-problems)).
+A template that cannot compile is reported as in format v4, naming the declaration by its entity label and path, such as ``attribute `station.temperature` `` or `` `station.id` `` (see [Mapping problems](running.md#mapping-problems)).
 
 ## Next steps
 

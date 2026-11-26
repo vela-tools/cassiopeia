@@ -157,7 +157,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::{
         error::Error,
-        io,
+        io::Error as IoError,
         path::PathBuf,
         sync::{Arc, Mutex, PoisonError},
         time::Duration,
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn a_spool_write_failure_names_the_spool_file() {
         let error = AtomicSpoolError::Write {
-            source: io::Error::other("no space left on device"),
+            source: IoError::other("no space left on device"),
             path: PathBuf::from("/var/folders/tmp/.tmpAbC123"),
         };
         let message = error.to_string();
@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn a_spool_creation_failure_has_no_path_to_name() {
         // Creating the spool is the one step that runs before any path exists.
-        let error = AtomicSpoolError::CreateSpool(io::Error::other("permission denied"));
+        let error = AtomicSpoolError::CreateSpool(IoError::other("permission denied"));
 
         assert!(error.to_string().contains("create the atomic writer spool"));
     }

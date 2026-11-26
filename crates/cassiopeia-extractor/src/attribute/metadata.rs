@@ -7,7 +7,9 @@ use crate::attribute::{
 };
 use cassiopeia_ir::{
     attribute_metadata::AttributeMetadata,
+    instance_index::InstanceIndex,
     metadata::MetadataStorage,
+    path_step::PathStep,
     relationship_path::RelationshipPath,
     sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
 };
@@ -16,10 +18,14 @@ use cassiopeia_mapping::{
     document::{
         attribute_declaration::{AttributeDeclaration, SubAttributes as DeclaredSubAttributes},
         attribute_instances::AttributeInstances,
+        relationship_objects::RelationshipObjects,
         template_form::Compiled,
     },
 };
-use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value};
+use cassiopeia_ngsi_ld::{
+    entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri},
+    value::types::Value,
+};
 use compact_str::CompactString;
 use smallvec::SmallVec;
 use vec1::Vec1;
@@ -39,24 +45,33 @@ impl MetadataExtractor {
     pub(crate) fn extract(ctx: &ResolutionContext, attr_name: &NameBuf, instances: &AttributeInstances<Compiled>) -> Result<Option<MetadataStorage>> {
         let owner = DeclarationTrail::below(attr_name, Nesting::SubAttribute, ctx.owners);
         let ctx = &ctx.beneath(&owner);
-        let base = Self::base_path(ctx, attr_name);
         match instances {
             AttributeInstances::Single(declaration) => {
-                let metadata = Self::metadata_of(ctx, &base, declaration, &[])?;
+                let metadata = Self::metadata_of(ctx, &Self::base_path(ctx, attr_name, None), declaration, &[])?;
                 Ok((!metadata.is_empty()).then(|| MetadataStorage::shared(metadata)))
             }
-            AttributeInstances::Multiple(declarations) => Self::extract_instances(ctx, &base, declarations.as_slice()).map(Some),
+            AttributeInstances::Multiple(declarations) => Self::extract_instances(ctx, attr_name, declarations.as_slice()).map(Some),
         }
     }
 
-    /// The path to an attribute, used as the base for looking up its nested relationships. Empty when
-    /// the entity has no nested relationships, so the common case allocates nothing.
-    fn base_path(ctx: &ResolutionContext, attr_name: &NameBuf) -> Vec<NameBuf> {
+    /// The path to an attribute, or to its `instance`, used as the base for looking up its nested
+    /// relationships. Empty when the entity has no nested relationships, so the common case allocates
+    /// nothing.
+    fn base_path(ctx: &ResolutionContext, attr_name: &NameBuf, instance: Option<InstanceIndex>) -> Vec<PathStep> {
         if ctx.relationships.nested().is_some() {
             // The map owns its key, which is only borrowed from the mapping's declaration.
-            vec![attr_name.clone()]
+            vec![Self::step(attr_name, instance)]
         } else {
             Vec::new()
+        }
+    }
+
+    /// The step into the attribute `name`, or into its `instance` when it has several.
+    fn step(name: &NameBuf, instance: Option<InstanceIndex>) -> PathStep {
+        // The step owns its name, which is only borrowed from the mapping's declaration.
+        match instance {
+            None => PathStep::new(name.clone()),
+            Some(index) => PathStep::of_instance(name.clone(), index),
         }
     }
 
@@ -71,7 +86,7 @@ impl MetadataExtractor {
     /// An instance the context does not select is not read and holds no metadata. A qualifier or
     /// sub-attribute an instance declares exactly as an earlier one did takes what that one
     /// resolved to (see [`EarlierInstance`]).
-    fn extract_instances(ctx: &ResolutionContext, base: &[NameBuf], declarations: &[AttributeDeclaration<Compiled>]) -> Result<MetadataStorage> {
+    fn extract_instances(ctx: &ResolutionContext, attr_name: &NameBuf, declarations: &[AttributeDeclaration<Compiled>]) -> Result<MetadataStorage> {
         let mut per_item: Vec<AttributeMetadata> = Vec::with_capacity(declarations.len());
         for (index, declaration) in declarations.iter().enumerate() {
             let metadata = if ctx.instances.selects(index) {
@@ -82,7 +97,7 @@ impl MetadataExtractor {
                     .filter(|(earlier, _)| ctx.instances.selects(*earlier))
                     .map(|(_, (declaration, metadata))| EarlierInstance { declaration, metadata })
                     .collect();
-                Self::metadata_of(ctx, base, declaration, &earlier)?
+                Self::metadata_of(ctx, &Self::base_path(ctx, attr_name, Some(InstanceIndex::from(index))), declaration, &earlier)?
             } else {
                 AttributeMetadata::default()
             };
@@ -98,7 +113,7 @@ impl MetadataExtractor {
     /// attribute already resolved, when the declaration is one of its instances.
     fn metadata_of(
         ctx: &ResolutionContext,
-        path: &[NameBuf],
+        path: &[PathStep],
         declaration: &AttributeDeclaration<Compiled>,
         earlier: &[EarlierInstance<'_>],
     ) -> Result<AttributeMetadata> {
@@ -125,7 +140,7 @@ impl MetadataExtractor {
     /// [`EarlierInstance`]).
     fn resolve_sub_attributes(
         ctx: &ResolutionContext,
-        path: &[NameBuf],
+        path: &[PathStep],
         declared: &DeclaredSubAttributes<Compiled>,
         earlier: &[EarlierInstance<'_>],
     ) -> Result<SubAttributes> {
@@ -143,12 +158,12 @@ impl MetadataExtractor {
             }
             let resolved = match sub {
                 AttributeInstances::Single(declaration) => {
-                    Self::resolve_sub_attribute(ctx, path, name, declaration)?.map(|sub| SubAttributeInstances::Single(Box::new(sub)))
+                    Self::resolve_sub_attribute(ctx, path, name, None, declaration)?.map(|sub| SubAttributeInstances::Single(Box::new(sub)))
                 }
                 AttributeInstances::Multiple(declarations) => {
                     let mut instances = Vec::with_capacity(declarations.len());
-                    for declaration in declarations {
-                        instances.extend(Self::resolve_sub_attribute(ctx, path, name, declaration)?);
+                    for (index, declaration) in declarations.iter().enumerate() {
+                        instances.extend(Self::resolve_sub_attribute(ctx, path, name, Some(InstanceIndex::from(index)), declaration)?);
                     }
                     Vec1::try_from_vec(instances).ok().map(SubAttributeInstances::Multiple)
                 }
@@ -161,12 +176,18 @@ impl MetadataExtractor {
         Ok(sub_attributes)
     }
 
-    /// Resolves one sub-attribute declaration, or one instance of a multi-attribute declared as a
+    /// Resolves one sub-attribute declaration, or the `instance` of a multi-attribute declared as a
     /// sub-attribute, or `None` when it resolves to nothing.
-    fn resolve_sub_attribute(ctx: &ResolutionContext, path: &[NameBuf], name: &NameBuf, sub: &AttributeDeclaration<Compiled>) -> Result<Option<SubAttribute>> {
+    fn resolve_sub_attribute(
+        ctx: &ResolutionContext,
+        path: &[PathStep],
+        name: &NameBuf,
+        instance: Option<InstanceIndex>,
+        sub: &AttributeDeclaration<Compiled>,
+    ) -> Result<Option<SubAttribute>> {
         match sub {
             AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) if ctx.relationships.nested().is_some() => {
-                Self::resolve_nested_relationship(ctx, path, name, sub)
+                Self::resolve_nested_relationship(ctx, path, name, instance, sub)
             }
             AttributeDeclaration::Property(_)
             | AttributeDeclaration::GeoProperty(_)
@@ -175,13 +196,19 @@ impl MetadataExtractor {
             | AttributeDeclaration::ListProperty(_)
             | AttributeDeclaration::JsonProperty(_)
             | AttributeDeclaration::Relationship(_)
-            | AttributeDeclaration::ListRelationship(_) => Self::resolve_valued(ctx, path, name, sub),
+            | AttributeDeclaration::ListRelationship(_) => Self::resolve_valued(ctx, path, name, instance, sub),
         }
     }
 
     /// Resolves a sub-attribute that holds a value of its own, with its own metadata beneath it, or
     /// `None` when it resolves to nothing, which loses its metadata with it.
-    fn resolve_valued(ctx: &ResolutionContext, path: &[NameBuf], name: &NameBuf, sub: &AttributeDeclaration<Compiled>) -> Result<Option<SubAttribute>> {
+    fn resolve_valued(
+        ctx: &ResolutionContext,
+        path: &[PathStep],
+        name: &NameBuf,
+        instance: Option<InstanceIndex>,
+        sub: &AttributeDeclaration<Compiled>,
+    ) -> Result<Option<SubAttribute>> {
         let Some(content) = resolve_content(ctx, name, sub)? else {
             return Ok(None);
         };
@@ -191,7 +218,7 @@ impl MetadataExtractor {
         // sub-attribute can still be keyed; otherwise recurse with an empty path.
         let metadata = if ctx.relationships.nested().is_some() {
             let mut deeper = path.to_vec();
-            deeper.push(name.clone());
+            deeper.push(Self::step(name, instance));
             Self::metadata_of(&child, &deeper, sub, &[])?
         } else {
             Self::metadata_of(&child, &[], sub, &[])?
@@ -212,25 +239,30 @@ impl MetadataExtractor {
     /// it. The relationship's own qualifiers and sub-attributes resolve under its full path.
     fn resolve_nested_relationship(
         ctx: &ResolutionContext,
-        path: &[NameBuf],
+        path: &[PathStep],
         name: &NameBuf,
+        instance: Option<InstanceIndex>,
         sub: &AttributeDeclaration<Compiled>,
     ) -> Result<Option<SubAttribute>> {
         let Some(nested_map) = ctx.relationships.nested() else {
             return Ok(None);
         };
 
-        let mut segments = path.to_vec();
+        let steps = Vec1::from_vec_push(path.to_vec(), Self::step(name, instance));
         // The map owns its key, which is only borrowed from the mapping's declaration.
-        segments.push(name.clone());
-        let rel_path = RelationshipPath::from_segments(segments);
+        let rel_path = RelationshipPath::from_steps(steps.clone());
 
         let Some(objects) = nested_map.get(&rel_path).filter(|objects| !objects.is_empty()) else {
             return Ok(None);
         };
 
         let (value, object_type) = match sub {
-            AttributeDeclaration::Relationship(relationship) => (Value::String(CompactString::from(objects[0].to_string())), relationship.object_type()),
+            AttributeDeclaration::Relationship(relationship) => {
+                let Some(value) = relationship_value(relationship.object(), objects) else {
+                    return Ok(None);
+                };
+                (value, relationship.object_type())
+            }
             AttributeDeclaration::ListRelationship(relationship) => (
                 Value::Array(objects.iter().map(|object| Value::String(CompactString::from(object.to_string()))).collect()),
                 relationship.object_type(),
@@ -244,9 +276,21 @@ impl MetadataExtractor {
         };
 
         let owner = DeclarationTrail::below(name, Nesting::SubAttribute, ctx.owners);
-        let metadata = Self::metadata_of(&ctx.beneath(&owner).child(ctx.input.record()), rel_path.segments(), sub, &[])?;
+        let metadata = Self::metadata_of(&ctx.beneath(&owner).child(ctx.input.record()), &steps, sub, &[])?;
 
         // The sub-attribute owns the target type its declaration names for every record.
         Ok(Some(SubAttribute::new_relationship(sub.kind(), value, object_type.clone(), metadata)))
+    }
+}
+/// The value of a nested `Relationship` whose records gave `objects`, in order: the first object,
+/// for a relationship declared with one, as a top-level one keeps the object of its first record, and
+/// every object, for one declared with several (ETSI GS CIM 009 v1.9.1 Table 5.2.6-1); none when
+/// the records gave none.
+fn relationship_value(declared: &RelationshipObjects<Compiled>, objects: &[NgsiLdUri]) -> Option<Value> {
+    let text = |object: &NgsiLdUri| Value::String(CompactString::from(object.as_str()));
+    match (declared, objects) {
+        (RelationshipObjects::One(_) | RelationshipObjects::List(_), []) => None,
+        (RelationshipObjects::One(_), [first, ..]) | (RelationshipObjects::List(_), [first]) => Some(text(first)),
+        (RelationshipObjects::List(_), several) => Some(Value::Array(several.iter().map(text).collect())),
     }
 }

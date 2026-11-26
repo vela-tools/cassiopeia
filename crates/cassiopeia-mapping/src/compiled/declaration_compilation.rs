@@ -3,25 +3,19 @@ use crate::{
     document::{
         attribute_declaration::{AttributeDeclaration, SubAttributes},
         attribute_instances::AttributeInstances,
-        dataset_id_declaration::DatasetIdDeclaration,
-        geo_property_declaration::{GeoPropertyDeclaration, GeoPropertyValue},
+        entity_label::EntityLabel,
+        geo_property_declaration::GeoPropertyDeclaration,
         item_source::ItemSource,
-        json_property_declaration::{JsonPropertyDeclaration, JsonPropertyValue},
-        language_property_declaration::{LanguagePropertyDeclaration, LanguageValue},
-        list_property_declaration::{ListPropertyDeclaration, ListPropertyValue},
+        json_property_declaration::JsonPropertyDeclaration,
+        language_property_declaration::LanguagePropertyDeclaration,
+        list_property_declaration::ListPropertyDeclaration,
         list_relationship_declaration::ListRelationshipDeclaration,
-        member_declaration::MemberDeclaration,
-        member_name::MemberName,
         object_list_declaration::ObjectListDeclaration,
-        property_declaration::{PropertyDeclaration, PropertyValue},
-        qualifiers::{QualifierDeclaration, Qualifiers},
+        property_declaration::PropertyDeclaration,
         relationship_declaration::RelationshipDeclaration,
         relationship_objects::RelationshipObjects,
         template_form::{Compiled, Written},
-        value_declaration::ValueDeclaration,
-        value_part::ValuePart,
-        vocab_property_declaration::{VocabPropertyDeclaration, VocabPropertyValue},
-        vocab_template::VocabTemplate,
+        vocab_property_declaration::VocabPropertyDeclaration,
     },
     error::{MappingError, Result},
     source_reads::SourceReads,
@@ -46,6 +40,9 @@ pub(crate) struct DeclarationCompiler<'r> {
     runner: &'r mut TemplateRunner,
     /// The mapping document, which a compile error names.
     document: Arc<Path>,
+    /// The entity template of a mapping format v5 document the templates are declared in, which a
+    /// compile error names too.
+    entity: Option<Arc<EntityLabel>>,
     /// The namespaces of every template the document's author wrote.
     namespaces: TemplateNamespaces,
     /// The source keys the templates compiled so far read.
@@ -53,11 +50,18 @@ pub(crate) struct DeclarationCompiler<'r> {
 }
 
 impl<'r> DeclarationCompiler<'r> {
-    /// A compiler reading nothing yet, compiling the templates of `document` against `runner`.
-    pub(crate) const fn new(runner: &'r mut TemplateRunner, document: Arc<Path>, namespaces: TemplateNamespaces) -> DeclarationCompiler<'r> {
+    /// A compiler reading nothing yet, compiling the templates of `document`, declared in the entity
+    /// template `entity` when the document names its entity templates, against `runner`.
+    pub(crate) const fn new(
+        runner: &'r mut TemplateRunner,
+        document: Arc<Path>,
+        entity: Option<Arc<EntityLabel>>,
+        namespaces: TemplateNamespaces,
+    ) -> DeclarationCompiler<'r> {
         DeclarationCompiler {
             runner,
             document,
+            entity,
             namespaces,
             reads: SourceReads::nothing(),
         }
@@ -70,7 +74,11 @@ impl<'r> DeclarationCompiler<'r> {
 
     /// Where a template declared at `site` of the document is.
     pub(crate) fn location(&self, site: TemplateSite) -> TemplateLocation {
-        TemplateLocation::new(Arc::clone(&self.document), site)
+        TemplateLocation {
+            document: Arc::clone(&self.document),
+            entity: self.entity.as_ref().map(Arc::clone),
+            site,
+        }
     }
 
     /// Compiles the author's template `source`, declared at `site`.
@@ -82,7 +90,10 @@ impl<'r> DeclarationCompiler<'r> {
         let compiled = self
             .runner
             .compile(source, &location, self.namespaces)
-            .map_err(|source| MappingError::UncompilableTemplate { location, source })?;
+            .map_err(|source| MappingError::UncompilableTemplate {
+                location: Box::new(location),
+                source,
+            })?;
         self.reads.absorb(self.runner.source_reads(&compiled));
         Ok(compiled)
     }
@@ -97,7 +108,10 @@ impl<'r> DeclarationCompiler<'r> {
         let compiled = self
             .runner
             .compile_uri(template, &location)
-            .map_err(|source| MappingError::UncompilableTemplate { location, source })?;
+            .map_err(|source| MappingError::UncompilableTemplate {
+                location: Box::new(location),
+                source,
+            })?;
         self.reads.absorb(self.runner.uri_source_reads(&compiled));
         Ok(compiled)
     }
@@ -263,197 +277,6 @@ impl<'r> DeclarationCompiler<'r> {
             .map(|(sub, instances)| Ok((sub.clone(), self.instances(Some(&frame), sub, instances)?)))
             .collect()
     }
-
-    /// Compiles the `datasetId`, `observedAt` and `expiresAt` of the declaration `name`.
-    fn qualifiers(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, qualifiers: &Qualifiers<Written>) -> Result<Qualifiers<Compiled>> {
-        Ok(Qualifiers::new(
-            self.dataset_id(owners, name, qualifiers.dataset_id().as_ref())?,
-            self.qualifier(owners, name, AttributeQualifier::ObservedAt, qualifiers.observed_at().as_ref())?,
-            self.qualifier(owners, name, AttributeQualifier::ExpiresAt, qualifiers.expires_at().as_ref())?,
-        ))
-    }
-
-    /// Compiles the `datasetId` of the declaration `name`, declared as a sub-attribute named after
-    /// it.
-    fn dataset_id(
-        &mut self,
-        owners: Option<&DeclarationTrail<'_>>,
-        name: &NameBuf,
-        declared: Option<&DatasetIdDeclaration<Written>>,
-    ) -> Result<Option<DatasetIdDeclaration<Compiled>>> {
-        let Some(declared) = declared else {
-            return Ok(None);
-        };
-        Ok(Some(match declared {
-            DatasetIdDeclaration::Uri(template) => {
-                let frame = DeclarationTrail::below(name, Nesting::SubAttribute, owners);
-                let site = TemplateSite::Attribute(DeclarationTrail::path_of(Some(&frame), &NameBuf::from(AttributeQualifier::DatasetId)));
-                DatasetIdDeclaration::Uri(self.uri(template, site)?)
-            }
-            DatasetIdDeclaration::DefaultInstance => DatasetIdDeclaration::DefaultInstance,
-            DatasetIdDeclaration::V4(qualifier) => match self.qualifier(owners, name, AttributeQualifier::DatasetId, Some(qualifier))? {
-                Some(compiled) => DatasetIdDeclaration::V4(compiled),
-                None => return Ok(None),
-            },
-        }))
-    }
-
-    /// Compiles one qualifier of the declaration `name`, declared as a sub-attribute named after the
-    /// qualifier.
-    fn qualifier(
-        &mut self,
-        owners: Option<&DeclarationTrail<'_>>,
-        name: &NameBuf,
-        qualifier: AttributeQualifier,
-        declared: Option<&QualifierDeclaration<Written>>,
-    ) -> Result<Option<QualifierDeclaration<Compiled>>> {
-        let Some(declared) = declared else {
-            return Ok(None);
-        };
-        let frame = DeclarationTrail::below(name, Nesting::SubAttribute, owners);
-        let value = self.value(Some(&frame), &NameBuf::from(qualifier), declared.value())?;
-        Ok(Some(QualifierDeclaration::new(value, declared.reading())))
-    }
-
-    /// Compiles the value the declaration `name` reads.
-    fn value(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, value: &ValueDeclaration<Written>) -> Result<ValueDeclaration<Compiled>> {
-        let site = || TemplateSite::Attribute(DeclarationTrail::path_of(owners, name));
-        Ok(match value {
-            ValueDeclaration::Template(template) => ValueDeclaration::Template(self.template(template, site())?),
-            // The compiled model owns its literal, held apart from the document it was compiled from.
-            ValueDeclaration::Literal(literal) => ValueDeclaration::Literal(literal.clone()),
-            ValueDeclaration::Object(members) => ValueDeclaration::Object(
-                members
-                    .iter()
-                    // The compiled model owns its member names, held apart from the document it was compiled from.
-                    .map(|(member, value)| Ok((member.clone(), self.value(owners, name, value)?)))
-                    .collect::<Result<IndexMap<MemberName, ValueDeclaration<Compiled>>>>()?,
-            ),
-            ValueDeclaration::Array(items) => ValueDeclaration::Array(
-                items
-                    .iter()
-                    .map(|item| self.value(owners, name, item))
-                    .collect::<Result<Vec<ValueDeclaration<Compiled>>>>()?,
-            ),
-            ValueDeclaration::Parts(parts) => ValueDeclaration::Parts(
-                parts
-                    .iter()
-                    .map(|part| match part {
-                        ValuePart::Template(template) => self.template(template, site()),
-                        // A part that is not text reads no field and is joined as its JSON text.
-                        ValuePart::Literal(literal) => Ok(CompiledTemplate::Static(literal.to_string())),
-                    })
-                    .collect::<Result<Vec<CompiledTemplate>>>()?,
-            ),
-            ValueDeclaration::Members(members) => {
-                let frame = DeclarationTrail::below(name, Nesting::Member, owners);
-                ValueDeclaration::Members(
-                    members
-                        .iter()
-                        // The compiled model owns its names, held apart from the document it was compiled from.
-                        .map(|(member, declaration)| Ok((member.clone(), self.member(Some(&frame), member, declaration)?)))
-                        .collect::<Result<IndexMap<NameBuf, MemberDeclaration<Compiled>>>>()?,
-                )
-            }
-        })
-    }
-
-    /// Compiles one member of a structured value.
-    fn member(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, member: &MemberDeclaration<Written>) -> Result<MemberDeclaration<Compiled>> {
-        Ok(match member {
-            MemberDeclaration::Property(value) => MemberDeclaration::Property(self.property_value(owners, name, value)?),
-            MemberDeclaration::GeoProperty(value) => MemberDeclaration::GeoProperty(self.geo_property_value(owners, name, value)?),
-            MemberDeclaration::LanguageProperty(value) => MemberDeclaration::LanguageProperty(self.language_value(owners, name, value)?),
-            MemberDeclaration::VocabProperty(value) => MemberDeclaration::VocabProperty(self.vocab_property_value(owners, name, value)?),
-            MemberDeclaration::ListProperty(value) => MemberDeclaration::ListProperty(self.list_property_value(owners, name, value)?),
-            MemberDeclaration::JsonProperty(value) => MemberDeclaration::JsonProperty(self.json_property_value(owners, name, value)?),
-        })
-    }
-
-    /// Compiles a `Property`'s value.
-    fn property_value(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, value: &PropertyValue<Written>) -> Result<PropertyValue<Compiled>> {
-        Ok(PropertyValue::new(self.value(owners, name, value.value())?, value.reading(), value.geometry()))
-    }
-
-    /// Compiles a `GeoProperty`'s geometry.
-    fn geo_property_value(
-        &mut self,
-        owners: Option<&DeclarationTrail<'_>>,
-        name: &NameBuf,
-        value: &GeoPropertyValue<Written>,
-    ) -> Result<GeoPropertyValue<Compiled>> {
-        Ok(GeoPropertyValue::new(
-            self.value(owners, name, value.value())?,
-            value.target(),
-            value.geometry(),
-            value.coordinates(),
-        ))
-    }
-
-    /// Compiles a `VocabProperty`'s `vocab`.
-    fn vocab_property_value(
-        &mut self,
-        owners: Option<&DeclarationTrail<'_>>,
-        name: &NameBuf,
-        value: &VocabPropertyValue<Written>,
-    ) -> Result<VocabPropertyValue<Compiled>> {
-        let site = || TemplateSite::Attribute(DeclarationTrail::path_of(owners, name));
-        Ok(match value {
-            VocabPropertyValue::Terms { terms, reading } => VocabPropertyValue::Terms {
-                terms: terms.try_mapped_ref(|term| -> Result<VocabTemplate<Compiled>> {
-                    Ok(match term {
-                        // The compiled model owns its values, held apart from the document it was compiled from.
-                        VocabTemplate::Literal(literal) => VocabTemplate::Literal(literal.clone()),
-                        VocabTemplate::Template(template) => VocabTemplate::Template(self.uri(template, site())?),
-                    })
-                })?,
-                reading: *reading,
-            },
-            VocabPropertyValue::V4 { value, reading } => VocabPropertyValue::V4 {
-                value: self.value(owners, name, value)?,
-                reading: *reading,
-            },
-        })
-    }
-
-    /// Compiles a `ListProperty`'s `valueList`.
-    fn list_property_value(
-        &mut self,
-        owners: Option<&DeclarationTrail<'_>>,
-        name: &NameBuf,
-        value: &ListPropertyValue<Written>,
-    ) -> Result<ListPropertyValue<Compiled>> {
-        Ok(ListPropertyValue::new(
-            self.value(owners, name, value.value())?,
-            value.reading(),
-            value.geometry(),
-        ))
-    }
-
-    /// Compiles a `JsonProperty`'s `json`.
-    fn json_property_value(
-        &mut self,
-        owners: Option<&DeclarationTrail<'_>>,
-        name: &NameBuf,
-        value: &JsonPropertyValue<Written>,
-    ) -> Result<JsonPropertyValue<Compiled>> {
-        Ok(JsonPropertyValue::new(self.value(owners, name, value.value())?, value.reading()))
-    }
-
-    /// Compiles a `LanguageProperty`'s `languageMap`. Each entry is reported under the declaration
-    /// holding it, since an entry carries no attribute name of its own.
-    fn language_value(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, value: &LanguageValue<Written>) -> Result<LanguageValue<Compiled>> {
-        Ok(match value {
-            LanguageValue::Map(entries) => LanguageValue::Map(
-                entries
-                    .iter()
-                    // The compiled model owns its tags, held apart from the document it was compiled from.
-                    .map(|(language, entry)| Ok((language.clone(), self.value(owners, name, entry)?)))
-                    .collect::<Result<_>>()?,
-            ),
-            LanguageValue::Whole(whole) => LanguageValue::Whole(self.value(owners, name, whole)?),
-        })
-    }
 }
 
 #[cfg(test)]
@@ -504,7 +327,6 @@ mod tests {
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-
     use vec1::vec1;
 
     /// The site of the declaration reached from the top-level attribute `root` through
@@ -572,7 +394,7 @@ mod tests {
     /// What compiling `attributes` gives, and the source keys the templates compiled read.
     fn compile_all(attributes: &IndexMap<NameBuf, AttributeInstances<Written>>) -> (Result<IndexMap<NameBuf, AttributeInstances<Compiled>>>, SourceReads) {
         let mut runner = TemplateRunner::new();
-        let mut compiler = DeclarationCompiler::new(&mut runner, document(), NAMESPACES);
+        let mut compiler = DeclarationCompiler::new(&mut runner, document(), None, NAMESPACES);
         let result = compiler.attributes(attributes);
         (result, compiler.into_reads())
     }
@@ -599,7 +421,7 @@ mod tests {
             panic!("expected an uncompilable template");
         };
 
-        assert_eq!(location, TemplateLocation::new(document(), site));
+        assert_eq!(*location, TemplateLocation::new(document(), site));
         assert_eq!(cause.template(), &source(BROKEN));
     }
 
@@ -1347,7 +1169,7 @@ mod tests {
     #[test]
     fn a_compiler_locates_a_site_in_the_document_it_compiles() {
         let mut runner = TemplateRunner::new();
-        let compiler = DeclarationCompiler::new(&mut runner, document(), NAMESPACES);
+        let compiler = DeclarationCompiler::new(&mut runner, document(), None, NAMESPACES);
 
         assert_eq!(compiler.location(TemplateSite::Scope), TemplateLocation::new(document(), TemplateSite::Scope));
     }
@@ -1355,7 +1177,7 @@ mod tests {
     #[test]
     fn a_template_compiled_at_a_site_reads_into_the_compiler_and_a_refused_one_reads_nothing() {
         let mut runner = TemplateRunner::new();
-        let mut compiler = DeclarationCompiler::new(&mut runner, document(), NAMESPACES);
+        let mut compiler = DeclarationCompiler::new(&mut runner, document(), None, NAMESPACES);
 
         let accepted = compiler.template(&source("{{ a }}"), TemplateSite::ExpiresAt).unwrap();
         let refused = compiler.template(&source(BROKEN), TemplateSite::Each);
@@ -1368,7 +1190,7 @@ mod tests {
     #[test]
     fn the_items_of_an_each_list_are_compiled_at_the_site_given() {
         let mut runner = TemplateRunner::new();
-        let mut compiler = DeclarationCompiler::new(&mut runner, document(), NAMESPACES);
+        let mut compiler = DeclarationCompiler::new(&mut runner, document(), None, NAMESPACES);
 
         let items = compiler
             .item_source(&ItemSource::V4Tokens(vec1![source("{{ a }}"), source("{{ b }}")]), &TemplateSite::Each)
@@ -1384,7 +1206,7 @@ mod tests {
     #[test]
     fn a_uri_template_compiled_at_a_site_reads_into_the_compiler() {
         let mut runner = TemplateRunner::new();
-        let mut compiler = DeclarationCompiler::new(&mut runner, document(), NAMESPACES);
+        let mut compiler = DeclarationCompiler::new(&mut runner, document(), None, NAMESPACES);
 
         let uri = compiler.uri(&uri_template("urn:ngsi-ld:T:{{ code }}"), TemplateSite::EntityName).unwrap();
 

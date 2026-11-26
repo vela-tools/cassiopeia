@@ -2,26 +2,19 @@ use crate::attribute::{resolution_context::ResolutionContext, resolution_error::
 use cassiopeia_mapping::{
     conversion::value_reading::IdentifierReading,
     document::{template_form::Compiled, vocab_template::VocabTemplate},
-    reading::{
-        identifier::{self, Identifier},
-        required_value::RequiredValue,
-    },
+    reading::{required_value::RequiredValue, vocab_value::read_vocab_value},
     template::uri::uri_failure::UriFailure,
 };
-use cassiopeia_ngsi_ld::{
-    entity::{attribute::vocab_term::VocabTerm, name::NameBuf},
-    value::types::Value,
-};
-use compact_str::CompactString;
-use std::result;
+use cassiopeia_ngsi_ld::entity::{attribute::vocab_term::VocabTerm, name::NameBuf};
 use vec1::Vec1;
 
 /// The values the `vocab` of the `VocabProperty` `name` declares for the record, in order, or `None`
 /// when it gives none or one of them is unusable (ETSI GS CIM 009 v1.9.1 clause 4.5.20.2).
 ///
-/// A literal is the value it was checked to be when the mapping loaded. A template's rendered text
-/// is read as a term, a compact IRI or an IRI, or, under `reading`, as the identifier it names, in
-/// its normal form. A template that renders nothing gives no value, and with none given the
+/// A literal is the value it was read as when the mapping loaded. A template gives its rendered text
+/// in a list position, so a whole expression whose value is an array gives one value per item; each
+/// text is read as a term, a compact IRI or an IRI, or, under `reading`, as the identifier it names,
+/// in its normal form. A template that renders nothing gives no value, and with none given the
 /// attribute is left out, with no warning. Text that is no such value, a value that is no text
 /// inserted into the template, and text a section's filter refuses each lose the attribute and are
 /// recorded.
@@ -45,9 +38,8 @@ pub(crate) fn read_vocab(
             }
             VocabTemplate::Template(template) => template,
         };
-        let text = match ctx.resolver.resolve_uri_text(template, ctx.input) {
-            Ok(None) => continue,
-            Ok(Some(text)) => text,
+        let texts = match ctx.resolver.resolve_uri_text_list(template, ctx.input) {
+            Ok(texts) => texts,
             Err(UriFailure::Template(error)) => return Err(error.into()),
             Err(UriFailure::NotText { shape, .. }) => {
                 ctx.dropped
@@ -59,33 +51,19 @@ pub(crate) fn read_vocab(
                 bind_refusal::<()>(ctx, name, Err(refusal), TimestampFiling::Value);
                 return Ok(None);
             }
-            Err(UriFailure::Invalid(invalid)) => invalid.text().to_owned(),
+            Err(UriFailure::Invalid(invalid)) => vec![invalid.text().to_owned()],
         };
-        match vocab_value(&text, reading) {
-            Ok(value) => values.push(value),
-            Err(required) => {
-                ctx.dropped.unusable_values.record(ctx.path_of(name), required, &text);
-                return Ok(None);
+        for text in texts {
+            match read_vocab_value(&text, reading) {
+                Ok(value) => values.push(value),
+                Err(required) => {
+                    ctx.dropped.unusable_values.record(ctx.path_of(name), required, &text);
+                    return Ok(None);
+                }
             }
         }
     }
     Ok(Vec1::try_from_vec(values).ok())
-}
-
-/// The vocabulary value `text` is, read as `reading` names, or what it had to be.
-fn vocab_value(text: &str, reading: Option<IdentifierReading>) -> result::Result<VocabTerm, RequiredValue> {
-    let Some(reading) = reading else {
-        return VocabTerm::new(text).map_err(|_| RequiredValue::Vocab);
-    };
-    let refused = match reading {
-        IdentifierReading::Iri => RequiredValue::Iri,
-        IdentifierReading::Urn => RequiredValue::Urn,
-    };
-    match identifier::read_identifier(&Value::String(CompactString::from(text)), reading) {
-        Ok(Identifier::Iri(iri)) => Ok(VocabTerm::from(iri)),
-        Ok(Identifier::Urn(urn)) => VocabTerm::new(urn.as_str()).map_err(|_| refused),
-        Err(_) => Err(refused),
-    }
 }
 
 #[cfg(test)]
@@ -125,6 +103,16 @@ mod tests {
             json!({ "c": "schema:Flight" }),
         );
         assert_eq!(values, Some(vec!["scheduled".to_owned(), "schema:Flight".to_owned()]));
+        assert_eq!(unusable, []);
+    }
+
+    #[test]
+    fn a_whole_expression_resolving_to_a_list_gives_one_value_per_item() {
+        let (values, unusable) = read(
+            r#"{ type: "VocabProperty", vocab: ["{{ cats }}", "extra"] }"#,
+            json!({ "cats": ["scheduled", null, "schema:Flight"] }),
+        );
+        assert_eq!(values, Some(vec!["scheduled".to_owned(), "schema:Flight".to_owned(), "extra".to_owned()]));
         assert_eq!(unusable, []);
     }
 
