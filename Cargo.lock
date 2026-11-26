@@ -1389,20 +1389,24 @@ dependencies = [
 name = "cassiopeia-tui"
 version = "1.3.1"
 dependencies = [
+ "cassiopeia-diagnostic",
+ "cassiopeia-geometry",
  "cassiopeia-mapping",
- "cassiopeia-mapping-v4",
+ "cassiopeia-mapping-v5",
  "cassiopeia-ngsi-ld",
  "crossterm 0.29.0",
  "derive_more",
  "getset",
  "indexmap 2.14.2",
  "inflections",
- "langtag",
+ "insta",
  "pretty_assertions",
  "ratatui",
  "serde_json",
+ "strum",
  "thiserror 2.0.21",
  "tui-tree-widget",
+ "vec1",
 ]
 
 [[package]]

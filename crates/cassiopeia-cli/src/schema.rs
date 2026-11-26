@@ -1,12 +1,11 @@
 use crate::error::{CliError, IoAction};
-use cassiopeia_mapping_v4::mapping::Mapping;
 use cassiopeia_ngsi_ld::data_model::DataModel;
 use cassiopeia_smart_data_models::{
     catalog::{Caching, Catalog},
     schema_id::SchemaId,
     store::file_system::FileSystemStore,
 };
-use json5format::{FormatOptions, Json5Format, ParsedDocument};
+use cassiopeia_tui::editor::printed_mapping::PrintedMapping;
 use serde_json::Value;
 use std::{fs, path::Path, str::FromStr};
 
@@ -29,29 +28,37 @@ pub fn create_schema_provider(schemas_folder: &Path) -> impl Fn(&DataModel) -> R
     }
 }
 
-/// Builds a closure that writes a finished mapping to the mappings folder as a formatted JSON5 file.
-pub fn create_saver(mappings_folder: &Path) -> impl Fn(Mapping) -> Result<(), CliError> {
+/// Builds a closure that writes a finished mapping into the mappings folder, under its file name,
+/// as the mapping format v5 text the wizard printed.
+pub fn create_saver(mappings_folder: &Path) -> impl Fn(&PrintedMapping) -> Result<(), CliError> {
     let mappings_folder = mappings_folder.to_path_buf();
 
-    move |mapping: Mapping| -> Result<(), CliError> {
-        let filename = format!("{}.json5", mapping.data_model().entity_type());
-        let path = mappings_folder.join(filename);
-
-        let raw = serde_json::to_string(&mapping).map_err(|source| CliError::SerializeMappingJson { source, path: path.clone() })?;
-        let parsed = ParsedDocument::from_str(&raw, None).map_err(|source| CliError::ParseDocumentForFormatting { source, path: path.clone() })?;
-        let formatter = Json5Format::with_options(FormatOptions {
-            indent_by: 4,
-            trailing_commas: true,
-            ..Default::default()
-        })
-        .map_err(CliError::FormatDocument)?;
-
-        let bytes = formatter.to_utf8(&parsed).map_err(CliError::ConvertDocumentToUtf8)?;
-
-        fs::write(&path, bytes).map_err(|source| CliError::FileOperation {
+    move |printed: &PrintedMapping| -> Result<(), CliError> {
+        let path = mappings_folder.join(printed.file_name());
+        fs::write(&path, printed.text()).map_err(|source| CliError::FileOperation {
             source,
             path,
             action: IoAction::Write,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::schema::create_saver;
+    use cassiopeia_tui::editor::printed_mapping::PrintedMapping;
+    use pretty_assertions::assert_eq;
+    use std::{fs, path::PathBuf};
+    use tempfile::TempDir;
+
+    #[test]
+    fn the_saver_writes_the_printed_text_under_its_file_name() {
+        let folder = TempDir::new().unwrap();
+        let text = "{\n    version: \"v5\",\n}\n";
+        let printed = PrintedMapping::new(PathBuf::from("WeatherObserved.json5"), text.to_owned());
+
+        create_saver(folder.path())(&printed).unwrap();
+
+        assert_eq!(fs::read_to_string(folder.path().join("WeatherObserved.json5")).unwrap(), text);
     }
 }

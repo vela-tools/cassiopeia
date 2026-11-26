@@ -1,5 +1,7 @@
 pub mod attribute_editor;
 pub mod builder;
+pub mod editor_events;
+pub mod editor_field;
 pub mod editor_key;
 pub mod events;
 pub mod identity_state;

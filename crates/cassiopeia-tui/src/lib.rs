@@ -4,6 +4,7 @@ pub mod config;
 pub mod constraint;
 pub mod editor;
 pub mod error;
+pub mod error_chain;
 pub mod layout;
 pub mod model_picker;
 pub mod notification;

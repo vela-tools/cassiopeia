@@ -1,5 +1,6 @@
 use crate::document::invalid_entity_label::InvalidEntityLabel;
 use cassiopeia_diagnostic::entity_template_name::EntityTemplateName;
+use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use derive_more::Display;
 use lazy_regex::regex_is_match;
 use std::borrow::Borrow;
@@ -50,6 +51,19 @@ impl EntityLabel {
         }
     }
 
+    /// The label of the entity template producing the entities of `entity_type`: the type with its
+    /// first letter lowercased, spelled as a label (see [`EntityLabel::spelled_from`]), such as
+    /// `weatherObserved` for `WeatherObserved`.
+    #[must_use]
+    pub fn of_type(entity_type: &NameBuf) -> EntityLabel {
+        let mut characters = entity_type.as_str().chars();
+        let lowercased: String = characters
+            .next()
+            .map(|first| first.to_lowercase().chain(characters).collect())
+            .unwrap_or_default();
+        EntityLabel::spelled_from(&lowercased)
+    }
+
     /// This label followed by `_` and `ordinal`, which tells apart two templates that would take one
     /// label.
     #[must_use]
@@ -83,6 +97,7 @@ impl Borrow<str> for EntityLabel {
 #[cfg(test)]
 mod tests {
     use crate::document::entity_label::EntityLabel;
+    use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -98,6 +113,13 @@ mod tests {
         assert_eq!(EntityLabel::spelled_from("Živa").as_str(), "e_iva");
         for text in ["ex:hasŽival", "2nd", "Živa", ""] {
             assert!(EntityLabel::new(EntityLabel::spelled_from(text).as_str()).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_label_of_a_type_is_the_type_with_its_first_letter_lowercased() {
+        for (entity_type, label) in [("WeatherObserved", "weatherObserved"), ("ExoPlanet", "exoPlanet"), ("ex:Device", "ex_Device")] {
+            assert_eq!(EntityLabel::of_type(&NameBuf::new(entity_type).unwrap()).as_str(), label, "{entity_type}");
         }
     }
 

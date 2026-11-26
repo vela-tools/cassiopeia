@@ -1,16 +1,16 @@
 use crate::{
     notification::Notification,
     screen::wizard::{
-        attribute_editor::{AttributeEditorState, CycleDirection},
+        editor_events::on_attribute_editor_key,
         popup::{PopupAction, WizardPopup},
         state::WizardState,
         step::WizardStep,
     },
     theme::Theme,
 };
-use cassiopeia_ngsi_ld::{data_model::DataModel, entity::attribute::NgsiLdAttributeKind};
+use cassiopeia_ngsi_ld::data_model::DataModel;
 use crossterm::event::{KeyCode, KeyEvent};
-use inflections::case::{is_camel_case, is_pascal_case, to_camel_case, to_pascal_case};
+use inflections::case::{is_pascal_case, to_pascal_case};
 use serde_json::Value;
 use std::str::FromStr;
 
@@ -46,7 +46,7 @@ impl WizardReducer {
             WizardStep::DataModelNameInput => Self::on_data_model_name_key(state, key, theme),
             WizardStep::IdentityForm => Self::on_identity_form_key(state, key),
             WizardStep::AttributeList => Self::on_attribute_list_key(state, key, theme),
-            WizardStep::AttributeEditor => Self::on_attribute_editor_key(state, key),
+            WizardStep::AttributeEditor => on_attribute_editor_key(state, key),
             WizardStep::SavePreview => Self::on_save_preview_key(state, key),
         }
     }
@@ -96,10 +96,7 @@ impl WizardReducer {
     /// Parses the typed new-model name into a data model and advances, or notifies on failure.
     fn confirm_model_name(state: &mut WizardState, theme: Theme) {
         match DataModel::from_str(state.new_model_input.trim()) {
-            Ok(model) => {
-                state.target_model = Some(model);
-                state.step = WizardStep::IdentityForm;
-            }
+            Ok(model) => state.choose_model(model),
             Err(error) => state.notification = Some(Notification::new(format!("Error: {error}"), theme.error, 60)),
         }
     }
@@ -159,10 +156,7 @@ impl WizardReducer {
 
                 if is_pascal_case(&input) {
                     match DataModel::from_str(&input) {
-                        Ok(model) => {
-                            state.target_model = Some(model);
-                            state.step = WizardStep::IdentityForm;
-                        }
+                        Ok(model) => state.choose_model(model),
                         Err(error) => state.notification = Some(Notification::new(format!("Error: {error}"), theme.error, 60)),
                     }
                 } else {
@@ -201,18 +195,12 @@ impl WizardReducer {
         }
     }
 
-    /// Handles a keystroke on the identity-configuration form.
+    /// Handles a keystroke on the entity ID step.
     fn on_identity_form_key(state: &mut WizardState, key: KeyEvent) {
         match key.code {
-            KeyCode::Char(character) => state.identity_form.entity_id_template.push(character),
-            KeyCode::Backspace => {
-                state.identity_form.entity_id_template.pop();
-            }
-            KeyCode::Enter => {
-                if !state.identity_form.entity_id_template.is_empty() {
-                    state.step = WizardStep::AttributeList;
-                }
-            }
+            KeyCode::Char(character) => state.identity_form.type_character(character),
+            KeyCode::Backspace => state.identity_form.backspace(),
+            KeyCode::Enter => state.confirm_entity_id(),
             KeyCode::Esc => state.step = WizardStep::ModelSelection,
             KeyCode::Left
             | KeyCode::Right
@@ -257,13 +245,10 @@ impl WizardReducer {
                 };
                 state.attr_list_state.select(Some(previous));
             }
-            KeyCode::Char('a') => {
-                state.attribute_editor = AttributeEditorState::new();
-                state.step = WizardStep::AttributeEditor;
-            }
+            KeyCode::Char('a') => state.start_add_attribute(),
             KeyCode::Char('d') => state.delete_selected_attribute(theme.error),
             KeyCode::Char('e') => Self::edit_selected(state, theme),
-            KeyCode::Char('s') => state.step = WizardStep::SavePreview,
+            KeyCode::Char('s') => state.open_save_preview(),
             KeyCode::Enter => Self::open_selected(state, theme),
             KeyCode::Esc | KeyCode::Backspace => state.go_back(),
             KeyCode::Left
@@ -323,136 +308,8 @@ impl WizardReducer {
     /// Handles a keystroke on the save-preview screen.
     fn on_save_preview_key(state: &mut WizardState, key: KeyEvent) {
         if key.code == KeyCode::Esc {
+            state.preview = None;
             state.step = WizardStep::AttributeList;
-        }
-    }
-
-    /// Handles a keystroke in the attribute editor: field navigation, value cycling, and text entry.
-    fn on_attribute_editor_key(state: &mut WizardState, key: KeyEvent) {
-        let editor = &mut state.attribute_editor;
-        let idx = editor.focus_index;
-        let is_relationship = matches!(
-            AttributeEditorState::TYPES[editor.attr_type_idx],
-            NgsiLdAttributeKind::Relationship | NgsiLdAttributeKind::ListRelationship
-        );
-        let field_count = if is_relationship { 5 } else { 4 };
-
-        match key.code {
-            KeyCode::Tab | KeyCode::Down => editor.focus_index = (idx + 1) % field_count,
-            KeyCode::BackTab | KeyCode::Up => editor.focus_index = if idx == 0 { field_count - 1 } else { idx - 1 },
-            KeyCode::Left => Self::cycle_field(editor, idx, CycleDirection::Previous),
-            KeyCode::Right => Self::cycle_field(editor, idx, CycleDirection::Next),
-            KeyCode::Char(character) => Self::type_into_field(editor, idx, character),
-            KeyCode::Backspace => Self::backspace_field(editor, idx),
-            KeyCode::Enter => Self::confirm_editor(state),
-            KeyCode::Esc => state.step = WizardStep::AttributeList,
-            KeyCode::Home
-            | KeyCode::End
-            | KeyCode::PageUp
-            | KeyCode::PageDown
-            | KeyCode::Delete
-            | KeyCode::Insert
-            | KeyCode::F(_)
-            | KeyCode::Null
-            | KeyCode::CapsLock
-            | KeyCode::ScrollLock
-            | KeyCode::NumLock
-            | KeyCode::PrintScreen
-            | KeyCode::Pause
-            | KeyCode::Menu
-            | KeyCode::KeypadBegin
-            | KeyCode::Media(_)
-            | KeyCode::Modifier(_) => {}
-        }
-    }
-
-    /// Cycles the type or transformation field left or right, respecting schema-derived locks.
-    fn cycle_field(editor: &mut AttributeEditorState, idx: usize, direction: CycleDirection) {
-        if idx == 1 && !editor.is_schema_derived {
-            editor.attr_type_idx = editor.next_admitted_type(direction);
-            editor.drop_inadmissible_transformation();
-        }
-
-        if idx == 2 && Self::transform_is_cycleable(editor) {
-            if Self::transform_is_numeric_locked(editor) {
-                editor.transform_idx = editor.get_next_number_transformation(direction);
-            } else {
-                editor.transform_idx = editor.next_admitted_transformation(direction);
-            }
-        }
-    }
-
-    /// Whether the transformation field responds to cycling in the editor's current mode.
-    const fn transform_is_cycleable(editor: &AttributeEditorState) -> bool {
-        !editor.is_container_mode || Self::transform_is_numeric_locked(editor)
-    }
-
-    /// Whether the transformation is locked to the integer/float pair by a schema-derived property.
-    const fn transform_is_numeric_locked(editor: &AttributeEditorState) -> bool {
-        editor.is_schema_derived && matches!(AttributeEditorState::TYPES[editor.attr_type_idx], NgsiLdAttributeKind::Property)
-    }
-
-    /// Appends a character to the focused text field, when that field accepts typing.
-    fn type_into_field(editor: &mut AttributeEditorState, idx: usize, character: char) {
-        match idx {
-            0 if !editor.is_schema_derived => editor.name.push(character),
-            3 if !editor.is_container_mode => editor.source_input.push(character),
-            4 => editor.target_entity.push(character),
-            _ => {}
-        }
-    }
-
-    /// Removes a character from the focused text field, popping a source tag when the input is empty.
-    fn backspace_field(editor: &mut AttributeEditorState, idx: usize) {
-        match idx {
-            0 if !editor.is_schema_derived => {
-                editor.name.pop();
-            }
-            3 if !editor.is_container_mode => {
-                if editor.source_input.is_empty() && !editor.source_parts.is_empty() {
-                    editor.source_parts.pop();
-                } else {
-                    editor.source_input.pop();
-                }
-            }
-            4 => {
-                editor.target_entity.pop();
-            }
-            _ => {}
-        }
-    }
-
-    /// Confirms the attribute editor: commits a source tag, or saves the attribute after validating
-    /// its name is camelCase.
-    fn confirm_editor(state: &mut WizardState) {
-        let editor = &mut state.attribute_editor;
-
-        if editor.focus_index == 3 && !editor.source_input.trim().is_empty() {
-            let tag = editor.source_input.trim().to_string();
-            editor.source_parts.push(tag);
-            editor.source_input.clear();
-            return;
-        }
-
-        if editor.is_schema_derived {
-            state.save_attribute();
-            return;
-        }
-
-        let input = editor.name.trim().to_string();
-        if input.is_empty() {
-            return;
-        }
-
-        if is_camel_case(&input) {
-            state.save_attribute();
-        } else {
-            state.popup = Some(WizardPopup {
-                title: "Validation Warning".to_string(),
-                message: format!("The input '{input}' is not camelCase."),
-                suggestion: to_camel_case(&input),
-                action: PopupAction::ForceAttributeName,
-            });
         }
     }
 }
@@ -460,14 +317,18 @@ impl WizardReducer {
 #[cfg(test)]
 mod tests {
     use crate::{
+        editor::{EditorAttribute, editor_reading::EditorReading, node_shape::NodeShape},
+        error_chain::error_chain,
         screen::wizard::{
+            editor_key::EditorKey,
             events::{WizardAction, WizardReducer},
             state::WizardState,
             step::WizardStep,
         },
         theme::DARK,
     };
-    use cassiopeia_ngsi_ld::data_model::DataModel;
+    use cassiopeia_mapping::template::TemplateSource;
+    use cassiopeia_ngsi_ld::{data_model::DataModel, entity::attribute::NgsiLdAttributeKind};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use pretty_assertions::assert_eq;
     use std::str::FromStr;
@@ -484,14 +345,70 @@ mod tests {
         assert!(!state.model_picker.filtered.iter().any(|choice| choice.to_string() == "Device"));
     }
 
+    fn typed(state: &mut WizardState, text: &str) {
+        text.chars().for_each(|character| press(state, KeyCode::Char(character)));
+    }
+
     #[test]
-    fn confirming_a_valid_new_model_name_advances_to_the_identity_form() {
+    fn confirming_a_valid_new_model_name_advances_to_the_prefilled_entity_id_step() {
         let mut state = WizardState::new(Vec::new());
         state.step = WizardStep::DataModelNameInput;
         state.new_model_input = "Sensor".to_string();
         press(&mut state, KeyCode::Enter);
         assert_eq!(state.step, WizardStep::IdentityForm);
         assert_eq!(state.target_model.as_ref().map(ToString::to_string), Some("Sensor".to_string()));
+        assert_eq!(state.identity_form.entity_id_template, "urn:ngsi-ld:Sensor:{{ id }}");
+    }
+
+    #[test]
+    fn an_id_the_loader_refuses_keeps_the_step_until_typing_clears_the_refusal() {
+        let mut state = WizardState::new(Vec::new());
+        state.choose_model(DataModel::from_str("dataModel.Weather/WeatherObserved").unwrap());
+        state.identity_form.entity_id_template.clear();
+        typed(&mut state, "urn:ngsi-ld:Weather Observed:{{ id }}");
+
+        press(&mut state, KeyCode::Enter);
+
+        assert_eq!(state.step, WizardStep::IdentityForm);
+        assert_eq!(
+            state.identity_form.refusal.as_ref().map(|refusal| error_chain(refusal)),
+            Some(
+                "can never render a URI: The literal text of the URI template `urn:ngsi-ld:Weather Observed:{{ id }}` is no URI text: ' ' at byte 19 is not a URI character; percent-encode it"
+                    .to_owned()
+            )
+        );
+
+        press(&mut state, KeyCode::Char('x'));
+        assert!(state.identity_form.refusal.is_none());
+    }
+
+    #[test]
+    fn an_id_the_loader_reads_opens_the_attribute_list() {
+        let mut state = WizardState::new(Vec::new());
+        state.choose_model(DataModel::from_str("dataModel.Weather/WeatherObserved").unwrap());
+
+        press(&mut state, KeyCode::Enter);
+
+        assert_eq!(state.step, WizardStep::AttributeList);
+        assert!(state.identity_form.refusal.is_none());
+    }
+
+    #[test]
+    fn pressing_s_on_the_attribute_list_opens_the_preview_of_the_printed_text() {
+        let mut state = WizardState::new(Vec::new());
+        state.choose_model(DataModel::from_str("dataModel.Weather/WeatherObserved").unwrap());
+        let mut temperature = EditorAttribute::new(NgsiLdAttributeKind::Property, NodeShape::Sourced, EditorReading::AsRead);
+        temperature.source = vec![TemplateSource::new("{{ t }}")];
+        state.root_attributes.insert(EditorKey::SchemaField("temperature".to_owned()), temperature);
+        press(&mut state, KeyCode::Enter);
+
+        press(&mut state, KeyCode::Char('s'));
+
+        assert_eq!(state.step, WizardStep::SavePreview);
+        assert!(matches!(&state.preview, Some(Ok(printed)) if printed.text().contains(r#"version: "v5""#)));
+        press(&mut state, KeyCode::Esc);
+        assert_eq!(state.step, WizardStep::AttributeList);
+        assert!(state.preview.is_none());
     }
 
     #[test]

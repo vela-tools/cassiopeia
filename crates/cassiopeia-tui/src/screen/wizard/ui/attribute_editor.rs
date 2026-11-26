@@ -1,17 +1,15 @@
 use crate::{
     layout::centered_rect,
-    screen::wizard::{attribute_editor::AttributeEditorState, state::WizardState, ui::field::Field},
+    screen::wizard::{attribute_editor::AttributeEditorState, editor_field::EditorField, state::WizardState, ui::field::Field},
     theme::Theme,
 };
-use cassiopeia_mapping::transformation::Transformation;
-use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph},
 };
+use std::borrow::Cow;
 
-/// Draws the attribute editor: the name, type, transformation, source, and (for relationships)
-/// target-entity fields.
+/// Draws the attribute editor: the fields its type and role show, in order.
 pub fn render(frame: &mut Frame, state: &WizardState, area: Rect, theme: &Theme) {
     let form_area = centered_rect(60, 80, area);
 
@@ -23,85 +21,46 @@ pub fn render(frame: &mut Frame, state: &WizardState, area: Rect, theme: &Theme)
 
     frame.render_widget(&form_block, form_area);
 
-    let inner_area = form_block.inner(form_area);
-    let chunks = Layout::default()
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Length(3),
-            Constraint::Length(3),
-            Constraint::Length(3),
-            Constraint::Length(3),
-            Constraint::Min(1),
-        ])
-        .split(inner_area);
-
     let editor = &state.attribute_editor;
-    let type_label = editor.type_label();
-    let transform_label = editor.transform_label();
+    let fields = editor.fields();
+    let chunks = Layout::default()
+        .constraints(fields.iter().map(|_| Constraint::Length(3)).chain([Constraint::Min(0)]))
+        .split(form_block.inner(form_area));
 
-    Field {
-        title: "Name",
-        content: &editor.name,
-        field_idx: 0,
-        focus_idx: editor.focus_index,
-        is_disabled: editor.is_schema_derived,
-    }
-    .render(frame, chunks[0], theme);
-
-    Field {
-        title: "Type",
-        content: &type_label,
-        field_idx: 1,
-        focus_idx: editor.focus_index,
-        is_disabled: editor.is_schema_derived,
-    }
-    .render(frame, chunks[1], theme);
-
-    Field {
-        title: "Transformation",
-        content: &transform_label,
-        field_idx: 2,
-        focus_idx: editor.focus_index,
-        is_disabled: editor.is_schema_derived && !transform_is_editable(editor),
-    }
-    .render(frame, chunks[2], theme);
-
-    render_source_field(frame, editor, chunks[3], theme);
-
-    if matches!(
-        AttributeEditorState::TYPES[editor.attr_type_idx],
-        NgsiLdAttributeKind::Relationship | NgsiLdAttributeKind::ListRelationship
-    ) {
-        Field {
-            title: "Target Entity",
-            content: &editor.target_entity,
-            field_idx: 4,
-            focus_idx: editor.focus_index,
-            is_disabled: false,
-        }
-        .render(frame, chunks[4], theme);
+    for (field, area) in fields.iter().zip(chunks.iter()) {
+        render_field(frame, editor, *field, *area, theme);
     }
 }
 
-/// Whether the transformation field is editable despite being schema-derived: only a numeric
-/// property may still switch between integer and float.
-fn transform_is_editable(editor: &AttributeEditorState) -> bool {
-    editor.is_schema_derived
-        && matches!(
-            AttributeEditorState::TYPES[editor.attr_type_idx],
-            NgsiLdAttributeKind::Property | NgsiLdAttributeKind::LanguageProperty
-        )
-        && matches!(
-            AttributeEditorState::TRANSFORMS.get(editor.transform_idx.saturating_sub(1)),
-            Some((_, Transformation::Integer | Transformation::Float))
-        )
+/// Draws one field of the editor into `area`.
+fn render_field(frame: &mut Frame, editor: &AttributeEditorState, field: EditorField, area: Rect, theme: &Theme) {
+    let is_focused = editor.focus == field;
+    let (title, content, is_disabled): (&str, Cow<'_, str>, bool) = match field {
+        EditorField::Name => ("Name", Cow::Borrowed(&editor.name), editor.is_schema_locked()),
+        EditorField::Type => ("Type", Cow::Owned(editor.attribute_type.to_string()), editor.is_schema_locked()),
+        EditorField::Reading => ("Reading", Cow::Owned(editor.reading.to_string()), editor.readings().len() < 2),
+        EditorField::Geometry => ("Geometry", Cow::Owned(editor.geometry_label()), false),
+        EditorField::Value => return render_value_field(frame, editor, is_focused, area, theme),
+        EditorField::Target => ("Target", Cow::Borrowed(&editor.target_entity), false),
+    };
+    Field {
+        title,
+        content: &content,
+        is_focused,
+        is_disabled,
+    }
+    .render(frame, area, theme);
 }
 
-/// Draws the source-template field: the committed tags followed by the in-progress input.
-fn render_source_field(frame: &mut Frame, editor: &AttributeEditorState, area: Rect, theme: &Theme) {
-    let is_focused = editor.focus_index == 3;
-    let title = if is_focused { "> Source Template " } else { "  Source Template " };
-    let style = if editor.is_container_mode {
+/// Draws the value field, titled after the value member: the committed tags followed by the
+/// in-progress input.
+fn render_value_field(frame: &mut Frame, editor: &AttributeEditorState, is_focused: bool, area: Rect, theme: &Theme) {
+    let title = if is_focused {
+        format!("> {} ", editor.value_title())
+    } else {
+        format!("  {} ", editor.value_title())
+    };
+    let style = if editor.shape.is_container() {
         Style::default().fg(theme.locked).add_modifier(Modifier::DIM)
     } else if is_focused {
         Style::default().fg(theme.input_active).add_modifier(Modifier::BOLD)
@@ -115,7 +74,7 @@ fn render_source_field(frame: &mut Frame, editor: &AttributeEditorState, area: R
         spans.push(Span::raw(" "));
     }
     spans.push(Span::styled(
-        editor.source_input.clone(),
+        editor.source_input.as_str(),
         Style::default().fg(if is_focused { theme.text_primary } else { theme.text_dim }),
     ));
 

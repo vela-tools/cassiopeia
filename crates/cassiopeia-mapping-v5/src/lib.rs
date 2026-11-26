@@ -13,6 +13,7 @@ mod attribute_printer;
 mod attribute_reader;
 mod data_models_reader;
 mod document_reader;
+pub mod entity_id;
 pub mod entity_keys;
 mod entity_printer;
 mod entity_reader;

@@ -8,21 +8,25 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cassiopeia-diagnostic.workspace = true
+cassiopeia-geometry.workspace = true
 cassiopeia-mapping.workspace = true
-cassiopeia-mapping-v4.workspace = true
+cassiopeia-mapping-v5.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 crossterm = { version = "0.29.0", features = ["event-stream"] }
 derive_more = { version = "2.1.1", features = ["display"] }
 getset = "0.1.7"
 indexmap = { version = "2.14.2", features = ["serde"] }
 inflections = "1.1.1"
-langtag = { version = "1.1.0", features = ["serde"] }
 ratatui = { version = "0.30.2", features = ["all-widgets", "serde"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+strum = "0.28.0"
 thiserror = "2.0.21"
 tui-tree-widget = "0.24.1"
+vec1 = "1.12.1"
 
 [dev-dependencies]
+insta = "1.49.0"
 pretty_assertions = "1.4.1"
 
 [lints]

@@ -11,16 +11,14 @@ use ratatui::{
 pub struct Field<'a> {
     pub title: &'a str,
     pub content: &'a str,
-    pub field_idx: usize,
-    pub focus_idx: usize,
+    pub is_focused: bool,
     pub is_disabled: bool,
 }
 
 impl Field<'_> {
     /// Draws the field into `area`, styling it by whether it is focused or locked.
     pub fn render(&self, frame: &mut Frame, area: Rect, theme: &Theme) {
-        let is_focused = self.focus_idx == self.field_idx;
-        let title = if is_focused {
+        let title = if self.is_focused {
             format!("> {} ", self.title)
         } else {
             format!("  {} ", self.title)
@@ -31,7 +29,7 @@ impl Field<'_> {
                 Style::default().fg(theme.locked).add_modifier(Modifier::DIM),
                 Style::default().fg(theme.locked).add_modifier(Modifier::DIM),
             )
-        } else if is_focused {
+        } else if self.is_focused {
             (
                 Style::default().fg(theme.input_active).add_modifier(Modifier::BOLD),
                 Style::default().fg(theme.text_primary),

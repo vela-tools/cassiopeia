@@ -5,17 +5,23 @@ use crate::{
     language_reader::read_language_map,
     qualifier_reader::{ReadMembers, read_members},
     reader::Reader,
-    reading_reader::{json_conversion, list_conversion, property_conversion, read_reading, vocab_reading},
+    reading_reader::read_reading,
     relationship_reader::{read_object, read_object_list},
     template_text::TemplateRole,
-    time_value_type::time_value_type,
+    time_value_type::{holds_time, time_value_type},
     types_reader::read_types,
     value_reader::read_value,
     vocab_reader::read_vocab,
 };
 use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
 use cassiopeia_mapping::{
-    conversion::reading_name::ReadingName,
+    conversion::{
+        json_conversion::JsonConversion,
+        list_conversion::ListConversion,
+        property_conversion::PropertyConversion,
+        reading_name::ReadingName,
+        value_reading::IdentifierReading,
+    },
     document::{
         attribute_declaration::{AttributeDeclaration, SubAttributes},
         coordinate_reading::CoordinateReading,
@@ -78,8 +84,7 @@ pub(crate) fn read_typed(reader: &Reader<'_>, path: &DeclarationPath, mut partit
     if reading.is_some() && time.is_some() {
         return Err(reader.refuse(&path.key("as"), RefusalReason::ReadingWithTimeValueType));
     }
-    let reads_time = matches!(kind, NgsiLdAttributeKind::Property | NgsiLdAttributeKind::ListProperty);
-    if let Some(time) = time.filter(|_| !reads_time) {
+    if let Some(time) = time.filter(|_| !holds_time(kind)) {
         return Err(reader.refuse(&path.key("valueType"), RefusalReason::TimeValueTypeNotHeld { time, kind }));
     }
     let declared = Declared {
@@ -111,7 +116,7 @@ fn property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared) -> 
         PropertyDeclaration::builder()
             .value(PropertyValue::new(
                 read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
-                property_conversion(declared.reading, declared.time, target),
+                PropertyConversion::named(declared.reading, declared.time, target),
                 policy,
             ))
             .value_type(declared.read.value_type)
@@ -158,7 +163,7 @@ fn language_property(reader: &Reader<'_>, declared: Declared) -> Result<Attribut
 
 /// A `VocabProperty` (Table 5.2.35-1).
 fn vocab_property(reader: &Reader<'_>, declared: Declared) -> Result<AttributeDeclaration<Written>> {
-    let reading = vocab_reading(declared.reading);
+    let reading = IdentifierReading::named(declared.reading);
     Ok(AttributeDeclaration::VocabProperty(
         VocabPropertyDeclaration::builder()
             .value(VocabPropertyValue::Terms {
@@ -179,7 +184,7 @@ fn list_property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared
         ListPropertyDeclaration::builder()
             .value(ListPropertyValue::new(
                 read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
-                list_conversion(declared.reading, declared.time, target),
+                ListConversion::named(declared.reading, declared.time, target),
                 policy,
             ))
             .value_type(declared.read.value_type)
@@ -195,7 +200,7 @@ fn json_property(reader: &Reader<'_>, declared: Declared) -> Result<AttributeDec
         JsonPropertyDeclaration::builder()
             .value(JsonPropertyValue::new(
                 read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
-                json_conversion(declared.reading),
+                JsonConversion::named(declared.reading),
             ))
             .value_type(declared.read.value_type)
             .qualifiers(declared.read.qualifiers)
