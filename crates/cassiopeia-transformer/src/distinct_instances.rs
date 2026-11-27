@@ -1,7 +1,7 @@
-use crate::{duplicate_dataset_ids::DEFAULT_INSTANCE, entity_losses::EntityLosses};
+use crate::entity_losses::EntityLosses;
 use cassiopeia_ir::sited_ref::SitedRef;
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, dataset_id_declaration::DatasetIdDeclaration, template_form::Compiled};
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttribute, attribute_path::AttributePath, dataset_id::DatasetId};
+use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttribute, attribute_path::AttributePath, dataset_id::DatasetId, dataset_reference::DatasetReference};
 
 /// Whether the instances `declarations` declare render their `datasetId`s from URI templates, or
 /// name the default instance by `@none`, as mapping format v5 declares them: such instances may
@@ -29,10 +29,10 @@ pub(crate) fn distinct_instances(attribute: &dyn Fn() -> AttributePath, instance
         .filter(|instance| {
             let dataset = instance.dataset_id();
             if seen.iter().any(|earlier| earlier.as_ref() == dataset) {
-                losses
-                    .sinks
-                    .duplicate_dataset_ids
-                    .record(SitedRef::new(losses.site, &attribute()), dataset.map_or(DEFAULT_INSTANCE, DatasetId::as_str));
+                losses.sinks.duplicate_dataset_ids.record(
+                    SitedRef::new(losses.site, &attribute()),
+                    dataset.map_or(DatasetReference::DEFAULT_INSTANCE, DatasetId::as_str),
+                );
                 return false;
             }
             // The instance keeps its own `datasetId`; the list only remembers which were met.

@@ -1,15 +1,25 @@
 use crate::{
     compiled::compiled_scope::CompiledScope,
+    dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
     document::{
         attribute_instances::AttributeInstances,
+        dataset_id_declaration::DatasetIdDeclaration,
         each_declaration::EachDeclaration,
         entity_label::EntityLabel,
         template_form::Compiled,
         v4_declarer::V4Declarer,
     },
+    instance_key::InstanceKey,
     observation_plan::ObservationPlan,
+    rendered_observations::{RenderedInstance, RenderedObservations},
     source_reads::SourceReads,
-    template::{CompiledTemplate, binding_reads::BindingReads, uri::compiled_uri_template::CompiledUriTemplate},
+    template::{
+        CompiledTemplate,
+        binding_reads::BindingReads,
+        resolver::TemplateResolver,
+        template_input::TemplateInput,
+        uri::compiled_uri_template::CompiledUriTemplate,
+    },
 };
 use cassiopeia_ngsi_ld::{
     data_models::DataModels,
@@ -66,6 +76,33 @@ impl CompiledEntityTemplate {
     #[must_use]
     pub const fn is_temporal(&self) -> bool {
         self.observation_plan.is_temporal()
+    }
+
+    /// Renders what one record of the template is ranked by, read as `input`: every distinct
+    /// `observedAt` template once, and the instance each declaration keyed by `datasetId` names.
+    #[must_use]
+    pub fn observe(&self, resolver: &TemplateResolver, input: TemplateInput<'_>) -> RenderedObservations {
+        let instances = self
+            .observation_plan
+            .keyed()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, keyed)| {
+                let template = self.dataset_id_template(keyed)?;
+                let key = InstanceKey::of_rendered(resolver.resolve_uri_text(template, input));
+                Some(RenderedInstance::new(DatasetKeyedIndex::new(index), keyed.observed_at(), key))
+            })
+            .collect();
+        RenderedObservations::new(self.observation_plan.observe(resolver, input), instances)
+    }
+
+    /// The `datasetId` URI template of the declaration `keyed` names, which the plan keys by it.
+    fn dataset_id_template(&self, keyed: &DatasetKeyedDeclaration) -> Option<&CompiledUriTemplate> {
+        let (_, instances) = self.attributes.get_index(keyed.attribute())?;
+        match instances.declarations().get(keyed.declaration())?.qualifiers().dataset_id() {
+            Some(DatasetIdDeclaration::Uri(template)) => Some(template),
+            Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => None,
+        }
     }
 
     /// Adds to the template's reads what a relationship of another template reads on its behalf.

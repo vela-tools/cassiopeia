@@ -45,8 +45,12 @@ pub(crate) fn build_attribute(
     // Multi-attribute instances (ETSI GS CIM 009 v1.9.1 clause 4.5.5) are valid on every reified
     // attribute kind, and every instance shares its type with the first; each family reads its
     // instances from the store populated for it: values for a Property, per-instance objects for a
-    // Relationship or a `ListRelationship`.
+    // Relationship or a `ListRelationship`. A Property-family declaration keyed by the `datasetId`
+    // each record renders gives several instances once its records named several datasets.
     let declaration = match instances {
+        AttributeInstances::Single(_) if matches!(values.get(name.as_str()), Some(ResolvedAttribute::Instances(_))) => {
+            return build_multi_instance_attribute(name, instances, values, metadata, cache, losses);
+        }
         AttributeInstances::Single(declaration) => declaration.as_ref(),
         AttributeInstances::Multiple(declarations) => {
             return match declarations.first() {

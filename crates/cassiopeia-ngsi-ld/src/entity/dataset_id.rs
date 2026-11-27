@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Clause 4.5.5.1 types `datasetId` as a URI, so any absolute URI (RFC 3986) is held, a URN or not,
 /// as [`NgsiLdUri`] holds it. Clause 4.5.5.1 also admits the JSON-LD keyword `@none`, which names the
 /// default instance; that instance is written without a `datasetId`, so `@none` is no `DatasetId`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Display, Into, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, Into, Serialize, Deserialize)]
 #[display("{_0}")]
 #[serde(try_from = "String", into = "NgsiLdUri")]
 pub struct DatasetId(NgsiLdUri);

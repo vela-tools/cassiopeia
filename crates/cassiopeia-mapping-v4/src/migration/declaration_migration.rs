@@ -41,8 +41,8 @@ use vec1::Vec1;
 /// Why a sub-attribute v5 reads as a member or directive is left out.
 const SUB_ATTRIBUTE_NAME_CAUSE: &str = "v5 reads a key of this name as a member or a directive of the declaration holding it, so the sub-attribute is left out";
 
-/// Why an instance's templated `datasetId` changes what current-state output keeps.
-const TEMPLATED_DATASET_ID_CAUSE: &str = "an instance's `datasetId` is a template: in current-state output v4 keeps one instance per entry, while v5 keeps one per `datasetId` the records of an entity render";
+/// Why a declaration keyed by its templated `datasetId` changes what current-state output keeps.
+const TEMPLATED_DATASET_ID_CAUSE: &str = "the `datasetId` is a template and the declaration has an `observedAt` of its own: in current-state output v4 keeps one instance per declaration, while v5 keeps one per `datasetId` the records of an entity render";
 
 /// Why a second default instance is left out.
 const SEVERAL_DEFAULTS_CAUSE: &str =
@@ -164,9 +164,13 @@ impl EntityMigration<'_> {
         attribute: Option<&Attribute>,
     ) -> Result<Option<AttributeInstances<Written>>, MigrationError> {
         match instances {
-            AttributeInstances::Single(declaration) => Ok(self
-                .declaration(path, declaration, attribute)?
-                .map(|declaration| AttributeInstances::Single(Box::new(declaration)))),
+            AttributeInstances::Single(declaration) => {
+                let converted = self.declaration(path, declaration, attribute)?;
+                if converted.as_ref().is_some_and(AttributeDeclaration::is_keyed_by_dataset_id) {
+                    self.log.changed(path, TEMPLATED_DATASET_ID_CAUSE.to_owned());
+                }
+                Ok(converted.map(|declaration| AttributeInstances::Single(Box::new(declaration))))
+            }
             AttributeInstances::Multiple(declarations) => {
                 let mut converted = Vec::with_capacity(declarations.len());
                 for (index, declaration) in declarations.iter().enumerate() {
@@ -180,12 +184,12 @@ impl EntityMigration<'_> {
 
     /// The instances of the multi-attribute at `path` v5 reads (ETSI GS CIM 009 v1.9.1 clause
     /// 4.5.5): at most one default instance, and no two of one literal `datasetId`, each further one
-    /// left out and listed as changed, as an instance whose `datasetId` is a template is.
+    /// left out and listed as changed, as an instance keyed by its templated `datasetId` is.
     fn distinct_instances(&mut self, path: &DeclarationPath, instances: Vec<AttributeDeclaration<Written>>) -> Vec<AttributeDeclaration<Written>> {
         let mut kept = Vec::with_capacity(instances.len());
         let mut default_kept = false;
         let mut literals: Vec<NgsiLdUri> = Vec::new();
-        let mut templated = false;
+        let mut keyed = false;
         for instance in instances {
             match instance.qualifiers().dataset_id() {
                 None | Some(DatasetIdDeclaration::DefaultInstance) if default_kept => {
@@ -200,13 +204,14 @@ impl EntityMigration<'_> {
                     }
                     // The list keeps its own copy of each literal, while the instance moves on.
                     UriForm::Literal(dataset_id) => literals.push(dataset_id.clone()),
-                    UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_) => templated = true,
+                    UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_) => {}
                 },
                 Some(DatasetIdDeclaration::V4(_)) => {}
             }
+            keyed |= instance.is_keyed_by_dataset_id();
             kept.push(instance);
         }
-        if templated {
+        if keyed {
             self.log.changed(path, TEMPLATED_DATASET_ID_CAUSE.to_owned());
         }
         kept

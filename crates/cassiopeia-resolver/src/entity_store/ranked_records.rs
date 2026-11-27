@@ -1,6 +1,7 @@
 use crate::{
     entity_store::{
         discarded_timestamps::DiscardedTimestamps,
+        instance_slots::InstanceSlots,
         mapping_expiry::MappingExpiry,
         observations::Observations,
         record_failures::RecordFailures,
@@ -36,18 +37,20 @@ pub(crate) struct ObservedRecord {
     pub(crate) expires_at: Option<DateTime<Utc>>,
 }
 
-/// A temporal mapping's records for one id in a current-state store: the record observed last, and
-/// the record each slot of the mapping keeps.
+/// A temporal mapping's records for one id in a current-state store: the record observed last, the
+/// record each slot of the mapping keeps, and the record each instance its declarations keyed by
+/// `datasetId` named keeps.
 ///
 /// ETSI GS CIM 009 v1.9.1 clause 4.5.5.3 resolves an attribute's conflicting instances per
 /// attribute, by the most recent `observedAt`. Each slot ranks the records by the instant its
 /// template names and keeps the latest, so every attribute it ranks comes from the record where it
-/// was observed last; everything no slot ranks, and the entity `expiresAt`, come from the record
-/// observed last over every template. A record no ranking holds is released at once, so the records
-/// kept never outnumber the slots by more than one: one record for a mapping without slots, as for
-/// every mapping whose attributes share one template. A released record's losses are counted as it
-/// is released, while those of a record kept are left for the extractor, which meets them, so each
-/// is reported once whichever record wins.
+/// was observed last, and each instance a declaration keyed by `datasetId` named keeps the latest of
+/// the records naming it (clause 4.5.5); everything no ranking covers, and the entity `expiresAt`,
+/// come from the record observed last over every template. A record no ranking holds is released at
+/// once, so the records kept never outnumber the slots and instances by more than one: one record for
+/// a mapping without either, as for every mapping whose attributes share one template. A released
+/// record's losses are counted as it is released, while those of a record kept are left for the
+/// extractor, which meets them, so each is reported once whichever record wins.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RankedRecords {
     /// Which record was observed last.
@@ -56,6 +59,8 @@ pub(crate) struct RankedRecords {
     newest_record: RetainedRecord,
     /// Which record each slot keeps, slot by slot. Empty for a mapping without slots.
     slots: Vec<SlotRanking>,
+    /// Which record each instance a declaration keyed by `datasetId` named keeps.
+    instances: InstanceSlots,
     /// The records some slot keeps besides the newest one, each once.
     observed: Vec<RetainedRecord>,
     /// The entity `expiresAt` of the record observed last.
@@ -88,10 +93,12 @@ impl RankedRecords {
             observations,
             expires_at,
         } = incoming;
-        let (latest, slots, failures) = observations.into_parts();
-        // A first record holds every ranking, so it opens each slot its mapping has.
+        let (latest, slots, instances, failures) = observations.into_parts();
+        // A first record holds every ranking, so it opens each slot its mapping has, and each instance
+        // it names.
         let slots = slots.into_iter().map(|instant| SlotRanking::first(instant, position, record)).collect();
         RankedRecords {
+            instances: InstanceSlots::opened(instances, position, record),
             newest: SlotRanking::first(latest, position, record),
             newest_record: RetainedRecord {
                 record,
@@ -117,8 +124,8 @@ impl RankedRecords {
             observations,
             expires_at,
         } = incoming;
-        let (latest, slots, failures) = observations.into_parts();
-        let mut held = false;
+        let (latest, slots, instances, failures) = observations.into_parts();
+        let mut held = self.instances.rank(instances, position, record) == Supersession::Supersedes;
         // Every record of a mapping carries one instant per slot; one carrying fewer ranks as
         // observed at no instant in the slots it lacks.
         for (slot, instant) in self.slots.iter_mut().zip(slots.into_iter().chain(iter::repeat(None))) {
@@ -150,18 +157,23 @@ impl RankedRecords {
         }
     }
 
-    /// Whether some slot holds the record `record`.
+    /// Whether some slot or instance holds the record `record`.
     fn holds(&self, record: RecordOrdinal) -> bool {
-        self.slots.iter().any(|slot| slot.record() == record)
+        self.slots.iter().any(|slot| slot.record() == record) || self.instances.holds(record)
     }
 
-    /// Releases every record besides the newest that no slot holds any longer, counting its losses.
+    /// Releases every record besides the newest that no slot or instance holds any longer, counting
+    /// its losses.
     fn release_unheld(&mut self) {
         let RankedRecords {
-            slots, observed, discarded, ..
+            slots,
+            instances,
+            observed,
+            discarded,
+            ..
         } = self;
         observed.retain_mut(|retained| {
-            let held = slots.iter().any(|slot| slot.record() == retained.record);
+            let held = slots.iter().any(|slot| slot.record() == retained.record) || instances.holds(retained.record);
             if !held {
                 discarded.discard(mem::take(&mut retained.failures));
             }
@@ -175,6 +187,7 @@ impl RankedRecords {
         let RankedRecords {
             newest_record,
             slots,
+            instances,
             observed,
             expires_at,
             discarded,
@@ -183,19 +196,19 @@ impl RankedRecords {
         let observed = if observed.is_empty() {
             None
         } else {
-            let by_slot = slots
-                .iter()
-                .map(|slot| {
-                    // A slot holding no record among the others holds the newest one.
-                    observed
-                        .iter()
-                        .position(|retained| retained.record == slot.record())
-                        .map_or(RecordChoice::Newest, RecordChoice::Observed)
-                })
-                .collect();
+            // A ranking holding no record among the others holds the newest one.
+            let choice_of = |record: RecordOrdinal| {
+                observed
+                    .iter()
+                    .position(|retained| retained.record == record)
+                    .map_or(RecordChoice::Newest, RecordChoice::Observed)
+            };
+            let by_slot = slots.iter().map(|slot| choice_of(slot.record())).collect();
+            let by_instance = instances.into_choices(choice_of);
             Some(Box::new(ObservedRecords::new(
                 observed.into_iter().map(|retained| KeptRecord::new(retained.data, retained.bindings)).collect(),
                 by_slot,
+                by_instance,
             )))
         };
         let fragment = AssembledFragment {
@@ -220,7 +233,10 @@ mod tests {
             observations::Observations,
             ranked_records::{ObservedRecord, RankedRecords},
             record_timestamp::RecordTimestamp,
-            store::{AssembledFragment, tests::item_bound},
+            store::{
+                AssembledFragment,
+                tests::{item_bound, ranked_naming},
+            },
             supersession::RecordOrdinal,
         },
         mapping_id::MappingId,
@@ -228,10 +244,15 @@ mod tests {
     };
     use cassiopeia_ir::{
         kept_record::KeptRecord,
-        observed_records::{ObservedRecords, RecordChoice},
+        observed_records::{InstanceChoice, ObservedRecords, RecordChoice},
         source_position::SourcePosition,
     };
-    use cassiopeia_mapping::{observed_at::ObservedAt, observed_template::ObservedTemplateIndex, template::record_bindings::RecordBindings};
+    use cassiopeia_mapping::{
+        dataset_keyed_declaration::DatasetKeyedIndex,
+        observed_at::ObservedAt,
+        observed_template::ObservedTemplateIndex,
+        template::record_bindings::RecordBindings,
+    };
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -264,7 +285,7 @@ mod tests {
             bindings: RecordBindings::none(),
             position: SourcePosition::first_of(0).advanced(record.position),
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
-            observations: Observations::of(record.rendered.iter().cloned().map(RecordTimestamp::read), slots),
+            observations: Observations::of(record.rendered.iter().cloned().map(RecordTimestamp::read), slots, Vec::new()),
             expires_at: record.expires_at,
         }
     }
@@ -294,7 +315,11 @@ mod tests {
     /// The records a fragment holds besides its newest one when the first slot keeps `kept_first`
     /// and the second slot the newest record.
     fn first_slot_apart(kept_first: Value) -> ObservedRecords {
-        ObservedRecords::new(vec![KeptRecord::unbound(kept_first)], vec![RecordChoice::Observed(0), RecordChoice::Newest])
+        ObservedRecords::new(
+            vec![KeptRecord::unbound(kept_first)],
+            vec![RecordChoice::Observed(0), RecordChoice::Newest],
+            Vec::new(),
+        )
     }
 
     #[test]
@@ -326,7 +351,8 @@ mod tests {
                 fragment.observed.map(|observed| *observed),
                 Some(ObservedRecords::new(
                     vec![KeptRecord::unbound(json!({"record": 2}))],
-                    vec![RecordChoice::Newest, RecordChoice::Observed(0)]
+                    vec![RecordChoice::Newest, RecordChoice::Observed(0)],
+                    Vec::new(),
                 )),
                 "{order:?}"
             );
@@ -353,7 +379,8 @@ mod tests {
                 fragment.observed.map(|observed| *observed),
                 Some(ObservedRecords::new(
                     vec![KeptRecord::new(json!({"record": 1}), item_bound("record-1", 0))],
-                    vec![RecordChoice::Observed(0), RecordChoice::Newest]
+                    vec![RecordChoice::Observed(0), RecordChoice::Newest],
+                    Vec::new(),
                 )),
                 "{order:?}"
             );
@@ -447,12 +474,68 @@ mod tests {
         ];
         let mut ranked = RankedRecords::first(arriving(&records[0], 1, &[]));
         ranked.absorb(ObservedRecord {
-            observations: Observations::of([RecordTimestamp::Unresolvable], &[]),
+            observations: Observations::of([RecordTimestamp::Unresolvable], &[], Vec::new()),
             ..arriving(&records[1], 2, &[])
         });
 
         let (fragment, _) = ranked.into_fragment(MappingId::new(1), NonZeroU64::new(2).unwrap());
         assert_eq!((fragment.data, fragment.discarded.unresolvable()), (json!({"record": 1}), 1));
+    }
+
+    #[test]
+    fn each_named_instance_keeps_the_latest_record_naming_it_and_releases_the_rest_whatever_the_order() {
+        let records = [
+            ("2026-03-01T10:00:00Z", "a", json!({"record": 0})),
+            ("2026-03-01T12:00:00Z", "b", json!({"record": 1})),
+            ("2026-03-01T11:00:00Z", "a", json!({"record": 2})),
+        ];
+        for order in EVERY_ORDER_OF_THREE {
+            let mut arrivals = order.iter().zip(1..).map(|(index, count)| {
+                let (time, dataset, data) = &records[*index];
+                ObservedRecord {
+                    data: data.clone(),
+                    bindings: RecordBindings::none(),
+                    position: SourcePosition::first_of(0).advanced(*index),
+                    record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
+                    observations: ranked_naming(time, dataset).into_observations(),
+                    expires_at: None,
+                }
+            });
+            let mut ranked = RankedRecords::first(arrivals.next().unwrap());
+            for incoming in arrivals {
+                ranked.absorb(incoming);
+            }
+
+            let (fragment, _) = ranked.into_fragment(MappingId::new(1), NonZeroU64::new(3).unwrap());
+            assert_eq!(fragment.data, json!({"record": 1}), "{order:?}");
+            assert_eq!(
+                fragment.observed.map(|observed| *observed),
+                Some(ObservedRecords::new(
+                    vec![KeptRecord::unbound(json!({"record": 2}))],
+                    Vec::new(),
+                    vec![
+                        InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
+                        InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest),
+                    ],
+                )),
+                "{order:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_naming_the_only_instance_observed_last_is_kept_alone() {
+        let mut ranked = RankedRecords::first(ObservedRecord {
+            observations: ranked_naming("2026-03-01T10:00:00Z", "a").into_observations(),
+            ..arriving(&r1(), 1, &[])
+        });
+        ranked.absorb(ObservedRecord {
+            observations: ranked_naming("2026-03-01T11:00:00Z", "a").into_observations(),
+            ..arriving(&r2(), 2, &[])
+        });
+
+        let (fragment, _) = ranked.into_fragment(MappingId::new(1), NonZeroU64::new(2).unwrap());
+        assert_eq!((fragment.data, fragment.observed), (json!({"record": 2}), None));
     }
 
     #[test]

@@ -5,7 +5,14 @@ use crate::{
     metadata::{MetadataSummary, transform_metadata},
     qualifier_cache::QualifierCache,
 };
-use cassiopeia_ir::{attribute_content::AttributeContent, entity::AttributeValues, metadata::EntityMetadata, resolved_attribute::ResolvedAttribute};
+use cassiopeia_ir::{
+    attribute_content::AttributeContent,
+    entity::AttributeValues,
+    instance_index::InstanceIndex,
+    metadata::EntityMetadata,
+    resolved_attribute::ResolvedAttribute,
+    resolved_instance::ResolvedInstance,
+};
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled};
 use cassiopeia_ngsi_ld::entity::{
     attribute::{NgsiLdAttribute, NgsiLdAttributeKind, NgsiLdAttributeWrapper},
@@ -15,13 +22,15 @@ use cassiopeia_ngsi_ld::entity::{
 
 /// Builds a Property-family attribute as several instances that differ by `datasetId`.
 ///
-/// The resolved attribute holds one entry per declared instance; each present entry becomes its own
-/// attribute instance carrying the per-instance metadata at the same index (its `datasetId` and the
-/// shared qualifiers) and the `valueType` its own declaration names. An absent
-/// entry is a missing instance and contributes nothing, so a model that reports no value for this
-/// record simply has no instance (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An entry whose `datasetId`
-/// is no URI is dropped too, since written without it, it would be the default instance (clause
-/// 4.5.5.1). When no instance survives, the attribute is omitted.
+/// The resolved attribute holds one entry per instance, each naming the declaration it was resolved
+/// through: one per declared instance, or, for a declaration keyed by the `datasetId` each record
+/// renders, one per `datasetId` its records named. Each entry with content becomes its own attribute
+/// instance carrying the per-instance metadata at the same index (its `datasetId` and the shared
+/// qualifiers) and the `valueType` its declaration names. An entry without content is a missing
+/// instance and contributes nothing, so a model that reports no value for this record simply has no
+/// instance (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An entry whose `datasetId` is no URI is dropped
+/// too, since written without it, it would be the default instance (clause 4.5.5.1). When no
+/// instance survives, the attribute is omitted.
 pub(crate) fn build_multi_instance_attribute(
     name: &NameBuf,
     instances: &AttributeInstances<Compiled>,
@@ -32,7 +41,7 @@ pub(crate) fn build_multi_instance_attribute(
 ) -> Option<NgsiLdAttributeWrapper> {
     let items = match values.swap_remove(name.as_str())? {
         ResolvedAttribute::Instances(items) => items,
-        ResolvedAttribute::Single(content) => vec![Some(content)],
+        ResolvedAttribute::Single(content) => vec![ResolvedInstance::new(InstanceIndex::from(0), Some(content))],
     };
 
     let kind = instances.first().kind();
@@ -41,11 +50,12 @@ pub(crate) fn build_multi_instance_attribute(
         .into_iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            let content = item?;
+            let (declaration, content) = item.into_parts();
+            let content = content?;
             let meta = transform_metadata(metadata, name, Some(index), cache, losses)?;
             // Each instance takes its own copy of the datatype its declaration names: the
-            // declaration answers for every entity it produces.
-            let value_type = declared.get(index).and_then(AttributeDeclaration::value_type).cloned();
+            // declaration answers for every entity and every instance it produces.
+            let value_type = declared.get(usize::from(declaration)).and_then(AttributeDeclaration::value_type).cloned();
             build_property_instance(kind, content, meta.with_value_type(value_type))
         })
         .collect::<Vec<NgsiLdAttribute>>();

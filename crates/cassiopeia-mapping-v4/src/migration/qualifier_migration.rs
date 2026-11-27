@@ -19,11 +19,8 @@ use cassiopeia_mapping::{
         uri::uri_template::UriTemplate,
     },
 };
+use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
 use serde_json::Value as JsonValue;
-
-/// The JSON-LD keyword a `datasetId` names the default instance with (ETSI GS CIM 009 v1.9.1 clause
-/// 4.5.5.1).
-const DEFAULT_INSTANCE: &str = "@none";
 
 /// Why a qualifier read as something other than text or a time changes.
 const READING_CAUSE: &str = "v5 reads a qualifier as text, judged where it is written, where v4 read it as its `transformation` names";
@@ -123,7 +120,7 @@ impl EntityMigration<'_> {
         }
         let template = self.qualifier_template(path, qualifier.value())?;
         if let TemplateShape::Literal(literal) = TemplateShape::of(&template, TemplateNamespaces::Entities) {
-            if literal == DEFAULT_INSTANCE {
+            if literal == DatasetReference::DEFAULT_INSTANCE {
                 return Some(DatasetIdDeclaration::DefaultInstance);
             }
             let Ok(uri) = UriTemplate::classify(&template, TemplateNamespaces::Entities) else {

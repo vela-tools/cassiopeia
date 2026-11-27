@@ -31,6 +31,7 @@ pub mod relationship_object;
 pub mod relationship_path;
 pub mod relationships;
 pub mod resolved_attribute;
+pub mod resolved_instance;
 pub mod sited;
 pub mod sited_ref;
 pub mod source_position;

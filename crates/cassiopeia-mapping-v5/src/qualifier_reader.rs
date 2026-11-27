@@ -14,11 +14,7 @@ use cassiopeia_mapping::{
     error::Result,
     refusal::{declaration_path::DeclarationPath, refusal_reason::RefusalReason},
 };
-use cassiopeia_ngsi_ld::entity::value_type::ValueType;
-
-/// The JSON-LD keyword a `datasetId` names the default instance with (ETSI GS CIM 009 v1.9.1 clause
-/// 4.5.5.1).
-pub(crate) const DEFAULT_INSTANCE: &str = "@none";
+use cassiopeia_ngsi_ld::entity::{dataset_reference::DatasetReference, value_type::ValueType};
 
 /// The members of a declaration read besides its value member.
 pub(crate) struct ReadMembers {
@@ -46,7 +42,7 @@ pub(crate) fn read_members(reader: &Reader<'_>, path: &DeclarationPath, partitio
         .map(|value| {
             let member_path = path.key("datasetId");
             let text = reader.text(&member_path, value)?;
-            if text == DEFAULT_INSTANCE {
+            if text == DatasetReference::DEFAULT_INSTANCE {
                 Ok(DatasetIdDeclaration::DefaultInstance)
             } else {
                 uri_template(reader, &member_path, text, TemplateRole::Member).map(DatasetIdDeclaration::Uri)

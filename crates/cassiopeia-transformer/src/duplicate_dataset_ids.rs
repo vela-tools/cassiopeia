@@ -3,9 +3,6 @@ use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use derive_more::{Deref, Into};
 
-/// What the example of a duplicate names for instances that both resolved to the default instance.
-pub const DEFAULT_INSTANCE: &str = "@none";
-
 /// The instances one batch dropped because an earlier instance of the same attribute resolved to
 /// the same `datasetId`, or both to the default instance, one record per attribute or
 /// sub-attribute, named by its path.
@@ -25,7 +22,9 @@ impl DuplicateDatasetIds {
     }
 
     /// Records that an instance of `attribute` was dropped because an earlier one resolved to the
-    /// `datasetId` `dataset`, which is [`DEFAULT_INSTANCE`] for the default instance.
+    /// `datasetId` `dataset`, which is
+    /// [`DatasetReference::DEFAULT_INSTANCE`](cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference::DEFAULT_INSTANCE)
+    /// for the default instance.
     pub fn record(&self, attribute: SitedRef<'_, AttributePath>, dataset: &str) {
         // The sink owns the keys it files, so the path is copied once, when the attribute's first
         // loss opens its record.

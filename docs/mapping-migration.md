@@ -116,7 +116,7 @@ An entity's `entityName` and a relationship's object convert by what the templat
 | A list `source` read as a geometry kept as read | Left out, `dropped`, since v4 never writes it. |
 | `mappings` | A structured `value`, each member's template filtered by its reading: `boolean`, `integer`, `float`, `string`, `iri`, `urn`, `array`, `object` and `json` give `as_boolean` to `as_json`, and a geometry kept as read gives `as_geometry`. A literal or composite member read as text stays as written. A member read as `datetime`, `date` or `time`, as one of the six geometry types, or as a list or language map, has no filter: it is written as the source holds it and is `changed`. |
 | `instances` | An array of declarations, each with the shared keys copied and the instance's own entries winning. |
-| An `instances` entry whose `datasetId` is a template | `changed`, naming the attribute: in current-state output v4 keeps one instance per entry, while v5 keeps one per `datasetId` the records of an entity render. |
+| A declaration whose `datasetId` is a template and which has an `observedAt` of its own, written once or as an `instances` entry | `changed`, naming the attribute: in current-state output v4 keeps one instance per declaration, while v5 keeps one per `datasetId` the records of an entity render. |
 | Several default instances, or two of one literal `datasetId` | The first kept, the others left out, `changed`, since v5 refuses them. |
 | An attribute named `each` or `dataModel` | Left out, `changed`, since v5 reads the key as a member of the entity template. |
 | `location`, `observationSpace` or `operationSpace` that is no `GeoProperty` | Left out, `changed`, since v5 requires a `GeoProperty` there. |

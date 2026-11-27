@@ -1,6 +1,7 @@
 mod data_models;
 mod data_stream_extents;
 mod dataset_ids;
+mod dataset_instance_ranking;
 mod entity_links;
 mod entity_order;
 mod features_of_interest;

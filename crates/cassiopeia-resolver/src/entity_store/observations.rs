@@ -1,13 +1,20 @@
 use crate::entity_store::{observation_instant::ObservationInstant, record_failures::RecordFailures, record_timestamp::RecordTimestamp};
-use cassiopeia_mapping::observed_template::ObservedTemplateIndex;
+use cassiopeia_mapping::{
+    dataset_keyed_declaration::DatasetKeyedIndex,
+    instance_key::InstanceKey,
+    observed_template::ObservedTemplateIndex,
+    rendered_observations::RenderedInstance,
+};
 use smallvec::SmallVec;
 
 /// How a record of a temporal mapping ranks in a current-state store: by the latest instant over
-/// every `observedAt` template its mapping declares, and in each slot by the instant its slot's
-/// template names.
+/// every `observedAt` template its mapping declares, in each slot by the instant its slot's template
+/// names, and in each instance it names for a declaration keyed by `datasetId` by the instant that
+/// declaration's template names.
 ///
-/// A record takes part in every slot whatever values it holds, so a newer record without a value
-/// still wins the slot, and the attribute is absent, as it would be from a record kept whole.
+/// A record takes part in every slot and every instance it names whatever values it holds, so a
+/// newer record without a value still wins the slot, or the instance, and the attribute, or the
+/// instance, is absent, as it would be from a record kept whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Observations {
     /// The latest instant any of the record's templates names, which ranks it as the record observed
@@ -16,16 +23,43 @@ pub struct Observations {
     /// The instant each slot's template names, slot by slot. Empty for a mapping without slots, so
     /// the common single-template record holds nothing on the heap.
     slots: Vec<Option<ObservationInstant>>,
+    /// The instance the record names for each declaration keyed by `datasetId`, with the instant it
+    /// ranks by. Empty for a mapping declaring none.
+    instances: Vec<InstanceObservation>,
     /// The losses the record's templates met.
     failures: RecordFailures,
 }
 
+/// How a record ranks in the instance it names for one declaration keyed by `datasetId`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceObservation {
+    /// The declaration.
+    keyed: DatasetKeyedIndex,
+    /// The instance the record names.
+    key: InstanceKey,
+    /// The instant the declaration's `observedAt` names in the record.
+    instant: Option<ObservationInstant>,
+}
+
+impl InstanceObservation {
+    /// The declaration, the instance and the instant, taken apart.
+    #[must_use]
+    pub fn into_parts(self) -> (DatasetKeyedIndex, InstanceKey, Option<ObservationInstant>) {
+        (self.keyed, self.key, self.instant)
+    }
+}
+
 impl Observations {
     /// What a record whose templates yielded `timestamps`, one per template in the order of the
-    /// mapping's [`ObservationPlan`](cassiopeia_mapping::observation_plan::ObservationPlan), ranks by,
-    /// in slots ranking by `slot_templates`.
+    /// mapping's [`ObservationPlan`](cassiopeia_mapping::observation_plan::ObservationPlan), and which
+    /// names `instances` for the declarations keyed by `datasetId`, ranks by, in slots ranking by
+    /// `slot_templates`.
     #[must_use]
-    pub fn of(timestamps: impl IntoIterator<Item = RecordTimestamp>, slot_templates: &[ObservedTemplateIndex]) -> Observations {
+    pub fn of(
+        timestamps: impl IntoIterator<Item = RecordTimestamp>,
+        slot_templates: &[ObservedTemplateIndex],
+        instances: Vec<RenderedInstance>,
+    ) -> Observations {
         let mut failures = RecordFailures::default();
         let instants: SmallVec<[Option<ObservationInstant>; 2]> = timestamps
             .into_iter()
@@ -36,18 +70,34 @@ impl Observations {
                 instant
             })
             .collect();
+        let instant_of = |template: ObservedTemplateIndex| instants.get(template.get()).copied().flatten();
         Observations {
             latest: instants.iter().copied().max().flatten(),
-            slots: slot_templates.iter().map(|template| instants.get(template.get()).copied().flatten()).collect(),
+            slots: slot_templates.iter().copied().map(instant_of).collect(),
+            instances: instances
+                .into_iter()
+                .map(|instance| InstanceObservation {
+                    keyed: instance.keyed(),
+                    instant: instant_of(instance.observed_at()),
+                    key: instance.into_key(),
+                })
+                .collect(),
             failures,
         }
     }
 
-    /// The parts a store ranks the record by: its latest instant, each slot's instant, and its
-    /// losses.
+    /// The parts a store ranks the record by: its latest instant, each slot's instant, each instance
+    /// it names with its instant, and its losses.
     #[must_use]
-    pub fn into_parts(self) -> (Option<ObservationInstant>, Vec<Option<ObservationInstant>>, RecordFailures) {
-        (self.latest, self.slots, self.failures)
+    pub fn into_parts(
+        self,
+    ) -> (
+        Option<ObservationInstant>,
+        Vec<Option<ObservationInstant>>,
+        Vec<InstanceObservation>,
+        RecordFailures,
+    ) {
+        (self.latest, self.slots, self.instances, self.failures)
     }
 }
 
@@ -78,11 +128,18 @@ impl RecordRanking {
 mod tests {
     use crate::entity_store::{
         observation_instant::ObservationInstant,
-        observations::{Observations, RecordRanking},
+        observations::{InstanceObservation, Observations, RecordRanking},
         record_failures::RecordFailures,
         record_timestamp::RecordTimestamp,
     };
-    use cassiopeia_mapping::{observed_at::ObservedAt, observed_template::ObservedTemplateIndex};
+    use cassiopeia_mapping::{
+        dataset_keyed_declaration::DatasetKeyedIndex,
+        instance_key::InstanceKey,
+        observed_at::ObservedAt,
+        observed_template::ObservedTemplateIndex,
+        rendered_observations::RenderedInstance,
+    };
+    use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -97,11 +154,11 @@ mod tests {
 
     #[test]
     fn one_template_ranks_the_record_by_its_instant_in_no_slot() {
-        let observations = Observations::of([timestamp("2026-03-01T11:00:00Z")], &[]);
+        let observations = Observations::of([timestamp("2026-03-01T11:00:00Z")], &[], Vec::new());
 
         assert_eq!(
             observations.into_parts(),
-            (Some(instant("2026-03-01T11:00:00Z")), Vec::new(), RecordFailures::default())
+            (Some(instant("2026-03-01T11:00:00Z")), Vec::new(), Vec::new(), RecordFailures::default())
         );
     }
 
@@ -110,9 +167,10 @@ mod tests {
         let observations = Observations::of(
             [timestamp("2026-03-01T09:00:00Z"), timestamp("soon"), timestamp("2026-03-01T12:00:00Z")],
             &[ObservedTemplateIndex::new(2), ObservedTemplateIndex::new(1), ObservedTemplateIndex::new(0)],
+            Vec::new(),
         );
 
-        let (latest, slots, failures) = observations.into_parts();
+        let (latest, slots, _, failures) = observations.into_parts();
         assert_eq!(latest, Some(instant("2026-03-01T12:00:00Z")));
         assert_eq!(slots, [Some(instant("2026-03-01T12:00:00Z")), None, Some(instant("2026-03-01T09:00:00Z"))]);
         assert_eq!(
@@ -123,17 +181,44 @@ mod tests {
 
     #[test]
     fn a_record_without_any_instant_ranks_by_none() {
-        let observations = Observations::of([RecordTimestamp::Absent, RecordTimestamp::Unresolvable], &[ObservedTemplateIndex::new(0)]);
+        let observations = Observations::of(
+            [RecordTimestamp::Absent, RecordTimestamp::Unresolvable],
+            &[ObservedTemplateIndex::new(0)],
+            Vec::new(),
+        );
 
-        let (latest, slots, failures) = observations.into_parts();
+        let (latest, slots, _, failures) = observations.into_parts();
         assert_eq!((latest, slots), (None, vec![None]));
         assert!(failures.any_unresolvable());
     }
 
     #[test]
+    fn each_instance_a_record_names_ranks_by_the_template_of_its_declaration() {
+        let default = InstanceKey::Instance(DatasetReference::Default);
+        let observations = Observations::of(
+            [timestamp("2026-03-01T09:00:00Z"), timestamp("2026-03-01T12:00:00Z")],
+            &[],
+            vec![
+                RenderedInstance::new(DatasetKeyedIndex::new(0), ObservedTemplateIndex::new(1), default.clone()),
+                RenderedInstance::new(DatasetKeyedIndex::new(1), ObservedTemplateIndex::new(0), InstanceKey::Unwritable),
+            ],
+        );
+
+        let (latest, _, instances, _) = observations.into_parts();
+        assert_eq!(latest, Some(instant("2026-03-01T12:00:00Z")));
+        assert_eq!(
+            instances.into_iter().map(InstanceObservation::into_parts).collect::<Vec<_>>(),
+            [
+                (DatasetKeyedIndex::new(0), default, Some(instant("2026-03-01T12:00:00Z"))),
+                (DatasetKeyedIndex::new(1), InstanceKey::Unwritable, Some(instant("2026-03-01T09:00:00Z"))),
+            ]
+        );
+    }
+
+    #[test]
     fn an_unranked_record_ranks_as_observed_at_no_instant() {
         assert_eq!(RecordRanking::Unranked.into_observations(), Observations::default());
-        let ranked = Observations::of([timestamp("2026-03-01T11:00:00Z")], &[]);
+        let ranked = Observations::of([timestamp("2026-03-01T11:00:00Z")], &[], Vec::new());
         assert_eq!(RecordRanking::Ranked(ranked.clone()).into_observations(), ranked);
     }
 }

@@ -4,6 +4,7 @@ pub mod attribute_qualifier;
 pub mod context;
 pub mod context_document_error;
 pub mod dataset_id;
+pub mod dataset_reference;
 pub mod entity_types;
 pub mod error;
 pub mod invalid_uri;

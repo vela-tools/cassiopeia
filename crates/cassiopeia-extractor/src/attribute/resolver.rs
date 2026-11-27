@@ -76,9 +76,9 @@ fn resolve_declaration<O: DeclarationOutput>(
 /// `None` when no instance resolved.
 ///
 /// Each instance's value is read and converted through its own declaration. An instance that
-/// resolved to nothing stays `None`, so the entry at index `i` stays aligned with the per-item
-/// metadata recorded for instance `i` (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An instance the
-/// context does not select is not read at all and stays `None` too.
+/// resolved to nothing keeps its entry, carrying no content, so the entry at index `i` stays aligned
+/// with the per-item metadata recorded for instance `i` (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An
+/// instance the context does not select is not read at all and carries no content either.
 fn resolve_instances(
     ctx: &mut ResolutionContext,
     attr_name: &NameBuf,
@@ -103,7 +103,7 @@ fn resolve_instances(
         return Ok(None);
     }
 
-    Ok(Some(ResolvedAttribute::Instances(contents)))
+    Ok(Some(ResolvedAttribute::per_declaration(contents)))
 }
 
 /// Resolves a relationship attribute.
