@@ -1,5 +1,5 @@
 use crate::{entity_store::mapping_expiry::MappingExpiry, mapping_id::MappingId};
-use cassiopeia_ir::shared_record::SharedRecord;
+use cassiopeia_ir::{relationship_object::RelationshipObject, shared_record::SharedRecord};
 use cassiopeia_mapping::template::record_bindings::RecordBindings;
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,9 @@ pub(crate) struct StoredObservation {
     pub(crate) bindings: RecordBindings,
     /// The entity `expiresAt` the observation's record declares.
     pub(crate) expires_at: MappingExpiry,
+    /// The objects the observation's record gave the relationships observed with it, in the order it
+    /// names them.
+    pub(crate) objects: Vec<RelationshipObject>,
 }
 
 #[cfg(test)]
@@ -27,7 +30,9 @@ mod tests {
         entity_store::{mapping_expiry::MappingExpiry, stored_observation::StoredObservation},
         mapping_id::MappingId,
     };
+    use cassiopeia_ir::{relationship_key::RelationshipKey, relationship_object::RelationshipObject, relationship_path::RelationshipPath};
     use cassiopeia_mapping::template::record_bindings::RecordBindings;
+    use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -39,6 +44,16 @@ mod tests {
             data: json!({"t": 20.5, "time": "2026-03-01T11:00:00Z"}).into(),
             bindings: RecordBindings::none(),
             expires_at: MappingExpiry::first(Utc.timestamp_opt(1_800_000_000, 0).single()),
+            objects: vec![
+                RelationshipObject::new(
+                    RelationshipKey::Path(RelationshipPath::flat(NameBuf::new("refDevice").unwrap())),
+                    "urn:ngsi-ld:Device:D1".parse().unwrap(),
+                ),
+                RelationshipObject::new(
+                    "temperature{urn:ngsi-ld:Dataset:gfs}.measuredBy".parse().unwrap(),
+                    "urn:ngsi-ld:Device:D2".parse().unwrap(),
+                ),
+            ],
         };
         let encoded = rmp_serde::to_vec(&observation).unwrap();
         assert_eq!(rmp_serde::from_slice::<StoredObservation>(&encoded).unwrap(), observation);

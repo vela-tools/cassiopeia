@@ -1,5 +1,9 @@
-use crate::relationships::{InstanceRelationships, NestedRelationships, Relationships};
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use crate::{
+    relationship_key::RelationshipKey,
+    relationship_path::RelationshipPath,
+    relationships::{InstanceRelationships, NestedRelationships, Relationships},
+};
+use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use getset::Getters;
 
 /// Every relationship object minted for one entity, split by where each was recorded.
@@ -75,12 +79,42 @@ impl EntityRelationships {
     }
 }
 
+// Manual because each key decides which of the three maps its objects land in, which no derive
+// chooses.
+impl FromIterator<(RelationshipKey, Vec<NgsiLdUri>)> for EntityRelationships {
+    /// Splits the objects each relationship key gives by the key they were minted under: top-level
+    /// objects by attribute name, nested objects by path, and the objects of a multi-attribute
+    /// relationship by the instance that minted them (ETSI GS CIM 009 v1.9.1 clause 4.5.5). A map
+    /// holding nothing is left out.
+    fn from_iter<T: IntoIterator<Item = (RelationshipKey, Vec<NgsiLdUri>)>>(keyed: T) -> EntityRelationships {
+        let mut top_level = Relationships::default();
+        let mut nested = NestedRelationships::default();
+        let mut instances = InstanceRelationships::default();
+        for (key, objects) in keyed {
+            match key {
+                RelationshipKey::Path(RelationshipPath::Flat(name)) => {
+                    top_level.insert(name, objects);
+                }
+                RelationshipKey::Path(path @ RelationshipPath::Nested(_)) => {
+                    nested.insert(path, objects);
+                }
+                RelationshipKey::Instance { attribute, index } => {
+                    instances.entry(attribute).or_default().insert(index, objects);
+                }
+            }
+        }
+        EntityRelationships::new(top_level, (!nested.is_empty()).then_some(nested), (!instances.is_empty()).then_some(instances))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
         entity_relationships::{EntityRelationships, EntityRelationshipsParts},
         instance_index::InstanceIndex,
-        relationships::{InstanceObjects, InstanceRelationships, Relationships},
+        relationship_key::RelationshipKey,
+        relationship_path::RelationshipPath,
+        relationships::{InstanceObjects, InstanceRelationships, NestedRelationships, Relationships},
     };
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
@@ -131,6 +165,38 @@ mod tests {
 
         assert!(!relationships.has_objects(&name("servesAirports")));
         assert!(!relationships.has_objects(&name("refRoad")));
+    }
+
+    #[test]
+    fn keyed_objects_are_split_into_the_map_each_key_records_them_in() {
+        let nested_path = RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter"));
+        let relationships: EntityRelationships = [
+            (RelationshipKey::Path(RelationshipPath::flat(name("refRoad"))), vec![urn("urn:ngsi-ld:Road:1")]),
+            (RelationshipKey::Path(nested_path.clone()), vec![urn("urn:ngsi-ld:Character:C1")]),
+            (
+                RelationshipKey::Instance {
+                    attribute: name("servesAirports"),
+                    index: InstanceIndex::from(1),
+                },
+                vec![urn("urn:ngsi-ld:Airport:340")],
+            ),
+        ]
+        .into_iter()
+        .collect();
+
+        let mut nested = NestedRelationships::default();
+        nested.insert(nested_path, vec![urn("urn:ngsi-ld:Character:C1")]);
+        let EntityRelationships { top_level, instances, .. } = with_instance_objects();
+        assert_eq!(relationships, EntityRelationships::new(top_level, Some(nested), instances));
+    }
+
+    #[test]
+    fn keys_that_give_no_nested_or_instance_objects_leave_those_maps_out() {
+        let relationships: EntityRelationships = [(RelationshipKey::Path(RelationshipPath::flat(name("refRoad"))), vec![urn("urn:ngsi-ld:Road:1")])]
+            .into_iter()
+            .collect();
+
+        assert_eq!((relationships.nested(), relationships.instances()), (&None, &None));
     }
 
     #[test]

@@ -125,6 +125,9 @@ impl EntityStore for RedbLatestEntityStore {
                     scope,
                     expires_at,
                     reads,
+                    // A current-state run joins its relationship objects in the relationship store, so none
+                    // reach this store.
+                    objects: _,
                 } = write;
                 let key = Self::make_key(&base_id, mapping_id);
                 let entry = match grouped.entry(key) {
@@ -399,6 +402,8 @@ mod tests {
             scope: None,
             expires_at: None,
             reads: &READS_EVERYTHING,
+
+            objects: Vec::new(),
         }
     }
 

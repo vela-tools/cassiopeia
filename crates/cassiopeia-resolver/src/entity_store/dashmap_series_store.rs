@@ -48,8 +48,9 @@ struct SeriesEntry {
 /// the position of its record, and assembly returns one emit-unit per observation in source order,
 /// so a temporal id's observations each become a single-instance entity the fold stage later folds
 /// into one `EntityTemporal` (ETSI GS CIM 009 v1.9.1 clause 5.2.20), keeping an attribute without
-/// `observedAt` from the first record in the source. The expiries the observations carry are joined
-/// into the entity's, and the ids are handed on in the order of their first records.
+/// `observedAt` from the first record in the source. Each observation keeps the objects its own record
+/// gave the relationships observed with it. The expiries the observations carry are joined into the
+/// entity's, and the ids are handed on in the order of their first records.
 #[derive(Clone, Debug, Default)]
 pub struct DashMapSeriesEntityStore {
     scopes: ConcurrentScopes,
@@ -82,9 +83,11 @@ impl EntityStore for DashMapSeriesEntityStore {
             mapping_id,
             scope,
             expires_at,
+            objects,
             ..
         } = write;
-        // Every observation is kept on its own, so each stored fragment stands for exactly one record.
+        // Every observation is kept on its own, so each stored fragment stands for exactly one record,
+        // and holds that record's objects of the relationships observed with it.
         let observation = SeriesObservation {
             position,
             fragment: AssembledFragment {
@@ -95,6 +98,7 @@ impl EntityStore for DashMapSeriesEntityStore {
                 records: NonZeroU64::MIN,
                 conflict: None,
                 discarded: DiscardedTimestamps::default(),
+                objects,
             },
             expires_at: MappingExpiry::first(expires_at),
         };
@@ -188,6 +192,7 @@ mod tests {
                     assert_joins_expiries_across_mappings,
                     assert_merges_scopes_per_id,
                     assert_series_hands_observations_on_in_source_order,
+                    assert_series_keeps_each_observation_s_own_objects,
                     assert_series_keeps_the_furthest_expiry_per_mapping,
                     ranked,
                 },
@@ -235,6 +240,11 @@ mod tests {
         assert_series_keeps_the_furthest_expiry_per_mapping(&DashMapSeriesEntityStore::new());
     }
 
+    #[test]
+    fn each_observation_keeps_the_relationship_objects_of_its_own_record() {
+        assert_series_keeps_each_observation_s_own_objects(&DashMapSeriesEntityStore::new());
+    }
+
     fn write(base_id: &NgsiLdUri, data: serde_json::Value, observed_at: &str) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
@@ -247,6 +257,7 @@ mod tests {
             scope: None,
             expires_at: None,
             reads: &READS_EVERYTHING,
+            objects: Vec::new(),
         }
     }
 

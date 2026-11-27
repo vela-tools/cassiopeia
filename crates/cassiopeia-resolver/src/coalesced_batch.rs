@@ -10,7 +10,13 @@ use crate::{
     relationship_store::{error::RelationshipStoreError, relationship_edge::FragmentEdges},
 };
 use cassiopeia_common::parallelism::Parallelism;
-use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, shared_record::SharedRecord, source_position::SourcePosition};
+use cassiopeia_ir::{
+    fragment::Fragment,
+    mapped::Mapped,
+    relationship_object::RelationshipObject,
+    shared_record::SharedRecord,
+    source_position::SourcePosition,
+};
 use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
@@ -31,6 +37,7 @@ struct OwnedWrite {
     ranking: RecordRanking,
     scope: Option<NgsiLdScope>,
     expires_at: Option<DateTime<Utc>>,
+    objects: Vec<RelationshipObject>,
 }
 
 impl FragmentResolver {
@@ -56,10 +63,10 @@ impl FragmentResolver {
     pub(crate) fn write_relationship_edges(&self, prepared: &[PreparedFragment]) -> (Option<RelationshipStoreError>, Duration) {
         let batch: Vec<FragmentEdges<'_>> = prepared
             .iter()
-            .filter(|prepared| !prepared.edges.is_empty())
+            .filter(|prepared| !prepared.links.edges.is_empty())
             .map(|prepared| FragmentEdges {
                 position: prepared.position,
-                edges: &prepared.edges,
+                edges: &prepared.links.edges,
             })
             .collect();
         let relationship_started = Instant::now();
@@ -92,6 +99,7 @@ impl FragmentResolver {
                     mapping,
                     mapping_id,
                     observed,
+                    links,
                     ..
                 } = prepared;
                 (
@@ -104,6 +112,7 @@ impl FragmentResolver {
                         ranking: self.record_ranking(mapping_id, mapping.observation_plan(), observed),
                         scope,
                         expires_at,
+                        objects: links.kept,
                     },
                     mapping,
                 )
@@ -123,6 +132,7 @@ impl FragmentResolver {
                 scope: write.scope,
                 expires_at: write.expires_at,
                 reads: mapping.source_reads(),
+                objects: write.objects,
             })
             .collect();
         let entity_started = Instant::now();

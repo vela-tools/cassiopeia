@@ -11,6 +11,9 @@ use crate::{
 use cassiopeia_ir::{
     fragment::{Fragment, FragmentParts},
     mapped::Mapped,
+    relationship_key::RelationshipKey,
+    relationship_object::RelationshipObject,
+    relationship_path::RelationshipPath,
     shared_record::SharedRecord,
     source_position::SourcePosition,
 };
@@ -22,6 +25,38 @@ use cassiopeia_mapping::{
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
+
+/// Where the objects of one fragment's relationships are stored.
+pub(crate) struct FragmentLinks {
+    /// The parent-child edges joined across the entity's records in the relationship store, in the
+    /// order the record names their targets: every edge of a current-state run, and in a series those
+    /// of the relationships it does not observe (see [`observes`]).
+    pub(crate) edges: Vec<RelationshipEdge>,
+    /// The objects of the relationships a series observes, which the entity store keeps with the
+    /// fragment's own observation, in the order its record names them; none in a current-state run.
+    pub(crate) kept: Vec<RelationshipObject>,
+}
+
+/// Whether a series observes the relationship `key` of `template` with each record: its top-level
+/// declaration has an `observedAt` of its own, so a series writes it, and every relationship nested
+/// beneath it, at each observation's instant (ETSI GS CIM 009 v1.9.1 clause 5.2.20), each observation
+/// with the objects its own record gives.
+///
+/// Any other relationship is written once in a series, as the fold keeps an attribute without
+/// `observedAt`, and holds the objects joined across every record of the entity, as current-state
+/// output does.
+fn observes(template: &CompiledEntityTemplate, key: &RelationshipKey) -> bool {
+    let (name, instance) = match key {
+        RelationshipKey::Path(RelationshipPath::Flat(name)) => (name, None),
+        RelationshipKey::Path(RelationshipPath::Nested(steps)) => (steps.first().name(), steps.first().instance()),
+        RelationshipKey::Instance { attribute, index } => (attribute, Some(*index)),
+    };
+    template
+        .attributes()
+        .get(name)
+        .and_then(|instances| instances.declarations().get(instance.map_or(0, usize::from)))
+        .is_some_and(|declaration| declaration.qualifiers().observed_at().is_some())
+}
 
 /// One fragment taken apart for its store writes, with what its record is ranked by rendered and its
 /// relationship edges built.
@@ -50,8 +85,9 @@ pub(crate) struct PreparedFragment {
     /// what the record ranks by only when the fragment is written, since a failure is kept against the
     /// mapping in the order the writes happen.
     pub(crate) observed: Option<RenderedObservations>,
-    /// The parent-child edges the fragment records, in the order its record names their targets.
-    pub(crate) edges: Vec<RelationshipEdge>,
+    /// The objects of the relationships the fragment records, as edges to join or as objects to
+    /// keep with the observation.
+    pub(crate) links: FragmentLinks,
 }
 
 impl FragmentResolver {
@@ -80,7 +116,14 @@ impl FragmentResolver {
             objects,
             variables: _,
         } = fragment.into_parts();
-        let edges = self.build_edges(&base_id, objects, temporal, position);
+        let (kept, joined) = match self.retention {
+            Retention::CurrentState => (Vec::new(), objects),
+            Retention::Series => objects.into_iter().partition(|object| observes(&mapping, object.key())),
+        };
+        let links = FragmentLinks {
+            edges: self.build_edges(&base_id, joined, temporal, position),
+            kept,
+        };
 
         PreparedFragment {
             base_id,
@@ -92,12 +135,12 @@ impl FragmentResolver {
             mapping,
             mapping_id,
             observed,
-            edges,
+            links,
         }
     }
 
     /// Writes one prepared fragment's relationship edges, at its position, then the fragment itself,
-    /// each straight to its store, as part of `batch`.
+    /// with the objects a series keeps, each straight to its store, as part of `batch`.
     ///
     /// # Errors
     ///
@@ -113,7 +156,7 @@ impl FragmentResolver {
             mapping,
             mapping_id,
             observed,
-            edges,
+            links: FragmentLinks { edges, kept },
         } = prepared;
         if !edges.is_empty() {
             self.relationship_store.add_edges(FragmentEdges { position, edges: &edges })?;
@@ -130,6 +173,7 @@ impl FragmentResolver {
             scope,
             expires_at,
             reads: mapping.source_reads(),
+            objects: kept,
         })?;
         Ok(())
     }

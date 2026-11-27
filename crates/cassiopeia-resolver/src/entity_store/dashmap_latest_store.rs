@@ -88,6 +88,9 @@ impl EntityStore for DashMapLatestEntityStore {
             scope,
             expires_at,
             reads,
+            // A current-state run joins its relationship objects in the relationship store, so none
+            // reach this store.
+            objects: _,
         } = write;
 
         // A repeated id is the common case: every later record of a mapping lands on a key that is
@@ -295,6 +298,8 @@ mod tests {
             scope: None,
             expires_at: None,
             reads: &READS_EVERYTHING,
+
+            objects: Vec::new(),
         }
     }
 

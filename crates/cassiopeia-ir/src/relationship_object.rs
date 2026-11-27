@@ -28,6 +28,12 @@ impl RelationshipObject {
     pub fn into_object(self) -> NgsiLdUri {
         self.object
     }
+
+    /// The key the object is recorded under and the entity it points at, taken apart.
+    #[must_use]
+    pub fn into_parts(self) -> (RelationshipKey, NgsiLdUri) {
+        (self.key, self.object)
+    }
 }
 
 #[cfg(test)]

@@ -31,8 +31,8 @@ const DATA_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("data");
 /// append-only inserts with no read and no reserialize. Assembly prefix-scans a base id's keys, which
 /// sort in source order, into one emit-unit per observation, which the fold stage later folds into
 /// one `EntityTemporal` (ETSI GS CIM 009 v1.9.1 clause 5.2.20) keeping an attribute without
-/// `observedAt` from the first record in the source, and joins the expiries its observations carry
-/// into the entity's. The ids are handed on in the order of their first records. Durability is
+/// `observedAt` from the first record in the source, each with the objects its own record gave the
+/// relationships observed with it, and joins the expiries its observations carry into the entity's. The ids are handed on in the order of their first records. Durability is
 /// `Durability::None`: the database lives in a temporary directory cleaned up at the end of the run.
 #[derive(Debug, Clone)]
 pub struct RedbSeriesEntityStore {
@@ -101,6 +101,7 @@ impl EntityStore for RedbSeriesEntityStore {
                     mapping_id,
                     scope,
                     expires_at,
+                    objects,
                     ..
                 } = write;
                 // Append-only: the fragment's own position gives a new key, so no read of prior state.
@@ -110,6 +111,7 @@ impl EntityStore for RedbSeriesEntityStore {
                     data: source_data,
                     bindings,
                     expires_at: MappingExpiry::first(expires_at),
+                    objects,
                 };
                 let bytes = rmp_serde::to_vec(&stored)?;
                 let replaced = data_table
@@ -176,6 +178,7 @@ impl EntityStore for RedbSeriesEntityStore {
                 records: NonZeroU64::MIN,
                 conflict: None,
                 discarded: DiscardedTimestamps::default(),
+                objects: stored.objects,
             }]);
         }
 
@@ -255,6 +258,7 @@ mod tests {
                     assert_joins_expiries_across_mappings,
                     assert_merges_scopes_per_id,
                     assert_series_hands_observations_on_in_source_order,
+                    assert_series_keeps_each_observation_s_own_objects,
                     assert_series_keeps_the_furthest_expiry_per_mapping,
                     ranked,
                 },
@@ -302,6 +306,11 @@ mod tests {
         assert_series_keeps_the_furthest_expiry_per_mapping(&RedbSeriesEntityStore::new().unwrap());
     }
 
+    #[test]
+    fn each_observation_keeps_the_relationship_objects_of_its_own_record() {
+        assert_series_keeps_each_observation_s_own_objects(&RedbSeriesEntityStore::new().unwrap());
+    }
+
     fn write(base_id: &NgsiLdUri, data: serde_json::Value, observed_at: &str) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
@@ -314,6 +323,7 @@ mod tests {
             scope: None,
             expires_at: None,
             reads: &READS_EVERYTHING,
+            objects: Vec::new(),
         }
     }
 
