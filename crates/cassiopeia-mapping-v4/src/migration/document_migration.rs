@@ -29,7 +29,7 @@ use cassiopeia_mapping::{
     },
     refusal::declaration_path::DeclarationPath,
     template::{
-        ids_reads::{IdsRead, ids_reads},
+        namespace_reads::{BoundNamespace, NamespaceRead, namespace_reads},
         template_namespaces::TemplateNamespaces,
         uri::uri_template::UriTemplate,
     },
@@ -202,7 +202,7 @@ fn links_unproduced(instances: &AttributeInstances<Written>, labels: &[&EntityLa
 /// is.
 fn reads_unknown_label(template: &UriTemplate, labels: &[&EntityLabel]) -> bool {
     template.namespaces() == TemplateNamespaces::Entities
-        && ids_reads(&template.form().to_string())
+        && namespace_reads(&template.form().to_string(), BoundNamespace::Ids)
             .iter()
-            .any(|read| matches!(read, IdsRead::Label(read) if !labels.iter().any(|label| label.as_str() == *read)))
+            .any(|read| matches!(read, NamespaceRead::Member(read) if !labels.iter().any(|label| label.as_str() == *read)))
 }

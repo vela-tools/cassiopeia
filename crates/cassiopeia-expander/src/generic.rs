@@ -161,7 +161,7 @@ mod tests {
         // The record is consumed by the expansion, while the test keeps the source to compare with.
         let fragments = expander.expand(record(source.clone())).unwrap();
 
-        assert_eq!(fragments[0].inner().source_data(), &source);
+        assert_eq!(**fragments[0].inner().source_data(), source);
         assert_eq!(fragments[0].inner().variables().as_value(), &json!({"region": "Ljubljana"}));
     }
 

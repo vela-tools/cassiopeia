@@ -202,7 +202,7 @@ mod tests {
     /// The merge of `record` alone, which the input at `input` in the manifest gave.
     fn merge(input: u32, record: Value) -> InputMerge {
         let mut merge = InputMerge::nothing(input);
-        merge.absorb(InputMerge::record(input, record, item_bound("main", 0), None), &SourceReads::Everything);
+        merge.absorb(InputMerge::record(input, record.into(), item_bound("main", 0), None), &SourceReads::Everything);
         merge
     }
 
@@ -228,7 +228,7 @@ mod tests {
     /// The record `data`, the `count`-th of its mapping, observed at `a` and `b`, each its own slot.
     fn observed(data: Value, count: u64, [a, b]: [&str; 2]) -> ObservedRecord {
         ObservedRecord {
-            data,
+            data: data.into(),
             bindings: item_bound("observed", 1),
             position: SourcePosition::first_of(1).advanced(usize::try_from(count).unwrap()),
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),

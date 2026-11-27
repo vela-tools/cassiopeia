@@ -81,7 +81,7 @@ mod tests {
         let mut merge = InputMerge::nothing(input);
         for record in records {
             merge.absorb(
-                InputMerge::record(input, record.clone(), RecordBindings::none(), None),
+                InputMerge::record(input, record.clone().into(), RecordBindings::none(), None),
                 &SourceReads::Everything,
             );
         }
@@ -101,9 +101,9 @@ mod tests {
         let (fragment, expiry) = slot.into_fragment(MappingId::new(1), &SourceReads::Everything);
 
         assert_eq!(
-            (fragment.data, fragment.records.get(), fragment.conflict, expiry),
+            (&*fragment.data, fragment.records.get(), fragment.conflict, expiry),
             (
-                json!({"name": "Main", "capacity": 40, "zone": "B"}),
+                &json!({"name": "Main", "capacity": 40, "zone": "B"}),
                 3,
                 Some(FieldPath::new(&["capacity"])),
                 MappingExpiry::first(None)

@@ -1,17 +1,17 @@
-use crate::{relationship_object::RelationshipObject, source_position::SourcePosition};
+use crate::{relationship_object::RelationshipObject, shared_record::SharedRecord, source_position::SourcePosition};
 use cassiopeia_mapping::template::{record_bindings::RecordBindings, run_variables::RunVariables};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use getset::Getters;
-use serde_json::Value;
 use typed_builder::TypedBuilder;
 
 /// A partial intermediate representation of an entity, produced during early transformation.
 #[derive(Debug, Clone, Getters, TypedBuilder)]
 #[getset(get = "pub")]
 pub struct Fragment {
-    /// The source data used to derive this fragment.
-    source_data: Value,
+    /// The source data used to derive this fragment, shared with every other fragment of its record.
+    #[builder(setter(into))]
+    source_data: SharedRecord,
     /// The pre-calculated identifier of the target entity.
     target_id: NgsiLdUri,
     /// Where the record the fragment was expanded from stands in the run's sources; every fragment
@@ -44,7 +44,7 @@ pub struct Fragment {
 #[derive(Debug)]
 pub struct FragmentParts {
     /// The source data used to derive the fragment.
-    pub source_data: Value,
+    pub source_data: SharedRecord,
     /// The pre-calculated identifier of the target entity.
     pub target_id: NgsiLdUri,
     /// Where the fragment's record stands in the run's sources.
@@ -115,7 +115,7 @@ mod tests {
             .expires_at(Some(expires_at))
             .objects(vec![object.clone()])
             .build();
-        assert_eq!(fragment.source_data(), &json!({"t": 1}));
+        assert_eq!(**fragment.source_data(), json!({"t": 1}));
         assert_eq!(fragment.target_id(), &urn("urn:ngsi-ld:Station:1"));
         assert_eq!(fragment.position(), &SourcePosition::first_of(1).advanced(7));
         assert_eq!(fragment.scope(), &None);
@@ -139,7 +139,7 @@ mod tests {
             .build()
             .into_parts();
 
-        assert_eq!(parts.source_data, json!({"id": 1}));
+        assert_eq!(*parts.source_data, json!({"id": 1}));
         assert_eq!(parts.position, SourcePosition::first_of(0).advanced(4));
         assert_eq!(parts.variables.address(), variables.address());
     }

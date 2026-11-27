@@ -1,7 +1,7 @@
 use crate::{
     document::entity_label::EntityLabel,
     template::{
-        binding_reads::{BindingReads, ItemReads},
+        binding_reads::{BindingReads, ItemMember, NamespaceReads},
         entity_ids::EntityIds,
         field_path::{IDS, ITEM},
         item_position::ItemPosition,
@@ -18,7 +18,8 @@ use serde_json::{Map, Value as JsonValue};
 /// The namespaces are held as one object keyed by their names, `ids` and `item`, so two records of
 /// one entity merge them by the rule their fields merge by, and a disagreement is named by the path
 /// a template reads it through, such as `ids.owner` or `item.code`. Of `ids`, only the labels a
-/// template reads are kept, so the identifiers of entities nothing reads never disagree.
+/// template reads are kept, and of an item that is an object, only the members a template reads, so
+/// what nothing reads never disagrees and is not held for every entity an `each` produces.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RecordBindings {
     /// The namespaces bound, keyed by name; `null` when none is.
@@ -40,9 +41,10 @@ impl RecordBindings {
     }
 
     /// What `reads` says the entity's templates read of `ids`, the identifiers of the record's
-    /// entities, and of `item`, the item at `item` the entity is produced for, if any.
+    /// entities, and of `item`, the item at `item` the entity is produced for, if any, which the
+    /// bindings take.
     #[must_use]
-    pub fn new(reads: &BindingReads, ids: &EntityIds, item: Option<(ItemPosition, &JsonValue)>) -> RecordBindings {
+    pub fn new(reads: &BindingReads, ids: &EntityIds, item: Option<(ItemPosition, JsonValue)>) -> RecordBindings {
         let mut namespaces = Map::new();
         if !reads.ids().is_empty()
             && let JsonValue::Object(produced) = ids.as_value()
@@ -54,9 +56,9 @@ impl RecordBindings {
                 .collect::<Map<String, JsonValue>>();
             namespaces.insert(IDS.to_owned(), JsonValue::Object(read));
         }
-        if let (ItemReads::Read, Some((_, value))) = (reads.item(), item) {
-            // The item is kept past the record it was read from, which the store merges.
-            namespaces.insert(ITEM.to_owned(), value.clone());
+        let item_position = item.as_ref().map(|(position, _)| *position);
+        if let Some(read) = item.and_then(|(_, value)| read_of_item(reads.item(), value)) {
+            namespaces.insert(ITEM.to_owned(), read);
         }
         RecordBindings {
             namespaces: if namespaces.is_empty() {
@@ -64,7 +66,7 @@ impl RecordBindings {
             } else {
                 JsonValue::Object(namespaces)
             },
-            item_position: item.map(|(position, _)| position),
+            item_position,
         }
     }
 
@@ -98,6 +100,22 @@ impl RecordBindings {
     }
 }
 
+/// What `reads` says the templates read of `item`: nothing when none reads it, the members they read
+/// of an item that is an object, in the item's order, and the item whole otherwise, since a member
+/// of a value that has none reads as the value does.
+fn read_of_item(reads: &NamespaceReads<ItemMember>, item: JsonValue) -> Option<JsonValue> {
+    match (reads, item) {
+        (NamespaceReads::Members(members), _) if members.is_empty() => None,
+        (NamespaceReads::Members(members), JsonValue::Object(fields)) => Some(JsonValue::Object(
+            fields
+                .into_iter()
+                .filter(|(name, _)| members.iter().any(|member| member.as_str() == name))
+                .collect(),
+        )),
+        (NamespaceReads::Members(_) | NamespaceReads::Whole, item) => Some(item),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -119,24 +137,46 @@ mod tests {
         let (owner, station) = (EntityLabel::new("owner").unwrap(), EntityLabel::new("station").unwrap());
         let (owner_id, station_id): (NgsiLdUri, NgsiLdUri) = ("urn:ngsi-ld:O:1".parse().unwrap(), "urn:ngsi-ld:S:1".parse().unwrap());
         let ids = EntityIds::new([(&owner, ProducedIdentifiers::One(&owner_id)), (&station, ProducedIdentifiers::One(&station_id))]);
-        let item = json!({"code": "a"});
+        let item = json!({"name": "Main", "code": "a", "address": "long text no template reads"});
 
         let bindings = RecordBindings::new(
-            &BindingReads::of_source("{{ ids.owner }}{{ item.code }}"),
+            &BindingReads::of_source("{{ ids.owner }}{{ item.code }}-{{ item['name'] }}"),
             &ids,
-            Some((ItemPosition::of_index(1), &item)),
+            Some((ItemPosition::of_index(1), item)),
         );
 
-        assert_eq!(bindings.namespaces(), &json!({"ids": {"owner": "urn:ngsi-ld:O:1"}, "item": {"code": "a"}}));
+        assert_eq!(
+            bindings.namespaces(),
+            &json!({"ids": {"owner": "urn:ngsi-ld:O:1"}, "item": {"name": "Main", "code": "a"}})
+        );
         assert_eq!(bindings.ids(), Some(&json!({"owner": "urn:ngsi-ld:O:1"})));
-        assert_eq!(bindings.item(), Some(&item));
+        assert_eq!(bindings.item(), Some(&json!({"name": "Main", "code": "a"})));
         assert_eq!(bindings.item_position(), Some(ItemPosition::of_index(1)));
     }
 
     #[test]
+    fn an_item_read_whole_or_one_that_is_no_object_is_bound_whole() {
+        let item = json!({"name": "Main", "code": "a"});
+        for source in ["{{ item }}", "{{ item.code }}-{{ item | length }}", "{{ item[key] }}"] {
+            let bindings = RecordBindings::new(
+                &BindingReads::of_source(source),
+                &EntityIds::none(),
+                Some((ItemPosition::of_index(0), item.clone())),
+            );
+
+            assert_eq!(bindings.item(), Some(&item), "{source}");
+        }
+        let token = RecordBindings::new(
+            &BindingReads::of_source("{{ item.code }}"),
+            &EntityIds::none(),
+            Some((ItemPosition::of_index(0), json!("E95"))),
+        );
+        assert_eq!(token.item(), Some(&json!("E95")));
+    }
+
+    #[test]
     fn templates_reading_neither_namespace_bind_only_the_item_s_position() {
-        let item = json!("a");
-        let bindings = RecordBindings::new(&BindingReads::nothing(), &EntityIds::none(), Some((ItemPosition::of_index(0), &item)));
+        let bindings = RecordBindings::new(&BindingReads::nothing(), &EntityIds::none(), Some((ItemPosition::of_index(0), json!("a"))));
 
         assert_eq!(bindings.namespaces(), &json!(null));
         assert_eq!((bindings.ids(), bindings.item()), (None, None));
@@ -146,11 +186,10 @@ mod tests {
 
     #[test]
     fn bindings_survive_the_store_encoding() {
-        let item = json!(["a", 1]);
         let bindings = RecordBindings::new(
             &BindingReads::of_source("{{ item }}"),
             &EntityIds::none(),
-            Some((ItemPosition::of_index(2), &item)),
+            Some((ItemPosition::of_index(2), json!(["a", 1]))),
         );
 
         let encoded = serde_json::to_vec(&bindings).unwrap();

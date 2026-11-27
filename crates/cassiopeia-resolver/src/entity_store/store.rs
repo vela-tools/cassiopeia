@@ -11,11 +11,10 @@ use crate::{
     mapping_id::MappingId,
     store_write_strategy::StoreWriteStrategy,
 };
-use cassiopeia_ir::{observed_records::ObservedRecords, source_position::SourcePosition};
+use cassiopeia_ir::{observed_records::ObservedRecords, shared_record::SharedRecord, source_position::SourcePosition};
 use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 use smallvec::SmallVec;
 use std::{fmt::Debug, num::NonZeroU64};
 
@@ -26,15 +25,15 @@ use std::{fmt::Debug, num::NonZeroU64};
 /// lets a current-state store rank a temporal mapping's records by their `observedAt`, attribute by
 /// attribute; a series store ignores it and keeps every observation.
 ///
-/// The write owns the record it carries. The resolver already owns the fragment it is storing and
-/// has no use for it afterwards, so handing ownership over lets an in-memory store move the record
-/// into place instead of deep-copying a whole `serde_json` document per fragment. The mapping's read
-/// set is only borrowed: the mapping outlives the write.
+/// The write owns its handle on the record it carries. The resolver already owns the fragment it is
+/// storing and has no use for it afterwards, so handing the handle over lets an in-memory store keep
+/// the record every fragment of it shares instead of deep-copying a whole `serde_json` document per
+/// fragment. The mapping's read set is only borrowed: the mapping outlives the write.
 pub struct FragmentWrite<'a> {
     /// The entity id this fragment contributes to, with no temporal qualifier.
     pub base_id: NgsiLdUri,
     /// The source record the fragment was expanded from.
-    pub source_data: Value,
+    pub source_data: SharedRecord,
     /// What the record bound the entity's templates to read beside it, kept with the record the way
     /// its data is.
     pub bindings: RecordBindings,
@@ -68,7 +67,7 @@ pub struct AssembledFragment {
     pub mapping_id: MappingId,
     /// The source record the fragment was expanded from: for a temporal mapping in a current-state
     /// store, the record observed last.
-    pub data: Value,
+    pub data: SharedRecord,
     /// What the record in `data` bound the entity's templates to read beside it, merged with the
     /// bindings of the records folded into it as their data is.
     pub bindings: RecordBindings,
@@ -311,14 +310,14 @@ pub(crate) mod tests {
         RecordBindings::new(
             &BindingReads::of_source("{{ item.code }}"),
             &EntityIds::none(),
-            Some((ItemPosition::of_index(index), &json!({ "code": code }))),
+            Some((ItemPosition::of_index(index), json!({ "code": code }))),
         )
     }
 
     fn write(base_id: &NgsiLdUri, mapping: u32, scopes: &[&str]) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
-            source_data: json!({ "mapping": mapping }),
+            source_data: json!({ "mapping": mapping }).into(),
             bindings: RecordBindings::none(),
             position: next_position(),
             batch: next_batch(),
@@ -350,7 +349,7 @@ pub(crate) mod tests {
     /// A write like [`write_observed`] of the record at `position`, carrying `record`.
     fn write_at(base_id: &NgsiLdUri, position: SourcePosition, record: Value) -> FragmentWrite<'static> {
         FragmentWrite {
-            source_data: record,
+            source_data: record.into(),
             position,
             ..write_observed(base_id, 1, "2026-04-03T22:00:00Z", None)
         }
@@ -504,7 +503,7 @@ pub(crate) mod tests {
 
             for id in [in_order, reversed] {
                 let units = store.assemble_entity(&id, &ReadsEverything).unwrap().units;
-                assert_eq!(units[0][0].data, json!({ "t": kept }), "{id}");
+                assert_eq!(*units[0][0].data, json!({ "t": kept }), "{id}");
             }
         }
     }
@@ -533,11 +532,11 @@ pub(crate) mod tests {
 
         for id in [written, batched] {
             let units = store.assemble_entity(&id, &ReadsEverything).unwrap().units;
-            assert_eq!(units[0][0].data, json!({ "record": 2 }), "{id}");
+            assert_eq!(*units[0][0].data, json!({ "record": 2 }), "{id}");
             assert_eq!(
                 units[0][0].observed.as_deref(),
                 Some(&ObservedRecords::new(
-                    vec![KeptRecord::unbound(json!({ "record": 1 }))],
+                    vec![KeptRecord::unbound(json!({ "record": 1 }).into())],
                     vec![RecordChoice::Observed(0), RecordChoice::Newest],
                     Vec::new(),
                 )),
@@ -579,11 +578,11 @@ pub(crate) mod tests {
 
             for id in [written, batched] {
                 let units = store.assemble_entity(&id, &ReadsEverything).unwrap().units;
-                assert_eq!(units[0][0].data, json!({ "record": 1 }), "{id}");
+                assert_eq!(*units[0][0].data, json!({ "record": 1 }), "{id}");
                 assert_eq!(
                     units[0][0].observed.as_deref(),
                     Some(&ObservedRecords::new(
-                        vec![KeptRecord::unbound(json!({ "record": 2 }))],
+                        vec![KeptRecord::unbound(json!({ "record": 2 }).into())],
                         Vec::new(),
                         vec![
                             InstanceChoice::new(keyed, RecordChoice::Observed(0)),
@@ -626,7 +625,7 @@ pub(crate) mod tests {
 
             for id in [written, batched] {
                 let units = store.assemble_entity(&id, &ReadsEverything).unwrap().units;
-                assert_eq!((&units[0][0].data, &units[0][0].observed), (&json!({ "status": "warm" }), &None), "{id}");
+                assert_eq!((&*units[0][0].data, &units[0][0].observed), (&json!({ "status": "warm" }), &None), "{id}");
             }
         }
     }
@@ -652,7 +651,7 @@ pub(crate) mod tests {
         let record = |id: &NgsiLdUri, arrival: usize| {
             let (input, data) = &arrivals[arrival];
             FragmentWrite {
-                source_data: data.clone(),
+                source_data: data.clone().into(),
                 position: SourcePosition::first_of(*input).advanced(arrival),
                 ..write(id, 1, &[])
             }
@@ -677,7 +676,7 @@ pub(crate) mod tests {
             let units = store.assemble_entity(&id, &ReadsEverything).unwrap().units;
             let fragment = &units[0][0];
             assert_eq!(
-                (&fragment.data, fragment.records.get(), &fragment.conflict),
+                (&*fragment.data, fragment.records.get(), &fragment.conflict),
                 (
                     &json!({"name": "Main", "capacity": 40, "zone": "B", "level": 1}),
                     4,
@@ -730,7 +729,7 @@ pub(crate) mod tests {
             .unwrap()
             .units
             .into_iter()
-            .map(|unit| unit[0].data.clone())
+            .map(|unit| Value::clone(&unit[0].data))
             .collect();
         assert_eq!(records, [json!(1), json!(2), json!(3), json!(4), json!(5), json!("second input")]);
     }

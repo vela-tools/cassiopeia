@@ -390,7 +390,7 @@ mod tests {
     fn write(base_id: &NgsiLdUri, data: serde_json::Value, mapping: u32, observed_at: Option<&str>) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
-            source_data: data,
+            source_data: data.into(),
             bindings: RecordBindings::none(),
             position: next_position(),
             batch: next_batch(),
@@ -438,8 +438,8 @@ mod tests {
         let unit = &store.assemble_entity(&id, &ReadsEverything).unwrap().units[0];
         let counts: Vec<u64> = unit.iter().map(|fragment| fragment.records.get()).collect();
         assert_eq!(counts, [3, 2]);
-        assert_eq!(unit[0].data, json!({"a": 1, "b": 2, "c": 3}));
-        assert_eq!(unit[1].data, json!({"on": true}));
+        assert_eq!(*unit[0].data, json!({"a": 1, "b": 2, "c": 3}));
+        assert_eq!(*unit[1].data, json!({"on": true}));
     }
 
     #[test]
@@ -458,7 +458,7 @@ mod tests {
         let unit = &store.assemble_entity(&id, &ReadsEverything).unwrap().units[0];
         let conflicts: Vec<Option<String>> = unit.iter().map(|fragment| fragment.conflict.as_ref().map(ToString::to_string)).collect();
         assert_eq!(conflicts, [Some("a".to_string()), None]);
-        assert_eq!(unit[0].data, json!({"a": 1, "z": 1, "b": 2}));
+        assert_eq!(*unit[0].data, json!({"a": 1, "z": 1, "b": 2}));
     }
 
     #[test]
@@ -470,6 +470,6 @@ mod tests {
         store.store_fragment(write(&id, json!({"b": 2}), 1, None)).unwrap();
 
         let assembled = store.assemble_entity(&id, &ReadsEverything).unwrap();
-        assert_eq!(assembled.units[0][0].data, json!({"a": 1, "b": 2}));
+        assert_eq!(*assembled.units[0][0].data, json!({"a": 1, "b": 2}));
     }
 }

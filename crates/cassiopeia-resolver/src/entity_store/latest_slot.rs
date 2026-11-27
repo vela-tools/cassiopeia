@@ -6,17 +6,16 @@ use crate::entity_store::{
     supersession::RecordOrdinal,
     write_batch::WriteBatch,
 };
-use cassiopeia_ir::source_position::SourcePosition;
+use cassiopeia_ir::{shared_record::SharedRecord, source_position::SourcePosition};
 use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 use smallvec::{SmallVec, smallvec};
 use std::num::NonZeroU64;
 
 /// One record on its way into a slot.
 pub(crate) struct IncomingRecord {
     /// The source record.
-    pub(crate) data: Value,
+    pub(crate) data: SharedRecord,
     /// What the record bound the entity's templates to read beside it.
     pub(crate) bindings: RecordBindings,
     /// Where the record stands in the source.
@@ -94,7 +93,7 @@ struct PendingRecord {
     /// Where the record stands in the source.
     position: SourcePosition,
     /// The source record.
-    data: Value,
+    data: SharedRecord,
     /// What the record bound the entity's templates to read beside it.
     bindings: RecordBindings,
     /// The entity `expiresAt` the record declares.
@@ -292,7 +291,7 @@ mod tests {
         field_path::FieldPath,
         mapping_id::MappingId,
     };
-    use cassiopeia_ir::source_position::SourcePosition;
+    use cassiopeia_ir::{shared_record::SharedRecord, source_position::SourcePosition};
     use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
@@ -315,7 +314,7 @@ mod tests {
 
     fn incoming(data: Value, position: SourcePosition, batch: WriteBatch) -> IncomingRecord {
         IncomingRecord {
-            data,
+            data: data.into(),
             bindings: RecordBindings::none(),
             position,
             batch,
@@ -325,7 +324,7 @@ mod tests {
     }
 
     /// The fragment a static slot fed `records`, in order, assembles into.
-    fn merged(records: Vec<IncomingRecord>) -> (Value, Option<String>, MappingExpiry) {
+    fn merged(records: Vec<IncomingRecord>) -> (SharedRecord, Option<String>, MappingExpiry) {
         let mut records = records.into_iter();
         let mut slot = LatestSlot::new(records.next().unwrap());
         for record in records {
@@ -356,7 +355,7 @@ mod tests {
             assert_eq!(
                 merged(arrivals.collect()),
                 (
-                    json!({"capacity": 40, "name": "Main", "zone": "B"}),
+                    SharedRecord::new(json!({"capacity": 40, "name": "Main", "zone": "B"})),
                     Some("capacity".to_string()),
                     MappingExpiry::first(None)
                 ),
@@ -376,7 +375,10 @@ mod tests {
             incoming(json!({"capacity": 50, "zone": "C"}), at(5), second),
         ]);
 
-        assert_eq!((data, conflict), (json!({"capacity": 40, "zone": "C"}), Some("capacity".to_string())));
+        assert_eq!(
+            (data, conflict),
+            (SharedRecord::new(json!({"capacity": 40, "zone": "C"})), Some("capacity".to_string()))
+        );
     }
 
     #[test]
@@ -413,7 +415,11 @@ mod tests {
 
         assert_eq!(
             (fragment.data, fragment.records.get(), fragment.conflict.map(|path| path.to_string())),
-            (json!({"capacity": 40, "name": "Main", "zone": "C"}), 4, Some("capacity".to_string()))
+            (
+                SharedRecord::new(json!({"capacity": 40, "name": "Main", "zone": "C"})),
+                4,
+                Some("capacity".to_string())
+            )
         );
     }
 
@@ -431,12 +437,12 @@ mod tests {
         let (fragment, _) = slot
             .into_stored(&SourceReads::Everything)
             .into_fragment(MappingId::new(1), &SourceReads::Everything);
-        assert_eq!((fragment.data, fragment.records.get()), (json!({"t": 3}), 3));
+        assert_eq!((fragment.data, fragment.records.get()), (SharedRecord::new(json!({"t": 3})), 3));
     }
 
     /// The fragment a static slot assembles into once each of `batches` has reached it, in order,
     /// each a batch of its own, with how many records it folded.
-    fn merged_in_batches(batches: &[Vec<(Value, SourcePosition)>]) -> (Value, u64, Option<String>) {
+    fn merged_in_batches(batches: &[Vec<(Value, SourcePosition)>]) -> (SharedRecord, u64, Option<String>) {
         let numbers = WriteBatches::new();
         let mut slot: Option<LatestSlot> = None;
         for records in batches {
@@ -463,7 +469,7 @@ mod tests {
         for batches in [[north.clone(), south.clone()], [south, north]] {
             assert_eq!(
                 merged_in_batches(&batches),
-                (json!({"name": "Main", "capacity": 40}), 2, Some("capacity".to_string()))
+                (SharedRecord::new(json!({"name": "Main", "capacity": 40})), 2, Some("capacity".to_string()))
             );
         }
     }
@@ -480,7 +486,7 @@ mod tests {
             assert_eq!(
                 merged_in_batches(&batches),
                 (
-                    json!({"name": "Main", "capacity": 40, "zone": "B", "level": 3}),
+                    SharedRecord::new(json!({"name": "Main", "capacity": 40, "zone": "B", "level": 3})),
                     3,
                     Some("capacity".to_string())
                 ),
@@ -506,7 +512,7 @@ mod tests {
         assert_eq!(
             (data, records, conflict),
             (
-                json!({"name": "Main", "capacity": 41, "zone": "S", "level": 2}),
+                SharedRecord::new(json!({"name": "Main", "capacity": 41, "zone": "S", "level": 2})),
                 6,
                 Some("capacity".to_string())
             )
@@ -524,7 +530,11 @@ mod tests {
             let arrivals = order.map(|index| batch[index].clone()).to_vec();
             assert_eq!(
                 merged_in_batches(&[arrivals]),
-                (json!({"capacity": 40, "name": "Main", "zone": "B"}), 3, Some("capacity".to_string())),
+                (
+                    SharedRecord::new(json!({"capacity": 40, "name": "Main", "zone": "B"})),
+                    3,
+                    Some("capacity".to_string())
+                ),
                 "{order:?}"
             );
         }
@@ -549,7 +559,11 @@ mod tests {
 
         assert_eq!(
             (fragment.data, fragment.records.get(), fragment.conflict),
-            (json!({"capacity": 40, "name": "Main", "zone": "B"}), 3, Some(FieldPath::new(&["capacity"])))
+            (
+                SharedRecord::new(json!({"capacity": 40, "name": "Main", "zone": "B"})),
+                3,
+                Some(FieldPath::new(&["capacity"]))
+            )
         );
     }
 
@@ -558,12 +572,12 @@ mod tests {
         let batches = WriteBatches::new();
         let mut north = InputMerge::nothing(0);
         north.absorb(
-            InputMerge::record(0, json!({"name": "Main", "capacity": 40}), RecordBindings::none(), None),
+            InputMerge::record(0, json!({"name": "Main", "capacity": 40}).into(), RecordBindings::none(), None),
             &SourceReads::Everything,
         );
         let mut south = InputMerge::nothing(1);
         south.absorb(
-            InputMerge::record(1, json!({"capacity": 42}), RecordBindings::none(), None),
+            InputMerge::record(1, json!({"capacity": 42}).into(), RecordBindings::none(), None),
             &SourceReads::Everything,
         );
         let stored = StoredSlot::Merged {
@@ -582,7 +596,11 @@ mod tests {
 
         assert_eq!(
             (fragment.data, fragment.records.get(), fragment.conflict),
-            (json!({"name": "Main", "capacity": 40, "zone": "B"}), 3, Some(FieldPath::new(&["capacity"])))
+            (
+                SharedRecord::new(json!({"name": "Main", "capacity": 40, "zone": "B"})),
+                3,
+                Some(FieldPath::new(&["capacity"]))
+            )
         );
     }
 
@@ -593,7 +611,7 @@ mod tests {
         // fills the merge's padding, so the list of inputs costs only its length, the word smallvec's
         // `union` layout saves on every `SmallVec`, the held records' among them.
         type OneMerge = (
-            (Value, RecordBindings, Option<FieldPath>, MappingExpiry),
+            (SharedRecord, RecordBindings, Option<FieldPath>, MappingExpiry),
             WriteBatch,
             SmallVec<[PendingRecord; 1]>,
         );

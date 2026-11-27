@@ -13,6 +13,7 @@ use cassiopeia_ir::{
     mapped::Mapped,
     relationship_object::RelationshipObject,
     relationship_path::RelationshipPath,
+    shared_record::SharedRecord,
     sited::Sited,
     source_position::SourcePosition,
 };
@@ -32,7 +33,7 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use serde_json::{Map, Value as JsonValue};
-use std::{mem, sync::Arc};
+use std::sync::Arc;
 
 /// One entity an entity template identifies for a record.
 struct Identified<'m> {
@@ -121,7 +122,10 @@ impl RecordExpansion<'_> {
     /// are gathered again from the entities that can be written, and those are what the relationship
     /// objects and the record bindings of every entity read, so that no entity links to one that is
     /// not written, as format v4 never does. A failure costs only the entity it belongs to.
-    pub(crate) fn expand(&self, mapping: &CompiledMapping, mut data: JsonValue) -> Vec<Result<Mapped<Fragment>, ExpanderError>> {
+    ///
+    /// Every entity read from the record holds the one record, however many entities it gives.
+    pub(crate) fn expand(&self, mapping: &CompiledMapping, data: JsonValue) -> Vec<Result<Mapped<Fragment>, ExpanderError>> {
+        let data = SharedRecord::new(data);
         let input = TemplateInput::new(&data, self.variables);
         let identified: Vec<Outcome<'_, Option<Head>>> = mapping
             .entities()
@@ -173,18 +177,14 @@ impl RecordExpansion<'_> {
             }
         }
 
-        let mut readers = entries.iter().filter(|entry| matches!(entry, Ok(written) if written.record.is_none())).count();
         entries
             .into_iter()
             .enumerate()
             .map(|(ordinal, entry)| {
                 let written = entry?;
-                let source_data = written.record.unwrap_or_else(|| {
-                    readers -= 1;
-                    // The last entity read from the source record takes it, and every other one its
-                    // own copy.
-                    if readers == 0 { mem::take(&mut data) } else { data.clone() }
-                });
+                // Every entity read from the source record shares it, so the clone only bumps its
+                // reference count.
+                let source_data = written.record.map_or_else(|| data.clone(), SharedRecord::new);
                 let fragment = Fragment::builder()
                     .source_data(source_data)
                     .target_id(written.id)
@@ -295,19 +295,18 @@ impl RecordExpansion<'_> {
             losses: self.losses,
         }
         .objects(entity.template)?;
-        let bindings = if reads_entities(entity.template) {
-            RecordBindings::new(
-                entity.template.binding_reads(),
-                ids,
-                entity.item.as_ref().map(|(position, item)| (*position, item)),
-            )
+        let Identified { template, record, item, id } = entity;
+        // The item moves into what the record binds, which keeps of it only what is read after the
+        // merge.
+        let bindings = if reads_entities(template) {
+            RecordBindings::new(template.binding_reads(), ids, item)
         } else {
             RecordBindings::none()
         };
         Ok(Written {
-            template: entity.template,
-            record: entity.record,
-            id: entity.id,
+            template,
+            record,
+            id,
             head,
             objects,
             bindings,
@@ -590,9 +589,9 @@ mod tests {
             fragments.iter().map(urn).collect::<Vec<_>>(),
             ["urn:ngsi-ld:Country:Nepal", "urn:ngsi-ld:Country:China", "urn:ngsi-ld:Mountain:M-1"]
         );
-        assert_eq!(fragments[0].inner().source_data(), &json!({"0": "Nepal"}));
-        assert_eq!(fragments[1].inner().source_data(), &json!({"0": "China"}));
-        assert_eq!(fragments[2].inner().source_data(), &json!({"id": 1, "countries": "Nepal, China"}));
+        assert_eq!(**fragments[0].inner().source_data(), json!({"0": "Nepal"}));
+        assert_eq!(**fragments[1].inner().source_data(), json!({"0": "China"}));
+        assert_eq!(**fragments[2].inner().source_data(), json!({"id": 1, "countries": "Nepal, China"}));
     }
 
     #[test]

@@ -776,7 +776,7 @@ mod tests {
         let mut variables: Vec<_> = assembled.units[0]
             .fragments()
             .iter()
-            .map(|fragment| (fragment.record().clone(), fragment.variables().as_value().clone()))
+            .map(|fragment| (serde_json::Value::clone(fragment.record()), fragment.variables().as_value().clone()))
             .collect();
         variables.sort_by_key(|(record, _)| record.to_string());
         assert_eq!(

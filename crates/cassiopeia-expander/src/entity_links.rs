@@ -151,9 +151,26 @@ fn each_item_binds_its_value_and_its_position_for_the_templates_resolved_after_t
     assert_eq!(second.bindings().item(), Some(&json!("DH4")));
     assert_eq!(second.bindings().item_position(), Some(ItemPosition::of_index(1)));
     // The record stays the whole record, which every template reads as `this`.
-    assert_eq!(second.source_data(), &flight(json!("E95 DH4")));
+    assert_eq!(**second.source_data(), flight(json!("E95 DH4")));
     // The flight's templates read no `ids` and no `item` once its records are merged.
     assert_eq!(entities.entity("urn:ngsi-ld:Flight:ZZ1").inner().bindings().namespaces(), &Value::Null);
+}
+
+#[test]
+fn every_entity_a_record_gives_holds_the_one_record_however_many_items_each_gives() {
+    let expander = models("{{ equipment | tokens }}", "urn:ngsi-ld:AircraftModel:{{ item }}");
+
+    let entities = expander.expand_entities(record(flight(json!("E95 DH4 A320"))));
+
+    let addresses: Vec<usize> = entities.written.iter().map(|entity| entity.inner().source_data().address()).collect();
+    assert_eq!(addresses.len(), 4);
+    assert!(addresses.iter().all(|address| *address == addresses[0]), "{addresses:?}");
+    assert!(
+        entities
+            .written
+            .iter()
+            .all(|entity| **entity.inner().source_data() == flight(json!("E95 DH4 A320")))
+    );
 }
 
 #[test]
@@ -163,6 +180,33 @@ fn each_over_an_array_of_objects_reads_each_item_by_path() {
     let entities = expander.expand_entities(record(flight(json!([{"c": "a"}, {"c": "b"}]))));
 
     assert_eq!(model_urns(&entities), ["urn:ngsi-ld:AircraftModel:a", "urn:ngsi-ld:AircraftModel:b"]);
+}
+
+#[test]
+fn an_entity_produced_for_an_item_binds_only_the_members_its_templates_read_after_the_merge() {
+    let expander = v5_expander(
+        r#"{
+            version: "v5",
+            entities: {
+                station: {
+                    each: "{{ stations }}",
+                    id: "urn:ngsi-ld:BikeStation:{{ item.station_id }}",
+                    type: "BikeStation",
+                    name: { value: "{{ item.name }}" },
+                    capacity: { value: "{{ item.capacity }}", as: "number" },
+                },
+            },
+        }"#,
+    );
+
+    let entities = expander.expand_entities(record(json!({
+        "stations": [{ "station_id": "S1", "name": "Main", "address": "no template reads it", "capacity": 20 }],
+    })));
+
+    // The `id` read `station_id` while the record was expanded, so it travels no further.
+    let station = entities.entity("urn:ngsi-ld:BikeStation:S1").inner();
+    assert_eq!(station.bindings().item(), Some(&json!({ "name": "Main", "capacity": 20 })));
+    assert_eq!(station.bindings().item_position(), Some(ItemPosition::of_index(0)));
 }
 
 #[test]

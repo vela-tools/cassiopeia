@@ -116,9 +116,7 @@ mod tests {
 
     /// The record `resolved` keeps for `id`.
     fn kept_record(store: Box<dyn EntityStore>, document: &str, records: &[Value], id: &NgsiLdUri) -> Value {
-        resolved(store, document, records).assemble(id).unwrap().units[0].fragments()[0]
-            .record()
-            .clone()
+        Value::clone(resolved(store, document, records).assemble(id).unwrap().units[0].fragments()[0].record())
     }
 
     /// A batch of 400 records made by `record`, which spreads the records of `S1` among those of

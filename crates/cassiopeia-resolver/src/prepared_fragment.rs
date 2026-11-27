@@ -11,6 +11,7 @@ use crate::{
 use cassiopeia_ir::{
     fragment::{Fragment, FragmentParts},
     mapped::Mapped,
+    shared_record::SharedRecord,
     source_position::SourcePosition,
 };
 use cassiopeia_mapping::{
@@ -20,7 +21,6 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
-use serde_json::Value;
 use std::sync::Arc;
 
 /// One fragment taken apart for its store writes, with what its record is ranked by rendered and its
@@ -32,7 +32,7 @@ pub(crate) struct PreparedFragment {
     /// The entity the fragment contributes to.
     pub(crate) base_id: NgsiLdUri,
     /// The source record the fragment was expanded from.
-    pub(crate) source_data: Value,
+    pub(crate) source_data: SharedRecord,
     /// What the record bound the entity's templates to read beside it.
     pub(crate) bindings: RecordBindings,
     /// Where that record stands in the run's sources.

@@ -5,7 +5,7 @@ use cassiopeia_mapping::{
     refusal::{declaration_path::DeclarationPath, refusal_reason::RefusalReason},
     template::{
         TemplateSource,
-        ids_reads::{IdsRead, ids_reads},
+        namespace_reads::{BoundNamespace, NamespaceRead, namespace_reads},
         template_namespaces::TemplateNamespaces,
         top_level_names::top_level_names,
         uri::uri_template::UriTemplate,
@@ -77,18 +77,18 @@ pub(crate) fn template_names(text: &str, role: TemplateRole, items: EntityItems,
             }
         }
     }
-    for read in ids_reads(text) {
+    for read in namespace_reads(text, BoundNamespace::Ids) {
         match (role, read) {
-            (TemplateRole::Id | TemplateRole::Each, IdsRead::Label(label)) => {
+            (TemplateRole::Id | TemplateRole::Each, NamespaceRead::Member(label)) => {
                 return Err(RefusalReason::IdsBeforeIdentifiers {
                     label: EntityLabel::new(label).ok(),
                 });
             }
-            (TemplateRole::Id | TemplateRole::Each, IdsRead::Whole) => return Err(RefusalReason::IdsBeforeIdentifiers { label: None }),
-            (TemplateRole::Member | TemplateRole::EachObject, IdsRead::Label(label)) if !labels.iter().any(|declared| declared.as_str() == label) => {
+            (TemplateRole::Id | TemplateRole::Each, NamespaceRead::Whole) => return Err(RefusalReason::IdsBeforeIdentifiers { label: None }),
+            (TemplateRole::Member | TemplateRole::EachObject, NamespaceRead::Member(label)) if !labels.iter().any(|declared| declared.as_str() == label) => {
                 return Err(RefusalReason::UnknownLabel { label: Box::from(label) });
             }
-            (TemplateRole::Member | TemplateRole::EachObject, IdsRead::Label(_) | IdsRead::Whole) => {}
+            (TemplateRole::Member | TemplateRole::EachObject, NamespaceRead::Member(_) | NamespaceRead::Whole) => {}
         }
     }
     Ok(())

@@ -286,7 +286,7 @@ mod tests {
     fn write(base_id: &NgsiLdUri, data: serde_json::Value, mapping: u32, observed_at: Option<&str>) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
-            source_data: data,
+            source_data: data.into(),
             bindings: RecordBindings::none(),
             position: next_position(),
             batch: next_batch(),
@@ -332,8 +332,8 @@ mod tests {
             unit.iter().map(|fragment| fragment.mapping_id).collect::<Vec<MappingId>>(),
             vec![MappingId::new(1), MappingId::new(2), MappingId::new(3)]
         );
-        assert_eq!(unit[0].data, json!({"first": 1}));
-        assert_eq!(unit[2].data, json!({"third": 3}));
+        assert_eq!(*unit[0].data, json!({"first": 1}));
+        assert_eq!(*unit[2].data, json!({"third": 3}));
     }
 
     #[test]
@@ -345,7 +345,7 @@ mod tests {
         store.store_fragment(write(&id, json!({"b": 2}), 1, None)).unwrap();
 
         let assembled = store.assemble_entity(&id, &ReadsEverything).unwrap();
-        assert_eq!(assembled.units[0][0].data, json!({"a": 1, "b": 2}));
+        assert_eq!(*assembled.units[0][0].data, json!({"a": 1, "b": 2}));
     }
 
     #[test]
@@ -379,7 +379,7 @@ mod tests {
         let unit = &store.assemble_entity(&id, &ReadsEverything).unwrap().units[0];
         let conflicts: Vec<Option<String>> = unit.iter().map(|fragment| fragment.conflict.as_ref().map(ToString::to_string)).collect();
         assert_eq!(conflicts, [Some("a".to_string()), None]);
-        assert_eq!(unit[0].data, json!({"a": 1, "z": 1, "b": 2}));
+        assert_eq!(*unit[0].data, json!({"a": 1, "z": 1, "b": 2}));
     }
 
     #[test]

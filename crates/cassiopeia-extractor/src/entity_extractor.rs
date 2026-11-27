@@ -376,12 +376,8 @@ mod tests {
             .map(Arc::clone)
             .expect("the document has the template");
         let item = item.map(|(item, index)| (ItemPosition::of_index(index), JsonValue::from(item)));
-        let bindings = RecordBindings::new(
-            &BindingReads::of_source("{{ item }}"),
-            &EntityIds::none(),
-            item.as_ref().map(|(position, item)| (*position, item)),
-        );
-        let fragment = AssembledFragment::new(json!({"code": "two words"}), bindings, None, template, RunVariables::none());
+        let bindings = RecordBindings::new(&BindingReads::of_source("{{ item }}"), &EntityIds::none(), item);
+        let fragment = AssembledFragment::new(json!({"code": "two words"}).into(), bindings, None, template, RunVariables::none());
         let assembled = AssembledEntity::new(
             urn("urn:ngsi-ld:AircraftModel:b738"),
             None,
@@ -1967,7 +1963,7 @@ mod tests {
             EntityRelationships::default(),
             // The fragment owns its record, while the test keeps the source to compare with.
             smallvec![AssembledFragment::new(
-                record.clone(),
+                record.clone().into(),
                 RecordBindings::none(),
                 None,
                 mapping,

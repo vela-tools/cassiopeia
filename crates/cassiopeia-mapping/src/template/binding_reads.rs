@@ -1,70 +1,92 @@
 use crate::{
     document::entity_label::EntityLabel,
-    template::{
-        field_path::ITEM,
-        ids_reads::{IdsRead, ids_reads},
-        top_level_names::top_level_names,
-    },
+    template::namespace_reads::{BoundNamespace, NamespaceRead, namespace_reads},
 };
+use derive_more::Display;
 use std::collections::BTreeSet;
 
-/// The labels whose identifiers some template reads through `ids`.
+/// The members of a namespace some template reads: the labels it reads through `ids`, or the
+/// members of the item it reads through `item`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LabelReads {
-    /// Exactly these labels.
-    Labels(BTreeSet<EntityLabel>),
-    /// Any label: a template reads the namespace whole, or by a key it computes.
-    Every,
+pub enum NamespaceReads<M> {
+    /// Exactly these members; none, for a namespace no template reads.
+    Members(BTreeSet<M>),
+    /// Any member: a template reads the namespace whole, or by a key it computes.
+    Whole,
 }
 
-impl LabelReads {
-    /// No label at all.
+impl<M: Ord> NamespaceReads<M> {
+    /// No member at all.
     #[must_use]
-    pub const fn nothing() -> LabelReads {
-        LabelReads::Labels(BTreeSet::new())
+    pub const fn nothing() -> NamespaceReads<M> {
+        NamespaceReads::Members(BTreeSet::new())
     }
 
-    /// Whether the identifiers of the entity template labelled `label` are read.
+    /// Whether the member `member` is read.
     #[must_use]
-    pub fn reads(&self, label: &EntityLabel) -> bool {
+    pub fn reads(&self, member: &M) -> bool {
         match self {
-            LabelReads::Labels(labels) => labels.contains(label),
-            LabelReads::Every => true,
+            NamespaceReads::Members(members) => members.contains(member),
+            NamespaceReads::Whole => true,
         }
     }
 
-    /// Whether no label is read.
+    /// Whether no member is read.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         match self {
-            LabelReads::Labels(labels) => labels.is_empty(),
-            LabelReads::Every => false,
+            NamespaceReads::Members(members) => members.is_empty(),
+            NamespaceReads::Whole => false,
         }
     }
 
-    /// Adds every label `other` reads.
-    fn absorb(&mut self, other: LabelReads) {
+    /// Adds every member `other` reads.
+    fn absorb(&mut self, other: NamespaceReads<M>) {
         match (&mut *self, other) {
-            (LabelReads::Labels(labels), LabelReads::Labels(more)) => labels.extend(more),
-            (LabelReads::Every, LabelReads::Labels(_) | LabelReads::Every) => {}
-            (LabelReads::Labels(_), LabelReads::Every) => *self = LabelReads::Every,
+            (NamespaceReads::Members(members), NamespaceReads::Members(more)) => members.extend(more),
+            (NamespaceReads::Whole, NamespaceReads::Members(_) | NamespaceReads::Whole) => {}
+            (NamespaceReads::Members(_), NamespaceReads::Whole) => *self = NamespaceReads::Whole,
         }
+    }
+
+    /// What the template `source` reads of `namespace`, each member it names read as `member` reads
+    /// it; a member that names nothing `member` accepts reads nothing.
+    fn of_source(source: &str, namespace: BoundNamespace, member: impl Fn(&str) -> Option<M>) -> NamespaceReads<M> {
+        let mut reads = NamespaceReads::nothing();
+        for read in namespace_reads(source, namespace) {
+            match read {
+                NamespaceRead::Member(name) => reads.absorb(NamespaceReads::Members(member(name).into_iter().collect())),
+                NamespaceRead::Whole => reads.absorb(NamespaceReads::Whole),
+            }
+        }
+        reads
     }
 }
 
-/// Whether some template reads the `item` namespace.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ItemReads {
-    /// No template reads it.
-    #[default]
-    Unread,
-    /// Some template reads it.
-    Read,
+/// The name of one member of an item that is an object, as a template reads it through `item`,
+/// such as `code` in `{{ item.code }}`: a key of the source's own object, kept as the source writes
+/// it.
+#[derive(Debug, Clone, Display, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[display("{_0}")]
+pub struct ItemMember(Box<str>);
+
+impl ItemMember {
+    /// The member named `name`.
+    #[must_use]
+    pub fn new(name: &str) -> ItemMember {
+        ItemMember(Box::from(name))
+    }
+
+    /// The member's name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// What the templates of an entity template that are resolved once its records are merged read
-/// beside the record and the run variables: the labels they read through `ids`, and whether they
-/// read `item`.
+/// beside the record and the run variables: the labels they read through `ids`, and the members of
+/// the item they read through `item`.
 ///
 /// The entity's `id`, `each`, `scope` and `expiresAt`, and the objects of its relationships, are
 /// rendered while the record is expanded, so what they read never travels with the record; every
@@ -73,9 +95,9 @@ pub enum ItemReads {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindingReads {
     /// The labels read through `ids`.
-    ids: LabelReads,
-    /// Whether `item` is read.
-    item: ItemReads,
+    ids: NamespaceReads<EntityLabel>,
+    /// The members of the item read through `item`.
+    item: NamespaceReads<ItemMember>,
 }
 
 impl BindingReads {
@@ -83,8 +105,8 @@ impl BindingReads {
     #[must_use]
     pub const fn nothing() -> BindingReads {
         BindingReads {
-            ids: LabelReads::nothing(),
-            item: ItemReads::Unread,
+            ids: NamespaceReads::nothing(),
+            item: NamespaceReads::nothing(),
         }
     }
 
@@ -92,45 +114,34 @@ impl BindingReads {
     /// them.
     #[must_use]
     pub fn of_source(source: &str) -> BindingReads {
-        let mut ids = LabelReads::nothing();
-        for read in ids_reads(source) {
-            match read {
-                IdsRead::Label(label) => ids.absorb(LabelReads::Labels(EntityLabel::new(label).into_iter().collect())),
-                IdsRead::Whole => ids.absorb(LabelReads::Every),
-            }
+        BindingReads {
+            ids: NamespaceReads::of_source(source, BoundNamespace::Ids, |label| EntityLabel::new(label).ok()),
+            item: NamespaceReads::of_source(source, BoundNamespace::Item, |member| Some(ItemMember::new(member))),
         }
-        let item = if top_level_names(source).contains(&ITEM) {
-            ItemReads::Read
-        } else {
-            ItemReads::Unread
-        };
-        BindingReads { ids, item }
     }
 
     /// Adds everything `other` reads.
     pub fn absorb(&mut self, other: BindingReads) {
         self.ids.absorb(other.ids);
-        if other.item == ItemReads::Read {
-            self.item = ItemReads::Read;
-        }
+        self.item.absorb(other.item);
     }
 
     /// The labels read through `ids`.
     #[must_use]
-    pub const fn ids(&self) -> &LabelReads {
+    pub const fn ids(&self) -> &NamespaceReads<EntityLabel> {
         &self.ids
     }
 
-    /// Whether `item` is read.
+    /// The members of the item read through `item`.
     #[must_use]
-    pub const fn item(&self) -> ItemReads {
-        self.item
+    pub const fn item(&self) -> &NamespaceReads<ItemMember> {
+        &self.item
     }
 
     /// Whether nothing beside the record and the run variables is read.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.ids.is_empty() && self.item == ItemReads::Unread
+        self.ids.is_empty() && self.item.is_empty()
     }
 }
 
@@ -138,19 +149,23 @@ impl BindingReads {
 mod tests {
     use crate::{
         document::entity_label::EntityLabel,
-        template::binding_reads::{BindingReads, ItemReads, LabelReads},
+        template::binding_reads::{BindingReads, ItemMember, NamespaceReads},
     };
     use pretty_assertions::assert_eq;
 
-    fn labels(names: &[&str]) -> LabelReads {
-        LabelReads::Labels(names.iter().map(|name| EntityLabel::new(*name).unwrap()).collect())
+    fn labels(names: &[&str]) -> NamespaceReads<EntityLabel> {
+        NamespaceReads::Members(names.iter().map(|name| EntityLabel::new(*name).unwrap()).collect())
+    }
+
+    fn members(names: &[&str]) -> NamespaceReads<ItemMember> {
+        NamespaceReads::Members(names.iter().map(|name| ItemMember::new(name)).collect())
     }
 
     #[test]
-    fn a_template_reads_the_labels_it_names_and_the_item_when_it_reads_it() {
+    fn a_template_reads_the_labels_and_the_item_members_it_names() {
         let reads = BindingReads::of_source("{{ ids.owner }}-{{ item.code }}");
         assert_eq!(reads.ids(), &labels(&["owner"]));
-        assert_eq!(reads.item(), ItemReads::Read);
+        assert_eq!(reads.item(), &members(&["code"]));
         assert!(!reads.is_empty());
     }
 
@@ -162,14 +177,28 @@ mod tests {
     }
 
     #[test]
-    fn the_reads_of_several_templates_add_up_and_a_whole_read_reads_every_label() {
-        let mut reads = BindingReads::of_source("{{ ids.owner }}");
-        reads.absorb(BindingReads::of_source("{{ ids.models | first }}"));
+    fn the_reads_of_several_templates_add_up_and_a_whole_read_reads_every_member() {
+        let mut reads = BindingReads::of_source("{{ ids.owner }}-{{ item.code }}");
+        reads.absorb(BindingReads::of_source("{{ ids.models | first }}-{{ item['name'] }}"));
         assert_eq!(reads.ids(), &labels(&["models", "owner"]));
-        assert_eq!(reads.item(), ItemReads::Unread);
+        assert_eq!(reads.item(), &members(&["code", "name"]));
 
-        reads.absorb(BindingReads::of_source("{{ ids | length }}"));
-        assert_eq!(reads.ids(), &LabelReads::Every);
+        reads.absorb(BindingReads::of_source("{{ ids | length }}-{{ item }}"));
+        assert_eq!(reads.ids(), &NamespaceReads::Whole);
         assert!(reads.ids().reads(&EntityLabel::new("anything").unwrap()));
+        assert_eq!(reads.item(), &NamespaceReads::Whole);
+        assert!(reads.item().reads(&ItemMember::new("anything")));
+    }
+
+    #[test]
+    fn a_label_no_entity_template_can_have_is_read_as_no_label() {
+        assert_eq!(BindingReads::of_source("{{ ids['not a label'] }}").ids(), &labels(&[]));
+    }
+
+    #[test]
+    fn an_item_member_reads_as_the_name_the_source_writes() {
+        let member = ItemMember::new("station id");
+
+        assert_eq!((member.as_str(), member.to_string()), ("station id", "station id".to_owned()));
     }
 }

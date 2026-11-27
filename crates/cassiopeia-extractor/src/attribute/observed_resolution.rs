@@ -302,7 +302,7 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
         let observed = ObservedRecords::new(
-            vec![KeptRecord::unbound(kept_for_first)],
+            vec![KeptRecord::unbound(kept_for_first.into())],
             vec![RecordChoice::Observed(0), RecordChoice::Newest],
             Vec::new(),
         );
@@ -319,7 +319,7 @@ mod tests {
         dropped: &DroppedAttributes,
     ) -> Entity {
         let fragment = AssembledFragment::new(
-            newest,
+            newest.into(),
             RecordBindings::none(),
             Some(Box::new(observed)),
             Arc::clone(mapping.entities().last().unwrap()),
@@ -442,7 +442,7 @@ mod tests {
         let earlier = json!({"station": "S1", "model": "ecmwf", "t": 21.5, "time": "2026-03-01T11:00:00Z"});
         let keyed = DatasetKeyedIndex::new(0);
         let observed = ObservedRecords::new(
-            vec![KeptRecord::unbound(earlier)],
+            vec![KeptRecord::unbound(earlier.into())],
             Vec::new(),
             vec![
                 InstanceChoice::new(keyed, RecordChoice::Observed(0)),
@@ -492,7 +492,7 @@ mod tests {
     fn a_declaration_keyed_by_dataset_id_naming_one_instance_resolves_as_a_record_kept_whole() {
         let newest = json!({"station": "S1", "model": "gfs", "t": 22.0, "time": "2026-03-01T12:00:00Z"});
         let observed = ObservedRecords::new(
-            vec![KeptRecord::unbound(json!({"station": "S1"}))],
+            vec![KeptRecord::unbound(json!({"station": "S1"}).into())],
             Vec::new(),
             vec![InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest)],
         );

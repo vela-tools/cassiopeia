@@ -13,18 +13,18 @@ use crate::{
 use cassiopeia_ir::{
     kept_record::KeptRecord,
     observed_records::{ObservedRecords, RecordChoice},
+    shared_record::SharedRecord,
     source_position::SourcePosition,
 };
 use cassiopeia_mapping::template::record_bindings::RecordBindings;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{iter, mem, num::NonZeroU64};
 
 /// One record of a temporal mapping on its way into a current-state slot.
 pub(crate) struct ObservedRecord {
     /// The source record.
-    pub(crate) data: Value,
+    pub(crate) data: SharedRecord,
     /// What the record bound the entity's templates to read beside it.
     pub(crate) bindings: RecordBindings,
     /// Where the record stands in the source.
@@ -75,7 +75,7 @@ struct RetainedRecord {
     /// Which of the mapping's records it is.
     record: RecordOrdinal,
     /// The source record.
-    data: Value,
+    data: SharedRecord,
     /// What the record bound the entity's templates to read beside it.
     bindings: RecordBindings,
     /// The losses its templates met, counted should the record be released.
@@ -281,7 +281,7 @@ mod tests {
     /// The record `record` as the `count`-th to arrive, ranked in `slots`.
     fn arriving(record: &Record, count: u64, slots: &[ObservedTemplateIndex]) -> ObservedRecord {
         ObservedRecord {
-            data: record.data.clone(),
+            data: record.data.clone().into(),
             bindings: RecordBindings::none(),
             position: SourcePosition::first_of(0).advanced(record.position),
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
@@ -316,7 +316,7 @@ mod tests {
     /// and the second slot the newest record.
     fn first_slot_apart(kept_first: Value) -> ObservedRecords {
         ObservedRecords::new(
-            vec![KeptRecord::unbound(kept_first)],
+            vec![KeptRecord::unbound(kept_first.into())],
             vec![RecordChoice::Observed(0), RecordChoice::Newest],
             Vec::new(),
         )
@@ -328,7 +328,7 @@ mod tests {
         for order in [[0, 1], [1, 0]] {
             let (fragment, _) = folded(&records, &order, &TWO_SLOTS);
 
-            assert_eq!(fragment.data, json!({"record": 2}), "{order:?}");
+            assert_eq!(*fragment.data, json!({"record": 2}), "{order:?}");
             assert_eq!(
                 fragment.observed.map(|observed| *observed),
                 Some(first_slot_apart(json!({"record": 1}))),
@@ -346,11 +346,11 @@ mod tests {
         for order in [[0, 1], [1, 0]] {
             let (fragment, _) = folded(&records, &order, &TWO_SLOTS);
 
-            assert_eq!(fragment.data, json!({"record": 1}), "{order:?}");
+            assert_eq!(*fragment.data, json!({"record": 1}), "{order:?}");
             assert_eq!(
                 fragment.observed.map(|observed| *observed),
                 Some(ObservedRecords::new(
-                    vec![KeptRecord::unbound(json!({"record": 2}))],
+                    vec![KeptRecord::unbound(json!({"record": 2}).into())],
                     vec![RecordChoice::Newest, RecordChoice::Observed(0)],
                     Vec::new(),
                 )),
@@ -378,7 +378,7 @@ mod tests {
             assert_eq!(
                 fragment.observed.map(|observed| *observed),
                 Some(ObservedRecords::new(
-                    vec![KeptRecord::new(json!({"record": 1}), item_bound("record-1", 0))],
+                    vec![KeptRecord::new(json!({"record": 1}).into(), item_bound("record-1", 0))],
                     vec![RecordChoice::Observed(0), RecordChoice::Newest],
                     Vec::new(),
                 )),
@@ -394,7 +394,7 @@ mod tests {
         for order in EVERY_ORDER_OF_THREE {
             let (fragment, _) = folded(&records, &order, &TWO_SLOTS);
 
-            assert_eq!(fragment.data, json!({"record": 2}), "{order:?}");
+            assert_eq!(*fragment.data, json!({"record": 2}), "{order:?}");
             assert_eq!(
                 fragment.observed.map(|observed| *observed),
                 Some(first_slot_apart(json!({"record": 1}))),
@@ -412,7 +412,7 @@ mod tests {
         for order in [[0, 1], [1, 0]] {
             let (fragment, _) = folded(&records, &order, &[]);
 
-            assert_eq!((fragment.data, fragment.observed), (json!({"time": "11:00"}), None), "{order:?}");
+            assert_eq!((&*fragment.data, fragment.observed), (&json!({"time": "11:00"}), None), "{order:?}");
         }
     }
 
@@ -479,7 +479,7 @@ mod tests {
         });
 
         let (fragment, _) = ranked.into_fragment(MappingId::new(1), NonZeroU64::new(2).unwrap());
-        assert_eq!((fragment.data, fragment.discarded.unresolvable()), (json!({"record": 1}), 1));
+        assert_eq!((&*fragment.data, fragment.discarded.unresolvable()), (&json!({"record": 1}), 1));
     }
 
     #[test]
@@ -493,7 +493,7 @@ mod tests {
             let mut arrivals = order.iter().zip(1..).map(|(index, count)| {
                 let (time, dataset, data) = &records[*index];
                 ObservedRecord {
-                    data: data.clone(),
+                    data: data.clone().into(),
                     bindings: RecordBindings::none(),
                     position: SourcePosition::first_of(0).advanced(*index),
                     record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
@@ -507,11 +507,11 @@ mod tests {
             }
 
             let (fragment, _) = ranked.into_fragment(MappingId::new(1), NonZeroU64::new(3).unwrap());
-            assert_eq!(fragment.data, json!({"record": 1}), "{order:?}");
+            assert_eq!(*fragment.data, json!({"record": 1}), "{order:?}");
             assert_eq!(
                 fragment.observed.map(|observed| *observed),
                 Some(ObservedRecords::new(
-                    vec![KeptRecord::unbound(json!({"record": 2}))],
+                    vec![KeptRecord::unbound(json!({"record": 2}).into())],
                     Vec::new(),
                     vec![
                         InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
@@ -535,7 +535,7 @@ mod tests {
         });
 
         let (fragment, _) = ranked.into_fragment(MappingId::new(1), NonZeroU64::new(2).unwrap());
-        assert_eq!((fragment.data, fragment.observed), (json!({"record": 2}), None));
+        assert_eq!((&*fragment.data, fragment.observed), (&json!({"record": 2}), None));
     }
 
     #[test]
