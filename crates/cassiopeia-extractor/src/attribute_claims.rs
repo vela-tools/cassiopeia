@@ -230,7 +230,7 @@ mod tests {
             .map(|(document, record)| {
                 let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
                 AssembledFragment::new(
-                    record,
+                    record.into(),
                     RecordBindings::none(),
                     None,
                     Arc::clone(mapping.entities().last().unwrap()),

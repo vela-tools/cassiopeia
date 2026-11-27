@@ -132,7 +132,7 @@ impl FragmentResolver {
                     .iter()
                     .flatten()
                     .filter(|stored| stored.mapping_id == mapping_id)
-                    .map(|stored| &stored.data),
+                    .map(|stored| &*stored.data),
                 mapping.source_reads(),
             ),
         }
@@ -361,7 +361,7 @@ mod tests {
         test_order::{next_batch, next_position},
     };
     use cassiopeia_ir::{
-        assembled_entity::{AssembledEntity, AssembledFragment},
+        assembled_entity::AssembledEntity,
         fragment::Fragment,
         instance_index::InstanceIndex,
         mapped::Mapped,
@@ -594,7 +594,7 @@ mod tests {
         let unit = only_unit(&resolver, &station);
         assert_eq!(unit.id().to_string(), "urn:ngsi-ld:Station:1");
         assert_eq!(unit.fragments().len(), 1);
-        assert_eq!(unit.fragments()[0].record(), &json!({"temperature": 21.5}));
+        assert_eq!(**unit.fragments()[0].record(), json!({"temperature": 21.5}));
     }
 
     #[test]
@@ -834,7 +834,7 @@ mod tests {
 
         let unit = only_unit(&resolver, &station);
         assert_eq!(unit.fragments().len(), 2);
-        let datas: Vec<&serde_json::Value> = unit.fragments().iter().map(AssembledFragment::record).collect();
+        let datas: Vec<&serde_json::Value> = unit.fragments().iter().map(|fragment| &**fragment.record()).collect();
         assert!(datas.contains(&&json!({"temperature": 1})));
         assert!(datas.contains(&&json!({"name": "s"})));
     }
@@ -859,7 +859,7 @@ mod tests {
 
         assert_eq!(resolver.get_entity_ids().unwrap(), vec![base.clone()]);
         let unit = only_unit(&resolver, &base);
-        assert_eq!(unit.fragments()[0].record(), &json!({"temperature": 21, "timestamp": "2026-04-03T22:05:20Z"}));
+        assert_eq!(**unit.fragments()[0].record(), json!({"temperature": 21, "timestamp": "2026-04-03T22:05:20Z"}));
     }
 
     #[test]
@@ -1027,7 +1027,7 @@ mod tests {
 
         assert_eq!(unit.fragments().len(), 2);
         for fragment in unit.fragments() {
-            let expected = if *fragment.record() == json!({"temperature": 1}) {
+            let expected = if **fragment.record() == json!({"temperature": 1}) {
                 &mappings[0]
             } else {
                 &mappings[1]
@@ -1045,7 +1045,7 @@ mod tests {
             .entity_store
             .store_fragment(FragmentWrite {
                 base_id: station.clone(),
-                source_data: json!({"temperature": 1}),
+                source_data: json!({"temperature": 1}).into(),
                 bindings: RecordBindings::none(),
                 position: next_position(),
                 batch: next_batch(),
@@ -1462,7 +1462,7 @@ mod tests {
             assert!(resolver.resolve_batch(batch).iter().all(Result::is_ok));
         }
         let assembled = resolver.assemble(&station).unwrap();
-        (assembled.units[0].fragments()[0].record().clone(), assembled.merge)
+        (serde_json::Value::clone(assembled.units[0].fragments()[0].record()), assembled.merge)
     }
 
     #[test]
@@ -1543,7 +1543,14 @@ mod tests {
         resolver
             .drive_assembly(8, &mut losses, &mut |result| {
                 // The records are copied out of the assemblies the callback only borrows the parts of.
-                kept.extend(result.unwrap().into_parts().fragments.into_iter().map(|fragment| fragment.record().clone()));
+                kept.extend(
+                    result
+                        .unwrap()
+                        .into_parts()
+                        .fragments
+                        .into_iter()
+                        .map(|fragment| serde_json::Value::clone(fragment.record())),
+                );
                 ControlFlow::Continue(())
             })
             .unwrap();

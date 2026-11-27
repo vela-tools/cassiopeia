@@ -10,12 +10,11 @@ use crate::{
     relationship_store::{error::RelationshipStoreError, relationship_edge::FragmentEdges},
 };
 use cassiopeia_common::parallelism::Parallelism;
-use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, source_position::SourcePosition};
+use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, shared_record::SharedRecord, source_position::SourcePosition};
 use cassiopeia_mapping::{compiled::compiled_entity_template::CompiledEntityTemplate, template::record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
-use serde_json::Value;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -25,7 +24,7 @@ use std::{
 /// borrows.
 struct OwnedWrite {
     base_id: NgsiLdUri,
-    source_data: Value,
+    source_data: SharedRecord,
     bindings: RecordBindings,
     position: SourcePosition,
     mapping_id: MappingId,

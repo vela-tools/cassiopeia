@@ -2,6 +2,7 @@ use crate::{
     entity::{Entity, EntityParts},
     entity_relationships::EntityRelationships,
     observed_records::{ObservedRecords, RecordChoice},
+    shared_record::SharedRecord,
 };
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
@@ -30,7 +31,7 @@ use std::sync::Arc;
 pub struct AssembledFragment {
     /// The source record, exactly as the source gave it: the one observed last, for a mapping whose
     /// records are ranked.
-    record: JsonValue,
+    record: SharedRecord,
     /// The records some slot of the template kept besides `record`, or `None` when every attribute
     /// comes from `record`.
     observed: Option<Box<ObservedRecords>>,
@@ -48,7 +49,7 @@ impl AssembledFragment {
     /// with.
     #[must_use]
     pub const fn new(
-        record: JsonValue,
+        record: SharedRecord,
         bindings: RecordBindings,
         observed: Option<Box<ObservedRecords>>,
         template: Arc<CompiledEntityTemplate>,
@@ -86,7 +87,7 @@ impl AssembledFragment {
     /// The record `choice` names.
     #[must_use]
     pub fn record_of(&self, choice: RecordChoice) -> &JsonValue {
-        self.observed.as_deref().and_then(|observed| observed.record(choice)).unwrap_or(&self.record)
+        self.observed.as_deref().and_then(|observed| observed.record(choice)).unwrap_or(&*self.record)
     }
 
     /// What the record `choice` names binds.
@@ -193,7 +194,13 @@ impl AssembledEntity {
             scope,
             expires_at,
             relationships: EntityRelationships::new(relationships, nested_relationships, instance_relationships),
-            fragments: smallvec![AssembledFragment::new(data, RecordBindings::none(), None, template, RunVariables::none())],
+            fragments: smallvec![AssembledFragment::new(
+                SharedRecord::new(data),
+                RecordBindings::none(),
+                None,
+                template,
+                RunVariables::none()
+            )],
         }
     }
 
@@ -246,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_fragment_without_observed_records_resolves_every_slot_against_its_own_record() {
-        let fragment = AssembledFragment::new(json!({"v": 1}), RecordBindings::none(), None, template(), RunVariables::none());
+        let fragment = AssembledFragment::new(json!({"v": 1}).into(), RecordBindings::none(), None, template(), RunVariables::none());
 
         assert_eq!(fragment.choice(Some(SlotIndex::new(0))), RecordChoice::Newest);
         assert_eq!(fragment.choice(None), RecordChoice::Newest);
@@ -257,7 +264,7 @@ mod tests {
     #[test]
     fn a_fragment_resolves_each_slot_against_the_record_it_kept() {
         let observed = ObservedRecords::new(
-            vec![KeptRecord::unbound(json!({"v": 0}))],
+            vec![KeptRecord::unbound(json!({"v": 0}).into())],
             vec![RecordChoice::Observed(0), RecordChoice::Newest],
             vec![
                 InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
@@ -265,7 +272,7 @@ mod tests {
             ],
         );
         let fragment = AssembledFragment::new(
-            json!({"v": 1}),
+            json!({"v": 1}).into(),
             RecordBindings::none(),
             Some(Box::new(observed)),
             template(),
@@ -289,7 +296,7 @@ mod tests {
 
         assert_eq!(assembled.id(), &urn());
         assert_eq!(assembled.fragments().len(), 1);
-        assert_eq!(assembled.fragments()[0].record(), &json!({"v": 1}));
+        assert_eq!(**assembled.fragments()[0].record(), json!({"v": 1}));
         assert_eq!(assembled.fragments()[0].variables(), &RunVariables::none());
     }
 

@@ -305,7 +305,7 @@ mod tests {
     fn write(base_id: &NgsiLdUri, data: serde_json::Value, observed_at: &str) -> FragmentWrite<'static> {
         FragmentWrite {
             base_id: base_id.clone(),
-            source_data: data,
+            source_data: data.into(),
             bindings: RecordBindings::none(),
             position: next_position(),
             batch: next_batch(),
@@ -331,9 +331,9 @@ mod tests {
 
         let assembled = store.assemble_entity(&id, &ReadsEverything).unwrap();
         assert_eq!(assembled.units.len(), 3);
-        assert_eq!(assembled.units[0][0].data, first);
-        assert_eq!(assembled.units[1][0].data, second);
-        assert_eq!(assembled.units[2][0].data, third);
+        assert_eq!(*assembled.units[0][0].data, first);
+        assert_eq!(*assembled.units[1][0].data, second);
+        assert_eq!(*assembled.units[2][0].data, third);
     }
 
     #[test]

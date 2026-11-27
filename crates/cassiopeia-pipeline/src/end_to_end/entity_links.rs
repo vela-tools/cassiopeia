@@ -279,6 +279,44 @@ fn an_item_whose_attribute_fails_is_named_by_its_label_and_position() {
     }
 }
 
+/// The stations of a feed read as one record, one entity per item of its list, each reading members
+/// of its item and the feed's own system id beside them.
+const STATION_FEED: &str = r#"{
+    version: "v5",
+    entities: {
+        station: {
+            each: "{{ stations }}",
+            id: "urn:ngsi-ld:BikeStation:{{ item.station_id }}",
+            type: "BikeStation",
+            name: { value: "{{ item.name }}" },
+            capacity: { value: "{{ item.capacity }}", as: "number" },
+            system: { value: "{{ this.system_id }}" },
+        },
+    },
+}"#;
+
+#[test]
+fn every_entity_an_each_gives_reads_its_own_item_and_the_whole_record_beside_it() {
+    let records = json!([{
+        "system_id": "city-bikes",
+        "stations": [
+            { "station_id": "S1", "name": "Main Square", "capacity": 20 },
+            { "station_id": "S2", "name": "Market Hall", "capacity": 12 },
+            { "station_id": "S3", "name": "Park Gate", "capacity": 16 },
+        ],
+    }]);
+    for outcome in run(STATION_FEED, &records, &["BikeStation"], r#", representation: "simplified""#) {
+        assert_written_as(
+            &written(&outcome, "BikeStation"),
+            &json!([
+                { "id": "urn:ngsi-ld:BikeStation:S1", "type": "BikeStation", "name": "Main Square", "capacity": 20.0, "system": "city-bikes" },
+                { "id": "urn:ngsi-ld:BikeStation:S2", "type": "BikeStation", "name": "Market Hall", "capacity": 12.0, "system": "city-bikes" },
+                { "id": "urn:ngsi-ld:BikeStation:S3", "type": "BikeStation", "name": "Park Gate", "capacity": 16.0, "system": "city-bikes" },
+            ]),
+        );
+    }
+}
+
 #[test]
 fn an_each_that_fails_to_render_costs_only_the_entities_of_its_label() {
     let mapping = r#"{

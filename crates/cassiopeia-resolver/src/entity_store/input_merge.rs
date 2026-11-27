@@ -5,6 +5,7 @@ use crate::{
     },
     field_path::FieldPath,
 };
+use cassiopeia_ir::shared_record::SharedRecord;
 use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -27,8 +28,9 @@ use smallvec::SmallVec;
 pub(crate) struct InputMerge {
     /// The place in the manifest of the input that read the records.
     input: u32,
-    /// The merged record.
-    data: Value,
+    /// The merged record: the one record itself, shared with the fragments of its source record's
+    /// other entities, until a further record is merged into it.
+    data: SharedRecord,
     /// What the merged records bound the entity's templates to read beside them, merged as their
     /// data is.
     bindings: RecordBindings,
@@ -48,7 +50,7 @@ impl InputMerge {
     pub(crate) fn nothing(input: u32) -> InputMerge {
         InputMerge {
             input,
-            data: Value::Object(Map::new()),
+            data: SharedRecord::new(Value::Object(Map::new())),
             bindings: RecordBindings::none(),
             conflict: None,
             expires_at: MappingExpiry::first(None),
@@ -57,7 +59,7 @@ impl InputMerge {
 
     /// The record `data` of the input at `input` in the manifest, which bound `bindings` and
     /// declares the entity `expiresAt` `expires_at`, merged with nothing.
-    pub(crate) const fn record(input: u32, data: Value, bindings: RecordBindings, expires_at: Option<DateTime<Utc>>) -> InputMerge {
+    pub(crate) const fn record(input: u32, data: SharedRecord, bindings: RecordBindings, expires_at: Option<DateTime<Utc>>) -> InputMerge {
         InputMerge {
             input,
             data,
@@ -91,7 +93,9 @@ impl InputMerge {
             // than copied field by field.
             self.data = data;
         } else {
-            let between = deep_merge(&mut self.data, &data, reads);
+            // Merged into, the record stops being the one its source record's other entities share:
+            // it is copied first while one of them still holds it.
+            let between = deep_merge(self.data.make_mut(), &data, reads);
             self.conflict = FieldPath::earliest(self.conflict.take(), between);
         }
         if self.bindings == RecordBindings::none() {
@@ -117,10 +121,15 @@ impl InputMerge {
 /// source. A disagreement between inputs counts as one between the records of one input does, and
 /// the expiry is joined as the records of one input join theirs. No input, which no store keeps a
 /// slot for, joins into an empty record.
-pub(crate) fn join(merges: InputMerges, reads: &SourceReads) -> (Value, RecordBindings, Option<FieldPath>, MappingExpiry) {
+pub(crate) fn join(merges: InputMerges, reads: &SourceReads) -> (SharedRecord, RecordBindings, Option<FieldPath>, MappingExpiry) {
     let mut merges = merges.into_iter();
     let Some(mut joined) = merges.next() else {
-        return (Value::Object(Map::new()), RecordBindings::none(), None, MappingExpiry::first(None));
+        return (
+            SharedRecord::new(Value::Object(Map::new())),
+            RecordBindings::none(),
+            None,
+            MappingExpiry::first(None),
+        );
     };
     for later in merges {
         joined.absorb(later, reads);
@@ -145,6 +154,7 @@ mod tests {
         },
         field_path::FieldPath,
     };
+    use cassiopeia_ir::shared_record::SharedRecord;
     use cassiopeia_mapping::{
         source_reads::{SourceKey, SourceReads},
         template::record_bindings::RecordBindings,
@@ -163,7 +173,7 @@ mod tests {
         let mut merge = InputMerge::nothing(input);
         for (data, expires_at) in records {
             merge.absorb(
-                InputMerge::record(input, data.clone(), RecordBindings::none(), *expires_at),
+                InputMerge::record(input, data.clone().into(), RecordBindings::none(), *expires_at),
                 &SourceReads::Everything,
             );
         }
@@ -174,7 +184,7 @@ mod tests {
     fn nothing_merged_with_one_record_is_the_record_and_its_expiry() {
         assert_eq!(
             input_merge(0, &[(json!({"capacity": 40}), instant(100))]),
-            InputMerge::record(0, json!({"capacity": 40}), RecordBindings::none(), instant(100))
+            InputMerge::record(0, json!({"capacity": 40}).into(), RecordBindings::none(), instant(100))
         );
     }
 
@@ -188,7 +198,7 @@ mod tests {
         assert_eq!(
             join(merges, &SourceReads::Everything),
             (
-                json!({"capacity": 40, "name": "Main", "zone": "B"}),
+                SharedRecord::new(json!({"capacity": 40, "name": "Main", "zone": "B"})),
                 RecordBindings::none(),
                 Some(FieldPath::new(&["capacity"])),
                 MappingExpiry::first(None)
@@ -214,7 +224,7 @@ mod tests {
         assert_eq!(
             joined,
             (
-                json!({"capacity": 40, "zone": "A", "name": "Main", "level": 2}),
+                SharedRecord::new(json!({"capacity": 40, "zone": "A", "name": "Main", "level": 2})),
                 RecordBindings::none(),
                 Some(FieldPath::new(&["capacity"])),
                 MappingExpiry::first(instant(100))
@@ -233,7 +243,7 @@ mod tests {
         assert_eq!(
             join(merges, &SourceReads::Everything),
             (
-                json!({"name": "Main", "capacity": 40, "zone": "B", "level": 3}),
+                SharedRecord::new(json!({"name": "Main", "capacity": 40, "zone": "B", "level": 3})),
                 RecordBindings::none(),
                 Some(FieldPath::new(&["capacity"])),
                 MappingExpiry::first(instant(100))
@@ -270,7 +280,7 @@ mod tests {
         assert_eq!(
             join(merges, &SourceReads::Everything),
             (
-                json!({"name": "Main", "capacity": 40}),
+                SharedRecord::new(json!({"name": "Main", "capacity": 40})),
                 RecordBindings::none(),
                 None,
                 MappingExpiry::first(None)
@@ -282,13 +292,18 @@ mod tests {
     fn a_disagreement_between_inputs_counts_only_beneath_a_read_key() {
         let reads = SourceReads::Keys([SourceKey::new("capacity")].into_iter().collect());
         let merges: InputMerges = smallvec![
-            InputMerge::record(0, json!({"capacity": 40, "level": 2}), RecordBindings::none(), None),
-            InputMerge::record(1, json!({"capacity": 40, "level": 10}), RecordBindings::none(), None),
+            InputMerge::record(0, json!({"capacity": 40, "level": 2}).into(), RecordBindings::none(), None),
+            InputMerge::record(1, json!({"capacity": 40, "level": 10}).into(), RecordBindings::none(), None),
         ];
 
         assert_eq!(
             join(merges, &reads),
-            (json!({"capacity": 40, "level": 2}), RecordBindings::none(), None, MappingExpiry::first(None))
+            (
+                SharedRecord::new(json!({"capacity": 40, "level": 2})),
+                RecordBindings::none(),
+                None,
+                MappingExpiry::first(None)
+            )
         );
     }
 
@@ -296,7 +311,7 @@ mod tests {
     fn no_input_joins_into_an_empty_record() {
         assert_eq!(
             join(InputMerges::new(), &SourceReads::Everything),
-            (json!({}), RecordBindings::none(), None, MappingExpiry::first(None))
+            (SharedRecord::new(json!({})), RecordBindings::none(), None, MappingExpiry::first(None))
         );
     }
 
@@ -315,7 +330,7 @@ mod tests {
     fn bound_input(input: u32, records: &[(Value, RecordBindings)]) -> InputMerge {
         let mut merge = InputMerge::nothing(input);
         for (data, bindings) in records {
-            merge.absorb(InputMerge::record(input, data.clone(), bindings.clone(), None), &SourceReads::Everything);
+            merge.absorb(InputMerge::record(input, data.clone().into(), bindings.clone(), None), &SourceReads::Everything);
         }
         merge
     }
@@ -330,7 +345,7 @@ mod tests {
         assert_eq!(
             join(merges, &SourceReads::Everything),
             (
-                json!({"name": "Main"}),
+                SharedRecord::new(json!({"name": "Main"})),
                 item_bound("a", 0),
                 Some(FieldPath::new(&["item", "code"])),
                 MappingExpiry::first(None)
@@ -347,7 +362,12 @@ mod tests {
 
         assert_eq!(
             join(merges, &SourceReads::Everything),
-            (json!({"name": "Main", "capacity": 40}), item_bound("a", 0), None, MappingExpiry::first(None))
+            (
+                SharedRecord::new(json!({"name": "Main", "capacity": 40})),
+                item_bound("a", 0),
+                None,
+                MappingExpiry::first(None)
+            )
         );
     }
 
@@ -360,7 +380,7 @@ mod tests {
 
         assert_eq!(
             join(merges, &SourceReads::Everything),
-            (json!({"a": 1}), item_bound("b", 1), None, MappingExpiry::first(None))
+            (SharedRecord::new(json!({"a": 1})), item_bound("b", 1), None, MappingExpiry::first(None))
         );
     }
 

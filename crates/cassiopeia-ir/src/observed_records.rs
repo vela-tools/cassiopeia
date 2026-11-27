@@ -76,7 +76,7 @@ impl ObservedRecords {
     /// a position past the records held.
     #[must_use]
     pub fn record(&self, choice: RecordChoice) -> Option<&JsonValue> {
-        self.kept(choice).map(KeptRecord::record)
+        self.kept(choice).map(|kept| &**kept.record())
     }
 
     /// What the record `choice` names binds, `None` for the newest one, which the fragment holds
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn each_slot_names_the_record_it_kept() {
         let observed = ObservedRecords::new(
-            vec![KeptRecord::unbound(json!({"a": 1}))],
+            vec![KeptRecord::unbound(json!({"a": 1}).into())],
             vec![RecordChoice::Observed(0), RecordChoice::Newest],
             Vec::new(),
         );
@@ -123,7 +123,7 @@ mod tests {
     fn each_keyed_declaration_names_the_records_of_its_own_instances_in_order() {
         let [first, second] = [DatasetKeyedIndex::new(0), DatasetKeyedIndex::new(1)];
         let observed = ObservedRecords::new(
-            vec![KeptRecord::unbound(json!({"a": 1})), KeptRecord::unbound(json!({"a": 2}))],
+            vec![KeptRecord::unbound(json!({"a": 1}).into()), KeptRecord::unbound(json!({"a": 2}).into())],
             Vec::new(),
             vec![
                 InstanceChoice::new(first, RecordChoice::Observed(1)),

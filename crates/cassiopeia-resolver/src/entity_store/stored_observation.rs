@@ -1,7 +1,7 @@
 use crate::{entity_store::mapping_expiry::MappingExpiry, mapping_id::MappingId};
+use cassiopeia_ir::shared_record::SharedRecord;
 use cassiopeia_mapping::template::record_bindings::RecordBindings;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// The on-store representation of one series observation.
 ///
@@ -14,7 +14,7 @@ pub(crate) struct StoredObservation {
     /// The id of the mapping that produced the observation.
     pub(crate) mapping_id: MappingId,
     /// The source record the observation was expanded from.
-    pub(crate) data: Value,
+    pub(crate) data: SharedRecord,
     /// What the observation's record bound the entity's templates to read beside it.
     pub(crate) bindings: RecordBindings,
     /// The entity `expiresAt` the observation's record declares.
@@ -36,7 +36,7 @@ mod tests {
     fn an_observation_survives_the_store_encoding() {
         let observation = StoredObservation {
             mapping_id: MappingId::new(3),
-            data: json!({"t": 20.5, "time": "2026-03-01T11:00:00Z"}),
+            data: json!({"t": 20.5, "time": "2026-03-01T11:00:00Z"}).into(),
             bindings: RecordBindings::none(),
             expires_at: MappingExpiry::first(Utc.timestamp_opt(1_800_000_000, 0).single()),
         };
