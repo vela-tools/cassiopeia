@@ -56,30 +56,21 @@ Try a complete mapping with a real dataset. The example needs no context broker,
 # 118 chemical elements as a JSON array, one object per element.
 wget -O element.json https://raw.githubusercontent.com/andrejewski/periodic-table/master/data.json
 
-# The mapping: which model to produce, what identifies an entity, which fields to carry across.
+# The mapping: the entity each record becomes, its identifier and type, and the fields it carries.
 cat > element.json5 <<'MAPPING'
 {
-    version: "v4",
-    dataModel: "ChemicalElement",
-    identity: {
-        // The symbol is unique in this dataset, so it is enough to identify the entity.
-        entityName: "{{ symbol }}",
-    },
-    attributes: {
-        name: {
-            source: "{{ name }}",
-        },
-        // Without a transformation the value is written as text, so this one makes the atomic number a real number.
-        atomicNumber: {
-            source: "{{ atomicNumber }}",
-            transformation: "integer",
-        },
-        // Source and target names need not match: this reads groupBlock and writes group.
-        group: {
-            source: "{{ groupBlock }}",
-        },
-        standardState: {
-            source: "{{ standardState }}",
+    version: "v5",
+    entities: {
+        chemicalElement: {
+            // The symbol is unique in this dataset, so it is enough to identify the entity.
+            id: "urn:ngsi-ld:ChemicalElement:{{ symbol }}",
+            type: "ChemicalElement",
+            name: { value: "{{ name }}" },
+            // A value that is one expression keeps its JSON type, so the atomic number stays a number.
+            atomicNumber: { value: "{{ atomicNumber }}" },
+            // Source and target names need not match: this reads groupBlock and writes group.
+            group: { value: "{{ groupBlock }}" },
+            standardState: { value: "{{ standardState }}" },
         },
     },
 }
