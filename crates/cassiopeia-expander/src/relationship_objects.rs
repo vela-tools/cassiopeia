@@ -17,6 +17,7 @@ use cassiopeia_mapping::{
         relationship_objects::RelationshipObjects,
         template_form::Compiled,
     },
+    instance_key::InstanceKey,
     template::{
         resolver::TemplateResolver,
         template_input::TemplateInput,
@@ -93,18 +94,38 @@ impl ObjectRendering<'_> {
                 // The walk owns the path it extends, which the objects beneath it are keyed by.
                 match instances {
                     AttributeInstances::Single(declaration) => {
-                        self.nested(&RelationshipPath::flat(name.clone()), declaration.sub_attributes(), &mut objects)?;
+                        if let Some(path) = self.root(PathStep::new(name.clone()), declaration) {
+                            self.nested(&path, declaration.sub_attributes(), &mut objects)?;
+                        }
                     }
                     AttributeInstances::Multiple(declarations) => {
                         for (index, declaration) in declarations.iter().enumerate() {
-                            let path = RelationshipPath::from_steps(Vec1::new(PathStep::of_instance(name.clone(), InstanceIndex::from(index))));
-                            self.nested(&path, declaration.sub_attributes(), &mut objects)?;
+                            if let Some(path) = self.root(PathStep::of_instance(name.clone(), InstanceIndex::from(index)), declaration) {
+                                self.nested(&path, declaration.sub_attributes(), &mut objects)?;
+                            }
                         }
                     }
                 }
             }
         }
         Ok(objects)
+    }
+
+    /// The path the relationships nested beneath the top-level `declaration`, reached by `step`,
+    /// are keyed under, or `None` when the record names no instance of it that can be written.
+    ///
+    /// A declaration keyed by the `datasetId` each record renders gives one instance per dataset its
+    /// records name, each with its own sub-attributes, so the objects nested beneath it are keyed
+    /// under the dataset this record names (ETSI GS CIM 009 v1.9.1 clause 4.5.5), and the objects of
+    /// the records naming another dataset never reach this one's instance. An instance whose
+    /// `datasetId` names no dataset is dropped, and nothing beneath it is minted.
+    fn root(&self, step: PathStep, declaration: &AttributeDeclaration<Compiled>) -> Option<RelationshipPath> {
+        let step = match InstanceKey::named_by(declaration, self.resolver, self.input) {
+            None => step,
+            Some(InstanceKey::Instance(dataset)) => step.in_dataset(dataset),
+            Some(InstanceKey::Unwritable) => return None,
+        };
+        Some(RelationshipPath::from_steps(Vec1::new(step)))
     }
 
     /// Records the objects of the relationship `declaration`, a top-level attribute `name`, under
@@ -161,8 +182,9 @@ impl ObjectRendering<'_> {
         sub: &AttributeDeclaration<Compiled>,
         objects: &mut Vec<RelationshipObject>,
     ) -> Result<(), ExpanderError> {
-        // A lost link or object keeps its own copy of the path, which the objects are keyed by too.
-        let child_path = || child.clone();
+        // A lost link or object keeps its own copy of the path, as the mapping declares it: a loss
+        // beneath a dataset's instance is reported with the losses of every other dataset's.
+        let child_path = || child.declared();
         let rendered = match sub {
             AttributeDeclaration::Relationship(relationship) => self.keep(self.objects_of(relationship.object(), &child_path), child_path)?.unwrap_or_default(),
             AttributeDeclaration::ListRelationship(relationship) => {
@@ -304,7 +326,7 @@ impl ObjectRendering<'_> {
 mod tests {
     use crate::{
         error::ExpanderError,
-        expander_fixture::{ExpanderUnderTest, compiled_with_resolver, edges, expander, object_urns, record, urn},
+        expander_fixture::{ExpanderUnderTest, compiled_with_resolver, edges, expander, object_urns, record, urn, v5_expander},
         expansion_losses::ExpansionLosses,
         id_error::IdError,
         relationship_objects::ObjectRendering,
@@ -916,6 +938,72 @@ mod tests {
         assert_eq!(
             expander.lost_links(),
             [("hasLeadActor.playsCharacter".to_string(), "urn:ngsi-ld:Movie:M-1".to_string(), 1)]
+        );
+    }
+
+    /// A sensor whose readings each name the dataset they come from, each measured by a device.
+    const DATASET_READINGS: &str = r#"{
+        version: "v5",
+        entities: {
+            sensor: {
+                id: "urn:ngsi-ld:Sensor:{{ id }}",
+                type: "Sensor",
+                reading: {
+                    value: "{{ v }}",
+                    observedAt: "{{ time }}",
+                    datasetId: "{{ dataset }}",
+                    measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device | lower }}" },
+                },
+            },
+        },
+    }"#;
+
+    #[test]
+    fn a_relationship_nested_beneath_a_declaration_keyed_by_dataset_id_mints_under_the_dataset_its_record_names() {
+        let expander = v5_expander(DATASET_READINGS);
+        let reading = |dataset: Value| json!({"id": 1, "v": 2, "time": "2026-03-01T10:00:00Z", "dataset": dataset, "device": "D1"});
+
+        let named = expander.expand(record(reading(json!("urn:ngsi-ld:Dataset:a.b")))).unwrap();
+        let default = expander.expand(record(reading(Value::Null))).unwrap();
+
+        assert_eq!(
+            edges(&named[0]),
+            [("reading{urn:ngsi-ld:Dataset:a.b}.measuredBy".to_string(), "urn:ngsi-ld:Device:d1".to_string())]
+        );
+        assert_eq!(
+            edges(&default[0]),
+            [("reading{@none}.measuredBy".to_string(), "urn:ngsi-ld:Device:d1".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_relationship_nested_beneath_an_instance_whose_dataset_id_names_no_dataset_mints_nothing() {
+        let expander = v5_expander(DATASET_READINGS);
+
+        let fragments = expander
+            .expand(record(
+                json!({"id": 1, "v": 2, "time": "2026-03-01T10:00:00Z", "dataset": "gfs model", "device": 5}),
+            ))
+            .unwrap();
+
+        assert_eq!(edges(&fragments[0]), Vec::<(String, String)>::new());
+        assert_eq!(expander.lost_links(), Vec::<(String, String, u64)>::new());
+    }
+
+    #[test]
+    fn a_lost_link_beneath_a_dataset_s_instance_is_recorded_under_the_declared_path() {
+        let expander = v5_expander(DATASET_READINGS);
+
+        let fragments = expander
+            .expand(record(
+                json!({"id": 1, "v": 2, "time": "2026-03-01T10:00:00Z", "dataset": "urn:ngsi-ld:Dataset:a", "device": 5}),
+            ))
+            .unwrap();
+
+        assert_eq!(edges(&fragments[0]), Vec::<(String, String)>::new());
+        assert_eq!(
+            expander.lost_links(),
+            [("sensor.reading.measuredBy".to_string(), "urn:ngsi-ld:Sensor:1".to_string(), 1)]
         );
     }
 

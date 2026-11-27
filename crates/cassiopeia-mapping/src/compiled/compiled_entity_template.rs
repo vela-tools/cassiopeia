@@ -2,8 +2,8 @@ use crate::{
     compiled::compiled_scope::CompiledScope,
     dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
     document::{
+        attribute_declaration::AttributeDeclaration,
         attribute_instances::AttributeInstances,
-        dataset_id_declaration::DatasetIdDeclaration,
         each_declaration::EachDeclaration,
         entity_label::EntityLabel,
         template_form::Compiled,
@@ -88,21 +88,17 @@ impl CompiledEntityTemplate {
             .iter()
             .enumerate()
             .filter_map(|(index, keyed)| {
-                let template = self.dataset_id_template(keyed)?;
-                let key = InstanceKey::of_rendered(resolver.resolve_uri_text(template, input));
+                let key = InstanceKey::named_by(self.keyed_declaration(keyed)?, resolver, input)?;
                 Some(RenderedInstance::new(DatasetKeyedIndex::new(index), keyed.observed_at(), key))
             })
             .collect();
         RenderedObservations::new(self.observation_plan.observe(resolver, input), instances)
     }
 
-    /// The `datasetId` URI template of the declaration `keyed` names, which the plan keys by it.
-    fn dataset_id_template(&self, keyed: &DatasetKeyedDeclaration) -> Option<&CompiledUriTemplate> {
+    /// The declaration `keyed` names, which the plan keys by the `datasetId` each record renders.
+    fn keyed_declaration(&self, keyed: &DatasetKeyedDeclaration) -> Option<&AttributeDeclaration<Compiled>> {
         let (_, instances) = self.attributes.get_index(keyed.attribute())?;
-        match instances.declarations().get(keyed.declaration())?.qualifiers().dataset_id() {
-            Some(DatasetIdDeclaration::Uri(template)) => Some(template),
-            Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => None,
-        }
+        instances.declarations().get(keyed.declaration())
     }
 
     /// Adds to the template's reads what a relationship of another template reads on its behalf.

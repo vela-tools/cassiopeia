@@ -233,6 +233,7 @@ mod tests {
         instance_index::InstanceIndex,
         kept_record::KeptRecord,
         observed_records::{InstanceChoice, ObservedRecords, RecordChoice},
+        relationships::{NestedRelationships, Relationships},
         resolved_attribute::ResolvedAttribute,
         resolved_instance::ResolvedInstance,
     };
@@ -306,16 +307,18 @@ mod tests {
             vec![RecordChoice::Observed(0), RecordChoice::Newest],
             Vec::new(),
         );
-        extract_observed(&runner, &mapping, newest, observed, dropped)
+        extract_observed(&runner, &mapping, newest, observed, EntityRelationships::default(), dropped)
     }
 
     /// Extracts the entity the last entity template of `mapping`, compiled against `runner`, renders
-    /// of the record `newest` and the records `observed` kept besides it.
+    /// of the record `newest` and the records `observed` kept besides it, holding the relationship
+    /// objects `relationships`.
     fn extract_observed(
         runner: &TemplateRunner,
         mapping: &CompiledMapping,
         newest: JsonValue,
         observed: ObservedRecords,
+        relationships: EntityRelationships,
         dropped: &DroppedAttributes,
     ) -> Entity {
         let fragment = AssembledFragment::new(
@@ -325,13 +328,7 @@ mod tests {
             Arc::clone(mapping.entities().last().unwrap()),
             RunVariables::none(),
         );
-        let assembled = AssembledEntity::new(
-            "urn:ngsi-ld:Sensor:S1".parse().unwrap(),
-            None,
-            None,
-            EntityRelationships::default(),
-            smallvec![fragment],
-        );
+        let assembled = AssembledEntity::new("urn:ngsi-ld:Sensor:S1".parse().unwrap(), None, None, relationships, smallvec![fragment]);
         EntityExtractor::new(runner.resolver()).extract(assembled, dropped).unwrap().into_parts().0
     }
 
@@ -452,7 +449,7 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let (mapping, _) = read::compile(NAMED_MODELS, Path::new("test.json5"), &mut runner).unwrap();
 
-        let entity = extract_observed(&runner, &mapping, newest, observed, &DroppedAttributes::new());
+        let entity = extract_observed(&runner, &mapping, newest, observed, EntityRelationships::default(), &DroppedAttributes::new());
 
         let number = |value: f64| Some(AttributeContent::Value(Value::try_from(value).unwrap()));
         assert_eq!(
@@ -499,7 +496,7 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let (mapping, _) = read::compile(NAMED_MODELS, Path::new("test.json5"), &mut runner).unwrap();
 
-        let entity = extract_observed(&runner, &mapping, newest, observed, &DroppedAttributes::new());
+        let entity = extract_observed(&runner, &mapping, newest, observed, EntityRelationships::default(), &DroppedAttributes::new());
 
         assert_eq!(value(&entity, "temperature"), json!(22.0));
         assert_eq!(
@@ -507,6 +504,78 @@ mod tests {
             [
                 ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:gfs")),
                 ("observedAt".to_string(), json!("2026-03-01T12:00:00Z")),
+            ]
+        );
+    }
+
+    /// A forecast whose records each name the model they come from and the device that measured it.
+    const MEASURED_MODELS: &str = r#"{
+        version: "v5",
+        entities: {
+            forecast: {
+                id: "urn:ngsi-ld:WeatherForecast:{{ station }}",
+                type: "WeatherForecast",
+                temperature: {
+                    value: "{{ t }}",
+                    as: "number",
+                    datasetId: "urn:ngsi-ld:Dataset:{{ model }}",
+                    observedAt: "{{ time }}",
+                    measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device }}" },
+                },
+            },
+        },
+    }"#;
+
+    #[test]
+    fn each_instance_of_a_declaration_keyed_by_dataset_id_takes_the_relationship_nested_beneath_its_own_dataset() {
+        let newest = json!({"station": "S1", "model": "gfs", "t": 22.0, "time": "2026-03-01T12:00:00Z", "device": "G"});
+        let earlier = json!({"station": "S1", "model": "ecmwf", "t": 21.5, "time": "2026-03-01T11:00:00Z", "device": "E"});
+        let keyed = DatasetKeyedIndex::new(0);
+        let observed = ObservedRecords::new(
+            vec![KeptRecord::unbound(earlier.into())],
+            Vec::new(),
+            vec![
+                InstanceChoice::new(keyed, RecordChoice::Observed(0)),
+                InstanceChoice::new(keyed, RecordChoice::Newest),
+            ],
+        );
+        let mut nested = NestedRelationships::default();
+        for (path, device) in [
+            ("temperature{urn:ngsi-ld:Dataset:ecmwf}.measuredBy", "urn:ngsi-ld:Device:E"),
+            ("temperature{urn:ngsi-ld:Dataset:gfs}.measuredBy", "urn:ngsi-ld:Device:G"),
+        ] {
+            nested.insert(path.parse().unwrap(), vec![device.parse().unwrap()]);
+        }
+        let relationships = EntityRelationships::new(Relationships::default(), Some(nested), None);
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = read::compile(MEASURED_MODELS, Path::new("test.json5"), &mut runner).unwrap();
+
+        let entity = extract_observed(&runner, &mapping, newest, observed, relationships, &DroppedAttributes::new());
+
+        let items: Vec<Vec<(String, JsonValue)>> = entity
+            .metadata()
+            .as_ref()
+            .unwrap()
+            .get(&name("temperature"))
+            .unwrap()
+            .as_per_item()
+            .unwrap()
+            .iter()
+            .map(entries)
+            .collect();
+        assert_eq!(
+            items,
+            [
+                vec![
+                    ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:ecmwf")),
+                    ("observedAt".to_string(), json!("2026-03-01T11:00:00Z")),
+                    ("measuredBy".to_string(), json!("urn:ngsi-ld:Device:E")),
+                ],
+                vec![
+                    ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:gfs")),
+                    ("observedAt".to_string(), json!("2026-03-01T12:00:00Z")),
+                    ("measuredBy".to_string(), json!("urn:ngsi-ld:Device:G")),
+                ],
             ]
         );
     }

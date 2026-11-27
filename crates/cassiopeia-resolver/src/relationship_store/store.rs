@@ -12,8 +12,10 @@ use std::fmt::Debug;
 /// Each key is the text form of a
 /// [`RelationshipKey`](cassiopeia_ir::relationship_key::RelationshipKey): a relationship path, or an
 /// attribute name and an instance index. The keys are built from attribute names a mapping declared,
-/// so the grouping hashes with `foldhash` rather than the standard library's `SipHash`: nothing
-/// untrusted reaches these keys, and the map is rebuilt for every assembled entity. It stays an
+/// and beneath a declaration keyed by `datasetId` from the dataset URIs the entity's records render,
+/// so the grouping hashes with `foldhash` rather than the standard library's `SipHash`: the map is
+/// rebuilt for every assembled entity, and each map's own random seed keeps a source from naming
+/// datasets that collide in it, since its author never sees a hash. It stays an
 /// [`IndexMap`] so the keys come back in the order the source first names them, the same from either
 /// store.
 ///

@@ -147,7 +147,8 @@ impl FragmentResolver {
         for object in objects {
             // The store key is the relationship key's text form: a bare name for a top-level
             // relationship, dotted segments for a nested one, and `name#index` for one instance of a
-            // multi-attribute relationship, so the store groups each instance's objects apart.
+            // multi-attribute relationship, so the store groups each instance's objects apart, as it
+            // does those beneath each dataset's instance, `name{dataset}`.
             let edge = RelationshipEdge {
                 // Every edge of the fragment owns its own copy of the entity holding it.
                 parent: base_id.clone(),

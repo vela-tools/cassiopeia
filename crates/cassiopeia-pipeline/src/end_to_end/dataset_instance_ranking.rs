@@ -56,6 +56,26 @@ const LITERAL_DATASETS: &str = r#"{
     },
 }"#;
 
+/// A forecast whose records each name their model and the device that measured it, once as a
+/// `Relationship` and once as a `ListRelationship`.
+const MEASURED_FORECAST: &str = r#"{
+    version: "v5",
+    entities: {
+        forecast: {
+            id: "urn:ngsi-ld:WeatherForecast:{{ station }}",
+            type: "WeatherForecast",
+            temperature: {
+                value: "{{ t }}",
+                as: "number",
+                datasetId: "urn:ngsi-ld:Dataset:{{ model }}",
+                observedAt: "{{ time }}",
+                measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device }}" },
+                calibratedBy: { type: "ListRelationship", objectList: ["urn:ngsi-ld:Device:{{ device }}"] },
+            },
+        },
+    },
+}"#;
+
 /// Every order three records can be listed in, each record named by its index.
 const EVERY_ORDER_OF_THREE: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
@@ -199,5 +219,59 @@ fn a_series_keeps_every_observation_of_every_dataset_in_every_store() {
             [(json!(20.0), json!("2026-03-01T10:00:00Z"), json!("urn:ngsi-ld:Dataset:ecmwf")), ecmwf(), gfs(),],
             "{store:?}"
         );
+    }
+}
+
+/// The `datasetId` of each instance of `temperature` the forecast of `S1` carries, in the order they
+/// are written, with the object of its nested `measuredBy` and the objects of its nested
+/// `calibratedBy`.
+fn measurements(outcome: &RunOutcome) -> Vec<(Value, Value, Vec<Value>)> {
+    let forecast = outcome
+        .entities
+        .iter()
+        .find(|entity| entity["id"] == "urn:ngsi-ld:WeatherForecast:S1")
+        .unwrap_or_else(|| panic!("no forecast was written among {:?}", outcome.entities));
+    let Value::Array(instances) = &forecast["temperature"] else {
+        panic!("expected the instances of `temperature`, got {forecast}");
+    };
+    instances
+        .iter()
+        .map(|instance| {
+            let calibrated = match &instance["calibratedBy"]["objectList"] {
+                Value::Array(objects) => objects.iter().map(|object| object["object"].clone()).collect(),
+                other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => {
+                    panic!("expected the objects of `calibratedBy`, got {other}")
+                }
+            };
+            (instance["datasetId"].clone(), instance["measuredBy"]["object"].clone(), calibrated)
+        })
+        .collect()
+}
+
+#[test]
+fn each_dataset_s_instance_takes_the_relationships_nested_beneath_it_from_the_records_naming_it_alone_in_every_store_and_order() {
+    let devices = ["E1", "G", "E2"];
+    let records: Vec<Value> = forecasts()
+        .into_iter()
+        .zip(devices)
+        .map(|(mut record, device)| {
+            record["device"] = json!(device);
+            record
+        })
+        .collect();
+    let device = |name: &str| json!(format!("urn:ngsi-ld:Device:{name}"));
+    for store in STORES {
+        for order in EVERY_ORDER_OF_THREE {
+            let outcome = run(store, MEASURED_FORECAST, &records, &order, "");
+
+            // The objects of an instance's relationships are those of the records naming its
+            // dataset, joined in the order the records are listed, the first one for a
+            // `Relationship`.
+            let ecmwf_devices: Vec<Value> = order.iter().filter(|index| **index != 1).map(|index| device(devices[*index])).collect();
+            let ecmwf = (json!("urn:ngsi-ld:Dataset:ecmwf"), ecmwf_devices[0].clone(), ecmwf_devices);
+            let gfs = (json!("urn:ngsi-ld:Dataset:gfs"), device("G"), vec![device("G")]);
+            let expected = if order[0] == 1 { [gfs, ecmwf] } else { [ecmwf, gfs] };
+            assert_eq!(measurements(&outcome), expected, "{store:?} {order:?}");
+        }
     }
 }

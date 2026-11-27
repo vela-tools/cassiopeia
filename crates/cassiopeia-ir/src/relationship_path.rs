@@ -1,4 +1,8 @@
-use crate::{instance_index::InstanceIndex, path_step::PathStep, relationship_key_error::RelationshipKeyError};
+use crate::{
+    instance_index::InstanceIndex,
+    path_step::{DATASET_CLOSE, DATASET_OPEN, PathStep},
+    relationship_key_error::RelationshipKeyError,
+};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -9,8 +13,9 @@ use vec1::Vec1;
 
 /// The separator between path steps in a [`RelationshipPath`]'s dotted string form.
 ///
-/// A [`NameBuf`]'s grammar (ETSI GS CIM 009 v1.9.1 clause 4.6.2) forbids `.`, so a path encoded by
-/// joining its steps with `.` decodes back into the very same steps without ambiguity.
+/// A [`NameBuf`]'s grammar (ETSI GS CIM 009 v1.9.1 clause 4.6.2) forbids `.`, and a `.` inside the
+/// delimiters around the dataset a step names belongs to the dataset, so a path encoded by joining
+/// its steps with `.` decodes back into the very same steps without ambiguity.
 pub(crate) const SEGMENT_SEPARATOR: char = '.';
 
 /// The path from an entity to one of its relationship objects, named by the attribute names it
@@ -21,15 +26,17 @@ pub(crate) const SEGMENT_SEPARATOR: char = '.';
 /// descending into that attribute, so it carries a multi-step path such as
 /// `directedBy.playsCharacter` (a relationship carried by a relationship, ETSI GS CIM 009 v1.9.1
 /// clause 4.5.2.2 with 4.5.3). A step into a multi-attribute names the instance it descends into, as
-/// in `forecast#1.measuredBy`, since each instance declares its own sub-attributes (clause 4.5.5). The
-/// single-step [`RelationshipPath::Flat`] case is stored as a bare [`NameBuf`], so the overwhelmingly
-/// common top-level relationship carries no extra allocation over the name itself.
+/// in `forecast#1.measuredBy`, since each instance declares its own sub-attributes (clause 4.5.5), and
+/// a step into a declaration keyed by the `datasetId` each record renders names the dataset the
+/// record named, as in `forecast{urn:ngsi-ld:Dataset:gfs}.measuredBy`. The single-step
+/// [`RelationshipPath::Flat`] case is stored as a bare [`NameBuf`], so the overwhelmingly common
+/// top-level relationship carries no extra allocation over the name itself.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RelationshipPath {
     /// A top-level relationship, reached by one attribute name.
     Flat(NameBuf),
     /// A nested relationship, reached by descending through two or more steps, or through one into
-    /// an instance.
+    /// an instance or a dataset's instance.
     Nested(Vec1<PathStep>),
 }
 
@@ -47,11 +54,11 @@ impl RelationshipPath {
         RelationshipPath::from_steps(segments.mapped(PathStep::new))
     }
 
-    /// The path through `steps`, collapsed to a flat path when there is only one and it names no
-    /// instance.
+    /// The path through `steps`, collapsed to a flat path when there is only one and it names
+    /// neither an instance nor a dataset.
     #[must_use]
     pub fn from_steps(steps: Vec1<PathStep>) -> RelationshipPath {
-        if steps.len() == 1 && steps.first().instance().is_none() {
+        if steps.len() == 1 && steps.first().instance().is_none() && steps.first().dataset().is_none() {
             let (only, _) = steps.split_off_first();
             RelationshipPath::Flat(only.into_name())
         } else {
@@ -95,6 +102,17 @@ impl RelationshipPath {
         self.then(PathStep::of_instance(name, index))
     }
 
+    /// The path as the mapping declares it, without the dataset a record named for the instance it
+    /// descends into.
+    #[must_use]
+    pub fn declared(&self) -> RelationshipPath {
+        match self {
+            // The declared path is one of its own, which owns its name.
+            RelationshipPath::Flat(name) => RelationshipPath::Flat(name.clone()),
+            RelationshipPath::Nested(steps) => RelationshipPath::from_steps(steps.mapped_ref(PathStep::declared)),
+        }
+    }
+
     /// The steps of the path, in order.
     #[must_use]
     pub fn steps(&self) -> Vec1<PathStep> {
@@ -135,7 +153,7 @@ impl FromStr for RelationshipPath {
     type Err = RelationshipKeyError;
 
     fn from_str(value: &str) -> Result<RelationshipPath, RelationshipKeyError> {
-        let mut parts = value.split(SEGMENT_SEPARATOR);
+        let mut parts = step_texts(value);
         let first = parts.next().unwrap_or_default().parse::<PathStep>()?;
         let mut steps = Vec1::new(first);
         for part in parts {
@@ -145,10 +163,25 @@ impl FromStr for RelationshipPath {
     }
 }
 
+/// The text of each step of the dotted text form `value`, in order: the parts between the
+/// separators that stand outside the delimiters around a dataset, whose URI may hold a `.` of its
+/// own.
+fn step_texts(value: &str) -> impl Iterator<Item = &str> {
+    let mut in_dataset = false;
+    value.split(move |character: char| {
+        if character == DATASET_OPEN {
+            in_dataset = true;
+        } else if character == DATASET_CLOSE {
+            in_dataset = false;
+        }
+        character == SEGMENT_SEPARATOR && !in_dataset
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{instance_index::InstanceIndex, path_step::PathStep, relationship_path::RelationshipPath};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{dataset_reference::DatasetReference, name::NameBuf};
     use pretty_assertions::assert_eq;
     use vec1::vec1;
 
@@ -226,5 +259,47 @@ mod tests {
     #[test]
     fn a_segment_that_is_not_a_valid_name_is_rejected() {
         assert!("hasLeadActor.9bad".parse::<RelationshipPath>().is_err());
+    }
+
+    /// The step into the instance of `forecast` the dataset `dataset` names.
+    fn into_dataset(dataset: &str) -> PathStep {
+        PathStep::new(name("forecast")).in_dataset(DatasetReference::read(dataset).unwrap())
+    }
+
+    #[test]
+    fn a_step_into_a_dataset_s_instance_is_nested_even_alone_and_apart_from_the_declared_step() {
+        let alone = RelationshipPath::from_steps(vec1![into_dataset("urn:ngsi-ld:Dataset:gfs")]);
+
+        assert!(!alone.is_flat());
+        assert_eq!(alone.root(), &name("forecast"));
+        assert_ne!(
+            alone.push(name("measuredBy")),
+            RelationshipPath::flat(name("forecast")).push(name("measuredBy"))
+        );
+        assert_ne!(
+            alone.push(name("measuredBy")),
+            RelationshipPath::from_steps(vec1![into_dataset("urn:ngsi-ld:Dataset:ecmwf")]).push(name("measuredBy"))
+        );
+    }
+
+    #[test]
+    fn a_path_through_a_dataset_whose_uri_holds_dots_round_trips_through_its_string_form() {
+        let path = RelationshipPath::from_steps(vec1![into_dataset("https://example.org/a.b/c#d")])
+            .push(name("measuredBy"))
+            .push_instance(name("source"), InstanceIndex::from(1));
+
+        assert_eq!(path.to_string(), "forecast{https://example.org/a.b/c#d}.measuredBy.source#1");
+        assert_eq!(path.to_string().parse::<RelationshipPath>().unwrap(), path);
+    }
+
+    #[test]
+    fn a_declared_path_names_no_dataset() {
+        let keyed = RelationshipPath::from_steps(vec1![into_dataset("urn:ngsi-ld:Dataset:gfs")]).push(name("measuredBy"));
+
+        assert_eq!(keyed.declared(), RelationshipPath::flat(name("forecast")).push(name("measuredBy")));
+        assert_eq!(
+            RelationshipPath::flat(name("directedBy")).declared(),
+            RelationshipPath::flat(name("directedBy"))
+        );
     }
 }

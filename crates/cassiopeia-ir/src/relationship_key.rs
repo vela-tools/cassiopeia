@@ -1,9 +1,4 @@
-use crate::{
-    instance_index::InstanceIndex,
-    path_step::{INSTANCE_SEPARATOR, PathStep},
-    relationship_key_error::RelationshipKeyError,
-    relationship_path::{RelationshipPath, SEGMENT_SEPARATOR},
-};
+use crate::{instance_index::InstanceIndex, path_step::INSTANCE_SEPARATOR, relationship_key_error::RelationshipKeyError, relationship_path::RelationshipPath};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
@@ -20,8 +15,9 @@ use std::str::FromStr;
 /// path.
 ///
 /// The text form is the store key a relationship store groups objects by: a path in its dotted form
-/// (`hasLeadActor.playsCharacter`), or an attribute name and an instance index joined by `#`
-/// (`servesAirports#1`).
+/// (`hasLeadActor.playsCharacter`, or `forecast{urn:ngsi-ld:Dataset:gfs}.measuredBy` beneath the
+/// instance a record names by its `datasetId`), or an attribute name and an instance index joined by
+/// `#` (`servesAirports#1`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Display, Serialize, Deserialize)]
 pub enum RelationshipKey {
     /// Every object of the relationship reached by this path.
@@ -43,19 +39,21 @@ impl FromStr for RelationshipKey {
     type Err = RelationshipKeyError;
 
     fn from_str(value: &str) -> Result<RelationshipKey, RelationshipKeyError> {
-        // A path of several steps may name instances along the way; only a lone step that names one
-        // is the key of a multi-attribute relationship's own objects.
-        if value.contains(SEGMENT_SEPARATOR) || !value.contains(INSTANCE_SEPARATOR) {
-            return Ok(RelationshipKey::Path(value.parse()?));
-        }
-        let step = value.parse::<PathStep>()?;
-        match step.instance() {
-            Some(index) => Ok(RelationshipKey::Instance {
-                attribute: step.into_name(),
+        let path = value.parse::<RelationshipPath>()?;
+        // A path of several steps may name instances along the way; only a lone step that names a
+        // declared instance, and no dataset, is the key of a multi-attribute relationship's own
+        // objects.
+        let instance = match &path {
+            RelationshipPath::Nested(steps) if steps.len() == 1 && steps.first().dataset().is_none() => steps.first().instance(),
+            RelationshipPath::Flat(_) | RelationshipPath::Nested(_) => None,
+        };
+        Ok(match instance {
+            Some(index) => RelationshipKey::Instance {
+                attribute: path.into_root(),
                 index,
-            }),
-            None => Ok(RelationshipKey::Path(RelationshipPath::flat(step.into_name()))),
-        }
+            },
+            None => RelationshipKey::Path(path),
+        })
     }
 }
 
@@ -68,7 +66,7 @@ mod tests {
         relationship_key_error::RelationshipKeyError,
         relationship_path::RelationshipPath,
     };
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{dataset_reference::DatasetReference, name::NameBuf};
     use pretty_assertions::assert_eq;
     use vec1::vec1;
 
@@ -121,6 +119,17 @@ mod tests {
 
         assert_eq!(key.to_string(), "forecast#1.measuredBy");
         assert_eq!("forecast#1.measuredBy".parse::<RelationshipKey>().unwrap(), key);
+    }
+
+    #[test]
+    fn a_path_beneath_a_dataset_s_instance_is_a_path_key_and_round_trips() {
+        let dataset = DatasetReference::read("urn:ngsi-ld:Dataset:gfs.v2").unwrap();
+        let key = RelationshipKey::Path(
+            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(1)).in_dataset(dataset)]).push(name("measuredBy")),
+        );
+
+        assert_eq!(key.to_string(), "forecast#1{urn:ngsi-ld:Dataset:gfs.v2}.measuredBy");
+        assert_eq!("forecast#1{urn:ngsi-ld:Dataset:gfs.v2}.measuredBy".parse::<RelationshipKey>().unwrap(), key);
     }
 
     #[test]

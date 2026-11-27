@@ -20,6 +20,17 @@ pub enum RelationshipKeyError {
         #[source]
         source: ParseIntError,
     },
+
+    /// The dataset a step of the key names an instance by is neither `@none` nor a URI (ETSI GS CIM
+    /// 009 v1.9.1 clause 4.5.5.1).
+    #[error("The relationship key dataset '{rejected}' names no dataset")]
+    Dataset {
+        /// The rejected dataset text, kept as-is because it is unvalidated input.
+        rejected: Box<str>,
+        /// Why it names no dataset.
+        #[source]
+        source: NgsiLdError,
+    },
 }
 
 #[cfg(test)]
