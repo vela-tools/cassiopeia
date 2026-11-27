@@ -11,7 +11,7 @@ use crate::{
     mapping_id::MappingId,
     store_write_strategy::StoreWriteStrategy,
 };
-use cassiopeia_ir::{observed_records::ObservedRecords, shared_record::SharedRecord, source_position::SourcePosition};
+use cassiopeia_ir::{observed_records::ObservedRecords, relationship_object::RelationshipObject, shared_record::SharedRecord, source_position::SourcePosition};
 use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
@@ -54,6 +54,12 @@ pub struct FragmentWrite<'a> {
     /// The top-level source keys the producing mapping reads: a current-state store counts a
     /// disagreement between merged records only beneath one of them.
     pub reads: &'a SourceReads,
+    /// The objects of the relationships a series observes with the fragment's record, in the order
+    /// the record names them, which a series store keeps with the observation: each observation of
+    /// such a relationship holds the objects its own record gives. Every other object is joined
+    /// across the entity's records in the relationship store, and a current-state run writes none
+    /// here.
+    pub objects: Vec<RelationshipObject>,
 }
 
 /// One fragment's rendering inputs, read back at assembly.
@@ -86,6 +92,10 @@ pub struct AssembledFragment {
     /// [`DiscardedTimestamps`](crate::entity_store::discarded_timestamps::DiscardedTimestamps)).
     /// Always empty for a series observation, which releases nothing.
     pub discarded: DiscardedTimestamps,
+    /// The objects the record of a series observation gave the relationships the series observes
+    /// with it, in the order it names them. Always empty for a current-state fragment, whose
+    /// relationships are all joined across its records in the relationship store.
+    pub objects: Vec<RelationshipObject>,
 }
 
 /// The fragments contributing to one emit-unit.
@@ -253,6 +263,7 @@ pub(crate) mod tests {
     use cassiopeia_ir::{
         kept_record::KeptRecord,
         observed_records::{InstanceChoice, ObservedRecords, RecordChoice},
+        relationship_object::RelationshipObject,
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::{
@@ -326,6 +337,7 @@ pub(crate) mod tests {
             scope: NgsiLdScope::from_scopes(scopes.iter().map(|scope| ScopeBuf::new(*scope).unwrap())),
             expires_at: None,
             reads: &READS_EVERYTHING,
+            objects: Vec::new(),
         }
     }
 
@@ -732,6 +744,35 @@ pub(crate) mod tests {
             .map(|unit| Value::clone(&unit[0].data))
             .collect();
         assert_eq!(records, [json!(1), json!(2), json!(3), json!(4), json!(5), json!("second input")]);
+    }
+
+    /// Contract every series [`EntityStore`] must honour: each observation comes back with the
+    /// relationship objects its own record gave, in the order it gave them, and none of another
+    /// record's, across separate writes as well as within one batch.
+    pub(crate) fn assert_series_keeps_each_observation_s_own_objects(store: &dyn EntityStore) {
+        let id: NgsiLdUri = "urn:ngsi-ld:Camera:1".parse().unwrap();
+        let object = |key: &str, target: &str| RelationshipObject::new(key.parse().unwrap(), target.parse().unwrap());
+        let observed = |record: usize, objects: Vec<RelationshipObject>| FragmentWrite {
+            objects,
+            ..write_at(&id, at(record), json!(record))
+        };
+        let first = vec![
+            object("refDevice", "urn:ngsi-ld:Device:A"),
+            object("temperature{urn:ngsi-ld:Dataset:gfs}.measuredBy", "urn:ngsi-ld:Device:G"),
+        ];
+        let second = vec![object("refDevice", "urn:ngsi-ld:Device:B")];
+
+        store.store_fragment(observed(1, second.clone())).unwrap();
+        store.store_fragment_batch(vec![observed(2, Vec::new()), observed(0, first.clone())]).unwrap();
+
+        let kept: Vec<Vec<RelationshipObject>> = store
+            .assemble_entity(&id, &ReadsEverything)
+            .unwrap()
+            .units
+            .into_iter()
+            .map(|unit| unit.into_iter().flat_map(|fragment| fragment.objects).collect())
+            .collect();
+        assert_eq!(kept, [first, second, Vec::new()]);
     }
 
     /// Contract every [`EntityStore`] must honour: ids are handed on in the order of their first

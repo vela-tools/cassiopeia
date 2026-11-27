@@ -56,6 +56,7 @@ impl StoredSlot {
                     records,
                     conflict,
                     discarded: DiscardedTimestamps::default(),
+                    objects: Vec::new(),
                 };
                 (fragment, expires_at)
             }

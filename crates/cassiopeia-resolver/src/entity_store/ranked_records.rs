@@ -219,6 +219,7 @@ impl RankedRecords {
             records,
             conflict: None,
             discarded,
+            objects: Vec::new(),
         };
         (fragment, expires_at)
     }

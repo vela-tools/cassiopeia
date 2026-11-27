@@ -24,11 +24,11 @@ use cassiopeia_ir::{
     assembled_entity::{AssembledEntity, AssembledFragment, AssembledFragments},
     entity_relationships::EntityRelationships,
     relationship_key::RelationshipKey,
-    relationship_path::RelationshipPath,
-    relationships::{InstanceRelationships, NestedRelationships, Relationships},
+    relationship_object::RelationshipObject,
 };
 use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+use indexmap::{IndexMap, IndexSet};
 use rayon::prelude::*;
 use smallvec::SmallVec;
 use std::{
@@ -38,6 +38,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// The objects of an entity's relationships under the key each was minted under, each key's targets
+/// once, in the order of the source.
+///
+/// The keys hold dataset URIs records rendered, so the map keeps the standard library's seeded
+/// hasher, as the targets do.
+type KeyedObjects = IndexMap<RelationshipKey, IndexSet<NgsiLdUri>>;
 
 /// Every distinct mapping, with the run variables it reads records with, that one base id's stored
 /// fragments were produced by, paired with its id and with how many records it contributed to the id.
@@ -59,35 +66,25 @@ pub struct AssemblyTiming {
 }
 
 impl FragmentResolver {
-    /// Splits the stored relationship edges of one base id by the key each was minted under: top-level
-    /// objects by attribute name, nested objects by path, and the objects of a multi-attribute
-    /// relationship by the instance that minted them (ETSI GS CIM 009 v1.9.1 clause 4.5.5).
-    fn split_relationships(&self, base_id: &NgsiLdUri) -> Result<EntityRelationships> {
-        let stored_relationships = self.relationship_store.assemble_relationships(base_id)?;
-        let mut relationships = Relationships::default();
-        let mut nested_relationships = NestedRelationships::default();
-        let mut instance_relationships = InstanceRelationships::default();
-        for (key, targets) in stored_relationships {
-            let targets = targets.into_iter().collect::<Vec<NgsiLdUri>>();
-            match key.parse::<RelationshipKey>()? {
-                RelationshipKey::Path(RelationshipPath::Flat(name)) => {
-                    relationships.insert(name, targets);
-                }
-                RelationshipKey::Path(nested @ RelationshipPath::Nested(_)) => {
-                    nested_relationships.insert(nested, targets);
-                }
-                RelationshipKey::Instance { attribute, index } => {
-                    instance_relationships.entry(attribute).or_default().insert(index, targets);
-                }
-            }
+    /// The relationship edges joined across the records of one base id, by the key each was minted
+    /// under, each key's targets in the order of the source.
+    fn joined_relationships(&self, base_id: &NgsiLdUri) -> Result<KeyedObjects> {
+        self.relationship_store
+            .assemble_relationships(base_id)?
+            .into_iter()
+            .map(|(key, targets)| Ok((key.parse::<RelationshipKey>()?, targets)))
+            .collect()
+    }
+
+    /// The relationships of one emit-unit: the objects `joined` across the id's records, then the
+    /// objects `kept` with the unit's own observation, each target once under its key at its first
+    /// place, split by the key each was minted under (see [`EntityRelationships`]).
+    fn unit_relationships(mut joined: KeyedObjects, kept: Vec<RelationshipObject>) -> EntityRelationships {
+        for object in kept {
+            let (key, target) = object.into_parts();
+            joined.entry(key).or_default().insert(target);
         }
-        let nested = if nested_relationships.is_empty() { None } else { Some(nested_relationships) };
-        let instances = if instance_relationships.is_empty() {
-            None
-        } else {
-            Some(instance_relationships)
-        };
-        Ok(EntityRelationships::new(relationships, nested, instances))
+        joined.into_iter().map(|(key, targets)| (key, targets.into_iter().collect())).collect()
     }
 
     /// Resolves each distinct mapping id across one base id's stored units into its mapping in
@@ -166,7 +163,7 @@ impl FragmentResolver {
         // the stores immediately afterwards, so nothing needs the id's fragments again. Each stored
         // relationship key was built from names validated as NGSI-LD names and datasets validated as
         // URIs, so re-validating on the way back surfaces a corrupt key as an error.
-        let mut relationships = self.split_relationships(base_id)?;
+        let mut relationships = self.joined_relationships(base_id)?;
         let mut scope = scope;
 
         // Resolved once per distinct mapping id rather than once per fragment: every observation of a
@@ -208,7 +205,9 @@ impl FragmentResolver {
         let mut entities = Vec::with_capacity(unit_count);
         for (index, unit) in units.into_iter().enumerate() {
             let mut fragments: AssembledFragments = SmallVec::with_capacity(unit.len());
+            let mut kept = Vec::new();
             for stored in unit {
+                kept.extend(stored.objects);
                 let (_, bound, _) = resolved
                     .iter()
                     .find(|(known, _, _)| *known == stored.mapping_id)
@@ -225,15 +224,17 @@ impl FragmentResolver {
             }
 
             // Relationships, scope, and expiry render on every unit; a unit's mappings pick up only the
-            // relationships they declare, so a static relationship renders on the mapping's own unit and
-            // observation units of a temporal mapping ignore it. The last unit moves them rather than
-            // cloning; earlier ones clone.
+            // relationships they declare. Every unit takes the relationships joined across the id's
+            // records, and each observation of a series the objects of the relationships it observes
+            // besides, which its own record gave. The last unit moves what is shared rather than
+            // cloning it; earlier ones clone.
             let is_last = index + 1 == unit_count;
-            let (unit_relationships, unit_scope) = if is_last {
+            let (joined, unit_scope) = if is_last {
                 (mem::take(&mut relationships), scope.take())
             } else {
                 (relationships.clone(), scope.clone())
             };
+            let unit_relationships = Self::unit_relationships(joined, kept);
 
             entities.push(AssembledEntity::new(base_id.clone(), unit_scope, expires_at, unit_relationships, fragments));
         }
@@ -970,6 +971,100 @@ mod tests {
         }
     }
 
+    /// A station observed at a site, by a device measuring its temperature, both at the time of each
+    /// record, and served by lines it does not observe.
+    const LINKED: &str = r#"{
+        version: "v4",
+        dataModel: "AirQualityObserved",
+        identity: { entityName: "Station-{{ id }}" },
+        attributes: {
+            temperature: {
+                source: "{{ temperature }}",
+                properties: {
+                    observedAt: { source: "{{ timestamp }}" },
+                    measuredBy: { type: "Relationship", target: { entity: "Device" }, source: "{{ device }}" },
+                },
+            },
+            hasSite: {
+                type: "Relationship",
+                target: { entity: "Site" },
+                source: "{{ site }}",
+                properties: { observedAt: { source: "{{ timestamp }}" } },
+            },
+            servedBy: { type: "ListRelationship", target: { entity: "Line" }, source: "{{ lines }}" },
+        },
+    }"#;
+
+    #[test]
+    fn a_series_observation_takes_its_own_record_s_objects_of_an_observed_relationship_and_the_joined_ones_of_any_other_in_every_series_store() {
+        let series_stores: [Box<dyn EntityStore>; 2] = [Box::new(DashMapSeriesEntityStore::new()), Box::new(RedbSeriesEntityStore::new().unwrap())];
+        let flat = |attribute: &str, target: &str| RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name(attribute))), urn(target));
+        let sensor = RelationshipPath::flat(name("temperature")).push(name("measuredBy"));
+        for store in series_stores {
+            let (resolver, mappings) = resolver_with(store, &[LINKED]);
+            let base = urn("urn:ngsi-ld:Station:1");
+            // The third record names the first one's site again, which a series keeps on the third
+            // observation as on the first.
+            let records = [
+                (
+                    vec![
+                        flat("hasSite", "urn:ngsi-ld:Site:A"),
+                        RelationshipObject::new(RelationshipKey::Path(sensor.clone()), urn("urn:ngsi-ld:Device:D1")),
+                        flat("servedBy", "urn:ngsi-ld:Line:U2"),
+                    ],
+                    "2026-04-03T22:00:20Z",
+                ),
+                (
+                    vec![flat("hasSite", "urn:ngsi-ld:Site:B"), flat("servedBy", "urn:ngsi-ld:Line:U1")],
+                    "2026-04-03T22:05:20Z",
+                ),
+                (
+                    vec![flat("hasSite", "urn:ngsi-ld:Site:A"), flat("servedBy", "urn:ngsi-ld:Line:U2")],
+                    "2026-04-03T22:10:20Z",
+                ),
+            ];
+            let first = SourcePosition::first_of(0);
+            let batch = records
+                .into_iter()
+                .enumerate()
+                .map(|(record, (objects, timestamp))| {
+                    Mapped::new(
+                        Fragment::builder()
+                            .source_data(json!({"temperature": record, "timestamp": timestamp}))
+                            .target_id(base.clone())
+                            .position(first.advanced(record))
+                            .objects(objects)
+                            .build(),
+                        Arc::clone(&mappings[0]),
+                    )
+                })
+                .collect();
+
+            assert!(resolver.resolve_batch(batch).iter().all(Result::is_ok));
+
+            let units = resolver.assemble(&base).unwrap().units;
+            let sites: Vec<Option<&Vec<NgsiLdUri>>> = units.iter().map(|unit| unit.relationships().top_level().get(&name("hasSite"))).collect();
+            assert_eq!(
+                sites,
+                [
+                    Some(&vec![urn("urn:ngsi-ld:Site:A")]),
+                    Some(&vec![urn("urn:ngsi-ld:Site:B")]),
+                    Some(&vec![urn("urn:ngsi-ld:Site:A")]),
+                ]
+            );
+            let sensors: Vec<Option<&Vec<NgsiLdUri>>> = units
+                .iter()
+                .map(|unit| unit.relationships().nested().as_ref().and_then(|nested| nested.get(&sensor)))
+                .collect();
+            assert_eq!(sensors, [Some(&vec![urn("urn:ngsi-ld:Device:D1")]), None, None]);
+            // The lines are not observed, so every observation holds the lines of every record, each
+            // once at its first place, as current-state output does.
+            let lines = vec![urn("urn:ngsi-ld:Line:U2"), urn("urn:ngsi-ld:Line:U1")];
+            let served: Vec<Option<&Vec<NgsiLdUri>>> = units.iter().map(|unit| unit.relationships().top_level().get(&name("servedBy"))).collect();
+            assert_eq!(served, [Some(&lines), Some(&lines), Some(&lines)]);
+        }
+    }
+
     #[test]
     fn every_observation_of_a_series_id_resolves_to_the_one_registered_mapping() {
         let (resolver, mappings) = resolver_with(Box::new(DashMapSeriesEntityStore::new()), &[TEMPORAL]);
@@ -1054,6 +1149,7 @@ mod tests {
                 scope: None,
                 expires_at: None,
                 reads: &READS_EVERYTHING,
+                objects: Vec::new(),
             })
             .unwrap();
 
