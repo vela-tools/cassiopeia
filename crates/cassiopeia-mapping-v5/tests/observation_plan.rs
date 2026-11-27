@@ -112,4 +112,46 @@ mod tests {
         );
         assert_eq!(named(&template, &runner, &json!({ "dataset": "gfs model" })), InstanceKey::Unwritable);
     }
+
+    /// The instance a record holding `record` names for the declaration of the attribute `name` of
+    /// `template`, declared once, read off the declaration itself.
+    fn named_by(template: &CompiledEntityTemplate, runner: &TemplateRunner, name: &str, record: &JsonValue) -> Option<InstanceKey> {
+        let variables = RunVariables::none();
+        let declaration = template.attributes().get(name).unwrap().declarations().first().unwrap();
+        InstanceKey::named_by(declaration, &runner.resolver(), TemplateInput::new(record, &variables))
+    }
+
+    #[test]
+    fn a_keyed_declaration_names_the_instance_its_record_renders_as_the_ranking_reads_it() {
+        let mut runner = TemplateRunner::new();
+        let template = template(FORECAST, &mut runner);
+
+        for record in [
+            json!({ "model": "gfs" }),
+            json!({ "time": "2026-03-01T11:00:00Z" }),
+            json!({ "model": { "name": "gfs" } }),
+        ] {
+            assert_eq!(
+                named_by(&template, &runner, "temperature", &record),
+                Some(named(&template, &runner, &record)),
+                "{record}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_declaration_that_is_not_keyed_names_no_instance() {
+        let mut runner = TemplateRunner::new();
+        let template = template(
+            r#"literal: { value: "{{ a }}", datasetId: "urn:ngsi-ld:Dataset:a", observedAt: "{{ time }}" },
+            unobserved: { value: "{{ b }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}" },
+            link: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ time }}" }"#,
+            &mut runner,
+        );
+        let record = json!({ "model": "gfs", "time": "2026-03-01T11:00:00Z" });
+
+        for name in ["literal", "unobserved", "link"] {
+            assert_eq!(named_by(&template, &runner, name, &record), None, "{name}");
+        }
+    }
 }

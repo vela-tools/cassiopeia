@@ -164,8 +164,8 @@ impl FragmentResolver {
 
         // Assembly drains the store: `drive_assembly` visits each base id exactly once and destroys
         // the stores immediately afterwards, so nothing needs the id's fragments again. Each stored
-        // relationship key was built from names validated as NGSI-LD names, so re-validating on the
-        // way back surfaces a corrupt key as an error.
+        // relationship key was built from names validated as NGSI-LD names and datasets validated as
+        // URIs, so re-validating on the way back surfaces a corrupt key as an error.
         let mut relationships = self.split_relationships(base_id)?;
         let mut scope = scope;
 

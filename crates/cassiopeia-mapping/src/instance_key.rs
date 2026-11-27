@@ -1,4 +1,7 @@
-use crate::template::uri::uri_failure::UriFailure;
+use crate::{
+    document::{attribute_declaration::AttributeDeclaration, dataset_id_declaration::DatasetIdDeclaration, template_form::Compiled},
+    template::{resolver::TemplateResolver, template_input::TemplateInput, uri::uri_failure::UriFailure},
+};
 use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +26,24 @@ pub enum InstanceKey {
 }
 
 impl InstanceKey {
+    /// The instance the record read as `input` names for `declaration`, a top-level declaration
+    /// keyed by the `datasetId` each record renders (see
+    /// [`AttributeDeclaration::is_keyed_by_dataset_id`]), or `None` for a declaration that is not.
+    ///
+    /// Every stage that tells a keyed declaration's instances apart reads the key here, so the
+    /// stage ranking a record, the one minting the relationships nested beneath its instance and the
+    /// one reading them back all name the same instance for it.
+    #[must_use]
+    pub fn named_by(declaration: &AttributeDeclaration<Compiled>, resolver: &TemplateResolver, input: TemplateInput<'_>) -> Option<InstanceKey> {
+        if !declaration.is_keyed_by_dataset_id() {
+            return None;
+        }
+        match declaration.qualifiers().dataset_id() {
+            Some(DatasetIdDeclaration::Uri(template)) => Some(InstanceKey::of_rendered(resolver.resolve_uri_text(template, input))),
+            Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => None,
+        }
+    }
+
     /// The instance a `datasetId` URI template that rendered `rendered` names.
     #[must_use]
     pub fn of_rendered(rendered: Result<Option<String>, UriFailure>) -> InstanceKey {

@@ -21,6 +21,7 @@ use cassiopeia_mapping::{
         relationship_objects::RelationshipObjects,
         template_form::Compiled,
     },
+    instance_key::InstanceKey,
 };
 use cassiopeia_ngsi_ld::{
     entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri},
@@ -47,23 +48,32 @@ impl MetadataExtractor {
         let ctx = &ctx.beneath(&owner);
         match instances {
             AttributeInstances::Single(declaration) => {
-                let metadata = Self::metadata_of(ctx, &Self::base_path(ctx, attr_name, None), declaration, &[])?;
+                let metadata = Self::metadata_of(ctx, &Self::base_path(ctx, attr_name, None, declaration), declaration, &[])?;
                 Ok((!metadata.is_empty()).then(|| MetadataStorage::shared(metadata)))
             }
             AttributeInstances::Multiple(declarations) => Self::extract_instances(ctx, attr_name, declarations.as_slice()).map(Some),
         }
     }
 
-    /// The path to an attribute, or to its `instance`, used as the base for looking up its nested
-    /// relationships. Empty when the entity has no nested relationships, so the common case allocates
-    /// nothing.
-    fn base_path(ctx: &ResolutionContext, attr_name: &NameBuf, instance: Option<InstanceIndex>) -> Vec<PathStep> {
-        if ctx.relationships.nested().is_some() {
-            // The map owns its key, which is only borrowed from the mapping's declaration.
-            vec![Self::step(attr_name, instance)]
-        } else {
-            Vec::new()
+    /// The path to the top-level `declaration` of an attribute, or of its `instance`, used as the
+    /// base for looking up its nested relationships. Empty when the entity has no nested
+    /// relationships, so the common case allocates nothing.
+    ///
+    /// The relationships nested beneath a declaration keyed by the `datasetId` each record renders
+    /// were minted under the dataset their record named, so the record this context resolves names
+    /// the dataset they are looked up under, and an instance takes the objects of the records naming
+    /// its own dataset alone (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An instance whose `datasetId`
+    /// names no dataset is dropped, and nothing was minted beneath it.
+    fn base_path(ctx: &ResolutionContext, attr_name: &NameBuf, instance: Option<InstanceIndex>, declaration: &AttributeDeclaration<Compiled>) -> Vec<PathStep> {
+        if ctx.relationships.nested().is_none() {
+            return Vec::new();
         }
+        let step = Self::step(attr_name, instance);
+        let step = match InstanceKey::named_by(declaration, ctx.resolver, ctx.input) {
+            Some(InstanceKey::Instance(dataset)) => step.in_dataset(dataset),
+            Some(InstanceKey::Unwritable) | None => step,
+        };
+        vec![step]
     }
 
     /// The step into the attribute `name`, or into its `instance` when it has several.
@@ -97,7 +107,12 @@ impl MetadataExtractor {
                     .filter(|(earlier, _)| ctx.instances.selects(*earlier))
                     .map(|(_, (declaration, metadata))| EarlierInstance { declaration, metadata })
                     .collect();
-                Self::metadata_of(ctx, &Self::base_path(ctx, attr_name, Some(InstanceIndex::from(index))), declaration, &earlier)?
+                Self::metadata_of(
+                    ctx,
+                    &Self::base_path(ctx, attr_name, Some(InstanceIndex::from(index)), declaration),
+                    declaration,
+                    &earlier,
+                )?
             } else {
                 AttributeMetadata::default()
             };

@@ -27,6 +27,16 @@ impl DatasetReference {
         }
         DatasetId::new(text).map(DatasetReference::Named)
     }
+
+    /// The text that names the instance: `@none` for the default instance, the dataset's URI for
+    /// any other, which [`read`](Self::read) reads back as the same instance.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            DatasetReference::Default => DatasetReference::DEFAULT_INSTANCE,
+            DatasetReference::Named(dataset) => dataset.as_str(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -54,6 +64,17 @@ mod tests {
                 matches!(DatasetReference::read(text), Err(NgsiLdError::InvalidDatasetId { rejected }) if rejected.as_ref() == text),
                 "{text}"
             );
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_reference_reads_back_as_the_same_instance() {
+        for (reference, text) in [
+            (DatasetReference::Default, "@none"),
+            (DatasetReference::read("URN:NGSI-LD:Dataset:gfs").unwrap(), "urn:ngsi-ld:Dataset:gfs"),
+        ] {
+            assert_eq!(reference.as_str(), text);
+            assert_eq!(DatasetReference::read(reference.as_str()).unwrap(), reference);
         }
     }
 

@@ -14,9 +14,11 @@ pub type Relationships = IndexMap<NameBuf, Vec<NgsiLdUri>, RandomState>;
 /// The targets of relationships declared as sub-attributes, keyed by their path from the entity
 /// (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3).
 ///
-/// Every key is a multi-segment path; a single-segment (top-level) relationship lives in
-/// [`Relationships`] instead. Hashed the same way, and for the same reason: the path segments are
-/// attribute names the mapping declared.
+/// Every key is a multi-segment path, or a path through the instance a record names by its
+/// `datasetId`; a single-segment (top-level) relationship lives in [`Relationships`] instead. Hashed
+/// the same way: the path segments are attribute names the mapping declared, and the dataset a step
+/// names is a URI a record rendered, which the map's own random seed keeps a source from colliding,
+/// since its author never sees a hash.
 pub type NestedRelationships = IndexMap<RelationshipPath, Vec<NgsiLdUri>, RandomState>;
 
 /// The objects each instance of one multi-attribute relationship minted, keyed by the instance's

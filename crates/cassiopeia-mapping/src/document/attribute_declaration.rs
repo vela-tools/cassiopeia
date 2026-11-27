@@ -11,10 +11,9 @@ use crate::{
         property_declaration::PropertyDeclaration,
         qualifiers::{QualifierDeclaration, Qualifiers},
         relationship_declaration::RelationshipDeclaration,
-        template_form::{TemplateForm, Written},
+        template_form::TemplateForm,
         vocab_property_declaration::VocabPropertyDeclaration,
     },
-    template::uri::uri_template::UriForm,
 };
 use cassiopeia_ngsi_ld::{
     entity::{attribute::NgsiLdAttributeKind, name::NameBuf, value_type::ValueType},
@@ -160,9 +159,7 @@ impl<F: TemplateForm> AttributeDeclaration<F> {
             .flat_map(AttributeInstances::declarations)
             .any(|sub| matches!(sub, AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_)) || sub.declares_nested_relationship())
     }
-}
 
-impl AttributeDeclaration<Written> {
     /// Whether the instances this top-level declaration gives are told apart by the `datasetId`
     /// each record renders rather than by the declaration (ETSI GS CIM 009 v1.9.1 clause 4.5.5): a
     /// Property-family declaration with an `observedAt` of its own whose `datasetId` is a URI
@@ -175,10 +172,7 @@ impl AttributeDeclaration<Written> {
     #[must_use]
     pub fn is_keyed_by_dataset_id(&self) -> bool {
         let rendered = match self.qualifiers().dataset_id() {
-            Some(DatasetIdDeclaration::Uri(template)) => match template.form() {
-                UriForm::Literal(_) => false,
-                UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_) => true,
-            },
+            Some(DatasetIdDeclaration::Uri(template)) => !F::is_literal_uri(template),
             Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => false,
         };
         let ranked = match self {
