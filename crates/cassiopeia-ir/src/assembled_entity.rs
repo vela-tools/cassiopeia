@@ -5,6 +5,7 @@ use crate::{
 };
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
+    dataset_keyed_declaration::DatasetKeyedIndex,
     observation_slot::SlotIndex,
     template::{record_bindings::RecordBindings, run_variables::RunVariables, template_input::TemplateInput},
 };
@@ -70,6 +71,16 @@ impl AssembledFragment {
             (Some(slot), Some(observed)) => observed.choice(slot),
             (None, _) | (Some(_), None) => RecordChoice::Newest,
         }
+    }
+
+    /// The record each instance the declaration `keyed` gives was kept from, in the order the
+    /// instances are written: its own record alone for a fragment that kept every attribute from it,
+    /// since a record names one instance of each declaration.
+    #[must_use]
+    pub fn instance_choices(&self, keyed: DatasetKeyedIndex) -> SmallVec<[RecordChoice; 1]> {
+        self.observed
+            .as_deref()
+            .map_or_else(|| smallvec![RecordChoice::Newest], |observed| observed.instance_choices(keyed).collect())
     }
 
     /// The record `choice` names.
@@ -206,11 +217,12 @@ mod tests {
         entity::Entity,
         instance_index::InstanceIndex,
         kept_record::KeptRecord,
-        observed_records::{ObservedRecords, RecordChoice},
+        observed_records::{InstanceChoice, ObservedRecords, RecordChoice},
         relationships::{InstanceObjects, InstanceRelationships},
     };
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
+        dataset_keyed_declaration::DatasetKeyedIndex,
         observation_slot::SlotIndex,
         template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner},
     };
@@ -239,6 +251,7 @@ mod tests {
         assert_eq!(fragment.choice(Some(SlotIndex::new(0))), RecordChoice::Newest);
         assert_eq!(fragment.choice(None), RecordChoice::Newest);
         assert_eq!(fragment.record_of(RecordChoice::Observed(0)), &json!({"v": 1}));
+        assert_eq!(fragment.instance_choices(DatasetKeyedIndex::new(0)).as_slice(), [RecordChoice::Newest]);
     }
 
     #[test]
@@ -246,6 +259,10 @@ mod tests {
         let observed = ObservedRecords::new(
             vec![KeptRecord::unbound(json!({"v": 0}))],
             vec![RecordChoice::Observed(0), RecordChoice::Newest],
+            vec![
+                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
+                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest),
+            ],
         );
         let fragment = AssembledFragment::new(
             json!({"v": 1}),
@@ -259,6 +276,10 @@ mod tests {
         assert_eq!(fragment.record_of(first), &json!({"v": 0}));
         assert_eq!(fragment.record_of(fragment.choice(Some(SlotIndex::new(1)))), &json!({"v": 1}));
         assert_eq!(fragment.record_of(fragment.choice(None)), &json!({"v": 1}));
+        assert_eq!(
+            fragment.instance_choices(DatasetKeyedIndex::new(0)).as_slice(),
+            [RecordChoice::Observed(0), RecordChoice::Newest]
+        );
     }
 
     #[test]

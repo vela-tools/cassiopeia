@@ -235,6 +235,7 @@ mod tests {
             observations: Observations::of(
                 [RecordTimestamp::read(json!(a)), RecordTimestamp::read(json!(b))],
                 &[ObservedTemplateIndex::new(0), ObservedTemplateIndex::new(1)],
+                Vec::new(),
             ),
             expires_at: None,
         }

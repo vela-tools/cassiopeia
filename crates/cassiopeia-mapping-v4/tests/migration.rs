@@ -511,11 +511,21 @@ mod tests {
     }
 
     #[test]
-    fn an_instance_s_templated_dataset_id_is_changed_and_distinct_observed_at_templates_are_not() {
-        let templated = migrated(&sensor(
+    fn an_observed_declaration_s_templated_dataset_id_is_changed_and_distinct_observed_at_templates_are_not() {
+        let instance = migrated(&sensor(
+            r#"{ forecast: { transformation: "float", instances: [{ source: "{{ a }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:{{ model }}" }, observedAt: { source: "{{ t }}" } } }] } }"#,
+        ));
+        assert_eq!(findings(&instance), [found("changed", "`sensor.forecast`")]);
+
+        let single = migrated(&sensor(
+            r#"{ forecast: { source: "{{ a }}", transformation: "float", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:{{ model }}" }, observedAt: { source: "{{ t }}" } } } }"#,
+        ));
+        assert_eq!(findings(&single), [found("changed", "`sensor.forecast`")]);
+
+        let unobserved = migrated(&sensor(
             r#"{ forecast: { transformation: "float", instances: [{ source: "{{ a }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:{{ model }}" } } }] } }"#,
         ));
-        assert_eq!(findings(&templated), [found("changed", "`sensor.forecast`")]);
+        assert_eq!(findings(&unobserved), []);
 
         let observed = migrated(&sensor(
             r#"{

@@ -2,6 +2,7 @@ use crate::{
     conversion::{list_conversion::ListConversion, property_conversion::PropertyConversion},
     document::{
         attribute_instances::AttributeInstances,
+        dataset_id_declaration::DatasetIdDeclaration,
         geo_property_declaration::GeoPropertyDeclaration,
         json_property_declaration::JsonPropertyDeclaration,
         language_property_declaration::LanguagePropertyDeclaration,
@@ -10,9 +11,10 @@ use crate::{
         property_declaration::PropertyDeclaration,
         qualifiers::{QualifierDeclaration, Qualifiers},
         relationship_declaration::RelationshipDeclaration,
-        template_form::TemplateForm,
+        template_form::{TemplateForm, Written},
         vocab_property_declaration::VocabPropertyDeclaration,
     },
+    template::uri::uri_template::UriForm,
 };
 use cassiopeia_ngsi_ld::{
     entity::{attribute::NgsiLdAttributeKind, name::NameBuf, value_type::ValueType},
@@ -157,6 +159,38 @@ impl<F: TemplateForm> AttributeDeclaration<F> {
             .values()
             .flat_map(AttributeInstances::declarations)
             .any(|sub| matches!(sub, AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_)) || sub.declares_nested_relationship())
+    }
+}
+
+impl AttributeDeclaration<Written> {
+    /// Whether the instances this top-level declaration gives are told apart by the `datasetId`
+    /// each record renders rather than by the declaration (ETSI GS CIM 009 v1.9.1 clause 4.5.5): a
+    /// Property-family declaration with an `observedAt` of its own whose `datasetId` is a URI
+    /// template that is not literal, so a current-state store ranks every instance its records name
+    /// on its own (clause 4.5.5.3).
+    ///
+    /// A relationship's objects are joined across records rather than ranked, so it keeps the
+    /// instance it declares, and a mapping format v4 `datasetId` is read as text, never as a
+    /// template, so no v4 declaration is keyed by it.
+    #[must_use]
+    pub fn is_keyed_by_dataset_id(&self) -> bool {
+        let rendered = match self.qualifiers().dataset_id() {
+            Some(DatasetIdDeclaration::Uri(template)) => match template.form() {
+                UriForm::Literal(_) => false,
+                UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_) => true,
+            },
+            Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => false,
+        };
+        let ranked = match self {
+            AttributeDeclaration::Property(_)
+            | AttributeDeclaration::GeoProperty(_)
+            | AttributeDeclaration::LanguageProperty(_)
+            | AttributeDeclaration::VocabProperty(_)
+            | AttributeDeclaration::ListProperty(_)
+            | AttributeDeclaration::JsonProperty(_) => true,
+            AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) => false,
+        };
+        rendered && ranked && self.qualifiers().observed_at().is_some()
     }
 }
 

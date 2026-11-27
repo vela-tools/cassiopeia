@@ -1,6 +1,5 @@
 use crate::{
     print_error::{PrintError, UnprintableConstruct},
-    qualifier_reader::DEFAULT_INSTANCE,
     uri_printer::uri_text,
 };
 use cassiopeia_mapping::{
@@ -8,6 +7,7 @@ use cassiopeia_mapping::{
     document::{dataset_id_declaration::DatasetIdDeclaration, qualifiers::QualifierDeclaration, template_form::Written, value_declaration::ValueDeclaration},
     refusal::declaration_path::DeclarationPath,
 };
+use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
 use serde_json::Value as JsonValue;
 
 /// The text of the `observedAt`, `expiresAt` or `unitCode` at `path`: its one template, which v5
@@ -34,7 +34,7 @@ pub(crate) fn print_qualifier(path: &DeclarationPath, qualifier: &QualifierDecla
 pub(crate) fn print_dataset_id(path: &DeclarationPath, dataset_id: &DatasetIdDeclaration<Written>) -> Result<JsonValue, PrintError> {
     match dataset_id {
         DatasetIdDeclaration::Uri(template) => uri_text(path, template).map(JsonValue::String),
-        DatasetIdDeclaration::DefaultInstance => Ok(JsonValue::String(DEFAULT_INSTANCE.to_owned())),
+        DatasetIdDeclaration::DefaultInstance => Ok(JsonValue::String(DatasetReference::DEFAULT_INSTANCE.to_owned())),
         DatasetIdDeclaration::V4(_) => Err(PrintError::new(path.clone(), UnprintableConstruct::V4DatasetId)),
     }
 }

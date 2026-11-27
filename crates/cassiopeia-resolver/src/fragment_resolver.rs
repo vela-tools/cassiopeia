@@ -20,7 +20,8 @@ use cassiopeia_common::parallelism::Parallelism;
 use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, relationship_object::RelationshipObject, source_position::SourcePosition};
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
-    observation_plan::{ObservationPlan, RenderedObservations},
+    observation_plan::ObservationPlan,
+    rendered_observations::RenderedObservations,
     template::{resolver::TemplateResolver, run_variables::RunVariables},
 };
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
@@ -96,21 +97,22 @@ impl FragmentResolver {
     }
 
     /// How a record of the mapping `mapping_id`, ranked as `plan` ranks it, ranks against the
-    /// mapping's other records, given what its `observedAt` templates rendered, or `None` when it is
-    /// not ranked.
+    /// mapping's other records, given what its `observedAt` templates rendered and the instances it
+    /// names, or `None` when it is not ranked.
     ///
     /// A failed template ranks the record as carrying no instant under it, and its failure is kept
     /// for the report that names the records a current-state store releases because of it.
     pub(crate) fn record_ranking(&self, mapping_id: MappingId, plan: &ObservationPlan, observed: Option<RenderedObservations>) -> RecordRanking {
         observed.map_or(RecordRanking::Unranked, |rendered| {
-            let timestamps = rendered.into_iter().map(|rendered| match rendered {
+            let (times, instances) = rendered.into_parts();
+            let timestamps = times.into_iter().map(|rendered| match rendered {
                 Ok(value) => RecordTimestamp::read(value),
                 Err(error) => {
                     self.observed_at_failures.record(mapping_id, error);
                     RecordTimestamp::Unresolvable
                 }
             });
-            RecordRanking::Ranked(Observations::of(timestamps, plan.slot_templates()))
+            RecordRanking::Ranked(Observations::of(timestamps, plan.slot_templates(), instances))
         })
     }
 
@@ -337,6 +339,7 @@ mod tests {
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
         observed_at::ObservedAt,
+        rendered_observations::RenderedObservations,
         template::{run_variables::RunVariables, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
@@ -623,13 +626,17 @@ mod tests {
 
         assert_eq!(resolver.record_ranking(mapping_id, plan, None), RecordRanking::Unranked);
         assert_eq!(
-            resolver.record_ranking(mapping_id, plan, Some(smallvec![Ok(json!("soon"))])),
-            RecordRanking::Ranked(Observations::of([RecordTimestamp::Unreadable(ObservedAt::new("soon"))], &[]))
+            resolver.record_ranking(mapping_id, plan, Some(RenderedObservations::new(smallvec![Ok(json!("soon"))], Vec::new()))),
+            RecordRanking::Ranked(Observations::of([RecordTimestamp::Unreadable(ObservedAt::new("soon"))], &[], Vec::new()))
         );
         assert!(resolver.observed_at_failures.take(mapping_id).is_none());
         assert_eq!(
-            resolver.record_ranking(mapping_id, plan, Some(smallvec![Err(failure("{{ ts | trim }}"))])),
-            RecordRanking::Ranked(Observations::of([RecordTimestamp::Unresolvable], &[]))
+            resolver.record_ranking(
+                mapping_id,
+                plan,
+                Some(RenderedObservations::new(smallvec![Err(failure("{{ ts | trim }}"))], Vec::new()))
+            ),
+            RecordRanking::Ranked(Observations::of([RecordTimestamp::Unresolvable], &[], Vec::new()))
         );
         assert!(resolver.observed_at_failures.take(mapping_id).is_some());
     }

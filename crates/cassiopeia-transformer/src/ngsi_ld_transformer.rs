@@ -166,6 +166,7 @@ mod tests {
         qualifier_values::QualifierValues,
         relationships::{InstanceObjects, InstanceRelationships},
         resolved_attribute::ResolvedAttribute,
+        resolved_instance::ResolvedInstance,
         sited::Sited,
         sub_attribute::{SubAttribute, SubAttributeInstances, SubAttributes},
     };
@@ -266,7 +267,7 @@ mod tests {
 
     /// A multi-instance attribute whose instances resolved to `values`, `None` for a missing one.
     fn instances(values: Vec<Option<Value>>) -> ResolvedAttribute {
-        ResolvedAttribute::Instances(values.into_iter().map(|value| value.map(AttributeContent::Value)).collect())
+        ResolvedAttribute::per_declaration(values.into_iter().map(|value| value.map(AttributeContent::Value)).collect())
     }
 
     /// The value a qualifier declaration read, as the extractor stores it.
@@ -415,6 +416,95 @@ mod tests {
             })
             .collect();
         assert_eq!(value_types, [Some("String"), Some("PostalAddress")]);
+    }
+
+    /// The value type and `datasetId` of each property instance of `attribute` in `result`, which
+    /// must be written as several instances.
+    fn instance_types_and_datasets(result: &NgsiLdEntity, attribute: &str) -> Vec<(Option<String>, Option<String>)> {
+        let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name(attribute)) else {
+            panic!("expected a multi-instance attribute");
+        };
+        instances
+            .iter()
+            .map(|attr| {
+                let NgsiLdAttribute::Property(property) = attr else {
+                    panic!("expected a property instance, got {attr:?}");
+                };
+                (
+                    property.value_type.as_ref().map(|value_type| value_type.as_str().to_owned()),
+                    property.dataset_id.as_ref().map(|dataset_id| dataset_id.as_str().to_owned()),
+                )
+            })
+            .collect()
+    }
+
+    /// A string instance resolved through the declaration at `declaration`.
+    fn text_instance(declaration: usize, text: &str) -> ResolvedInstance {
+        ResolvedInstance::new(InstanceIndex::from(declaration), Some(AttributeContent::Value(Value::String(text.into()))))
+    }
+
+    #[test]
+    fn a_single_declaration_resolved_to_several_instances_writes_each_with_the_declaration_s_value_type() {
+        let mapping = mapping(
+            r#"{ version: "v4", dataModel: "Place", identity: { entityName: "P-{{ id }}" }, attributes: { address: { source: "{{ a }}", valueType: "PostalAddress" } } }"#,
+        );
+        let value_map = values(vec![(
+            "address",
+            ResolvedAttribute::Instances(vec![text_instance(0, "Pariser Platz"), text_instance(0, "Unter den Linden")]),
+        )]);
+        let mut metadata = IndexMap::default();
+        metadata.insert(
+            name("address"),
+            MetadataStorage::per_item(vec![dataset_entry("urn:ngsi-ld:dataset:a"), dataset_entry("urn:ngsi-ld:dataset:b")]),
+        );
+        let mut entity = Entity::new(urn("urn:ngsi-ld:Place:1"), json!({}), None, None, IndexMap::default(), Some(value_map));
+        entity.set_metadata(Some(metadata));
+
+        let result = NgsiLdTransformer::new()
+            .transform(Mapped::new(entity, mapping), &QualifierLosses::new())
+            .unwrap();
+
+        let postal = Some("PostalAddress".to_owned());
+        assert_eq!(
+            instance_types_and_datasets(&result, "address"),
+            [
+                (postal.clone(), Some("urn:ngsi-ld:dataset:a".to_owned())),
+                (postal, Some("urn:ngsi-ld:dataset:b".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn instances_resolved_through_one_declaration_each_carry_that_declaration_s_value_type() {
+        let mapping = mapping(
+            r#"{ version: "v4", dataModel: "Place", identity: { entityName: "P-{{ id }}" }, attributes: {
+                address: {
+                    valueType: "String",
+                    instances: [
+                        { source: "{{ text }}" },
+                        { source: "{{ structured }}", valueType: "PostalAddress" },
+                    ],
+                },
+            } }"#,
+        );
+        let value_map = values(vec![(
+            "address",
+            ResolvedAttribute::Instances(vec![text_instance(1, "a"), text_instance(0, "b"), text_instance(1, "c")]),
+        )]);
+        let entity = Entity::new(urn("urn:ngsi-ld:Place:1"), json!({}), None, None, IndexMap::default(), Some(value_map));
+
+        let result = NgsiLdTransformer::new()
+            .transform(Mapped::new(entity, mapping), &QualifierLosses::new())
+            .unwrap();
+
+        let value_types: Vec<Option<String>> = instance_types_and_datasets(&result, "address")
+            .into_iter()
+            .map(|(value_type, _)| value_type)
+            .collect();
+        assert_eq!(
+            value_types,
+            [Some("PostalAddress".to_owned()), Some("String".to_owned()), Some("PostalAddress".to_owned())]
+        );
     }
 
     /// Transforms `entity`, carried by `templates` in their order, after recording that the declaration
@@ -1323,7 +1413,7 @@ mod tests {
         let vocab = |iri: &str| Some(AttributeContent::Vocab(vec1::vec1![VocabTerm::new(iri).unwrap()]));
         let value_map = values(vec![(
             "category",
-            ResolvedAttribute::Instances(vec![vocab("https://example.org/a"), None, vocab("https://example.org/c")]),
+            ResolvedAttribute::per_declaration(vec![vocab("https://example.org/a"), None, vocab("https://example.org/c")]),
         )]);
         let mut metadata = IndexMap::default();
         metadata.insert(
@@ -1363,7 +1453,7 @@ mod tests {
             (
                 r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "S-{{ id }}" }, attributes: { label: { type: "LanguageProperty", instances: [ { source: "{{ a }}" }, { source: "{{ b }}" } ] } } }"#,
                 "label",
-                ResolvedAttribute::Instances(
+                ResolvedAttribute::per_declaration(
                     ["hello", "world"]
                         .into_iter()
                         .map(|text| {
@@ -1385,7 +1475,7 @@ mod tests {
             (
                 r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "S-{{ id }}" }, attributes: { payload: { type: "JsonProperty", instances: [ { source: "{{ a }}" }, { source: "{{ b }}" } ] } } }"#,
                 "payload",
-                ResolvedAttribute::Instances(vec![
+                ResolvedAttribute::per_declaration(vec![
                     Some(AttributeContent::Json(JsonPayload::try_from(json!({"k": 1})).unwrap())),
                     Some(AttributeContent::Json(JsonPayload::try_from(json!({"k": null})).unwrap())),
                 ]),

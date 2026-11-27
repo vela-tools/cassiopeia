@@ -892,7 +892,7 @@ mod tests {
         let category = result.values().as_ref().and_then(|values| values.get("category")).expect("category resolved");
         assert_eq!(
             category,
-            &ResolvedAttribute::Instances(vec![
+            &ResolvedAttribute::per_declaration(vec![
                 None,
                 Some(AttributeContent::Vocab(vec1::vec1![VocabTerm::new("https://example.org/b").unwrap()]))
             ])
@@ -927,7 +927,7 @@ mod tests {
         let reading = result.values().as_ref().and_then(|values| values.get("reading")).expect("reading resolved");
         assert_eq!(
             reading,
-            &ResolvedAttribute::Instances(vec![None, Some(AttributeContent::Value(Value::Number(Number::Integer(7))))])
+            &ResolvedAttribute::per_declaration(vec![None, Some(AttributeContent::Value(Value::Number(Number::Integer(7))))])
         );
         let recorded = BatchSink::from(dropped.unusable_values)
             .into_entries()
@@ -1111,7 +1111,7 @@ mod tests {
 
         assert_eq!(
             values.get(&name("temperatureMax")),
-            Some(&ResolvedAttribute::Instances(vec![
+            Some(&ResolvedAttribute::per_declaration(vec![
                 Some(AttributeContent::Value(Value::try_from(10.0).unwrap())),
                 Some(AttributeContent::Value(Value::try_from(12.0).unwrap())),
             ]))
@@ -2428,7 +2428,7 @@ mod tests {
 
         assert_eq!(
             resolved,
-            Some(ResolvedAttribute::Instances(vec![
+            Some(ResolvedAttribute::per_declaration(vec![
                 Some(AttributeContent::Value(Value::try_from(json!(["x", "y"])).unwrap())),
                 Some(AttributeContent::Value(Value::try_from(json!(["z"])).unwrap())),
             ]))

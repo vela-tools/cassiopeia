@@ -11,6 +11,7 @@ use cassiopeia_ngsi_ld::{
         attribute::{NestedAttributes, NgsiLdAttribute, NgsiLdAttributeWrapper},
         attribute_path::AttributePath,
         dataset_id::DatasetId,
+        dataset_reference::DatasetReference,
         name::NameBuf,
         value_type::ValueType,
     },
@@ -19,10 +20,6 @@ use cassiopeia_ngsi_ld::{
 use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
 use cefact_units::UnitCode;
 use chrono::{DateTime, Utc};
-
-/// The JSON-LD keyword a `datasetId` names the default instance with (ETSI GS CIM 009 v1.9.1 clause
-/// 4.5.5.1).
-const DEFAULT_INSTANCE: &str = "@none";
 
 /// The NGSI-LD metadata resolved for one attribute (or one relationship instance).
 ///
@@ -111,14 +108,13 @@ fn dataset_id(value: &Value, attribute: &NameBuf, losses: EntityLosses<'_>) -> D
     let Some(text) = value.reported_text() else {
         return DatasetIdQualifier::Default;
     };
-    if text == DEFAULT_INSTANCE {
-        return DatasetIdQualifier::Default;
-    }
-    if let Ok(dataset_id) = DatasetId::new(&text) {
-        DatasetIdQualifier::Named(dataset_id)
-    } else {
-        losses.sinks.dataset_ids.record(SitedRef::new(losses.site, attribute), &text);
-        DatasetIdQualifier::Refused
+    match DatasetReference::read(&text) {
+        Ok(DatasetReference::Default) => DatasetIdQualifier::Default,
+        Ok(DatasetReference::Named(dataset_id)) => DatasetIdQualifier::Named(dataset_id),
+        Err(_) => {
+            losses.sinks.dataset_ids.record(SitedRef::new(losses.site, attribute), &text);
+            DatasetIdQualifier::Refused
+        }
     }
 }
 

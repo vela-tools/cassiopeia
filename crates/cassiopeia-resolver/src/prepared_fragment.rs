@@ -15,7 +15,7 @@ use cassiopeia_ir::{
 };
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
-    observation_plan::RenderedObservations,
+    rendered_observations::RenderedObservations,
     template::{record_bindings::RecordBindings, template_input::TemplateInput},
 };
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
@@ -23,8 +23,8 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// One fragment taken apart for its store writes, with its record's `observedAt` templates rendered
-/// and its relationship edges built.
+/// One fragment taken apart for its store writes, with what its record is ranked by rendered and its
+/// relationship edges built.
 ///
 /// Every field is owned: the resolver is the fragment's last holder, so preparation takes the record
 /// and the scope apart rather than borrowing them, and the store write moves them into place.
@@ -45,9 +45,10 @@ pub(crate) struct PreparedFragment {
     pub(crate) mapping: Arc<CompiledEntityTemplate>,
     /// The interned id of the mapping read with the fragment's run variables.
     pub(crate) mapping_id: MappingId,
-    /// What each of the mapping's `observedAt` templates rendered, `None` when the record is not
-    /// ranked. It is read as what the record ranks by only when the fragment is written, since a
-    /// failure is kept against the mapping in the order the writes happen.
+    /// What each of the mapping's `observedAt` templates rendered, and the instance the record names
+    /// for each declaration keyed by `datasetId`, `None` when the record is not ranked. It is read as
+    /// what the record ranks by only when the fragment is written, since a failure is kept against the
+    /// mapping in the order the writes happen.
     pub(crate) observed: Option<RenderedObservations>,
     /// The parent-child edges the fragment records, in the order its record names their targets.
     pub(crate) edges: Vec<RelationshipEdge>,
@@ -60,9 +61,9 @@ impl FragmentResolver {
         let (fragment, mapping) = fragment.into_parts();
         let temporal = mapping.is_temporal();
         // Only a store that keeps the current state ranks records, so a series run renders no
-        // observation time at all.
+        // observation time, and names no instance, at all.
         let observed = match self.retention {
-            Retention::CurrentState if temporal => Some(mapping.observation_plan().observe(
+            Retention::CurrentState if temporal => Some(mapping.observe(
                 &self.resolver,
                 TemplateInput::new(fragment.source_data(), fragment.variables()).with_bindings(fragment.bindings()),
             )),
@@ -176,7 +177,7 @@ mod tests {
         resolver
             .prepare(Mapped::new(fragment, mapping), MappingId::new(1))
             .observed
-            .map(|observed| observed.len())
+            .map(|observed| observed.times().len())
     }
 
     #[test]

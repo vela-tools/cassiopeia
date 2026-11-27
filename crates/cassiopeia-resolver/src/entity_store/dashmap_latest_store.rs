@@ -215,6 +215,7 @@ mod tests {
                     assert_keeps_the_record_observed_last_whole_without_a_value,
                     assert_merges_scopes_per_id,
                     assert_ranks_by_instant,
+                    assert_ranks_each_named_instance_on_its_own,
                     assert_ranks_each_slot_on_its_own,
                     ranked,
                 },
@@ -260,6 +261,11 @@ mod tests {
     #[test]
     fn each_slot_of_a_temporal_mapping_keeps_the_record_observed_last_in_it() {
         assert_ranks_each_slot_on_its_own(&DashMapLatestEntityStore::new());
+    }
+
+    #[test]
+    fn each_instance_a_keyed_declaration_names_keeps_the_latest_record_naming_it() {
+        assert_ranks_each_named_instance_on_its_own(&DashMapLatestEntityStore::new());
     }
 
     #[test]
