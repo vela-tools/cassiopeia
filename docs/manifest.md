@@ -274,10 +274,8 @@ A range or incremental read then expands each Observation's FeatureOfInterest in
 ~~~json5
 location: {
     type: "GeoProperty",
-    source: "{{ readings.pm10.featureOfInterest.feature }}",
-    properties: {
-        observedAt: { source: "{{ readings.pm10.time }}", transformation: "datetime" },
-    },
+    value: "{{ readings.pm10.featureOfInterest.feature }}",
+    observedAt: "{{ readings.pm10.time }}",
 },
 ~~~
 
@@ -396,20 +394,14 @@ A mapping reads a variable as `{{ vars.NAME }}`, so both inputs share one mappin
 
 ~~~json5
 {
-    version: "v4",
-    dataModel: "Station",
-    identity: {
-        entityName: "{{ vars.network }}-{{ id }}",
-    },
-    attributes: {
-        name: {
-            source: "{{ name }}",
-        },
-        network: {
-            source: "{{ vars.network }}",
-        },
-        district: {
-            source: "{{ vars.districts[0] }}",
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:Station:{{ vars.network }}-{{ id }}",
+            type: "Station",
+            name: { value: "{{ name }}" },
+            network: { value: "{{ vars.network }}" },
+            district: { value: "{{ vars.districts[0] }}" },
         },
     },
 }
@@ -419,7 +411,7 @@ A record with `id` 1 in `bikes.csv` becomes `urn:ngsi-ld:Station:bikes-1`, with 
 
 A value written in the manifest keeps its JSON type. A template can index an array, as `{{ vars.districts[0] }}` does, follow an object's members with dot access, and do arithmetic on a number. A variable is read like any source field, so [Keep a value's type](templates.md#keep-a-values-type) decides whether an attribute receives an array or a number as it is or as text. A variable that no level sets is a missing field, by the rules in [Read the record](templates.md#read-the-record).
 
-`--var NAME=VALUE` on the command line sets a variable too, on an inline run and alongside `--manifest`. Its value is always text. A transformation such as `integer` still reads a number from it, but a template that treats it as a number, such as `{{ vars.capacity + 1 }}`, fails to render and drops its attribute.
+`--var NAME=VALUE` on the command line sets a variable too, on an inline run and alongside `--manifest`. Its value is always text. A reading such as `as: "integer"` still reads a number from it, but a template that treats it as a number, such as `{{ vars.capacity + 1 }}`, fails to render and drops its attribute.
 
 When the same name is set in more than one place, the value is taken from the first of these that sets it:
 

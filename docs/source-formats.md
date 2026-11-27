@@ -99,11 +99,11 @@ Cassiopeia converts CSV fields to JSON values as it reads them:
 - Empty fields become `null`, and so does `\N`, the missing-value token of SQL dumps.
 - Values listed in the input's `dialect.nullValues`, such as `NE`, become `null`.
 - Integers and decimal numbers become JSON numbers. A decimal comma, as in `12,45`, is read as a number only when the input's `dialect` states `decimalSeparator: ","`; otherwise the value stays a string.
-- `true` and `false` become booleans, ignoring case. `yes`, `no`, `on`, and `off` remain strings, because a column of codes holds them as often as a column of answers: the ISO 3166 code of Norway is `NO`. Declare `transformation: "boolean"` to read them as booleans.
+- `true` and `false` become booleans, ignoring case. `yes`, `no`, `on`, and `off` remain strings, because a column of codes holds them as often as a column of answers: the ISO 3166 code of Norway is `NO`. Declare `as: "boolean"` to read them as booleans.
 - Values with leading zeroes remain strings, which preserves identifiers such as `00123`.
 - Everything else remains a string.
 
-This inference provides a useful starting point, but it does not replace an intentional mapping. Use an explicit transformation when the target model requires a particular type or when the value's meaning is not clear from its spelling.
+This inference provides a useful starting point, but it does not replace an intentional mapping. Name a reading with `as` when the target model requires a particular type or when the value's meaning is not clear from its spelling (see [Convert values](mapping.md#convert-values)).
 
 ### Mapping a CSV record
 
@@ -117,18 +117,13 @@ A-17,Main station,21.5
 The mapping can address the fields directly:
 
 ~~~json5
-identity: {
-    entityName: "Station-{{ station_id }}",
+station: {
+    id: "urn:ngsi-ld:WeatherObserved:Station-{{ station_id }}",
+    type: "WeatherObserved",
+    name: { value: "{{ name }}" },
+    // 21.5 is already read as a number, so the value needs no `as`.
+    temperature: { value: "{{ temperature }}" },
 },
-attributes: {
-    name: {
-        source: "{{ name }}",
-    },
-    temperature: {
-        source: "{{ temperature }}",
-        transformation: "float",
-    },
-}
 ~~~
 
 Mappings address named fields, so a headerless file may need preprocessing before it can be mapped cleanly. If Cassiopeia cannot infer the dialect reliably, declare `format: "csv"`, state the members it gets wrong in the input's [`dialect`](manifest.md#csv-dialect), and verify the resulting record shape before writing the mapping.
@@ -665,9 +660,8 @@ Ids keep the JSON type the server sent, and a member that is absent or `null` is
 
 ~~~json5
 address: {
-    transformation: "object",
-    mappings: {
-        streetAddress: { source: "{{ locations[0].name }}" },
+    value: {
+        streetAddress: "{{ locations[0].name }}",
     },
 },
 ~~~
@@ -723,10 +717,8 @@ Ids keep the JSON type the server sent, and a member that is absent or `null` is
 ~~~json5
 location: {
     type: "GeoProperty",
-    source: "{{ readings.pm10.featureOfInterest.feature }}",
-    properties: {
-        observedAt: { source: "{{ readings.pm10.time }}", transformation: "datetime" },
-    },
+    value: "{{ readings.pm10.featureOfInterest.feature }}",
+    observedAt: "{{ readings.pm10.time }}",
 },
 ~~~
 
@@ -787,10 +779,8 @@ A HistoricalLocation whose `time` is not an instant with a date, a time and a UT
 ~~~json5
 location: {
     type: "GeoProperty",
-    source: "{{ historicalLocation.location }}",
-    properties: {
-        observedAt: { source: "{{ historicalLocation.time }}", transformation: "datetime" },
-    },
+    value: "{{ historicalLocation.location }}",
+    observedAt: "{{ historicalLocation.time }}",
 },
 ~~~
 
@@ -842,13 +832,15 @@ Only a latest read lists Things. A range or incremental read gives one record pe
 
 ~~~json5
 {
-    version: "v4",
-    dataModel: "dataModel.Device/Device",
-    identity: { entityName: "sta-{{ server.host }}-{{ thing.id }}" },
-    attributes: {
-        name: { source: "{{ thing.name }}" },
-        description: { source: "{{ thing.description }}" },
-        location: { type: "GeoProperty", source: "{{ location }}" },
+    version: "v5",
+    entities: {
+        device: {
+            id: "urn:ngsi-ld:Device:sta-{{ server.host }}-{{ thing.id }}",
+            dataModel: "dataModel.Device/Device",
+            name: { value: "{{ thing.name }}" },
+            description: { value: "{{ thing.description }}" },
+            location: { type: "GeoProperty", value: "{{ location }}" },
+        },
     },
 }
 ~~~
@@ -878,23 +870,28 @@ Each data stream links the Sensor that makes its readings (OGC 18-088 section 8.
 
 Ids keep the JSON type the server sent, and a member that is absent or `null` is left out, as for every member of a record, so a Sensor served without an id has no `id`. An id that is neither an integer nor a text fails the source, naming its line. A data stream served without a Sensor gives readings without `sensor`, and the read goes on.
 
-**Mapping.** Smart Data Models describe an instrument as a `Device`, and observation models such as `AirQualityObserved` link it through `refDevice`. A mapping links each observation to a `Device` that describes the Sensor of one of its readings with a [synthetic entity](mapping-v4.md#emit-a-related-entity):
+**Mapping.** Smart Data Models describe an instrument as a `Device`, and observation models such as `AirQualityObserved` link it through `refDevice`. A mapping describes the Sensor of one of each observation's readings as a `Device` of its own entity template, and the observation links to it through `ids` (see [Link the entities of a record](mapping.md#link-the-entities-of-a-record)):
 
 ~~~json5
-refDevice: {
-    type: "Relationship",
-    syntheticEntity: {
-        dataModel: "dataModel.Device/Device",
-        identity: { entityName: "sta-{{ server.host }}-sensor-{{ readings.pm10.sensor.id }}" },
-        attributes: {
-            name: { source: "{{ readings.pm10.sensor.name }}" },
-            description: { source: "{{ readings.pm10.sensor.description }}" },
+{
+    version: "v5",
+    entities: {
+        sensor: {
+            id: "urn:ngsi-ld:Device:sta-{{ server.host }}-sensor-{{ readings.pm10.sensor.id }}",
+            dataModel: "dataModel.Device/Device",
+            name: { value: "{{ readings.pm10.sensor.name }}" },
+            description: { value: "{{ readings.pm10.sensor.description }}" },
+        },
+        airQualityObserved: {
+            id: "urn:ngsi-ld:AirQualityObserved:sta-{{ server.host }}-{{ thing.id }}",
+            dataModel: "dataModel.Environment/AirQualityObserved",
+            refDevice: { type: "Relationship", object: "{{ ids.sensor }}" },
         },
     },
-},
+}
 ~~~
 
-For Sensor 7 of `https://h.example/v1.1`, the Device is `urn:ngsi-ld:Device:sta-hexample-sensor-7`. A record without `readings.pm10`, or whose reading has no `sensor`, writes neither the Device nor the link, and the observation is still written.
+For Sensor 7 of `https://h.example/v1.1`, the Device is `urn:ngsi-ld:Device:sta-h.example-sensor-7`. A record without `readings.pm10`, or whose reading has no `sensor`, writes neither the Device nor the link, and the run warns once under `expander-id-absent`; the observation is still written.
 
 ### Data stream times and area
 
@@ -912,8 +909,8 @@ A member that is absent or `null` is left out, as for every member of a record. 
 
 ~~~json5
 dateLastValueReported: {
-    source: "{% if readings.pm10.datastream.phenomenonTime %}{{ readings.pm10.datastream.phenomenonTime | split(pat='/') | last }}{% endif %}",
-    transformation: "datetime",
+    value: "{% if readings.pm10.datastream.phenomenonTime %}{{ readings.pm10.datastream.phenomenonTime | split(pat='/') | last }}{% endif %}",
+    valueType: "DateTime",
 },
 ~~~
 
@@ -996,12 +993,9 @@ Every other member of the reading, such as `id`, `time`, `phenomenonTime`, `resu
 
 ~~~json5
 windSpeed: {
-    source: "{{ readings.windSpeed.result }}",
-    transformation: "float",
-    properties: {
-        observedAt: { source: "{{ readings.windSpeed.time }}", transformation: "datetime" },
-        unitCode: { source: "{% if readings.windSpeed %}{{ readings.windSpeed.unit | cefact_unit }}{% endif %}" },
-    },
+    value: "{{ readings.windSpeed.result }}",
+    observedAt: "{{ readings.windSpeed.time }}",
+    unitCode: "{% if readings.windSpeed %}{{ readings.windSpeed.unit | cefact_unit }}{% endif %}",
 },
 ~~~
 
@@ -1057,39 +1051,33 @@ The same mapping serves every read:
 
 ~~~json5
 {
-    version: "v4",
-    dataModel: "dataModel.Environment/AirQualityObserved",
-    identity: {
-        entityName: "sta-{{ server.host }}-{{ thing.id }}",
-    },
-    attributes: {
-        name: { source: "{{ thing.name }}" },
-        location: { type: "GeoProperty", source: "{{ location }}" },
-        dateObserved: {
-            source: "{% if readings.pm10 %}{{ readings.pm10.time }}{% elif readings.pm25_kal %}{{ readings.pm25_kal.time }}{% endif %}",
-            transformation: "datetime",
-        },
-        pm10: {
-            source: "{{ readings.pm10.result }}",
-            transformation: "float",
-            properties: {
-                observedAt: { source: "{{ readings.pm10.time }}", transformation: "datetime" },
-                unitCode: { source: "{% if readings.pm10 %}{{ readings.pm10.unit | cefact_unit }}{% endif %}" },
+    version: "v5",
+    entities: {
+        airQualityObserved: {
+            id: "urn:ngsi-ld:AirQualityObserved:sta-{{ server.host }}-{{ thing.id }}",
+            dataModel: "dataModel.Environment/AirQualityObserved",
+            name: { value: "{{ thing.name }}" },
+            location: { type: "GeoProperty", value: "{{ location }}" },
+            dateObserved: {
+                value: "{% if readings.pm10 %}{{ readings.pm10.time }}{% elif readings.pm25_kal %}{{ readings.pm25_kal.time }}{% endif %}",
+                valueType: "DateTime",
             },
-        },
-        pm25: {
-            source: "{{ readings.pm25_kal.result }}",
-            transformation: "float",
-            properties: {
-                observedAt: { source: "{{ readings.pm25_kal.time }}", transformation: "datetime" },
-                unitCode: { source: "{% if readings.pm25_kal %}{{ readings.pm25_kal.unit | cefact_unit }}{% endif %}" },
+            pm10: {
+                value: "{{ readings.pm10.result }}",
+                observedAt: "{{ readings.pm10.time }}",
+                unitCode: "{% if readings.pm10 %}{{ readings.pm10.unit | cefact_unit }}{% endif %}",
+            },
+            pm25: {
+                value: "{{ readings.pm25_kal.result }}",
+                observedAt: "{{ readings.pm25_kal.time }}",
+                unitCode: "{% if readings.pm25_kal %}{{ readings.pm25_kal.unit | cefact_unit }}{% endif %}",
             },
         },
     },
 }
 ~~~
 
-On a record without `readings.pm10`, the plain references resolve to nothing, so `pm10` is left out without a warning. Every [`cefact_unit`](templates.md#unit-codes) is guarded by an `if`, because a filter fails on a missing field and qualifiers are resolved even when their attribute's source is not. The filter turns RIVM's `ug/m3` into the UN/CEFACT code `GQ`. The identity cleaner keeps only letters, digits, `-`, and `_`, so the identity becomes `urn:ngsi-ld:AirQualityObserved:sta-api-samenmetenrivmnl-12512`.
+On a record without `readings.pm10`, the plain references resolve to nothing, so `pm10` is left out without a warning. Every [`cefact_unit`](templates.md#unit-codes) is guarded by an `if`, because a filter fails on a missing field and qualifiers are resolved even when their attribute's value is not. The filter turns RIVM's `ug/m3` into the UN/CEFACT code `GQ`. A reading's `result` is a JSON number, which the value keeps, so it needs no `as`. A host name holds only characters an identifier keeps as they are, so the identifier becomes `urn:ngsi-ld:AirQualityObserved:sta-api-samenmeten.rivm.nl-12512` (see [URI templates](templates.md#uri-templates)).
 
 ## GeoJSON
 
@@ -1119,18 +1107,18 @@ Cassiopeia supports GeoJSON `FeatureCollection` documents and single GeoJSON `Fe
 
 Cassiopeia copies the feature ID to `id`, copies `properties` as an object, and copies `geometry` as a GeoJSON geometry. It also copies `bbox` when present. A feature of a `FeatureCollection` also carries its collection's members under `featureCollection` (see [Collection members](#collection-members)). A geometry-only GeoJSON document is not accepted as a source collection.
 
-RFC 7946 lets a feature's geometry be a `GeometryCollection`, which NGSI-LD does not admit as a GeoProperty value. Such a feature produces no GeoProperty: the attribute is dropped and the run counts a warning, unless the mapping sets `geometry.convert` to `flatten` to fold the collection into one geometry. A plain `Property` with `transformation: "geometry"` keeps the collection as its GeoJSON object instead (see [GeoProperty](mapping.md#geoproperty)).
+RFC 7946 lets a feature's geometry be a `GeometryCollection`, which NGSI-LD does not admit as a GeoProperty value. Such a feature produces no GeoProperty: the attribute is dropped and the run counts a warning, unless the mapping sets `geometry.convert` to `flatten` to fold the collection into one geometry. A plain `Property` with `as: "geometry"` keeps the collection as its GeoJSON object instead (see [GeoProperty](mapping.md#geoproperty)).
 
-The source geometry is ready to use as an NGSI-LD `GeoProperty`, which keeps the geometry as read without a transformation:
+The source geometry is ready to use as an NGSI-LD `GeoProperty`, which reads its value as a geometry:
 
 ~~~json5
 location: {
     type: "GeoProperty",
-    source: "{{ geometry }}",
+    value: "{{ geometry }}",
 }
 ~~~
 
-Properties remain under `properties`, so a source field called `name` is addressed as `{{ properties.name }}`. Cassiopeia does not automatically use the feature ID as the NGSI-LD entity ID. Use it explicitly in `identity.entityName` when you want that identity.
+Properties remain under `properties`, so a source field called `name` is addressed as `{{ properties.name }}`. Cassiopeia does not automatically use the feature ID as the NGSI-LD entity ID. Use it explicitly in the entity template's `id`, as in `urn:ngsi-ld:Station:{{ id }}`, when you want that identity.
 
 ### Collection members
 
@@ -1156,14 +1144,8 @@ Each reading then takes its observation time from the collection:
 
 ~~~json5
 temperature: {
-    source: "{{ properties.parameters.TL.data | first }}",
-    transformation: "float",
-    properties: {
-        observedAt: {
-            source: "{{ featureCollection.timestamps | first }}",
-            transformation: "datetime",
-        },
-    },
+    value: "{{ properties.parameters.TL.data | first }}",
+    observedAt: "{{ featureCollection.timestamps | first }}",
 }
 ~~~
 
@@ -1209,7 +1191,7 @@ KML dates a placemark with a time primitive, and Cassiopeia carries it into `pro
 
 Cassiopeia copies the values as written, trimming only surrounding whitespace, and keeps them as strings. An empty `<when>`, or a span without a non-empty bound, adds nothing. Extended data with the same name as `timeStamp` or `timeSpan` takes precedence, as it does over `name` and `description`. Only a placemark's own time primitive is read. One declared on an enclosing `Folder` or `Document` is not applied to the placemarks inside it, and the `<when>` elements of a `gx:Track` are not read.
 
-KML allows a full date and time with or without a UTC offset, a date, a year and month, or a year alone. Declare `transformation: "datetime"` on the attribute or `observedAt` that reads one. That transformation reads a date and time with a UTC offset or `Z`, such as `2026-08-03T10:00:00Z`, and reads a date alone, such as `2026-08-03`, as midnight UTC. It does not read a year alone, a year and month, or a `T`-separated date and time without an offset, such as `2026-08-03T10:00:00`. An attribute with such a value is dropped, and an `observedAt` with one is left off its attribute, and the run warns in both cases. When the source writes these shapes, map the attribute without a transformation to keep the value as a string.
+KML allows a full date and time with or without a UTC offset, a date, a year and month, or a year alone. Declare `valueType: "DateTime"` on the attribute that reads one; an `observedAt` reads one as a `DateTime` without a declaration (see [Read dates and times](mapping.md#read-dates-and-times)). The reader takes a date and time with a UTC offset or `Z`, such as `2026-08-03T10:00:00Z`, and reads a date alone, such as `2026-08-03`, as midnight UTC. It does not read a year alone, a year and month, or a `T`-separated date and time without an offset, such as `2026-08-03T10:00:00`. An attribute with such a value is dropped, and an `observedAt` with one is left off its attribute, and the run warns in both cases. When the source writes these shapes, map the attribute without a time `valueType` to keep the value as a string.
 
 ### Folders and collections
 
@@ -1418,9 +1400,10 @@ After normalization, a record carries two level fields that can be used directly
 
 ~~~json5
 pressureLevel: {
-    source: "{% if level_type == 'isobaric' %}{{ level }}{% endif %}",
-    transformation: "integer",
-}
+    // A template with tags renders text, so `as` reads the level back as a number.
+    value: "{% if level_type == 'isobaric' %}{{ level }}{% endif %}",
+    as: "integer",
+},
 ~~~
 
 The two coordinate fields can become a GeoJSON point with this mapping:
@@ -1428,29 +1411,23 @@ The two coordinate fields can become a GeoJSON point with this mapping:
 ~~~json5
 location: {
     type: "GeoProperty",
-    source: [
-        "{{ longitude }}",
-        "{{ latitude }}",
-    ],
-    transformation: "point",
-}
+    value: { type: "Point", coordinates: ["{{ longitude }}", "{{ latitude }}"] },
+},
 temperature: {
-    source: "{{ temperature }}",
-    transformation: "float",
-}
+    value: "{{ temperature }}",
+},
 ~~~
 
 A gridded product often stores wind as eastward and northward components rather than as speed and direction. When the two components share a grid, level, and time, Cassiopeia pivots them into columns in one record. The `wind_speed` and `wind_direction` template helpers can then derive the reported quantities directly:
 
 ~~~json5
 windSpeed: {
-    source: "{{ wind_speed(u=wind_u, v=wind_v) }}",
-    transformation: "float",
-}
+    value: "{{ wind_speed(u=wind_u, v=wind_v) }}",
+},
 windDirection: {
-    source: "{{ wind_direction(u=wind_u, v=wind_v) }}",
-    transformation: "integer",
-}
+    value: "{{ wind_direction(u=wind_u, v=wind_v) }}",
+    as: "integer",
+},
 ~~~
 
 Parameters measured at different vertical levels go into separate records because the level helps identify a grid slice. Two-metre temperature and ten-metre wind are therefore distinct records. Mapping them to the same entity identity, such as a code derived from the shared cell coordinates, merges their attributes into one observation. The [GRIB1 example](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/18-grib1-derived-values/example.md) works through this process from beginning to end.
@@ -1543,7 +1520,7 @@ Every coordinate whose units take the form `<unit> since <epoch>` is decoded int
 
 RFC 3339 and `xsd:dateTime` state dates in the proleptic Gregorian calendar. In the calendars of real days, `standard`, `proleptic_gregorian`, and `julian`, a time value is the real time elapsed since its epoch (CF 1.11 section 4.4.1) and names exactly one instant, which Cassiopeia writes as its Gregorian date. A `julian` date runs 13 days behind the Gregorian one from Julian 1900-03-01 to 2100-02-28, so `days since 2026-01-01` with value `0` is written as `2026-01-14T00:00:00+00:00`, and a February 29 only the Julian calendar has, such as day 1 of `days since 1900-02-28`, as `1900-03-13T00:00:00+00:00`. `standard` is the Julian calendar before 1582-10-15, so its earlier dates are converted the same way: `days since 1582-10-15` with value `-1` is `1582-10-14T00:00:00+00:00`. `proleptic_gregorian` dates, and `standard` dates from 1582-10-15 on, are written as the file states them.
 
-`noleap`, `all_leap`, and `360_day` are model calendars. Their dates name no real instant, so no conversion places them exactly, and each date keeps its label, as xarray's `convert_calendar` does: day 59 of a `noleap` 2024 is `2024-03-01T00:00:00+00:00`, where 59 days after Gregorian 2024-01-01 is February 29. A date the Gregorian calendar does not have keeps its label too: February 30 in `360_day`, and February 29 of a common year in `360_day` and `all_leap`, so day 59 of a `360_day` 2026 is `2026-02-30T00:00:00+00:00`. The record still carries such a date, so an entity name built from it still forms, but a `datetime` transformation cannot read it, so an attribute read from it is left out with an `extractor-timestamp-unreadable` warning, and an `observedAt` read from it with a `transform-observed-at-unreadable` warning. The run also reports one `ingest-dates-nonexistent` warning for each time variable holding such dates. It names the variable, the file, the calendar, and the first such date, and counts them.
+`noleap`, `all_leap`, and `360_day` are model calendars. Their dates name no real instant, so no conversion places them exactly, and each date keeps its label, as xarray's `convert_calendar` does: day 59 of a `noleap` 2024 is `2024-03-01T00:00:00+00:00`, where 59 days after Gregorian 2024-01-01 is February 29. A date the Gregorian calendar does not have keeps its label too: February 30 in `360_day`, and February 29 of a common year in `360_day` and `all_leap`, so day 59 of a `360_day` 2026 is `2026-02-30T00:00:00+00:00`. The record still carries such a date, so an identifier built from it still forms, but a `DateTime` reading cannot read it, so an attribute read from it is left out with an `extractor-timestamp-unreadable` warning, and an `observedAt` read from it with a `transform-observed-at-unreadable` warning. The run also reports one `ingest-dates-nonexistent` warning for each time variable holding such dates. It names the variable, the file, the calendar, and the first such date, and counts them.
 
 The epoch may end with a UTC designator: `Z`, `UTC`, `GMT`, or a zero offset such as `+00:00`, `+0000`, or the unsigned `0:00` the NCEI netCDF templates prescribe. The run fails when the epoch names a non-zero offset, when the `calendar` attribute names anything else (including `utc`, `tai`, and `none`, whose leap-second or calendar-free arithmetic Cassiopeia does not perform), or when the units contain non-ASCII characters. A coordinate in the time role whose units name no epoch, such as the `day as %Y%m%d.%f` CDO writes for an absolute time axis, is emitted as its raw number.
 
@@ -1591,8 +1568,8 @@ Start by looking at one profiled record, not at the original file alone. Then bu
 
 1. Identify the record boundary: row, JSON object, GeoJSON feature, placemark, XML repeated child, Shapefile feature, GeoPackage table row, grid cell, station observation, or SensorThings Thing or Observation.
 2. Locate the values in the record shape, including containers such as `properties`, `geometry`, and XML `@` or `#` fields.
-3. Decide whether the source value already has the required JSON type or needs a transformation.
-4. For geometry, select `GeoProperty`. A complete GeoJSON geometry needs no transformation; coordinates need the geometry transformation that matches the type to build.
+3. Decide whether the source value already has the required JSON type or needs a reading with `as`, or a time `valueType`.
+4. For geometry, select `GeoProperty`. A complete GeoJSON geometry is read as it is; coordinates are written into a GeoJSON geometry object of the type to build, such as `{ type: "Point", coordinates: ["{{ lon }}", "{{ lat }}"] }`.
 5. For KML folders, multi-layer Shapefiles, or multi-table GeoPackages, decide whether collection-specific mappings are needed.
 
 The [mapping guide](mapping.md) explains the mapping language in detail. The format page tells you what the source record looks like; it does not replace the mapping's responsibility to choose the target entity identity and attribute model.
