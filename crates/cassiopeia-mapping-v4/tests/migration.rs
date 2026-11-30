@@ -432,6 +432,34 @@ mod tests {
     }
 
     #[test]
+    fn a_gated_peer_s_idiomatic_id_leaves_out_the_guard_and_the_ascii_id_filter_of_its_one_reference() {
+        let document = sensor(
+            r#"{
+                owner: {
+                    type: "Relationship",
+                    source: "{{ owner_id }}",
+                    target: { entity: "Organization" },
+                    syntheticEntity: { dataModel: "Organization", identity: { entityName: "{{ owner_id }}" }, attributes: {} },
+                },
+            }"#,
+        );
+
+        let exact = migrated(&document);
+        let FindingKind::Rewritten { idiomatic: Some(idiomatic) } = exact.findings()[0].kind() else {
+            panic!("a gated peer's `id` suggests its idiomatic form");
+        };
+        assert!(idiomatic.starts_with("`urn:ngsi-ld:Organization:{{ owner_id }}`, where"), "{idiomatic}");
+        assert!(
+            idiomatic.contains("written for every record") && idiomatic.contains("`ascii_id` drops"),
+            "{idiomatic}"
+        );
+
+        let applied = migrated_as(&document, MigrationStyle::Idiomatic);
+        assert_holds(&applied, r#"owner: { id: "urn:ngsi-ld:Organization:{{ owner_id }}", type: "Organization" },"#);
+        assert_eq!(findings(&applied), [found("applied", "`owner.id`"), found("applied", "`sensor.id`")]);
+    }
+
+    #[test]
     fn a_synthetic_entity_on_a_property_is_dropped() {
         let migrated = migrated(&sensor(
             r#"{
