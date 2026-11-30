@@ -102,7 +102,7 @@ impl CompiledEntityTemplate {
             .enumerate()
             .filter_map(|(index, keyed)| {
                 let key = InstanceKey::named_by(self.keyed_declaration(keyed)?, resolver, input)?;
-                Some(RenderedInstance::new(DatasetKeyedIndex::new(index), keyed.observed_at(), key))
+                Some(RenderedInstance::new(DatasetKeyedIndex::new(index), *keyed, key))
             })
             .collect();
         RenderedObservations::new(self.observation_plan.observe(resolver, input), instances)

@@ -291,7 +291,7 @@ pub(crate) mod tests {
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::{
-        dataset_keyed_declaration::DatasetKeyedIndex,
+        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
         instance_key::InstanceKey,
         observed_template::ObservedTemplateIndex,
         rendered_observations::RenderedInstance,
@@ -331,12 +331,25 @@ pub(crate) mod tests {
     /// declaration keyed by `datasetId`, for which it names `urn:ngsi-ld:Dataset:` followed by
     /// `dataset`, ranks.
     pub(crate) fn ranked_naming(observed_at: &str, dataset: &str) -> RecordRanking {
-        let key = InstanceKey::Instance(DatasetReference::Named(DatasetId::new(&format!("urn:ngsi-ld:Dataset:{dataset}")).unwrap()));
-        RecordRanking::Ranked(Observations::of(
-            [RecordTimestamp::read(json!(observed_at))],
-            &[],
-            vec![RenderedInstance::new(DatasetKeyedIndex::new(0), ObservedTemplateIndex::new(0), key)],
-        ))
+        ranked_naming_through(observed_at, &[dataset])
+    }
+
+    /// How a record of a mapping with one `observedAt` template, rendering `observed_at`, ranks whose
+    /// first attribute is declared once for each of `datasets`, each declaration keyed by `datasetId`
+    /// and naming `urn:ngsi-ld:Dataset:` followed by its dataset.
+    pub(crate) fn ranked_naming_through(observed_at: &str, datasets: &[&str]) -> RecordRanking {
+        let instances = datasets
+            .iter()
+            .enumerate()
+            .map(|(declaration, dataset)| {
+                RenderedInstance::new(
+                    DatasetKeyedIndex::new(declaration),
+                    DatasetKeyedDeclaration::new(0, declaration, ObservedTemplateIndex::new(0)),
+                    InstanceKey::Instance(DatasetReference::Named(DatasetId::new(&format!("urn:ngsi-ld:Dataset:{dataset}")).unwrap())),
+                )
+            })
+            .collect();
+        RecordRanking::Ranked(Observations::of([RecordTimestamp::read(json!(observed_at))], &[], instances))
     }
 
     /// What a record bound for an entity whose templates read `item.code`, produced for the item at
@@ -666,6 +679,59 @@ pub(crate) mod tests {
                         vec![
                             InstanceChoice::new(keyed, RecordChoice::Observed(0)),
                             InstanceChoice::new(keyed, RecordChoice::Newest),
+                        ],
+                    )),
+                    "{id}"
+                );
+            }
+        }
+    }
+
+    /// Contract every current-state [`EntityStore`] must honour: a `datasetId` two declarations of one
+    /// attribute name is one instance (ETSI GS CIM 009 v1.9.1 clause 4.5.5), held by the record
+    /// observed last among those naming it through either declaration, through the declarations that
+    /// record names it by. Of records naming `a` and `a` at `10:00`, `b` and `a` at `11:00`, and `c`
+    /// and `c` at `12:00`, the fragment holds the `12:00` record as the record observed last, naming
+    /// `c` through both declarations, and the `11:00` record beside it for `a` through the second
+    /// declaration and `b` through the first, and the `10:00` record is released, in every order the
+    /// records can arrive in, across separate writes as well as within one batch.
+    pub(crate) fn assert_ranks_a_dataset_two_declarations_name_as_one_instance(store: &dyn EntityStore) {
+        let records = [
+            ("2026-03-01T10:00:00Z", ["a", "a"], json!({ "record": 0 })),
+            ("2026-03-01T11:00:00Z", ["b", "a"], json!({ "record": 1 })),
+            ("2026-03-01T12:00:00Z", ["c", "c"], json!({ "record": 2 })),
+        ];
+        let observation = |id: &NgsiLdUri, record: usize| {
+            let (time, datasets, data) = &records[record];
+            FragmentWrite {
+                ranking: ranked_naming_through(time, datasets),
+                ..write_at(id, at(record), data.clone())
+            }
+        };
+        let (first, second) = (DatasetKeyedIndex::new(0), DatasetKeyedIndex::new(1));
+        for order in EVERY_ORDER_OF_THREE {
+            let name = order.map(|record| record.to_string()).join("-");
+            let written: NgsiLdUri = format!("urn:ngsi-ld:WeatherForecast:written-{name}").parse().unwrap();
+            let batched: NgsiLdUri = format!("urn:ngsi-ld:WeatherForecast:batched-{name}").parse().unwrap();
+
+            for record in order {
+                store.store_fragment(observation(&written, record)).unwrap();
+            }
+            store.store_fragment_batch(order.map(|record| observation(&batched, record)).into()).unwrap();
+
+            for id in [written, batched] {
+                let units = store.assemble_entity(&id, &ReadsEverything).unwrap().units;
+                assert_eq!(*units[0][0].data, json!({ "record": 2 }), "{id}");
+                assert_eq!(
+                    units[0][0].observed.as_deref(),
+                    Some(&ObservedRecords::new(
+                        vec![KeptRecord::unbound(json!({ "record": 1 }).into())],
+                        Vec::new(),
+                        vec![
+                            InstanceChoice::new(second, RecordChoice::Observed(0)),
+                            InstanceChoice::new(first, RecordChoice::Observed(0)),
+                            InstanceChoice::new(first, RecordChoice::Newest),
+                            InstanceChoice::new(second, RecordChoice::Newest),
                         ],
                     )),
                     "{id}"

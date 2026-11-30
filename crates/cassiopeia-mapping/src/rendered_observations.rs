@@ -1,5 +1,5 @@
 use crate::{
-    dataset_keyed_declaration::DatasetKeyedIndex,
+    dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
     instance_key::InstanceKey,
     observed_template::ObservedTemplateIndex,
     template::error::TemplateError,
@@ -41,26 +41,39 @@ impl RenderedObservations {
     }
 }
 
-/// The instance one record names for a declaration keyed by `datasetId`, with the template that
-/// instance ranks by.
+/// The instance one record names for a declaration keyed by `datasetId`, with the attribute it is an
+/// instance of and the template it ranks by.
 #[derive(Debug, Clone, PartialEq, Eq, CopyGetters, Getters)]
 pub struct RenderedInstance {
-    /// The declaration.
+    /// The position of the declaration among those keyed by `datasetId`.
     #[getset(get_copy = "pub")]
     keyed: DatasetKeyedIndex,
-    /// The `observedAt` template the instance ranks by.
-    #[getset(get_copy = "pub")]
-    observed_at: ObservedTemplateIndex,
+    /// The declaration: the attribute it declares and the template its instances rank by.
+    declaration: DatasetKeyedDeclaration,
     /// The instance the record names.
     #[getset(get = "pub")]
     key: InstanceKey,
 }
 
 impl RenderedInstance {
-    /// The instance `key` the declaration `keyed` names, ranking by the template `observed_at`.
+    /// The instance `key` that `declaration`, at `keyed` among the declarations keyed by
+    /// `datasetId`, names.
     #[must_use]
-    pub const fn new(keyed: DatasetKeyedIndex, observed_at: ObservedTemplateIndex, key: InstanceKey) -> RenderedInstance {
-        RenderedInstance { keyed, observed_at, key }
+    pub const fn new(keyed: DatasetKeyedIndex, declaration: DatasetKeyedDeclaration, key: InstanceKey) -> RenderedInstance {
+        RenderedInstance { keyed, declaration, key }
+    }
+
+    /// The position of the top-level attribute the instance belongs to among the entity template's
+    /// attributes.
+    #[must_use]
+    pub fn attribute(&self) -> usize {
+        self.declaration.attribute()
+    }
+
+    /// The `observedAt` template the instance ranks by.
+    #[must_use]
+    pub fn observed_at(&self) -> ObservedTemplateIndex {
+        self.declaration.observed_at()
     }
 
     /// The instance the record names, taken out.
@@ -73,7 +86,7 @@ impl RenderedInstance {
 #[cfg(test)]
 mod tests {
     use crate::{
-        dataset_keyed_declaration::DatasetKeyedIndex,
+        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
         instance_key::InstanceKey,
         observed_template::ObservedTemplateIndex,
         rendered_observations::{RenderedInstance, RenderedObservations},
@@ -84,7 +97,11 @@ mod tests {
 
     #[test]
     fn the_parts_come_back_as_they_were_rendered() {
-        let instance = RenderedInstance::new(DatasetKeyedIndex::new(0), ObservedTemplateIndex::new(1), InstanceKey::Unwritable);
+        let instance = RenderedInstance::new(
+            DatasetKeyedIndex::new(0),
+            DatasetKeyedDeclaration::new(2, 1, ObservedTemplateIndex::new(1)),
+            InstanceKey::Unwritable,
+        );
         let observations = RenderedObservations::new(smallvec![Ok(json!("2026-03-01T11:00:00Z"))], vec![instance.clone()]);
 
         assert_eq!(observations.times().len(), 1);
@@ -93,6 +110,7 @@ mod tests {
         assert_eq!(instances, [instance]);
         assert_eq!(instances[0].keyed(), DatasetKeyedIndex::new(0));
         assert_eq!(instances[0].observed_at(), ObservedTemplateIndex::new(1));
+        assert_eq!(instances[0].attribute(), 2);
         assert_eq!(instances[0].clone().into_key(), InstanceKey::Unwritable);
     }
 }

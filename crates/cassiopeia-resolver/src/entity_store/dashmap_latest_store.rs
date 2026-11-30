@@ -217,6 +217,7 @@ mod tests {
                     assert_keeps_the_objects_of_the_records_its_rankings_hold,
                     assert_keeps_the_record_observed_last_whole_without_a_value,
                     assert_merges_scopes_per_id,
+                    assert_ranks_a_dataset_two_declarations_name_as_one_instance,
                     assert_ranks_by_instant,
                     assert_ranks_each_named_instance_on_its_own,
                     assert_ranks_each_slot_on_its_own,
@@ -274,6 +275,11 @@ mod tests {
     #[test]
     fn each_instance_a_keyed_declaration_names_keeps_the_latest_record_naming_it() {
         assert_ranks_each_named_instance_on_its_own(&DashMapLatestEntityStore::new());
+    }
+
+    #[test]
+    fn a_dataset_two_declarations_of_one_attribute_name_is_one_instance_from_the_latest_record_naming_it() {
+        assert_ranks_a_dataset_two_declarations_name_as_one_instance(&DashMapLatestEntityStore::new());
     }
 
     #[test]
