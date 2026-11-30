@@ -12,8 +12,8 @@ use std::str::FromStr;
 ///
 /// Returns [`CliError`](crate::error::CliError) when the catalog store cannot be opened or its index
 /// cannot be read.
-pub fn selectable_data_models(config: &CliConfig) -> Result<Vec<DataModel>> {
-    let store = FileSystemStore::new(&config.schemas_folder)?;
+pub fn selectable_data_models(config: &CliConfig<'_>) -> Result<Vec<DataModel>> {
+    let store = FileSystemStore::new(config.schemas_folder)?;
     let catalog = Catalog::new(store, Caching::Disabled);
     // The index holds only entity models, so this is a defensive typed conversion, not a filter.
     Ok(catalog.list()?.iter().filter_map(|id| DataModel::from_str(&id.to_string()).ok()).collect())

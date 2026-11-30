@@ -1,5 +1,6 @@
 use crate::cli::context::CliValidationError;
 use cassiopeia_cli::migrate::{MigrationSource, MigrationTarget};
+use cassiopeia_mapping_v4::migration::migration_style::MigrationStyle;
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -90,6 +91,13 @@ impl MigrateArgs {
         }
     }
 
+    /// How the command converts: with every idiomatic alternative applied when `--idiomatic` is
+    /// given, and exactly otherwise.
+    #[must_use]
+    pub const fn style(&self) -> MigrationStyle {
+        if self.idiomatic { MigrationStyle::Idiomatic } else { MigrationStyle::Exact }
+    }
+
     /// Where the command writes what it migrates.
     #[must_use]
     pub fn target(&self) -> MigrationTarget {
@@ -105,14 +113,19 @@ impl MigrateArgs {
 
 #[cfg(test)]
 mod tests {
-    use crate::cli::{Cli, Commands, mapping::MappingSubcommand};
+    use crate::cli::{
+        Cli,
+        Commands,
+        mapping::{MappingSubcommand, MigrateArgs},
+    };
     use cassiopeia_cli::migrate::{MigrationSource, MigrationTarget};
+    use cassiopeia_mapping_v4::migration::migration_style::MigrationStyle;
     use clap::Parser;
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
 
     /// The command line `cassiopeia mapping migrate <arguments>`, parsed.
-    fn parsed(arguments: &[&str]) -> Result<(MigrationSource, MigrationTarget), clap::Error> {
+    fn parsed_args(arguments: &[&str]) -> Result<MigrateArgs, clap::Error> {
         let command = ["cassiopeia", "mapping", "migrate"].iter().chain(arguments);
         let cli = Cli::try_parse_from(command)?;
         let Commands::Mapping(mapping) = cli.command else {
@@ -121,6 +134,12 @@ mod tests {
         let MappingSubcommand::Migrate(args) = mapping.command else {
             panic!("a migrate command");
         };
+        Ok(args)
+    }
+
+    /// What the command line `cassiopeia mapping migrate <arguments>` migrates, and where it writes.
+    fn parsed(arguments: &[&str]) -> Result<(MigrationSource, MigrationTarget), clap::Error> {
+        let args = parsed_args(arguments)?;
         Ok((args.source().unwrap(), args.target()))
     }
 
@@ -145,6 +164,12 @@ mod tests {
             parsed(&["--manifest", "x", "--replace", "--idiomatic"]).unwrap(),
             (MigrationSource::Manifest(PathBuf::from("x")), MigrationTarget::Replace)
         );
+    }
+
+    #[test]
+    fn the_idiomatic_flag_selects_the_idiomatic_style_and_its_absence_the_exact_one() {
+        assert_eq!(parsed_args(&["m.json5", "--idiomatic"]).unwrap().style(), MigrationStyle::Idiomatic);
+        assert_eq!(parsed_args(&["m.json5"]).unwrap().style(), MigrationStyle::Exact);
     }
 
     #[test]

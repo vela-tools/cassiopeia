@@ -38,6 +38,8 @@ pub(crate) fn build_single_relationship(
     let objects = written_objects(declared.object(), relationships.swap_remove(name.as_str())?)?;
     let meta = transform_metadata(metadata, name, None, cache, losses)?;
 
+    // The declaration answers for every entity it produces, so each attribute takes its own copy of
+    // the object types it names.
     Some(build_relationship(objects, declared.object_type().clone(), meta))
 }
 
@@ -71,6 +73,8 @@ pub(crate) fn build_list_relationship_attribute(
     }
     let meta = transform_metadata(metadata, name, None, cache, losses)?;
 
+    // The declaration answers for every entity it produces, so each attribute takes its own copy of
+    // the object types it names.
     Some(build_list_relationship(objects, object_type.cloned(), meta))
 }
 
@@ -106,6 +110,7 @@ pub(crate) fn build_multi_instance_relationship(
         })
         .collect::<Vec<NgsiLdAttribute>>();
     let instances = if renders_datasets(declarations) {
+        // The path owns its name, and is built only for a duplicate instance.
         distinct_instances(&|| AttributePath::top_level(name.clone()), instances, losses)
     } else {
         instances
@@ -149,6 +154,7 @@ pub(crate) fn build_multi_instance_list_relationship(
         })
         .collect::<Vec<NgsiLdAttribute>>();
     let instances = if renders_datasets(declarations) {
+        // The path owns its name, and is built only for a duplicate instance.
         distinct_instances(&|| AttributePath::top_level(name.clone()), instances, losses)
     } else {
         instances

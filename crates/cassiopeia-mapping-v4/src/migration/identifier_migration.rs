@@ -46,9 +46,6 @@ const SECTION_DIFFERENCE: &str =
 const ASCII_ID_DIFFERENCE: &str =
     "values holding characters `ascii_id` drops give other identifiers, and a value holding no letter or digit gives an identifier instead of none";
 
-/// Why an identifier that keeps no letter or digit is no identifier in either version.
-const NO_LETTER_CAUSE: &str = "the identifier template keeps no letter or digit once cleaned, so it names no entity for any record, in v4 as in v5";
-
 /// Why an identifier holding a comment or whitespace control is rendered whole.
 const RENDERED_CAUSE: &str = "the identifier template holds a comment or whitespace control, which a URI template cannot clean as a whole: v5 renders it whole, encoding each value instead of cleaning the identifier";
 
@@ -149,12 +146,11 @@ enum IdentifierForm {
         /// What the idiomatic form changes.
         difference: String,
     },
-    /// A form whose output differs from v4's.
+    /// A form whose output differs from v4's: an identifier holding a comment or whitespace
+    /// control, which v5 renders whole.
     Changed {
         /// The template's text.
         text: String,
-        /// How the output differs.
-        cause: &'static str,
     },
 }
 
@@ -173,9 +169,9 @@ impl IdentifierForm {
                 difference,
                 ..
             } => (idiomatic, Some(difference)),
-            IdentifierForm::Exact { text, alternative: None }
-            | IdentifierForm::Rewritten { text, idiomatic: None, .. }
-            | IdentifierForm::Changed { text, .. } => (text, None),
+            IdentifierForm::Exact { text, alternative: None } | IdentifierForm::Rewritten { text, idiomatic: None, .. } | IdentifierForm::Changed { text } => {
+                (text, None)
+            }
         }
     }
 }
@@ -227,17 +223,15 @@ fn identifier_form(prefix: &Prefix<'_>, body: &TemplateSource) -> IdentifierForm
     let pieces = match TemplateShape::of(body, TemplateNamespaces::Entities) {
         TemplateShape::Literal(literal) => {
             let clean = ascii_id(literal);
-            return if clean.is_empty() {
-                IdentifierForm::Changed {
-                    text: section_text(&start, body),
-                    cause: NO_LETTER_CAUSE,
-                }
+            // A literal keeping no letter or digit names no entity in v4 and in v5, so the filter
+            // section that cleans it to nothing writes what v4 writes. Writing the cleaned literal
+            // would name an entity v4 never named.
+            let text = if clean.is_empty() {
+                section_text(&start, body)
             } else {
-                IdentifierForm::Exact {
-                    text: format!("{start}{clean}"),
-                    alternative: None,
-                }
+                format!("{start}{clean}")
             };
+            return IdentifierForm::Exact { text, alternative: None };
         }
         TemplateShape::Reference(reference) => vec![ShapePiece::Reference(reference)],
         TemplateShape::Composite(pieces) => pieces,
@@ -257,9 +251,7 @@ fn identifier_form(prefix: &Prefix<'_>, body: &TemplateSource) -> IdentifierForm
                 difference: SECTION_DIFFERENCE.to_owned(),
             }
         }
-        Ok(UriForm::Literal(_) | UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_)) | Err(_) => {
-            IdentifierForm::Changed { text, cause: RENDERED_CAUSE }
-        }
+        Ok(UriForm::Literal(_) | UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_)) | Err(_) => IdentifierForm::Changed { text },
     }
 }
 
@@ -388,8 +380,8 @@ impl EntityMigration<'_> {
                     .rewritten(path, cause, idiomatic.map(|idiomatic| format!("`{idiomatic}`, where {difference}")));
                 text
             }
-            (IdentifierForm::Changed { text, cause }, MigrationStyle::Exact | MigrationStyle::Idiomatic) => {
-                self.log.changed(path, cause.to_owned());
+            (IdentifierForm::Changed { text }, MigrationStyle::Exact | MigrationStyle::Idiomatic) => {
+                self.log.changed(path, RENDERED_CAUSE.to_owned());
                 text
             }
         };

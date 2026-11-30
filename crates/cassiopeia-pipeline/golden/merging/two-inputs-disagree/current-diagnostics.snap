@@ -8,7 +8,7 @@ input_file: crates/cassiopeia-pipeline/golden/merging/two-inputs-disagree/manife
       "code": "resolver-records-merged",
       "occurrences": 1,
       "message": [
-        "! 2 records resolved to `urn:ngsi-ld:Station:S1` and disagreed on `capacity`; one value of each disagreeing field was kept and the others were discarded",
+        "! 2 records or `each` items resolved to `urn:ngsi-ld:Station:S1` and disagreed on `capacity`; one value of each disagreeing field was kept and the others were discarded",
         "  ├─ entity type Station",
         "  ╰─ entities    urn:ngsi-ld:Station:S1"
       ]

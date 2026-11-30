@@ -6,6 +6,7 @@ use std::{
     error::Error as StdError,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use thiserror::Error;
 
@@ -60,13 +61,13 @@ pub enum RetrieverError {
 #[derive(Clone, Debug)]
 pub struct FileRetriever {
     /// The directories local references are resolved against, tried in order.
-    roots: Vec<PathBuf>,
+    roots: Vec<Arc<Path>>,
 }
 
 impl FileRetriever {
     /// Builds a retriever that resolves references against the given directories, in order.
     #[must_use]
-    pub const fn rooted(roots: Vec<PathBuf>) -> FileRetriever {
+    pub const fn rooted(roots: Vec<Arc<Path>>) -> FileRetriever {
         FileRetriever { roots }
     }
 
@@ -102,16 +103,22 @@ impl FileRetriever {
             path: self.roots.first().map_or_else(|| PathBuf::from(relative), |root| root.join(relative)),
         })?;
 
-        let mut content = fs::read(&file_path).map_err(|source| IoError::FileOperation {
-            source,
-            path: file_path.clone(),
-            action: IoAction::Read,
-        })?;
+        let mut content = match fs::read(&file_path) {
+            Ok(content) => content,
+            Err(source) => {
+                return Err(IoError::FileOperation {
+                    source,
+                    path: file_path,
+                    action: IoAction::Read,
+                }
+                .into());
+            }
+        };
 
-        let mut schema: Value = from_slice(&mut content).map_err(|source| RetrieverError::Parse {
-            source,
-            path: file_path.clone(),
-        })?;
+        let mut schema: Value = match from_slice(&mut content) {
+            Ok(schema) => schema,
+            Err(source) => return Err(RetrieverError::Parse { source, path: file_path }),
+        };
 
         if schema.is_null() {
             return Err(RetrieverError::SchemaFileIsNull { path: file_path });
@@ -179,7 +186,7 @@ mod tests {
     use jsonschema::{Retrieve, Uri};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use std::fs;
+    use std::{fs, sync::Arc};
     use tempfile::TempDir;
 
     #[test]
@@ -187,7 +194,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::create_dir_all(directory.path().join("nested")).unwrap();
         fs::write(directory.path().join("nested/schema.json"), r#"{"title": "nested"}"#).unwrap();
-        let retriever = FileRetriever::rooted(vec![directory.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(directory.path())]);
 
         let schema = retriever.retrieve_local("nested/schema.json").unwrap();
 
@@ -198,7 +205,7 @@ mod tests {
     fn a_nested_reference_that_is_missing_falls_back_to_the_bare_filename() {
         let directory = TempDir::new().unwrap();
         fs::write(directory.path().join("schema.json"), r#"{"title": "root"}"#).unwrap();
-        let retriever = FileRetriever::rooted(vec![directory.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(directory.path())]);
 
         let schema = retriever.retrieve_local("some/where/schema.json").unwrap();
 
@@ -212,7 +219,7 @@ mod tests {
         let first = TempDir::new().unwrap();
         let second = TempDir::new().unwrap();
         fs::write(second.path().join("defs.json"), r#"{"title": "shared"}"#).unwrap();
-        let retriever = FileRetriever::rooted(vec![first.path().to_path_buf(), second.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(first.path()), Arc::from(second.path())]);
 
         let schema = retriever.retrieve_local("defs.json").unwrap();
 
@@ -226,7 +233,7 @@ mod tests {
         let second = TempDir::new().unwrap();
         fs::write(first.path().join("defs.json"), r#"{"title": "first"}"#).unwrap();
         fs::write(second.path().join("defs.json"), r#"{"title": "second"}"#).unwrap();
-        let retriever = FileRetriever::rooted(vec![first.path().to_path_buf(), second.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(first.path()), Arc::from(second.path())]);
 
         let schema = retriever.retrieve_local("defs.json").unwrap();
 
@@ -238,7 +245,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::create_dir_all(directory.path().join("dataModel.Weather")).unwrap();
         fs::write(directory.path().join("dataModel.Weather/weather-schema.json"), r#"{"title": "weather"}"#).unwrap();
-        let retriever = FileRetriever::rooted(vec![directory.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(directory.path())]);
         let uri = Uri::parse("https://smart-data-models.github.io/dataModel.Weather/weather-schema.json".to_string()).unwrap();
 
         let schema = retriever.retrieve(&uri).unwrap();
@@ -249,7 +256,7 @@ mod tests {
     #[test]
     fn an_unknown_external_reference_falls_back_to_an_empty_schema() {
         let directory = TempDir::new().unwrap();
-        let retriever = FileRetriever::rooted(vec![directory.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(directory.path())]);
         let uri = Uri::parse("https://example.org/whatever.json".to_string()).unwrap();
 
         assert_eq!(retriever.retrieve(&uri).unwrap(), json!({}));
@@ -258,7 +265,7 @@ mod tests {
     #[test]
     fn a_missing_reference_is_reported_as_missing() {
         let directory = TempDir::new().unwrap();
-        let retriever = FileRetriever::rooted(vec![directory.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(directory.path())]);
 
         let error = retriever.retrieve_local("absent.json").unwrap_err();
 
@@ -269,7 +276,7 @@ mod tests {
     fn a_null_local_schema_is_reported_as_null() {
         let directory = TempDir::new().unwrap();
         fs::write(directory.path().join("null.json"), "null").unwrap();
-        let retriever = FileRetriever::rooted(vec![directory.path().to_path_buf()]);
+        let retriever = FileRetriever::rooted(vec![Arc::from(directory.path())]);
 
         let error = retriever.retrieve_local("null.json").unwrap_err();
 

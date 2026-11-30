@@ -92,7 +92,7 @@ fn assert_reports_the_merge(outcome: &RunOutcome, records: u64) {
         .map(|merge| (merge.headline.as_str(), merge.occurrences))
         .collect();
     let headline = format!(
-        "{records} records resolved to `urn:ngsi-ld:Station:S1` and disagreed on `capacity`; one value of each disagreeing field was kept and the others were discarded"
+        "{records} records or `each` items resolved to `urn:ngsi-ld:Station:S1` and disagreed on `capacity`; one value of each disagreeing field was kept and the others were discarded"
     );
     assert_eq!(merges, [(headline.as_str(), 1)]);
 }

@@ -64,7 +64,7 @@ Every construct converts exactly unless its row says otherwise.
 | `dataModel: "dataModel.Weather/WeatherObserved"` | `dataModel: "dataModel.Weather/WeatherObserved"`, with `type` left out, since v5 reads the model's type. |
 | `dataModel: "WeatherObserved"` | `type: "WeatherObserved"`. |
 | A qualified `dataModel` of a repository not named `dataModel.<Subject>`, such as `acme.Sensors/Thing` | `type: "Thing"`, with no `dataModel`, `changed`: Smart Data Models names every repository it publishes `dataModel.<Subject>`, so v5 refuses another, and the entities are checked against `Thing.json` at the schemas folder root, where v4 looked for `acme.Sensors/Thing.json`. |
-| A name that is no label | Each character other than an ASCII letter, a digit or `_` written as `_`, and an `e` put first when it starts with no letter: `ex:hasOwner` gives `ex_hasOwner`, `2nd` gives `e2nd`. |
+| A name that is no label | Transliterated to ASCII, then each character other than an ASCII letter, a digit or `_` written as `_`: `ex:hasOwner` gives `ex_hasOwner`, `čas` gives `cas`, and the type `Čas`, whose label has its first letter lowercased, gives `cas`. An `e` is put first on the rare name whose transliteration does not start with a letter. |
 | A label that collides | The first entity template keeps it, and the others take `_2`, `_3`, and so on. |
 
 ### Templates
@@ -82,7 +82,7 @@ An entity's `entityName` and a relationship's object convert by what the templat
 | v4 template | v5 `id` |
 | --- | --- |
 | Literal text, such as `Owner 1` | Cleaned now: `urn:ngsi-ld:T:Owner1`. |
-| Literal text that keeps no letter or digit, such as `--` | The filter section, which still names no entity for any record. `changed`, since v4 skipped every record. |
+| Literal text that keeps no letter or digit, such as `--` | The filter section, which still names no entity for any record, as in v4. Not listed, since the output does not differ. |
 | One plain reference, among literal text that keeps no letter or digit | `urn:ngsi-ld:T:{{ station_id \| ascii_id }}`, the literal text kept as cleaned: `-{{ x }}` gives `urn:ngsi-ld:T:-{{ x \| ascii_id }}`, and `.{{ x }}` gives `urn:ngsi-ld:T:{{ x \| ascii_id }}`. Its idiomatic alternative leaves out the `ascii_id`. |
 | Any other template | `urn:ngsi-ld:T:{% filter ascii_id %}Station-{{ station_id \| safe }}{% endfilter %}`, every expression marked `safe`, `rewritten`. The idiomatic form `urn:ngsi-ld:T:Station-{{ station_id }}` encodes each value instead of cleaning the whole. |
 | A template holding a comment or whitespace control | The filter section, which v5 renders whole, encoding each value: `changed`. |
@@ -125,7 +125,7 @@ An entity's `entityName` and a relationship's object convert by what the templat
 | `mappings` left with no member, such as one of relationships alone, or a `languageMap` left with no entry | Left out, `dropped`, on every type, since v4 builds no value from an object with no member or a map with no entry. |
 | `instances` | An array of declarations, each with the shared keys copied and the instance's own entries winning. |
 | A declaration whose `datasetId` is a template and which has an `observedAt` of its own, written once or as an `instances` entry | `changed`, naming the attribute: in current-state output v4 keeps one instance per declaration, while v5 keeps one per `datasetId` the records of an entity render. |
-| Several default instances, or two of one literal `datasetId` | The first kept, the others left out, `changed`, since v5 refuses them. |
+| Several default instances, or two of one literal `datasetId` | The first kept, each further one left out, `changed` at its own path, such as `sensor.forecast[3]`, since v5 refuses them. |
 | An attribute named `each` or `dataModel` | Left out, `changed`, since v5 reads the key as a member of the entity template. |
 | `location`, `observationSpace` or `operationSpace` that is no `GeoProperty` | Left out, `changed`, since v5 requires a `GeoProperty` there. |
 | A sub-attribute named as a member or directive, such as `as`, `value` or `geometry` | Left out, `changed`. |

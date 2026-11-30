@@ -5,7 +5,9 @@ use strum::{Display, EnumCount, EnumIter};
 #[strum(serialize_all = "kebab-case")]
 pub enum ResolverCode {
     /// Several records of one mapping resolved to the same entity id and disagreed on a field, so
-    /// merging them into one entity kept one value and discarded the others.
+    /// merging them into one entity kept one value and discarded the others. Each item of an `each`
+    /// counts as a record of its own, so several items of one record that resolve to one id count
+    /// as several.
     RecordsMerged,
     /// Entity templates of different types or data models gave the same entity id, so the entity is
     /// written as one entity of every type they declare, following every model they name (ETSI GS

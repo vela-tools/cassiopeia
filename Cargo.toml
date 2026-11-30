@@ -26,6 +26,7 @@ cassiopeia-configuration.workspace = true
 cassiopeia-diagnostic.workspace = true
 cassiopeia-directories.workspace = true
 cassiopeia-manifest.workspace = true
+cassiopeia-mapping-v4.workspace = true
 cassiopeia-pipeline.workspace = true
 cassiopeia-reporter.workspace = true
 cassiopeia-sensorthings.workspace = true

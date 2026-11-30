@@ -21,7 +21,7 @@ use cassiopeia_resolver::{
 fn headline(merged: &MergedType) -> String {
     let exemplar = &merged.exemplar;
     let first = format!(
-        "{} records resolved to `{}` and disagreed on `{}`; one value of each disagreeing field was kept and the others were discarded",
+        "{} records or `each` items resolved to `{}` and disagreed on `{}`; one value of each disagreeing field was kept and the others were discarded",
         exemplar.records, exemplar.id, exemplar.field
     );
     match merged.ids.get() - 1 {
@@ -105,7 +105,7 @@ mod tests {
         assert_eq!(reported[0].code.to_string(), "resolver-records-merged");
         assert_eq!(
             reported[0].headline,
-            "12 records resolved to `urn:ngsi-ld:WeatherStation:WeatherStation` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded"
+            "12 records or `each` items resolved to `urn:ngsi-ld:WeatherStation:WeatherStation` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded"
         );
         assert_eq!(reported[0].occurrences, 1);
     }
@@ -127,7 +127,7 @@ mod tests {
         assert_eq!(reported[0].occurrences, 10_001);
         assert_eq!(
             reported[0].headline,
-            "5 records resolved to `urn:ngsi-ld:Station:busiest` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded; the records of 10000 more `Station` entities disagreed too"
+            "5 records or `each` items resolved to `urn:ngsi-ld:Station:busiest` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded; the records of 10000 more `Station` entities disagreed too"
         );
     }
 
@@ -142,7 +142,7 @@ mod tests {
 
         assert_eq!(
             sink.diagnostics()[0].headline,
-            "3 records resolved to `urn:ngsi-ld:Station:b` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded; the records of 1 more `Station` entity disagreed too"
+            "3 records or `each` items resolved to `urn:ngsi-ld:Station:b` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded; the records of 1 more `Station` entity disagreed too"
         );
     }
 
@@ -160,8 +160,8 @@ mod tests {
         assert_eq!(
             headlines,
             [
-                "3 records resolved to `urn:ngsi-ld:BikeRentalShop:b` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
-                "2 records resolved to `urn:ngsi-ld:WeatherStation:w` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
+                "3 records or `each` items resolved to `urn:ngsi-ld:BikeRentalShop:b` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
+                "2 records or `each` items resolved to `urn:ngsi-ld:WeatherStation:w` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
             ]
         );
     }

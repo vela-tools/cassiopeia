@@ -1,4 +1,4 @@
-use crate::document::invalid_entity_label::InvalidEntityLabel;
+use crate::{document::invalid_entity_label::InvalidEntityLabel, transliteration::transliterated};
 use cassiopeia_diagnostic::entity_template_name::EntityTemplateName;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use derive_more::Display;
@@ -29,12 +29,13 @@ impl EntityLabel {
         }
     }
 
-    /// The label `text` is spelled as: every character outside the label grammar written as `_`,
-    /// and an `e` put first when it starts with no ASCII letter, so a name, such as an attribute's,
-    /// becomes the label of the entity template named after it.
+    /// The label `text` is spelled as: transliterated to ASCII (see [`transliterated`]), every
+    /// character outside the label grammar written as `_`, and an `e` put first when the result
+    /// starts with no ASCII letter, so a name, such as an attribute's, becomes the label of the
+    /// entity template named after it, and `čas` gives `cas`.
     #[must_use]
     pub fn spelled_from(text: &str) -> EntityLabel {
-        let spelled: String = text
+        let spelled: String = transliterated(text)
             .chars()
             .map(|character| {
                 if character.is_ascii_alphanumeric() || character == '_' {
@@ -108,9 +109,10 @@ mod tests {
     #[test]
     fn a_name_is_spelled_as_a_label_in_the_label_grammar() {
         assert_eq!(EntityLabel::spelled_from("owner").as_str(), "owner");
-        assert_eq!(EntityLabel::spelled_from("ex:hasŽival").as_str(), "ex_has_ival");
+        assert_eq!(EntityLabel::spelled_from("ex:hasŽival").as_str(), "ex_hasZival");
         assert_eq!(EntityLabel::spelled_from("2nd").as_str(), "e2nd");
-        assert_eq!(EntityLabel::spelled_from("Živa").as_str(), "e_iva");
+        assert_eq!(EntityLabel::spelled_from("Živa").as_str(), "Ziva");
+        assert_eq!(EntityLabel::spelled_from("čas").as_str(), "cas");
         for text in ["ex:hasŽival", "2nd", "Živa", ""] {
             assert!(EntityLabel::new(EntityLabel::spelled_from(text).as_str()).is_ok(), "{text}");
         }
@@ -118,7 +120,13 @@ mod tests {
 
     #[test]
     fn the_label_of_a_type_is_the_type_with_its_first_letter_lowercased() {
-        for (entity_type, label) in [("WeatherObserved", "weatherObserved"), ("ExoPlanet", "exoPlanet"), ("ex:Device", "ex_Device")] {
+        for (entity_type, label) in [
+            ("WeatherObserved", "weatherObserved"),
+            ("ExoPlanet", "exoPlanet"),
+            ("ex:Device", "ex_Device"),
+            ("Čas", "cas"),
+            ("Štacija", "stacija"),
+        ] {
             assert_eq!(EntityLabel::of_type(&NameBuf::new(entity_type).unwrap()).as_str(), label, "{entity_type}");
         }
     }

@@ -162,14 +162,14 @@ mod tests {
     }
 
     #[test]
-    fn a_literal_is_cleaned_now_and_one_keeping_no_letter_or_digit_is_changed() {
+    fn a_literal_is_cleaned_now_and_one_keeping_no_letter_or_digit_keeps_its_filter_section_with_no_finding() {
         let literal = migrated(&named("Owner 1"));
         assert_holds(&literal, r#"id: "urn:ngsi-ld:T:Owner1""#);
         assert_eq!(findings(&literal), []);
 
         let placeholder = migrated(&named("--"));
         assert_holds(&placeholder, r#"id: "urn:ngsi-ld:T:{% filter ascii_id %}--{% endfilter %}""#);
-        assert_eq!(findings(&placeholder), [found("changed", "`t.id`")]);
+        assert_eq!(findings(&placeholder), []);
     }
 
     #[test]
@@ -324,6 +324,33 @@ mod tests {
             r#"{ value: "{{ b }}", as: "number", datasetId: "urn:ngsi-ld:Dataset:b", observedAt: "{{ tc }}", unitCode: "CEL" },"#,
         );
         assert_eq!(findings(&migrated), []);
+    }
+
+    #[test]
+    fn each_further_default_instance_and_repeated_dataset_id_is_listed_at_its_own_instance() {
+        let migrated = migrated(&sensor(
+            r#"{
+                forecast: {
+                    transformation: "float",
+                    instances: [
+                        { source: "{{ a }}" },
+                        { source: "{{ b }}" },
+                        { source: "{{ c }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:x" } } },
+                        { source: "{{ d }}", properties: { datasetId: { source: "urn:ngsi-ld:Dataset:x" } } },
+                        { source: "{{ e }}" },
+                    ],
+                },
+            }"#,
+        ));
+
+        assert_eq!(
+            findings(&migrated),
+            [
+                found("changed", "`sensor.forecast[2]`"),
+                found("changed", "`sensor.forecast[4]`"),
+                found("changed", "`sensor.forecast[5]`"),
+            ]
+        );
     }
 
     #[test]

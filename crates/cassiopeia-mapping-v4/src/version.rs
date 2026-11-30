@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use strum::Display;
 
-/// The mapping document format version, declared by every mapping's `version` field.
+/// The mapping document format version a v4 document declares in its `version` field.
 ///
-/// Only the current version is accepted. A document declaring an unsupported version fails to
-/// deserialize rather than being read on a best-effort basis, so a mapping can never be silently
-/// interpreted under semantics it did not declare.
+/// Only `v4` is accepted here. A document declaring any other version fails to deserialize rather
+/// than being read on a best-effort basis, so a mapping can never be silently interpreted under
+/// semantics it did not declare. Later versions are read by their own crates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -20,12 +20,12 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn the_current_version_deserializes_from_its_lowercase_token() {
+    fn the_v4_version_deserializes_from_its_lowercase_token() {
         assert_eq!(serde_json::from_str::<Version>(r#""v4""#).unwrap(), Version::V4);
     }
 
     #[test]
-    fn the_current_version_serializes_to_its_lowercase_token() {
+    fn the_v4_version_serializes_to_its_lowercase_token() {
         assert_eq!(serde_json::to_string(&Version::V4).unwrap(), r#""v4""#);
     }
 
@@ -35,7 +35,7 @@ mod tests {
     }
 
     #[test]
-    fn a_superseded_version_is_rejected() {
+    fn a_version_other_than_v4_is_rejected() {
         assert!(serde_json::from_str::<Version>(r#""v3""#).is_err());
     }
 }

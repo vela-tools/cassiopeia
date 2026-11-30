@@ -49,7 +49,7 @@ pub struct SchemaValidator {
     /// Schema files found not to exist, so their absence is not re-checked on disk.
     missing_schemas: Arc<DashMap<PathBuf, (), RandomState>>,
     /// Directory holding the JSON Schema files.
-    schemas_folder: PathBuf,
+    schemas_folder: Arc<Path>,
     /// The explicit schema file for each entity type that requested a custom one.
     custom_schemas: HashMap<EntityTypes, PathBuf>,
     /// The NGSI-LD representation entities are serialized in before validation.
@@ -63,7 +63,7 @@ impl SchemaValidator {
         SchemaValidator {
             validators: Arc::new(DashMap::with_hasher(RandomState::default())),
             missing_schemas: Arc::new(DashMap::with_hasher(RandomState::default())),
-            schemas_folder: config.schemas_folder,
+            schemas_folder: Arc::from(config.schemas_folder),
             custom_schemas: config.custom_schemas,
             representation: config.representation,
         }
@@ -72,12 +72,12 @@ impl SchemaValidator {
     /// The ordered `$ref` resolution roots for an explicit custom schema: its own directory first, so
     /// a schema can reference a sibling definition file, then the shared schemas folder for common or
     /// Smart Data Model references.
-    fn explicit_roots(&self, schema_path: &Path) -> Vec<PathBuf> {
+    fn explicit_roots(&self, schema_path: &Path) -> Vec<Arc<Path>> {
         let mut roots = Vec::with_capacity(2);
         if let Some(parent) = schema_path.parent() {
-            roots.push(parent.to_path_buf());
+            roots.push(Arc::from(parent));
         }
-        roots.push(self.schemas_folder.clone());
+        roots.push(Arc::clone(&self.schemas_folder));
         roots
     }
 
@@ -131,7 +131,7 @@ impl SchemaValidator {
                     self.missing_schemas.insert(path.clone(), ());
                     return Ok(None);
                 }
-                vec![self.schemas_folder.clone()]
+                vec![Arc::clone(&self.schemas_folder)]
             }
         };
 
@@ -177,6 +177,7 @@ impl SchemaValidator {
 
         let entity_value = entity.to_json(self.representation).map_err(|source| ValidatorError::SerializeEntity {
             source,
+            // The error owns its context after the borrowed entity is released.
             entity_type: entity.entity_type.clone(),
         })?;
         let mut check = EntityCheck::new(entity, &entity_value);
@@ -297,7 +298,7 @@ mod tests {
     fn following(entity_type: &str, id: &str, models: &[&str], members: &[&str]) -> NgsiLdEntity {
         let mut followed = entity(entity_type, id);
         followed.typings = Typings::of(Arc::new(Typing::new(
-            followed.entity_type.clone(),
+            NameBuf::new(entity_type).unwrap().into(),
             DataModels::from(Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect()).unwrap()),
         )));
         for member in members {
@@ -519,9 +520,11 @@ mod tests {
         model_schema(&directory, "dataModel.Building/Building", "height");
         let custom = directory.path().join("own.schema.json");
         fs::write(&custom, r#"{"type": "object", "required": ["owner"]}"#).unwrap();
+        let schema = custom.display().to_string();
+        let entry_schema = custom.display().to_string();
         let validator = validator_with_custom_schemas(
             directory.path().to_path_buf(),
-            HashMap::from([(EntityTypes::from(NameBuf::new("Building").unwrap()), custom.clone())]),
+            HashMap::from([(EntityTypes::from(NameBuf::new("Building").unwrap()), custom)]),
         );
 
         let outcome = validator
@@ -532,8 +535,7 @@ mod tests {
             )
             .unwrap();
 
-        let path = custom.display().to_string();
-        assert_eq!(checked(outcome), [(path.clone(), SchemaVerdict::Nonconformant, Some(path))]);
+        assert_eq!(checked(outcome), [(schema, SchemaVerdict::Nonconformant, Some(entry_schema))]);
     }
 
     #[test]

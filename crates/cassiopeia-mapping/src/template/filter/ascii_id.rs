@@ -1,7 +1,5 @@
-use crate::template::printed_text::printed_text;
-use deunicode::deunicode;
+use crate::{template::printed_text::printed_text, transliteration::transliterated};
 use serde_json::Value as JsonValue;
-use unicode_normalization::UnicodeNormalization;
 
 /// Builds the byte-classification table: `true` for every byte in `[A-Za-z0-9_-]`.
 const fn build_allowed_table() -> [bool; 256] {
@@ -28,11 +26,11 @@ const ALLOWED_BYTE: [bool; 256] = build_allowed_table();
 /// The identifier segment `text` cleans to, the rule of the `ascii_id` filter and of the segment
 /// after the type in the `urn:ngsi-ld:<Type>:<id>` an identity mints.
 ///
-/// Only `[A-Za-z0-9_-]` is kept. Text that is not all ASCII is transliterated with `deunicode` and
-/// NFC-normalized before the same characters are kept, so `München Hbf` gives `MunchenHbf`. Text
-/// with no letter or digit left gives empty text: a placeholder such as `-` or `—` (transliterated
-/// to `--`) names no record, and keeping it would merge every record that carries it into one
-/// entity.
+/// Only `[A-Za-z0-9_-]` is kept. Text that is not all ASCII is transliterated (see
+/// [`transliterated`]) before the same characters are kept, so `München Hbf` gives `MunchenHbf`.
+/// Text with no letter or digit left gives empty text: a placeholder such as `-` or `—`
+/// (transliterated to `--`) names no record, and keeping it would merge every record that carries
+/// it into one entity.
 #[must_use]
 pub fn ascii_id(text: &str) -> String {
     let cleaned = kept_characters(text);
@@ -44,9 +42,9 @@ pub fn ascii_id(text: &str) -> String {
 /// cleaned as a whole, such as `-` in `-{{ x }}`, whose letters and digits only the reference can
 /// give.
 ///
-/// Only `[A-Za-z0-9_-]` is kept. All-ASCII text takes a fast path that skips transliteration and
-/// Unicode normalization entirely, and is returned untouched when it is already clean; any other
-/// text is transliterated with `deunicode` and NFC-normalized first.
+/// Only `[A-Za-z0-9_-]` is kept. All-ASCII text takes a fast path that skips transliteration
+/// entirely, and is returned untouched when it is already clean; any other text is transliterated
+/// first (see [`transliterated`]).
 #[must_use]
 pub fn kept_characters(text: &str) -> String {
     if text.is_ascii() {
@@ -56,8 +54,8 @@ pub fn kept_characters(text: &str) -> String {
         return text.bytes().filter(|&byte| ALLOWED_BYTE[byte as usize]).map(char::from).collect();
     }
 
-    deunicode(text)
-        .nfc()
+    transliterated(text)
+        .chars()
         .filter(|character| character.is_alphanumeric() || *character == '-' || *character == '_')
         .collect()
 }
