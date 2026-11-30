@@ -1,21 +1,16 @@
-use crate::{document::entity_label::EntityLabel, template_site::TemplateSite};
+use crate::{declaration_root::DeclarationRoot, document::entity_label::EntityLabel, template_site::TemplateSite};
 use std::{
     fmt::{Display, Formatter, Result as FmtResult},
     path::Path,
     sync::Arc,
 };
 
-/// Where a template is declared: the mapping document, the entity template of a mapping format v5
-/// document, and the site within it.
+/// Where a template is declared: the mapping document and entity template it belongs to, and the
+/// site within it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateLocation {
-    /// The mapping document holding the template.
-    pub document: Arc<Path>,
-    /// The entity template the site is in, for a mapping format v5 document, which names every
-    /// declaration by the label of its entity template, so two entity templates declaring an
-    /// attribute of one name are told apart. Shared, since every location of one entity template
-    /// names it.
-    pub entity: Option<Arc<EntityLabel>>,
+    /// The document and entity template holding the template.
+    pub root: DeclarationRoot,
     /// The site within the document, or within its entity template.
     pub site: TemplateSite,
 }
@@ -24,15 +19,17 @@ impl TemplateLocation {
     /// The site `site` of the document at `document`, which holds one entity template.
     #[must_use]
     pub const fn new(document: Arc<Path>, site: TemplateSite) -> TemplateLocation {
-        TemplateLocation { document, entity: None, site }
+        TemplateLocation {
+            root: DeclarationRoot::new(document, None),
+            site,
+        }
     }
 
     /// The site `site` of the entity template `entity` of the document at `document`.
     #[must_use]
     pub const fn in_entity(document: Arc<Path>, entity: Arc<EntityLabel>, site: TemplateSite) -> TemplateLocation {
         TemplateLocation {
-            document,
-            entity: Some(entity),
+            root: DeclarationRoot::new(document, Some(entity)),
             site,
         }
     }
@@ -42,20 +39,24 @@ impl TemplateLocation {
 // for an optional field.
 impl Display for TemplateLocation {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        match (&self.entity, &self.site) {
+        match (&self.root.entity, &self.site) {
             (None, site) => write!(formatter, "{site}")?,
-            (Some(entity), TemplateSite::Attribute(path)) => write!(formatter, "attribute `{entity}.{path}`")?,
+            (Some(_), TemplateSite::Attribute(path)) => {
+                formatter.write_str("attribute ")?;
+                self.root.write_named(formatter, path)?;
+            }
             (
-                Some(entity),
+                Some(_),
                 site @ (TemplateSite::EntityName
                 | TemplateSite::Id
                 | TemplateSite::Scope
                 | TemplateSite::ExpiresAt
                 | TemplateSite::Each
                 | TemplateSite::ObservedAt),
-            ) => write!(formatter, "`{entity}.{site}`")?,
+            ) => self.root.write_named(formatter, site)?,
         }
-        write!(formatter, " template in the mapping document at '{}'", self.document.display())
+        formatter.write_str(" template in ")?;
+        self.root.write_document(formatter)
     }
 }
 

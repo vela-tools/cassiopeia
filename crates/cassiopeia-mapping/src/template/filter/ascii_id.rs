@@ -1,4 +1,4 @@
-use crate::template::resolver::printed_text;
+use crate::template::printed_text::printed_text;
 use deunicode::deunicode;
 use serde_json::Value as JsonValue;
 use unicode_normalization::UnicodeNormalization;

@@ -6,7 +6,7 @@ use crate::{
     ignored_key::{IgnoredKey, IgnoredKeyKind, IneffectiveKey},
 };
 use cassiopeia_mapping::{
-    document::{template_form::Written, value_declaration::ValueDeclaration},
+    document::{structured_value::StructuredValue, template_form::Written, value_declaration::ValueDeclaration},
     template::TemplateSource,
 };
 
@@ -27,5 +27,5 @@ pub(crate) fn without_effect(site: &str, key: IneffectiveKey) -> (String, Ignore
 
 /// The value one template `text` reads.
 pub(crate) fn template(text: &str) -> ValueDeclaration<Written> {
-    ValueDeclaration::Template(TemplateSource::new(text))
+    ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new(text)))
 }

@@ -4,6 +4,7 @@ mod compilation_fixture;
 pub mod compiled;
 pub mod conversion;
 pub mod dataset_keyed_declaration;
+pub mod declaration_root;
 pub mod declaration_site;
 pub mod declaration_trail;
 pub mod document;

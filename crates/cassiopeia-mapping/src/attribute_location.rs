@@ -1,51 +1,43 @@
-use crate::document::entity_label::EntityLabel;
+use crate::declaration_root::DeclarationRoot;
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
-use std::{
-    fmt::{Display, Formatter, Result as FmtResult},
-    path::Path,
-    sync::Arc,
-};
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
-/// Where an attribute is declared: the mapping document, the entity template of a mapping format v5
-/// document, and the attribute's path from its top-level attribute down.
+/// Where an attribute is declared: the mapping document and entity template it belongs to, and the
+/// attribute's path from its top-level attribute down.
 ///
 /// A check that runs once the run knows the `@context`, after the document has loaded, names the
 /// attribute it refuses by this, as a refusal while the document loads names the declaration and
 /// the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttributeLocation {
-    /// The mapping document declaring the attribute.
-    pub document: Arc<Path>,
-    /// The entity template declaring it, for a mapping format v5 document, which names every
-    /// declaration by the label of its entity template.
-    pub entity: Option<EntityLabel>,
+    /// The document and entity template declaring the attribute.
+    pub root: DeclarationRoot,
     /// The attribute, from its top-level attribute down.
     pub attribute: AttributePath,
 }
 
-// Manual because the attribute is written beneath the label of its entity template only when there is
-// one, which no derive writes for an optional field.
+// Manual because the attribute is written beneath its root, which no derive writes.
 impl Display for AttributeLocation {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        match &self.entity {
-            Some(entity) => write!(formatter, "`{entity}.{}`", self.attribute)?,
-            None => write!(formatter, "`{}`", self.attribute)?,
-        }
-        write!(formatter, " in the mapping document at '{}'", self.document.display())
+        self.root.write_named(formatter, &self.attribute)?;
+        formatter.write_str(" in ")?;
+        self.root.write_document(formatter)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{attribute_location::AttributeLocation, document::entity_label::EntityLabel};
+    use crate::{attribute_location::AttributeLocation, declaration_root::DeclarationRoot, document::entity_label::EntityLabel};
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
     use std::{path::Path, sync::Arc};
 
     fn due(entity: Option<&str>) -> AttributeLocation {
         AttributeLocation {
-            document: Arc::from(Path::new("stations.json5")),
-            entity: entity.map(|label| EntityLabel::new(label).unwrap()),
+            root: DeclarationRoot::new(
+                Arc::from(Path::new("stations.json5")),
+                entity.map(|label| Arc::new(EntityLabel::new(label).unwrap())),
+            ),
             attribute: AttributePath::new(NameBuf::new("due").unwrap(), vec![NameBuf::new("accuracy").unwrap()], Vec::new()),
         }
     }

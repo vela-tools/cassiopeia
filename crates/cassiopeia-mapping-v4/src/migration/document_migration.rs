@@ -37,6 +37,7 @@ use cassiopeia_mapping::{
 use cassiopeia_mapping_v5::entity_keys::{ENTITY_MEMBERS, GEO_PROPERTIES};
 use cassiopeia_ngsi_ld::{data_models::DataModels, entity::attribute::NgsiLdAttributeKind};
 use indexmap::IndexMap;
+use vec1::Vec1;
 
 /// Why a synthetic entity reading `observedAt` changes.
 const RANKED_CAUSE: &str = "v4 never ranks the records of a synthetic entity by `observedAt`, while v5 ranks those of every entity template";
@@ -61,6 +62,10 @@ const UNPRODUCED_CAUSE: &str =
 
 /// Why a relationship of a synthetic entity is left out.
 const INERT_CAUSE: &str = "a relationship of a synthetic entity links nothing, since v4 builds no object for it";
+
+/// Why a data model of a repository Smart Data Models does not publish is left out, after the
+/// model it names.
+const UNPUBLISHED_REPOSITORY_CAUSE: &str = "is of a repository not named `dataModel.<Subject>`, as Smart Data Models names every repository it publishes, which v5 refuses, so the entity template declares its type alone: its entities are checked against the schema named after the type at the schemas folder root, where v4 looked under the repository";
 
 /// The v5 form of the lowered v4 document `lowered`, listing what the conversion finds in `log`;
 /// `mapping` is the v4 document it is lowered from.
@@ -126,6 +131,7 @@ fn migrate_entity(
         .as_ref()
         .map(|scope| ScopeDeclaration::new(scope.templates().mapped_ref(|template| migration.templates.template(template))));
     let expires_at = template.expires_at().as_ref().map(|expires_at| migration.templates.template(expires_at));
+    let data_models = published_models(&path.key("dataModel"), template.data_models(), migration.log);
     if template.declarer().is_some() && template.attributes().values().any(observes) {
         migration.log.changed(path, RANKED_CAUSE.to_owned());
     }
@@ -176,12 +182,27 @@ fn migrate_entity(
     Ok(EntityTemplate::builder()
         .id(id)
         .entity_type(template.entity_type().clone())
-        .data_models(template.data_models().clone())
+        .data_models(data_models)
         .scope(scope)
         .expires_at(expires_at)
         .each(each)
         .attributes(migrated)
         .build())
+}
+
+/// The data models of `models` v5 reads at `path`: those of a repository Smart Data Models publishes,
+/// each other one left out and listed as changed.
+fn published_models(path: &DeclarationPath, models: &DataModels, log: &mut MigrationLog) -> DataModels {
+    let mut published = Vec::with_capacity(models.iter().len());
+    for model in models {
+        if model.repository().has_published_name() {
+            // The migrated template owns its models, apart from the lowered one.
+            published.push(model.clone());
+        } else {
+            log.changed(path, format!("`{model}` {UNPUBLISHED_REPOSITORY_CAUSE}"));
+        }
+    }
+    Vec1::try_from_vec(published).map_or_else(|_| DataModels::default(), DataModels::from)
 }
 
 /// Whether any declaration of `instances`, or of their sub-attributes, declares an `observedAt`.

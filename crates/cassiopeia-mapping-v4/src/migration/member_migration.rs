@@ -1,7 +1,10 @@
 //! The members of a structured value a lowered v4 document builds one by one, in mapping format v5:
 //! each member's template filtered by its reading.
 
-use crate::migration::{entity_migration::EntityMigration, value_migration::PartsMerge};
+use crate::migration::{
+    entity_migration::EntityMigration,
+    value_migration::{EMPTIED_CAUSE, PartsMerge},
+};
 use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
 use cassiopeia_mapping::{
     conversion::{
@@ -27,12 +30,16 @@ use cassiopeia_mapping::{
         template_shape::TemplateShape,
     },
 };
+use cassiopeia_mapping_v5::empty_literal::EmptyLiteral;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 
 /// Why a member's reading is lost.
 const MEMBER_READING_CAUSE: &str = "v5 has no filter for this member's reading, so it is written as the source holds it, where v4 read and checked it";
+
+/// Why nested `mappings` of relationships alone are left out.
+const RELATIONSHIPS_ONLY_CAUSE: &str = "the nested `mappings` hold only relationships, which build no value, so v4 writes no value for it";
 
 /// How a member of a structured value is read in v5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,18 +81,35 @@ const fn identifier_filter(reading: IdentifierReading) -> DirectFilter {
 
 impl EntityMigration<'_> {
     /// The object nested v4 `mappings` at `path` build member by member, each member's template
-    /// filtered by its reading.
-    pub(crate) fn members(&mut self, path: &DeclarationPath, members: &IndexMap<NameBuf, MemberDeclaration<Written>>) -> StructuredValue<Written> {
-        StructuredValue::Object(
-            members
-                .iter()
-                .filter_map(|(name, member)| Some((MemberName::from(name.to_string()), self.member(&path.key(name.as_str()), member)?)))
-                .collect(),
-        )
+    /// filtered by its reading and an empty object or array in it taken as `empty` says, or `None`,
+    /// listed as dropped, when no member is left in it.
+    pub(crate) fn members(
+        &mut self,
+        path: &DeclarationPath,
+        members: &IndexMap<NameBuf, MemberDeclaration<Written>>,
+        empty: EmptyLiteral,
+    ) -> Option<StructuredValue<Written>> {
+        let built = members
+            .iter()
+            .filter_map(|(name, member)| Some((MemberName::from(name.to_string()), self.member(&path.key(name.as_str()), member, empty)?)))
+            .collect::<IndexMap<MemberName, StructuredValue<Written>>>();
+        if built.is_empty() {
+            self.no_member_left(path, members.len());
+            return None;
+        }
+        Some(StructuredValue::Object(built))
+    }
+
+    /// Lists as dropped the object at `path` that nested v4 `mappings` of `declared` members build
+    /// with no member left in it: v4 builds no value from an object with no member, whatever type
+    /// holds it, and v5 refuses one where the type does.
+    pub(crate) fn no_member_left(&mut self, path: &DeclarationPath, declared: usize) {
+        let cause = if declared == 0 { RELATIONSHIPS_ONLY_CAUSE } else { EMPTIED_CAUSE };
+        self.log.dropped(path, cause.to_owned());
     }
 
     /// The value declaration one member at `path` converts to.
-    fn member(&mut self, path: &DeclarationPath, member: &MemberDeclaration<Written>) -> Option<StructuredValue<Written>> {
+    fn member(&mut self, path: &DeclarationPath, member: &MemberDeclaration<Written>, empty: EmptyLiteral) -> Option<StructuredValue<Written>> {
         let (value, reading) = match member {
             MemberDeclaration::Property(property) => (property.value(), property_member_reading(property.reading(), property.geometry())),
             MemberDeclaration::GeoProperty(geo) => (
@@ -112,24 +136,34 @@ impl EntityMigration<'_> {
             MemberDeclaration::LanguageProperty(LanguageValue::Whole(value)) => (value, MemberReading::Unwritable),
             MemberDeclaration::LanguageProperty(LanguageValue::Map(entries)) => {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
-                return Some(StructuredValue::Object(
-                    entries
-                        .iter()
-                        .filter_map(|(language, entry)| {
-                            let entry = self.value(&path.key(language.as_str()), entry, PartsMerge::Joined)?;
-                            Some((MemberName::from(language.as_str().to_owned()), entry))
-                        })
-                        .collect(),
-                ));
+                let built = entries
+                    .iter()
+                    .filter_map(|(language, entry)| {
+                        let entry = self.value(&path.key(language.as_str()), entry, PartsMerge::Joined, empty)?;
+                        Some((MemberName::from(language.as_str().to_owned()), entry))
+                    })
+                    .collect::<IndexMap<MemberName, StructuredValue<Written>>>();
+                if built.is_empty() {
+                    self.log.dropped(path, EMPTIED_CAUSE.to_owned());
+                    return None;
+                }
+                return Some(StructuredValue::Object(built));
             }
         };
-        self.member_value(path, value, reading)
+        self.member_value(path, value, reading, empty)
     }
 
-    /// The value declaration of a member at `path` read as `reading`.
-    fn member_value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, reading: MemberReading) -> Option<StructuredValue<Written>> {
+    /// The value declaration of a member at `path` read as `reading`, an empty object or array in it
+    /// taken as `empty` says.
+    fn member_value(
+        &mut self,
+        path: &DeclarationPath,
+        value: &ValueDeclaration<Written>,
+        reading: MemberReading,
+        empty: EmptyLiteral,
+    ) -> Option<StructuredValue<Written>> {
         match (value, reading) {
-            (ValueDeclaration::Template(template), _) => {
+            (ValueDeclaration::Structured(StructuredValue::Template(template)), _) => {
                 let template = self.templates.value(template);
                 Some(StructuredValue::Template(match reading {
                     MemberReading::AsIs => template,
@@ -152,15 +186,16 @@ impl EntityMigration<'_> {
                 }))
             }
             (ValueDeclaration::Members(members), MemberReading::Filter(DirectFilter::AsObject | DirectFilter::AsJson) | MemberReading::AsIs) => {
-                Some(self.members(path, members))
+                self.members(path, members, empty)
             }
             (ValueDeclaration::Members(members), MemberReading::Filter(_) | MemberReading::Unwritable) => {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
-                Some(self.members(path, members))
+                self.members(path, members, empty)
             }
-            (ValueDeclaration::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_))), MemberReading::Filter(DirectFilter::AsString)) => {
-                Some(StructuredValue::Template(TemplateSource::new(literal.to_string())))
-            }
+            (
+                ValueDeclaration::Structured(StructuredValue::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_)))),
+                MemberReading::Filter(DirectFilter::AsString),
+            ) => Some(StructuredValue::Template(TemplateSource::new(literal.to_string()))),
             (ValueDeclaration::Parts(parts), MemberReading::Filter(DirectFilter::AsString) | MemberReading::AsIs) => {
                 self.parts(path, parts, PartsMerge::Joined)
             }
@@ -168,12 +203,11 @@ impl EntityMigration<'_> {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
                 self.parts(path, parts, PartsMerge::Joined)
             }
-            (ValueDeclaration::Literal(_), MemberReading::AsIs) | (ValueDeclaration::Object(_) | ValueDeclaration::Array(_), _) => {
-                self.value(path, value, PartsMerge::Joined)
-            }
-            (ValueDeclaration::Literal(_), MemberReading::Filter(_) | MemberReading::Unwritable) => {
+            (ValueDeclaration::Structured(StructuredValue::Literal(_)), MemberReading::AsIs)
+            | (ValueDeclaration::Structured(StructuredValue::Object(_) | StructuredValue::Array(_)), _) => self.value(path, value, PartsMerge::Joined, empty),
+            (ValueDeclaration::Structured(StructuredValue::Literal(_)), MemberReading::Filter(_) | MemberReading::Unwritable) => {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
-                self.value(path, value, PartsMerge::Joined)
+                self.value(path, value, PartsMerge::Joined, empty)
             }
         }
     }

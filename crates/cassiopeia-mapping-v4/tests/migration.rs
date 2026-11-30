@@ -647,6 +647,77 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_object_or_array_a_value_literal_holds_or_is_left_with_is_left_out_and_a_payload_keeps_it() {
+        let empty = migrated(&sensor(r#"{ emptyObject: { source: {}, transformation: "object" } }"#));
+        assert_eq!(findings(&empty), [found("changed", "`sensor.emptyObject.value`")]);
+        assert!(!empty.text().contains("emptyObject"), "{}", empty.text());
+
+        let nulls = migrated(&sensor(r#"{ nulls: { source: { a: null }, transformation: "object" } }"#));
+        assert_eq!(
+            findings(&nulls),
+            [found("changed", "`sensor.nulls.value.a`"), found("dropped", "`sensor.nulls.value`")]
+        );
+        assert!(!nulls.text().contains("nulls"), "{}", nulls.text());
+
+        let nested = migrated(&sensor(r#"{ nested: { source: { a: 1, b: { c: [] } }, transformation: "object" } }"#));
+        assert_eq!(
+            findings(&nested),
+            [found("changed", "`sensor.nested.value.b.c`"), found("dropped", "`sensor.nested.value.b`")]
+        );
+        assert_holds(&nested, "value: { a: 1 },");
+
+        let payload = migrated(&sensor(r#"{ raw: { type: "JsonProperty", source: {} } }"#));
+        assert_holds(&payload, r#"raw: { type: "JsonProperty", json: {} }"#);
+        assert_eq!(findings(&payload), []);
+    }
+
+    #[test]
+    fn nested_mappings_left_with_no_member_are_dropped_whatever_type_holds_them() {
+        for (attribute, path) in [
+            (
+                r#"{ link: { transformation: "object", mappings: { r: { type: "Relationship", source: "{{ r }}", target: { entity: "Device" } } } } }"#,
+                "`sensor.link.value`",
+            ),
+            (
+                r#"{ link: { type: "JsonProperty", transformation: "object", mappings: { r: { type: "Relationship", source: "{{ r }}", target: { entity: "Device" } } } } }"#,
+                "`sensor.link.json`",
+            ),
+        ] {
+            let migrated = migrated(&sensor(attribute));
+            assert_eq!(findings(&migrated).last(), Some(&found("dropped", path)), "{attribute}");
+            assert!(!migrated.text().contains("link"), "{}", migrated.text());
+        }
+    }
+
+    #[test]
+    fn a_language_map_whose_every_entry_is_left_out_is_dropped() {
+        let migrated = migrated(&sensor(r#"{ label: { type: "LanguageProperty", languageMap: { en: { source: null } } } }"#));
+
+        assert_eq!(
+            findings(&migrated),
+            [
+                found("dropped", "`sensor.label.languageMap.en`"),
+                found("dropped", "`sensor.label.languageMap`")
+            ]
+        );
+        assert!(!migrated.text().contains("label"), "{}", migrated.text());
+    }
+
+    #[test]
+    fn a_data_model_of_a_repository_smart_data_models_does_not_publish_becomes_the_type_alone() {
+        let migrated = migrated(r#"{ version: "v4", dataModel: "acme.Sensors/Thing", identity: { entityName: "{{ id }}" }, attributes: {} }"#);
+
+        assert_holds(&migrated, r#"type: "Thing""#);
+        assert!(!migrated.text().contains("dataModel"), "{}", migrated.text());
+        assert_eq!(findings(&migrated), [found("changed", "`thing.dataModel`")]);
+        assert!(
+            migrated.findings()[0].cause().contains("`acme.Sensors/Thing`"),
+            "{}",
+            migrated.findings()[0].cause()
+        );
+    }
+
+    #[test]
     fn a_relationship_of_a_synthetic_entity_is_dropped() {
         let migrated = migrated(&sensor(
             r#"{

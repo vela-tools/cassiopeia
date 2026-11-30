@@ -145,8 +145,9 @@ pub(crate) fn built_array(
     Ok((!built_items.is_empty()).then_some(JsonValue::Array(built_items)))
 }
 
-/// What one member or item builds: a template the value it resolves to, nothing for a plain
-/// reference to a field the record lacks, a literal itself, each taken as `rule` takes it, and an
+/// What one member or item builds: a template the value it holds, nothing when it holds none (see
+/// [`resolve_held`](cassiopeia_mapping::template::resolver::TemplateResolver::resolve_held)), a
+/// literal itself, each taken as `rule` takes it, and an
 /// object or array what its own members or items build. A null nested in what a template gives is
 /// kept, for the type of the declaration holding the structure to admit as its clause says.
 ///
@@ -170,7 +171,7 @@ mod tests {
         resolution_fixture::Resolution,
         structured_value::{StructureRule, built_array, built_object},
     };
-    use cassiopeia_mapping::document::value_declaration::ValueDeclaration;
+    use cassiopeia_mapping::document::{structured_value::StructuredValue, value_declaration::ValueDeclaration};
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
@@ -185,9 +186,11 @@ mod tests {
         let rule = rule.unwrap_or(StructureRule::of(conversion));
         let mut omitted = OmittedNulls::default();
         match value {
-            ValueDeclaration::Object(members) => built_object(&resolution.context(), members, &mut omitted, rule).unwrap(),
-            ValueDeclaration::Array(items) => built_array(&resolution.context(), items, &mut omitted, rule).unwrap(),
-            other @ (ValueDeclaration::Template(_) | ValueDeclaration::Literal(_) | ValueDeclaration::Parts(_) | ValueDeclaration::Members(_)) => {
+            ValueDeclaration::Structured(StructuredValue::Object(members)) => built_object(&resolution.context(), members, &mut omitted, rule).unwrap(),
+            ValueDeclaration::Structured(StructuredValue::Array(items)) => built_array(&resolution.context(), items, &mut omitted, rule).unwrap(),
+            other @ (ValueDeclaration::Structured(StructuredValue::Template(_) | StructuredValue::Literal(_))
+            | ValueDeclaration::Parts(_)
+            | ValueDeclaration::Members(_)) => {
                 panic!("expected a structure, got {other:?}")
             }
         }
@@ -269,6 +272,15 @@ mod tests {
             ),
             Some(json!({ "a": null, "c": [null, 1] }))
         );
+    }
+
+    #[test]
+    fn a_json_payload_leaves_out_a_member_or_item_whose_composite_or_tera_template_gives_nothing() {
+        let payload = r#"{ type: "JsonProperty", json: { a: "x-{{ m }}", b: 1, c: ["{% if m %}{{ m | upper }}{% endif %}", 2] } }"#;
+
+        assert_eq!(built(payload, json!({})), Some(json!({ "b": 1, "c": [2] })));
+        assert_eq!(built(payload, json!({ "m": null })), Some(json!({ "b": 1, "c": [2] })));
+        assert_eq!(built(payload, json!({ "m": "q" })), Some(json!({ "a": "x-q", "b": 1, "c": ["Q", 2] })));
     }
 
     #[test]

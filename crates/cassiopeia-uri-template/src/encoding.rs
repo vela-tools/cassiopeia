@@ -1,4 +1,5 @@
-use crate::{non_text_shape::NonTextShape, not_text::NotText, number_text::number_text};
+use crate::{non_text_shape::NonTextShape, not_text::NotText};
+use cassiopeia_ngsi_ld::value::number_text::number_text;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value as JsonValue;
 use std::borrow::Cow;

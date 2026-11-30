@@ -1,5 +1,6 @@
 use crate::{
     attribute_reader::Partition,
+    empty_literal::EmptyLiteral,
     geometry_reader::read_geometry,
     key_class::value_member,
     language_reader::read_language_map,
@@ -10,7 +11,7 @@ use crate::{
     template_text::TemplateRole,
     time_value_type::{holds_time, time_value_type},
     types_reader::read_types,
-    value_reader::{EmptyLiteral, read_value},
+    value_reader::read_value,
     vocab_reader::read_vocab,
 };
 use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};

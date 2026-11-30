@@ -34,6 +34,7 @@ mod tests {
             object_list_declaration::ObjectListDeclaration,
             property_declaration::{PropertyDeclaration, PropertyValue},
             qualifiers::{QualifierDeclaration, Qualifiers},
+            structured_value::StructuredValue,
             template_form::Written,
             v4_declarer::V4Declarer,
             value_declaration::ValueDeclaration,
@@ -330,7 +331,7 @@ mod tests {
         AttributeDeclaration::Property(
             PropertyDeclaration::builder()
                 .value(PropertyValue::new(
-                    ValueDeclaration::Template(template("{{ v }}")),
+                    ValueDeclaration::Structured(StructuredValue::Template(template("{{ v }}"))),
                     PropertyConversion::One(ValueReading::Text),
                     GeometryPolicy::default(),
                 ))
@@ -370,7 +371,10 @@ mod tests {
     }
 
     fn text_property() -> AttributeDeclaration<Written> {
-        property(ValueDeclaration::Template(template("{{ v }}")), PropertyConversion::One(ValueReading::Text))
+        property(
+            ValueDeclaration::Structured(StructuredValue::Template(template("{{ v }}"))),
+            PropertyConversion::One(ValueReading::Text),
+        )
     }
 
     #[test]
@@ -448,7 +452,7 @@ mod tests {
     fn a_v4_dataset_id_vocab_language_map_and_coordinate_reading_are_refused() {
         let dataset_id = Qualifiers::new(
             Some(DatasetIdDeclaration::V4(QualifierDeclaration::new(
-                ValueDeclaration::Template(template("urn:ngsi-ld:Dataset:a")),
+                ValueDeclaration::Structured(StructuredValue::Template(template("urn:ngsi-ld:Dataset:a"))),
                 PropertyConversion::One(ValueReading::Text),
             ))),
             None,
@@ -462,7 +466,7 @@ mod tests {
         let vocab = AttributeDeclaration::VocabProperty(
             VocabPropertyDeclaration::builder()
                 .value(VocabPropertyValue::V4 {
-                    value: ValueDeclaration::Template(template("{{ v }}")),
+                    value: ValueDeclaration::Structured(StructuredValue::Template(template("{{ v }}"))),
                     reading: IdentifierReading::Iri,
                 })
                 .build(),
@@ -471,7 +475,9 @@ mod tests {
 
         let language = AttributeDeclaration::LanguageProperty(
             LanguagePropertyDeclaration::builder()
-                .value(LanguageValue::Whole(ValueDeclaration::Template(template("{{ l }}"))))
+                .value(LanguageValue::Whole(ValueDeclaration::Structured(StructuredValue::Template(template(
+                    "{{ l }}",
+                )))))
                 .reading(LanguageMapReading::V4)
                 .build(),
         );
@@ -480,7 +486,7 @@ mod tests {
         let geo = AttributeDeclaration::GeoProperty(
             GeoPropertyDeclaration::builder()
                 .value(GeoPropertyValue::new(
-                    ValueDeclaration::Template(template("{{ g }}")),
+                    ValueDeclaration::Structured(StructuredValue::Template(template("{{ g }}"))),
                     GeometryTarget::Preserve,
                     GeometryPolicy::default(),
                     CoordinateReading::V4,
@@ -495,7 +501,7 @@ mod tests {
         let observed_at = Qualifiers::new(
             None,
             Some(QualifierDeclaration::new(
-                ValueDeclaration::Template(template("{{ time }}")),
+                ValueDeclaration::Structured(StructuredValue::Template(template("{{ time }}"))),
                 PropertyConversion::One(ValueReading::Temporal(TemporalValueType::DateTime)),
             )),
             None,
@@ -507,7 +513,7 @@ mod tests {
 
         assert_eq!(
             refused(&holding(property(
-                ValueDeclaration::Template(template("{{ due }}")),
+                ValueDeclaration::Structured(StructuredValue::Template(template("{{ due }}"))),
                 PropertyConversion::One(ValueReading::Temporal(TemporalValueType::DateTime)),
             ))),
             at("s.a.valueType", UnprintableConstruct::TemporalWithoutValueType)
@@ -518,7 +524,7 @@ mod tests {
     fn a_text_literal_is_refused() {
         assert_eq!(
             refused(&holding(property(
-                ValueDeclaration::Literal(json!("x")),
+                ValueDeclaration::Structured(StructuredValue::Literal(json!("x"))),
                 PropertyConversion::One(ValueReading::Text)
             ))),
             at("s.a.value", UnprintableConstruct::Literal)
@@ -549,7 +555,7 @@ mod tests {
         let list = AttributeDeclaration::ListProperty(
             ListPropertyDeclaration::builder()
                 .value(ListPropertyValue::new(
-                    ValueDeclaration::Template(template("{{ l }}")),
+                    ValueDeclaration::Structured(StructuredValue::Template(template("{{ l }}"))),
                     ListConversion::Each(ValueReading::AsRead),
                     GeometryPolicy::default(),
                 ))

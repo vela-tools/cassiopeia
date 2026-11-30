@@ -413,7 +413,7 @@ mod tests {
         assert!(matches!(
             &error,
             PipelineError::Mapping(MappingError::UncompilableTemplate { location, .. })
-                if *location.document == *path && location.site == TemplateSite::Attribute(AttributePath::top_level(NameBuf::new("temperature").unwrap()))
+                if *location.root.document == *path && location.site == TemplateSite::Attribute(AttributePath::top_level(NameBuf::new("temperature").unwrap()))
         ));
         assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Run(RunCode::MappingUnusable));
         assert!(compiled.is_empty());
@@ -474,7 +474,7 @@ mod tests {
         assert!(matches!(
             &error,
             PipelineError::Mapping(MappingError::UnwritableScope { location, .. })
-                if *location.document == *path && location.site == TemplateSite::Scope
+                if *location.root.document == *path && location.site == TemplateSite::Scope
         ));
         assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Run(RunCode::MappingUnusable));
         assert_eq!(

@@ -4,6 +4,7 @@ use crate::{
         compiled_scope::{CompiledScope, CompiledScopeTemplate},
         declaration_compilation::DeclarationCompiler,
     },
+    declaration_root::DeclarationRoot,
     document::{
         attribute_declaration::AttributeDeclaration,
         each_declaration::EachDeclaration,
@@ -31,8 +32,8 @@ use std::{path::Path, sync::Arc};
 pub(crate) struct EntityCompilation {
     /// The compiled entity template.
     pub(crate) template: CompiledEntityTemplate,
-    /// What the `each` list and the gate of a mapping format v4 synthetic entity read: the source of
-    /// the declaring relationship, a field of the declaring entity's record.
+    /// What the gate of a mapping format v4 synthetic entity reads: the source of the declaring
+    /// relationship, a field of the declaring entity's record.
     pub(crate) declarer_reads: SourceReads,
 }
 
@@ -67,8 +68,7 @@ pub(crate) fn compile_entity(
         ObservationPlan::default()
     } else {
         let location = TemplateLocation {
-            document: Arc::clone(document),
-            entity: entity.as_ref().map(Arc::clone),
+            root: DeclarationRoot::new(Arc::clone(document), entity.as_ref().map(Arc::clone)),
             site: TemplateSite::ObservedAt,
         };
         ObservationPlan::of_declarations(template.attributes(), namespaces, &location, runner)?
@@ -89,10 +89,13 @@ pub(crate) fn compile_entity(
 
     let mut declaring = DeclarationCompiler::new(runner, Arc::clone(document), entity, namespaces);
     let declared_at = declarer_site(template.declarer().as_ref());
+    // The `each` list of a mapping format v4 synthetic entity reads the tokens of the
+    // `ListRelationship` declaring it, whose objects the records of the declaring entity join, so no
+    // field it reads is a disagreement between them; what a v5 `each` reads is never lent.
     let each = template
         .each()
         .as_ref()
-        .map(|each| compile_each(&mut declaring, each, &declared_at))
+        .map(|each| declaring.joined_on_expansion(|compiler| compile_each(compiler, each, &declared_at)))
         .transpose()?;
     let declarer = template
         .declarer()
@@ -222,6 +225,7 @@ mod tests {
             relationship_declaration::RelationshipDeclaration,
             relationship_objects::RelationshipObjects,
             scope_declaration::ScopeDeclaration,
+            structured_value::StructuredValue,
             template_form::{Compiled, Written},
             v4_declarer::V4Declarer,
             value_declaration::ValueDeclaration,
@@ -313,7 +317,7 @@ mod tests {
         AttributeInstances::Single(Box::new(AttributeDeclaration::Property(
             PropertyDeclaration::builder()
                 .value(PropertyValue::new(
-                    ValueDeclaration::Template(entity_compiled(template, site)),
+                    ValueDeclaration::Structured(StructuredValue::Template(entity_compiled(template, site))),
                     text(),
                     GeometryPolicy::default(),
                 ))
@@ -421,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn an_each_list_compiles_at_the_each_site_and_its_reads_are_the_declarers_not_the_templates() {
+    fn an_each_list_compiles_at_the_each_site_and_its_reads_are_neither_the_templates_nor_lent() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
             .entity_type(entity_type())
@@ -438,7 +442,7 @@ mod tests {
             ))
         );
         assert_eq!(compilation.template.source_reads(), &keys(&["code"]));
-        assert_eq!(compilation.declarer_reads, keys(&["tags"]));
+        assert_eq!(compilation.declarer_reads, SourceReads::nothing());
     }
 
     #[test]
@@ -469,7 +473,7 @@ mod tests {
             ))
         );
         assert_eq!(compilation.template.source_reads(), &keys(&["owner"]));
-        assert_eq!(compilation.declarer_reads, keys(&["gate", "tags"]));
+        assert_eq!(compilation.declarer_reads, keys(&["gate"]));
     }
 
     #[test]
@@ -554,7 +558,7 @@ mod tests {
     fn a_literal_observed_at_is_read_as_the_json_text_of_the_literal() {
         let epoch = property_of(
             written("{{ t }}"),
-            Some(ValueDeclaration::Literal(json!(1_700_000_000))),
+            Some(ValueDeclaration::Structured(StructuredValue::Literal(json!(1_700_000_000)))),
             SubAttributes::default(),
         );
 

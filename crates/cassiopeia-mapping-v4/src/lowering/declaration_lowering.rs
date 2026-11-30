@@ -345,6 +345,7 @@ mod tests {
             language_property_declaration::LanguageValue,
             object_list_declaration::ObjectListDeclaration,
             qualifiers::QualifierDeclaration,
+            structured_value::StructuredValue,
             template_form::Written,
             value_declaration::ValueDeclaration,
             vocab_property_declaration::VocabPropertyValue,
@@ -422,13 +423,16 @@ mod tests {
             panic!("a Property");
         };
 
-        assert_eq!(property.value().value(), &ValueDeclaration::Template(TemplateSource::new("{{ l }}")));
+        assert_eq!(
+            property.value().value(),
+            &ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ l }}")))
+        );
         assert_eq!(property.value().reading(), PropertyConversion::One(ValueReading::Float));
         assert_eq!(property.value().geometry(), GeometryPolicy::default());
         assert_eq!(property.value_type().as_ref().map(ValueType::as_str), Some("Number"));
         assert_eq!(
             property.unit_code().as_ref().map(QualifierDeclaration::value),
-            Some(&ValueDeclaration::Template(TemplateSource::new("CEL")))
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("CEL"))))
         );
     }
 
@@ -442,7 +446,10 @@ mod tests {
             panic!("a GeoProperty");
         };
 
-        assert_eq!(geo.value().value(), &ValueDeclaration::Template(TemplateSource::new("{{ g }}")));
+        assert_eq!(
+            geo.value().value(),
+            &ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ g }}")))
+        );
         assert_eq!(geo.value().target(), GeometryTarget::Coerce(GeometryKind::Point));
         assert_eq!(
             geo.value().geometry(),
@@ -476,7 +483,10 @@ mod tests {
         };
 
         assert_eq!(json.value().reading(), JsonConversion::Array);
-        assert_eq!(json.value().value(), &ValueDeclaration::Template(TemplateSource::new("{{ p }}")));
+        assert_eq!(
+            json.value().value(),
+            &ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ p }}")))
+        );
     }
 
     #[test]
@@ -512,7 +522,10 @@ mod tests {
         };
 
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries.values().next(), Some(&ValueDeclaration::Template(TemplateSource::new("{{ en }}"))));
+        assert_eq!(
+            entries.values().next(),
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ en }}"))))
+        );
         assert_eq!(label.value_type().as_ref().map(ValueType::as_str), Some("langString"));
     }
 
@@ -564,20 +577,28 @@ mod tests {
         };
 
         assert_eq!(findings, []);
-        assert_eq!(first.value().value(), &ValueDeclaration::Template(TemplateSource::new("{{ ecmwf }}")));
+        assert_eq!(
+            first.value().value(),
+            &ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ ecmwf }}")))
+        );
         assert_eq!(first.value().reading(), PropertyConversion::One(ValueReading::Float));
         assert_eq!(first.value_type().as_ref().map(ValueType::as_str), Some("Number"));
         assert_eq!(
             first.qualifiers().observed_at().as_ref().map(QualifierDeclaration::value),
-            Some(&ValueDeclaration::Template(TemplateSource::new("{{ own_time }}")))
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ own_time }}"))))
         );
         assert!(first.qualifiers().dataset_id().is_some());
         assert_eq!(first.sub_attributes().keys().map(NameBuf::as_str).collect::<Vec<_>>(), ["accuracy"]);
-        assert_eq!(second.value().value(), &ValueDeclaration::Template(TemplateSource::new("{{ gfs }}")));
+        assert_eq!(
+            second.value().value(),
+            &ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ gfs }}")))
+        );
         assert_eq!(second.value_type().as_ref().map(ValueType::as_str), Some("Measurement"));
         assert_eq!(
             second.qualifiers().observed_at().as_ref().map(QualifierDeclaration::value),
-            Some(&ValueDeclaration::Template(TemplateSource::new("{{ shared_time }}")))
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new(
+                "{{ shared_time }}"
+            ))))
         );
         assert_eq!(second.qualifiers().dataset_id(), &None);
     }

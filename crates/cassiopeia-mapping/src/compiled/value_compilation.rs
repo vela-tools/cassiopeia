@@ -35,11 +35,7 @@ impl DeclarationCompiler<'_> {
     ) -> Result<ValueDeclaration<Compiled>> {
         let site = || TemplateSite::Attribute(DeclarationTrail::path_of(owners, name));
         Ok(match value {
-            ValueDeclaration::Template(template) => ValueDeclaration::Template(self.template(template, site())?),
-            // The compiled model owns its literal, held apart from the document it was compiled from.
-            ValueDeclaration::Literal(literal) => ValueDeclaration::Literal(literal.clone()),
-            ValueDeclaration::Object(members) => ValueDeclaration::Object(self.members(owners, name, members)?),
-            ValueDeclaration::Array(items) => ValueDeclaration::Array(self.items(owners, name, items)?),
+            ValueDeclaration::Structured(value) => ValueDeclaration::Structured(self.structured(owners, name, value)?),
             ValueDeclaration::Parts(parts) => ValueDeclaration::Parts(
                 parts
                     .iter()

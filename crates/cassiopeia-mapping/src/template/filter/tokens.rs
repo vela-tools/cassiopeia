@@ -1,3 +1,4 @@
+use cassiopeia_ngsi_ld::value::number_text::number_text;
 use serde_json::Value as JsonValue;
 
 /// Appends the tokens `value` holds to `tokens`, the rule of the `tokens` filter and of the
@@ -14,7 +15,7 @@ pub fn collect_tokens(value: &JsonValue, tokens: &mut Vec<String>) {
             }
         }
         JsonValue::String(text) => tokens.extend(text.split(is_separator).filter(|token| !token.is_empty()).map(str::to_string)),
-        JsonValue::Number(number) => tokens.push(number.to_string()),
+        JsonValue::Number(number) => tokens.push(number_text(number)),
         JsonValue::Null | JsonValue::Bool(_) | JsonValue::Object(_) => {}
     }
 }
@@ -54,6 +55,7 @@ mod tests {
     #[test]
     fn a_number_gives_its_text_as_one_token() {
         assert_eq!(tokens(&json!(320)), ["320"]);
+        assert_eq!(tokens(&json!([1e16, 3.0])), ["1e16", "3.0"]);
     }
 
     #[test]

@@ -36,7 +36,8 @@ impl Value {
         self.try_parse_datetime().map(|instant| TemporalValue::new(kind, instant))
     }
 
-    /// Writes the value as text: text as it is, and any other value as its compact JSON text.
+    /// Writes the value as text: text as it is, a float in its shortest decimal form, without `.0` or
+    /// an exponent, such as `3` or `10000000000000000`, and any other value as its compact JSON text.
     #[must_use]
     pub fn into_text(self) -> CompactString {
         match self {
@@ -225,6 +226,9 @@ mod tests {
     fn a_value_is_written_as_its_text_or_its_compact_json_text() {
         assert_eq!(Value::String(CompactString::from(" a ")).into_text(), " a ");
         assert_eq!(Value::Boolean(true).into_text(), "true");
+        assert_eq!(Value::try_from(json!(7)).unwrap().into_text(), "7");
+        assert_eq!(Value::try_from(json!(3.0)).unwrap().into_text(), "3");
+        assert_eq!(Value::try_from(json!(1e16)).unwrap().into_text(), "10000000000000000");
         assert_eq!(Value::try_from(json!({"a": [1, 2]})).unwrap().into_text(), r#"{"a":[1,2]}"#);
     }
 

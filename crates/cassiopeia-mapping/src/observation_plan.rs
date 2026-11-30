@@ -4,6 +4,7 @@ use crate::{
         attribute_declaration::AttributeDeclaration,
         attribute_instances::AttributeInstances,
         qualifiers::QualifierDeclaration,
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
         value_part::ValuePart,
@@ -168,8 +169,8 @@ impl TemplateTable {
 /// value it declares, so an epoch written as a number reads as one; a structured one reads none.
 fn observed_template(value: &ValueDeclaration<Written>) -> Option<TemplateSource> {
     match value {
-        ValueDeclaration::Template(template) => Some(template.clone()),
-        ValueDeclaration::Literal(literal) => Some(TemplateSource::new(literal.to_string())),
+        ValueDeclaration::Structured(StructuredValue::Template(template)) => Some(template.clone()),
+        ValueDeclaration::Structured(StructuredValue::Literal(literal)) => Some(TemplateSource::new(literal.to_string())),
         ValueDeclaration::Parts(parts) => {
             let parts = parts
                 .iter()
@@ -181,7 +182,7 @@ fn observed_template(value: &ValueDeclaration<Written>) -> Option<TemplateSource
                 .collect();
             Some(TemplateSource::new(JsonValue::Array(parts).to_string()))
         }
-        ValueDeclaration::Object(_) | ValueDeclaration::Array(_) | ValueDeclaration::Members(_) => None,
+        ValueDeclaration::Structured(StructuredValue::Object(_) | StructuredValue::Array(_)) | ValueDeclaration::Members(_) => None,
     }
 }
 

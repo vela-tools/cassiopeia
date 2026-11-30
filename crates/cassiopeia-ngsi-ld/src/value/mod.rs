@@ -5,6 +5,7 @@ pub mod json_payload;
 pub mod json_payload_error;
 pub mod non_finite_float;
 pub mod null_in_json;
+pub mod number_text;
 pub mod omitted_nulls;
 pub mod parsing;
 pub mod reported_text;

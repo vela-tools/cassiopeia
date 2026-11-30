@@ -123,7 +123,7 @@ A `{% filter %}` section whose every expression is marked `safe`, such as `urn:n
 
 A value inserted into literal text is turned into text and encoded:
 
-1. A string is used as it is, and a number is its JSON text, such as `7` or `2.5`. A boolean, an array, or an object is refused, with a warning naming the field and the shape.
+1. A string is used as it is, and a number is its text, such as `7` or `2.5`, a float written as the template engine writes one, with `.0` kept on an integral value and an exponent from the seventeenth digit on, such as `3.0` or `1e16`. A boolean, an array, or an object is refused, with a warning naming the field and the shape.
 2. The text is NFC-normalized, so composed and decomposed spellings of one character give one identifier.
 3. Every byte of the UTF-8 text is percent-encoded with uppercase hex, except the characters RFC 3986 admits unencoded in a path segment (`pchar`): the unreserved `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `.`, `_`, and `~`; the sub-delimiters `!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `;`, and `=`; and `:` and `@`.
 
@@ -220,7 +220,7 @@ A reading reads a declaration's whole value: `as: "number"` reads `"21,5"` as `2
 
 | Filter | Reads | Warns under |
 | --- | --- | --- |
-| `as_string` | Text as it is; a number or boolean as its text; an array or object as its compact JSON text. The reader of `string`. | `extractor-null-dropped`, for a `null` left out of an array or object |
+| `as_string` | Text as it is; a number or boolean as its text, a float in its shortest decimal form, such as `3` or `10000000000000000`, where a template inserts `3.0` or `1e16`; an array or object as its compact JSON text. The reader of `string`. | `extractor-null-dropped`, for a `null` left out of an array or object |
 | `as_number` | A JSON number; a boolean as `1` or `0`; decimal text with `.` or `,`, trimmed and with one pair of surrounding quotes removed. The reader of `float`. | `extractor-number-unreadable` |
 | `as_integer` | Integer text, trimmed and with one pair of surrounding quotes removed; a fraction, as a number or as text with `.` or `,`, truncated toward zero; a boolean as `0` or `1`; 64-bit range. The reader of `integer`. | `extractor-number-unreadable` |
 | `as_boolean` | `true`, `yes`, `on`, `1` and `false`, `no`, `off`, `0` in any case; a number as true unless zero. The reader of `boolean`. | `extractor-boolean-unreadable` |

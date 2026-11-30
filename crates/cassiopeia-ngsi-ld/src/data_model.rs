@@ -10,6 +10,10 @@ use lazy_regex::regex_is_match;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as DeError};
 use std::{result::Result as StdResult, str::FromStr};
 
+/// The start of the name of every repository Smart Data Models publishes a model from, such as
+/// `dataModel.Weather`.
+const PUBLISHED_PREFIX: &str = "dataModel.";
+
 /// The repository half of a qualified Smart Data Model identifier, such as `dataModel.OCF`.
 ///
 /// Smart Data Models are published per subject repository; the repository qualifier is what
@@ -37,6 +41,13 @@ impl DataModelRepository {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether the repository is named the way Smart Data Models names every repository it
+    /// publishes, `dataModel.<Subject>`, so a near miss such as `datamodel.Weather` names none.
+    #[must_use]
+    pub fn has_published_name(&self) -> bool {
+        self.0.starts_with(PUBLISHED_PREFIX)
     }
 }
 
@@ -149,6 +160,14 @@ mod tests {
     fn display_round_trips_through_from_str() {
         for input in ["dataModel.OCF/Sensor", "AirQualityObserved"] {
             assert_eq!(DataModel::from_str(input).unwrap().to_string(), input);
+        }
+    }
+
+    #[test]
+    fn only_a_repository_named_data_model_and_a_subject_has_a_published_name() {
+        assert!(DataModelRepository::new("dataModel.Weather").unwrap().has_published_name());
+        for unpublished in ["datamodel.Weather", "acme.Sensors", "dataModel", "DataModel.Weather"] {
+            assert!(!DataModelRepository::new(unpublished).unwrap().has_published_name(), "{unpublished}");
         }
     }
 

@@ -121,7 +121,7 @@ A URI template takes one of four forms, literal text, one whole expression, lite
 | --- | --- |
 | A field the template reads is missing, null, or empty, or a template with tags renders nothing | The entity is not produced for the record, under `expander-id-absent`. The record's other entities are. |
 | The rendered text is no absolute URI, or a `urn:` URI that is no URN | The entity is not produced, under `expander-id-not-a-uri`. |
-| A value inserted into the template is a boolean, an array, or an object, or a value read whole is no text | The entity is not produced, under `expander-uri-value-not-text`. A number inserted into literal text is its JSON text; read whole, it is no text. |
+| A value inserted into the template is a boolean, an array, or an object, or a value read whole is no text | The entity is not produced, under `expander-uri-value-not-text`. A number inserted into literal text is its text, such as `7`, `2.5`, `3.0` or `1e16`; read whole, it is no text. |
 | The template fails to render | The entity is not produced, under `expander-id-unresolvable`. |
 
 A literal `id` that is no absolute URI, or literal text around expressions that holds a character a URI cannot, such as a space, stops the mapping from loading.
@@ -407,11 +407,11 @@ Without `as`, a value keeps the JSON type it has: a JSON number stays a number, 
 | `VocabProperty` | Read as a term, a compact IRI, or an IRI. |
 | `Relationship`, `ListRelationship` | Read as URIs. |
 
-`as` names a reading, which turns the value into the value the type admits. Each reading has an `as_*` filter that reads one expression the same way, with the same result and the same warning, so `value: "{{ t }}", as: "number"` and `value: "{{ t | as_number }}"` write the same attribute. The one difference is an array: a filter reads each of its items, as `as` reads each item of a `ListProperty`, while `as` on a `Property` reads the value whole, so `as: "number"` refuses `[1, "2"]`, which `| as_number` reads as `[1.0, 2.0]`:
+`as` names a reading, which turns the value into the value the type admits. Each reading has an `as_*` filter that reads one expression the same way, with the same result and the same warning, so `value: "{{ t }}", as: "number"` and `value: "{{ t | as_number }}"` write the same attribute. The one difference is an array: `as_number`, `as_integer`, `as_boolean`, `as_iri` and `as_urn` read each of its items, as `as` reads each item of a `ListProperty`, while `as` on a `Property` reads the value whole, so `as: "number"` refuses `[1, "2"]`, which `| as_number` reads as `[1.0, 2.0]`. The other filters read an array whole, as `as` does:
 
 | `as` | Filter | Reads | An unusable value warns under |
 | --- | --- | --- | --- |
-| `string` | `as_string` | Text as it is; a number or boolean as its text; an array or object as its compact JSON text. | never unusable |
+| `string` | `as_string` | Text as it is; a number or boolean as its text, a float in its shortest decimal form, such as `3` or `10000000000000000`, where a template inserts `3.0` or `1e16`; an array or object as its compact JSON text. | never unusable |
 | `number` | `as_number` | A JSON number; decimal text with `.` or `,`, trimmed. | `extractor-number-unreadable` |
 | `integer` | `as_integer` | Integer text, trimmed; a fraction truncated toward zero; a boolean as `0` or `1`; 64-bit range. | `extractor-number-unreadable` |
 | `boolean` | `as_boolean` | `true`, `yes`, `on`, `1` and `false`, `no`, `off`, `0` in any case; a number as true unless zero. | `extractor-boolean-unreadable` |
@@ -568,7 +568,7 @@ payload: { type: "JsonProperty", json: "{{ raw }}" },
 - By default text is decoded as the JSON it encodes, and a structured value is kept, so `{"source":"aodb","rev":3}` held as text is written as that object.
 - `as: "object"` requires an object, kept as the source has it. `as: "array"` gathers its parts into an array, which must hold only objects.
 - The payload must be a JSON object or an array of objects (clause 4.5.24.2). Anything else drops the attribute under `extractor-json-payload-misshapen`, and text that is not JSON drops it under `extractor-json-text-unreadable`.
-- Every `null` in the payload is kept, a member or item whose template reads a field holding `null` included; one whose field is missing is left out.
+- Every `null` in the payload is kept, a member or item written as a plain `{{ field }}` reading a field that holds `null` included. A member or item whose field is missing is left out, and so is one whose other template gives nothing, such as `x-{{ m }}` with `m` missing or `null`.
 
 ### ListRelationship
 

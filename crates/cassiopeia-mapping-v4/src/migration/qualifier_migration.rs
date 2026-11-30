@@ -7,6 +7,7 @@ use cassiopeia_mapping::{
     document::{
         dataset_id_declaration::DatasetIdDeclaration,
         qualifiers::{QualifierDeclaration, Qualifiers},
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
     },
@@ -80,7 +81,7 @@ impl EntityMigration<'_> {
         }
         let template = self.qualifier_template(path, qualifier.value())?;
         Some(QualifierDeclaration::new(
-            ValueDeclaration::Template(template),
+            ValueDeclaration::Structured(StructuredValue::Template(template)),
             PropertyConversion::One(ValueReading::Text),
         ))
     }
@@ -89,17 +90,21 @@ impl EntityMigration<'_> {
     /// joined, or a literal's JSON text.
     fn qualifier_template(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>) -> Option<TemplateSource> {
         match value {
-            ValueDeclaration::Template(template) => Some(self.templates.template(template)),
+            ValueDeclaration::Structured(StructuredValue::Template(template)) => Some(self.templates.template(template)),
             ValueDeclaration::Parts(parts) if !parts.is_empty() => {
                 let templates = parts.iter().map(|part| self.part_template(part)).collect::<Vec<TemplateSource>>();
                 Some(self.joined_text(path, &templates))
             }
-            ValueDeclaration::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_))) => Some(TemplateSource::new(literal.to_string())),
+            ValueDeclaration::Structured(StructuredValue::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_)))) => {
+                Some(TemplateSource::new(literal.to_string()))
+            }
             ValueDeclaration::Parts(_)
-            | ValueDeclaration::Literal(JsonValue::Null | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_))
             | ValueDeclaration::Members(_)
-            | ValueDeclaration::Object(_)
-            | ValueDeclaration::Array(_) => {
+            | ValueDeclaration::Structured(
+                StructuredValue::Literal(JsonValue::Null | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_))
+                | StructuredValue::Object(_)
+                | StructuredValue::Array(_),
+            ) => {
                 self.log.changed(path, SHAPE_CAUSE.to_owned());
                 None
             }

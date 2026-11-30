@@ -20,6 +20,7 @@ use cassiopeia_mapping::{
         language_map_reading::LanguageMapReading,
         language_property_declaration::LanguageMapDeclaration,
         member_declaration::MemberDeclaration,
+        structured_value::StructuredValue,
         template_form::Compiled,
         value_declaration::ValueDeclaration,
     },
@@ -103,17 +104,23 @@ pub(crate) fn read_value(ctx: &ResolutionContext, name: &NameBuf, value: &ValueD
     let mut omitted = OmittedNulls::default();
     let parts = match value {
         // The value owns the record it binds whole, which every other declaration still reads.
-        ValueDeclaration::Template(CompiledTemplate::Simple { reference, .. }) if reference.is_whole_record() => smallvec![ctx.input.record().clone()],
-        ValueDeclaration::Template(template) => smallvec![ctx.resolver.resolve(template, ctx.input, &mut omitted)?],
+        ValueDeclaration::Structured(StructuredValue::Template(CompiledTemplate::Simple { reference, .. })) if reference.is_whole_record() => {
+            smallvec![ctx.input.record().clone()]
+        }
+        ValueDeclaration::Structured(StructuredValue::Template(template)) => smallvec![ctx.resolver.resolve(template, ctx.input, &mut omitted)?],
         // The value owns the literal, which every record of the mapping reads.
-        ValueDeclaration::Literal(literal) => smallvec![literal.clone()],
+        ValueDeclaration::Structured(StructuredValue::Literal(literal)) => smallvec![literal.clone()],
         // The resolved values move into the parts on the heap buffer they were gathered in.
         ValueDeclaration::Parts(templates) => ctx
             .resolver
             .resolve_parts(templates, ctx.input, &mut omitted)?
             .map_or_else(SourceParts::new, SourceParts::from_vec),
-        ValueDeclaration::Object(members) => built_object(ctx, members, &mut omitted, rule)?.map_or_else(SourceParts::new, |built| smallvec![built]),
-        ValueDeclaration::Array(items) => built_array(ctx, items, &mut omitted, rule)?.map_or_else(SourceParts::new, |built| smallvec![built]),
+        ValueDeclaration::Structured(StructuredValue::Object(members)) => {
+            built_object(ctx, members, &mut omitted, rule)?.map_or_else(SourceParts::new, |built| smallvec![built])
+        }
+        ValueDeclaration::Structured(StructuredValue::Array(items)) => {
+            built_array(ctx, items, &mut omitted, rule)?.map_or_else(SourceParts::new, |built| smallvec![built])
+        }
         ValueDeclaration::Members(members) => assemble(ctx, name, members)?.map_or_else(SourceParts::new, |object| smallvec![JsonValue::Object(object)]),
     };
     Ok(ReadValue { parts, omitted })

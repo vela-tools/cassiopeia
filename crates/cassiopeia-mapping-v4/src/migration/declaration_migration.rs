@@ -34,7 +34,10 @@ use cassiopeia_mapping::{
     refusal::declaration_path::DeclarationPath,
     template::uri::uri_template::{UriForm, UriTemplate},
 };
-use cassiopeia_mapping_v5::key_class::{KeyClass, classify};
+use cassiopeia_mapping_v5::{
+    empty_literal::EmptyLiteral,
+    key_class::{KeyClass, classify},
+};
 use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri, value_type::ValueType};
 use vec1::Vec1;
 
@@ -272,27 +275,15 @@ impl EntityMigration<'_> {
     ) -> Result<Option<Head>, MigrationError> {
         // The migrated document owns its value types and object types, apart from the lowered ones.
         Ok(match declaration {
-            AttributeDeclaration::Property(property) => {
-                let lowered = property.value();
-                let Some(value) = self.value(&path.key("value"), lowered.value(), PartsMerge::of_property(lowered.reading())) else {
-                    return Ok(None);
-                };
-                let (reading, value_type) = self.property_reading(path, lowered.reading(), declares_transformation(attribute), property.value_type().as_ref());
-                let unit_code = property
-                    .unit_code()
-                    .as_ref()
-                    .and_then(|unit_code| self.unit_code(&path.key("unitCode"), unit_code));
-                let qualifiers = self.qualifiers(path, property.qualifiers());
-                Some(Head::Property(
-                    PropertyValue::new(value.into(), reading, lowered.geometry()),
-                    value_type,
-                    unit_code,
-                    qualifiers,
-                ))
-            }
+            AttributeDeclaration::Property(property) => self.property_head(path, property, attribute),
             AttributeDeclaration::GeoProperty(geo) => {
                 let lowered = geo.value();
-                let Some(value) = self.value(&path.key("value"), lowered.value(), PartsMerge::of_geo_property(lowered.target())) else {
+                let Some(value) = self.value(
+                    &path.key("value"),
+                    lowered.value(),
+                    PartsMerge::of_geo_property(lowered.target()),
+                    EmptyLiteral::Refused,
+                ) else {
                     return Ok(None);
                 };
                 let qualifiers = self.qualifiers(path, geo.qualifiers());
@@ -326,7 +317,7 @@ impl EntityMigration<'_> {
             }
             AttributeDeclaration::ListProperty(list) => {
                 let lowered = list.value();
-                let Some(value) = self.value(&path.key("valueList"), lowered.value(), PartsMerge::Gathered) else {
+                let Some(value) = self.value(&path.key("valueList"), lowered.value(), PartsMerge::Gathered, EmptyLiteral::Refused) else {
                     return Ok(None);
                 };
                 let (reading, value_type) = self.list_reading(path, lowered.reading(), list.value_type().as_ref());
@@ -339,7 +330,12 @@ impl EntityMigration<'_> {
             }
             AttributeDeclaration::JsonProperty(json) => {
                 let lowered = json.value();
-                let Some(value) = self.value(&path.key("json"), lowered.value(), PartsMerge::of_json_property(lowered.reading())) else {
+                let Some(value) = self.value(
+                    &path.key("json"),
+                    lowered.value(),
+                    PartsMerge::of_json_property(lowered.reading()),
+                    EmptyLiteral::Kept,
+                ) else {
                     return Ok(None);
                 };
                 let qualifiers = self.qualifiers(path, json.qualifiers());
@@ -360,6 +356,30 @@ impl EntityMigration<'_> {
                 Some(Head::ListRelationship(object_list, relationship.object_type().clone(), qualifiers))
             }
         })
+    }
+
+    /// What the `Property` at `path`, lowered from the v4 `attribute`, converts to before its
+    /// sub-attributes, or `None` when v4 writes nothing for it.
+    fn property_head(&mut self, path: &DeclarationPath, property: &PropertyDeclaration<Written>, attribute: Option<&Attribute>) -> Option<Head> {
+        let lowered = property.value();
+        let value = self.value(
+            &path.key("value"),
+            lowered.value(),
+            PartsMerge::of_property(lowered.reading()),
+            EmptyLiteral::Refused,
+        )?;
+        let (reading, value_type) = self.property_reading(path, lowered.reading(), declares_transformation(attribute), property.value_type().as_ref());
+        let unit_code = property
+            .unit_code()
+            .as_ref()
+            .and_then(|unit_code| self.unit_code(&path.key("unitCode"), unit_code));
+        let qualifiers = self.qualifiers(path, property.qualifiers());
+        Some(Head::Property(
+            PropertyValue::new(value.into(), reading, lowered.geometry()),
+            value_type,
+            unit_code,
+            qualifiers,
+        ))
     }
 
     /// The `object` at `path` a `Relationship` lowered from v4 links to.

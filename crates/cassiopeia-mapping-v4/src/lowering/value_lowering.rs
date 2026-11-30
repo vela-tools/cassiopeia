@@ -16,6 +16,7 @@ use cassiopeia_mapping::{
         list_property_declaration::ListPropertyValue,
         member_declaration::MemberDeclaration,
         property_declaration::PropertyValue,
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
         value_part::ValuePart,
@@ -152,7 +153,7 @@ impl<'a> ValueInput<'a> {
 pub(crate) fn source_value(source: Option<&JsonValue>) -> ValueDeclaration<Written> {
     match source {
         None => ValueDeclaration::Parts(Vec::new()),
-        Some(JsonValue::String(text)) => ValueDeclaration::Template(TemplateSource::new(text.as_str())),
+        Some(JsonValue::String(text)) => ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new(text.as_str()))),
         Some(JsonValue::Array(parts)) => ValueDeclaration::Parts(
             parts
                 .iter()
@@ -166,7 +167,9 @@ pub(crate) fn source_value(source: Option<&JsonValue>) -> ValueDeclaration<Writt
                 .collect(),
         ),
         // The model owns the literal, held apart from the document it is read from.
-        Some(other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_))) => ValueDeclaration::Literal(other.clone()),
+        Some(other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_))) => {
+            ValueDeclaration::Structured(StructuredValue::Literal(other.clone()))
+        }
     }
 }
 
@@ -192,6 +195,7 @@ mod tests {
         document::{
             language_property_declaration::LanguageValue,
             member_declaration::MemberDeclaration,
+            structured_value::StructuredValue,
             template_form::Written,
             value_declaration::ValueDeclaration,
             value_part::ValuePart,
@@ -256,7 +260,10 @@ mod tests {
     #[test]
     fn a_source_that_is_not_text_or_a_list_reads_as_a_literal() {
         for literal in [json!(3.5), json!(false), json!({ "a": [1] }), json!(null)] {
-            assert_eq!(source_value(Some(&literal)), ValueDeclaration::Literal(literal.clone()));
+            assert_eq!(
+                source_value(Some(&literal)),
+                ValueDeclaration::Structured(StructuredValue::Literal(literal.clone()))
+            );
         }
     }
 

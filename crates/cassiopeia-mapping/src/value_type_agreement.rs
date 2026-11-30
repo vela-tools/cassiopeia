@@ -1,6 +1,7 @@
 use crate::{
     attribute_location::AttributeLocation,
     compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping},
+    declaration_root::DeclarationRoot,
     declaration_trail::{DeclarationTrail, Nesting},
     document::{
         attribute_declaration::{AttributeDeclaration, SubAttributes},
@@ -44,22 +45,23 @@ struct Declaration<'a> {
     value_type: &'a ValueType,
 }
 
-/// The document and the entity template a set of declarations is declared in, which a refusal names
-/// each of them beneath.
-struct Declarer<'a> {
+/// The document and the entity template whose declarations are checked, which a refusal names each
+/// of them beneath.
+struct CheckedTemplate<'a> {
     /// The mapping document.
     document: &'a Arc<Path>,
     /// The entity template, for a mapping format v5 document.
     entity: Option<&'a EntityLabel>,
 }
 
-impl Declarer<'_> {
+impl CheckedTemplate<'_> {
     /// Where the attribute at `attribute` is declared.
     fn locate(&self, attribute: &AttributePath) -> AttributeLocation {
         AttributeLocation {
-            document: Arc::clone(self.document),
-            // The refusal owns what it names, since it outlives the mapping it is met on.
-            entity: self.entity.cloned(),
+            // The refusal owns the label it names the attribute beneath, since it outlives the
+            // mapping it is met on.
+            root: DeclarationRoot::new(Arc::clone(self.document), self.entity.cloned().map(Arc::new)),
+            // The refusal owns the path, which the checked declaration keeps for the next refusal.
             attribute: attribute.clone(),
         }
     }
@@ -112,18 +114,18 @@ fn check_template(template: &CompiledEntityTemplate, document: &Arc<Path>, expan
     // `valueType` in mapping format v5.
     let context = contexts.resolve(template.typing());
     let namespaces = template.id().namespaces();
-    let declarer = Declarer {
+    let checked = CheckedTemplate {
         document,
         entity: namespaces.reads_entities().then(|| template.label()),
     };
-    check_declarations(&declarations, &declarer, namespaces, expander, context)
+    check_declarations(&declarations, &checked, namespaces, expander, context)
 }
 
-/// Checks `declarations`, declared where `declarer` says, against `context`, the `@context` their
-/// entities are written with. Nothing is expanded when there are none.
+/// Checks `declarations`, declared in `checked`, against `context`, the `@context` their entities are
+/// written with. Nothing is expanded when there are none.
 fn check_declarations(
     declarations: &[Declaration<'_>],
-    declarer: &Declarer<'_>,
+    checked: &CheckedTemplate<'_>,
     namespaces: TemplateNamespaces,
     expander: &ValueTypeExpander,
     context: Option<&NgsiLdContext>,
@@ -140,11 +142,11 @@ fn check_declarations(
         .chain([&lang_string]);
     let datatypes = expander
         .expand(context, compared)
-        .map_err(|source| unexpandable(declarer, declarations, first, source))?;
+        .map_err(|source| unexpandable(checked, declarations, first, source))?;
 
     declarations
         .iter()
-        .try_for_each(|declaration| check(declaration, declarer, &datatypes, &lang_string, namespaces))
+        .try_for_each(|declaration| check(declaration, checked, &datatypes, &lang_string, namespaces))
 }
 
 /// Gathers every `valueType` declared on one level of compiled attributes, which sit below the
@@ -189,27 +191,27 @@ fn collect_sub_attributes<'a>(owners: Option<&DeclarationTrail<'_>>, sub_attribu
     }
 }
 
-/// The refusal for a set of declarations, declared where `declarer` says, that could not be
-/// expanded, naming the declaration whose value type expands to no IRI, or the first one when the
-/// `@context` itself failed.
-fn unexpandable(declarer: &Declarer<'_>, declarations: &[Declaration<'_>], first: &Declaration<'_>, source: ExpansionError) -> MappingError {
+/// The refusal for a set of declarations, declared in `checked`, that could not be expanded, naming
+/// the declaration whose value type expands to no IRI, or the first one when the `@context` itself
+/// failed.
+fn unexpandable(checked: &CheckedTemplate<'_>, declarations: &[Declaration<'_>], first: &Declaration<'_>, source: ExpansionError) -> MappingError {
     let culprit = match &source {
         ExpansionError::NotAnIri { value_type } => declarations.iter().find(|declaration| declaration.value_type == value_type).unwrap_or(first),
         ExpansionError::CoreContext(_) | ExpansionError::Client(_) | ExpansionError::Context(_) | ExpansionError::Expansion(_) => first,
     };
 
     MappingError::UnexpandableValueType {
-        attribute: Box::new(declarer.locate(&culprit.path)),
+        attribute: Box::new(checked.locate(&culprit.path)),
         value_type: Box::new(culprit.value_type.clone()),
         source: Box::new(source),
     }
 }
 
-/// Checks one declaration, of a template reading `namespaces` and declared where `declarer` says,
-/// against its attribute's type and conversion.
+/// Checks one declaration, of a template reading `namespaces` and declared in `checked`, against its
+/// attribute's type and conversion.
 fn check(
     declaration: &Declaration<'_>,
-    declarer: &Declarer<'_>,
+    checked: &CheckedTemplate<'_>,
     expanded: &ExpandedValueTypes,
     lang_string: &ValueType,
     namespaces: TemplateNamespaces,
@@ -227,7 +229,7 @@ fn check(
             Ok(())
         } else {
             Err(MappingError::LanguagePropertyValueType {
-                attribute: Box::new(declarer.locate(path)),
+                attribute: Box::new(checked.locate(path)),
                 value_type: Box::new(value_type.clone()),
             })
         };
@@ -240,21 +242,21 @@ fn check(
     match (*temporal_reading, named) {
         (Some(implied), Some(named)) if implied == named => Ok(()),
         (Some(implied), Some(_) | None) => Err(MappingError::ValueTypeContradictsTransformation {
-            attribute: Box::new(declarer.locate(path)),
+            attribute: Box::new(checked.locate(path)),
             value_type: Box::new(value_type.clone()),
             transformation: Transformation::reading(implied),
             implied,
         }),
         (None, Some(named)) => match namespaces {
             TemplateNamespaces::V4 => Err(MappingError::TimeValueTypeWithoutTransformation {
-                attribute: Box::new(declarer.locate(path)),
+                attribute: Box::new(checked.locate(path)),
                 value_type: Box::new(value_type.clone()),
                 named,
                 needed: Transformation::reading(named),
             }),
             TemplateNamespaces::Entities => match kind {
                 NgsiLdAttributeKind::Property | NgsiLdAttributeKind::ListProperty => Err(MappingError::TimeValueTypeSpelling {
-                    attribute: Box::new(declarer.locate(path)),
+                    attribute: Box::new(checked.locate(path)),
                     value_type: Box::new(value_type.clone()),
                     named,
                 }),
@@ -264,7 +266,7 @@ fn check(
                 | NgsiLdAttributeKind::JsonProperty
                 | NgsiLdAttributeKind::Relationship
                 | NgsiLdAttributeKind::ListRelationship => Err(MappingError::TimeValueTypeNotHeld {
-                    attribute: Box::new(declarer.locate(path)),
+                    attribute: Box::new(checked.locate(path)),
                     value_type: Box::new(value_type.clone()),
                     named,
                     kind: *kind,

@@ -15,6 +15,7 @@ use cassiopeia_mapping::{
     refusal::declaration_path::DeclarationPath,
     template::{TemplateSource, template_namespaces::TemplateNamespaces, template_shape::TemplateShape},
 };
+use cassiopeia_mapping_v5::empty_literal::EmptyLiteral;
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 
@@ -48,6 +49,12 @@ const UNWRITTEN_CAUSE: &str = "v4 reads the parts of a list as no geometry kept 
 
 /// Why a literal structure holding null or template syntax changes.
 const LITERAL_CAUSE: &str = "the literal holds `null`, which v5 writes no value for, or text with template syntax, which v5 renders where v4 wrote it as it is";
+
+/// Why an empty object or array a literal holds is left out.
+const EMPTY_LITERAL_CAUSE: &str = "the literal holds an empty object or array, which v5 refuses in a value of this type, so it is left out";
+
+/// Why a structure whose every member or item is left out is left out itself.
+pub(crate) const EMPTIED_CAUSE: &str = "every member or item of it is left out, as listed for each, so nothing is left to write";
 
 /// How the parts of a v4 list merge into the value a declaration reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,72 +122,115 @@ fn is_literal(template: &TemplateSource) -> bool {
 
 impl EntityMigration<'_> {
     /// The v5 value declaration at `path` the lowered `value` converts to, its parts merged as
-    /// `merge` says, or `None` when v4 writes no value for it, which is listed as dropped.
+    /// `merge` says and an empty object or array in it taken as `empty` says, or `None` when v4
+    /// writes no value for it, which is listed as dropped, or v5 can declare none, which is listed.
     ///
     /// A v5 value is never the parts of a list or a value built member by member, so what it
     /// converts to is always a structured value.
-    pub(crate) fn value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, merge: PartsMerge) -> Option<StructuredValue<Written>> {
+    pub(crate) fn value(
+        &mut self,
+        path: &DeclarationPath,
+        value: &ValueDeclaration<Written>,
+        merge: PartsMerge,
+        empty: EmptyLiteral,
+    ) -> Option<StructuredValue<Written>> {
         match value {
-            ValueDeclaration::Template(template) => Some(StructuredValue::Template(self.templates.value(template))),
-            ValueDeclaration::Literal(literal) => self.literal_value(path, literal),
+            ValueDeclaration::Structured(value) => self.structured(path, value, merge, empty),
             ValueDeclaration::Parts(parts) => self.parts(path, parts, merge),
-            ValueDeclaration::Members(members) => Some(self.members(path, members)),
-            ValueDeclaration::Object(members) => Some(self.structured_members(path, members, merge)),
-            ValueDeclaration::Array(items) => Some(self.structured_items(path, items, merge)),
+            ValueDeclaration::Members(members) => self.members(path, members, empty),
         }
     }
 
-    /// The v5 member or item at `path` the lowered `value` of a structure converts to, as
-    /// [`value`](Self::value) converts a value.
-    fn structured(&mut self, path: &DeclarationPath, value: &StructuredValue<Written>, merge: PartsMerge) -> Option<StructuredValue<Written>> {
+    /// The v5 structured value at `path` the lowered structured `value` converts to: a template
+    /// converted, a literal as [`literal_value`](Self::literal_value) converts it, and an object or
+    /// array member by member or item by item.
+    fn structured(
+        &mut self,
+        path: &DeclarationPath,
+        value: &StructuredValue<Written>,
+        merge: PartsMerge,
+        empty: EmptyLiteral,
+    ) -> Option<StructuredValue<Written>> {
         match value {
             StructuredValue::Template(template) => Some(StructuredValue::Template(self.templates.value(template))),
-            StructuredValue::Literal(literal) => self.literal_value(path, literal),
-            StructuredValue::Object(members) => Some(self.structured_members(path, members, merge)),
-            StructuredValue::Array(items) => Some(self.structured_items(path, items, merge)),
+            StructuredValue::Literal(literal) => self.literal_value(path, literal, empty),
+            StructuredValue::Object(members) => self.structured_members(path, members, merge, empty),
+            StructuredValue::Array(items) => self.structured_items(path, items, merge, empty),
         }
     }
 
     /// The object the lowered `members` of a structure at `path` convert to, leaving out a member
-    /// v4 writes no value for.
+    /// v4 writes no value for, taken as [`structure`](Self::structure) takes it.
     fn structured_members(
         &mut self,
         path: &DeclarationPath,
         members: &IndexMap<MemberName, StructuredValue<Written>>,
         merge: PartsMerge,
-    ) -> StructuredValue<Written> {
-        StructuredValue::Object(
+        empty: EmptyLiteral,
+    ) -> Option<StructuredValue<Written>> {
+        let built = StructuredValue::Object(
             members
                 .iter()
                 .filter_map(|(member, value)| {
-                    let declaration = self.structured(&path.key(member.as_str()), value, merge)?;
+                    let declaration = self.structured(&path.key(member.as_str()), value, merge, empty)?;
                     // The migrated document owns its member names, apart from the lowered one.
                     Some((member.clone(), declaration))
                 })
                 .collect(),
-        )
+        );
+        self.structure(path, members.len(), built, empty)
     }
 
     /// The array the lowered `items` of a structure at `path` convert to, leaving out an item v4
-    /// writes no value for.
-    fn structured_items(&mut self, path: &DeclarationPath, items: &[StructuredValue<Written>], merge: PartsMerge) -> StructuredValue<Written> {
-        StructuredValue::Array(
+    /// writes no value for, taken as [`structure`](Self::structure) takes it.
+    fn structured_items(
+        &mut self,
+        path: &DeclarationPath,
+        items: &[StructuredValue<Written>],
+        merge: PartsMerge,
+        empty: EmptyLiteral,
+    ) -> Option<StructuredValue<Written>> {
+        let built = StructuredValue::Array(
             items
                 .iter()
                 .enumerate()
-                .filter_map(|(index, item)| self.structured(&path.element(index), item, merge))
+                .filter_map(|(index, item)| self.structured(&path.element(index), item, merge, empty))
                 .collect(),
-        )
+        );
+        self.structure(path, items.len(), built, empty)
     }
 
-    /// The v5 value a lowered literal at `path` converts to, or `None`, listed as dropped, for a
-    /// `null` source, which v4 writes no value for.
-    fn literal_value(&mut self, path: &DeclarationPath, literal: &JsonValue) -> Option<StructuredValue<Written>> {
+    /// The object or array at `path` of `declared` members or items, `built` with those left of
+    /// them: `built`, or `None` when nothing is left in it and `empty` refuses an empty structure.
+    /// One declared empty is listed as changed, and one whose every member or item is left out as
+    /// dropped, the members and items listing what v4 wrote for each.
+    fn structure(&mut self, path: &DeclarationPath, declared: usize, built: StructuredValue<Written>, empty: EmptyLiteral) -> Option<StructuredValue<Written>> {
+        let left = match &built {
+            StructuredValue::Object(members) => members.len(),
+            StructuredValue::Array(items) => items.len(),
+            StructuredValue::Template(_) | StructuredValue::Literal(_) => return Some(built),
+        };
+        match (left, empty) {
+            (0, EmptyLiteral::Refused) if declared == 0 => {
+                self.log.changed(path, EMPTY_LITERAL_CAUSE.to_owned());
+                None
+            }
+            (0, EmptyLiteral::Refused) => {
+                self.log.dropped(path, EMPTIED_CAUSE.to_owned());
+                None
+            }
+            (_, EmptyLiteral::Refused | EmptyLiteral::Kept) => Some(built),
+        }
+    }
+
+    /// The v5 value a lowered literal at `path` converts to, taken as `empty` says, or `None`,
+    /// listed as dropped, for a `null` source, which v4 writes no value for.
+    fn literal_value(&mut self, path: &DeclarationPath, literal: &JsonValue, empty: EmptyLiteral) -> Option<StructuredValue<Written>> {
         if literal.is_null() {
             self.log.dropped(path, NULL_SOURCE_CAUSE.to_owned());
             return None;
         }
-        self.literal(path, literal)
+        self.literal(path, literal, empty)
     }
 
     /// The template of one part of a v4 list: a template converted, and a literal as its JSON text,
@@ -255,8 +305,9 @@ impl EntityMigration<'_> {
     }
 
     /// The value declaration a v4 literal at `path` converts to: a number or boolean as itself, and
-    /// a structure member by member, leaving out a `null` in it and listing what changes.
-    fn literal(&mut self, path: &DeclarationPath, literal: &JsonValue) -> Option<StructuredValue<Written>> {
+    /// a structure member by member, leaving out a `null` in it and listing what changes, the
+    /// structure taken as [`structure`](Self::structure) takes it under `empty`.
+    fn literal(&mut self, path: &DeclarationPath, literal: &JsonValue, empty: EmptyLiteral) -> Option<StructuredValue<Written>> {
         match literal {
             JsonValue::Null => {
                 self.log.changed(path, LITERAL_CAUSE.to_owned());
@@ -270,19 +321,25 @@ impl EntityMigration<'_> {
                 }
                 Some(StructuredValue::Template(TemplateSource::new(text.as_str())))
             }
-            JsonValue::Array(items) => Some(StructuredValue::Array(
-                items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, item)| self.literal(&path.element(index), item))
-                    .collect(),
-            )),
-            JsonValue::Object(members) => Some(StructuredValue::Object(
-                members
-                    .iter()
-                    .filter_map(|(member, value)| Some((MemberName::from(member.to_owned()), self.literal(&path.key(member), value)?)))
-                    .collect(),
-            )),
+            JsonValue::Array(items) => {
+                let built = StructuredValue::Array(
+                    items
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| self.literal(&path.element(index), item, empty))
+                        .collect(),
+                );
+                self.structure(path, items.len(), built, empty)
+            }
+            JsonValue::Object(members) => {
+                let built = StructuredValue::Object(
+                    members
+                        .iter()
+                        .filter_map(|(member, value)| Some((MemberName::from(member.to_owned()), self.literal(&path.key(member), value, empty)?)))
+                        .collect(),
+                );
+                self.structure(path, members.len(), built, empty)
+            }
         }
     }
 }

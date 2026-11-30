@@ -288,6 +288,7 @@ mod tests {
             object_list_declaration::ObjectListDeclaration,
             qualifiers::QualifierDeclaration,
             scope_declaration::ScopeDeclaration,
+            structured_value::StructuredValue,
             template_form::Written,
             value_declaration::ValueDeclaration,
             vocab_property_declaration::VocabPropertyValue,
@@ -495,11 +496,11 @@ mod tests {
 
         assert_eq!(
             temperature.qualifiers().observed_at().as_ref().map(QualifierDeclaration::value),
-            Some(&ValueDeclaration::Template(TemplateSource::new("{{ ts }}")))
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ ts }}"))))
         );
         assert_eq!(
             temperature.unit_code().as_ref().map(QualifierDeclaration::value),
-            Some(&ValueDeclaration::Template(TemplateSource::new("CEL")))
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("CEL"))))
         );
         assert_eq!(temperature.sub_attributes().keys().map(NameBuf::as_str).collect::<Vec<_>>(), ["accuracy"]);
     }
@@ -528,17 +529,22 @@ mod tests {
 
         assert_eq!(
             first.qualifiers().observed_at().as_ref().map(QualifierDeclaration::value),
-            Some(&ValueDeclaration::Template(TemplateSource::new("{{ own_time }}")))
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ own_time }}"))))
         );
         assert!(first.qualifiers().dataset_id().is_some());
         assert_eq!(first.sub_attributes().keys().map(NameBuf::as_str).collect::<Vec<_>>(), ["accuracy"]);
         assert_eq!(first.value_type().as_ref().map(ValueType::as_str), Some("Number"));
         assert_eq!(
             second.qualifiers().observed_at().as_ref().map(QualifierDeclaration::value),
-            Some(&ValueDeclaration::Template(TemplateSource::new("{{ shared_time }}")))
+            Some(&ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new(
+                "{{ shared_time }}"
+            ))))
         );
         assert_eq!(second.value_type().as_ref().map(ValueType::as_str), Some("Measurement"));
-        assert_eq!(first.value().value(), &ValueDeclaration::Template(TemplateSource::new("{{ ecmwf }}")));
+        assert_eq!(
+            first.value().value(),
+            &ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ ecmwf }}")))
+        );
     }
 
     #[test]

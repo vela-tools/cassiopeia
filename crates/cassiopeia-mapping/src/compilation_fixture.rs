@@ -7,6 +7,7 @@ use crate::{
         attribute_declaration::AttributeDeclaration,
         attribute_instances::AttributeInstances,
         entity_label::EntityLabel,
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
     },
@@ -40,7 +41,7 @@ pub(crate) fn compiled_uri(template: &str, site: TemplateSite) -> CompiledUriTem
 
 /// The value one template `template` reads.
 pub(crate) fn written(template: &str) -> ValueDeclaration<Written> {
-    ValueDeclaration::Template(source(template))
+    ValueDeclaration::Structured(StructuredValue::Template(source(template)))
 }
 
 /// Where a template at `site` of the test document stands.

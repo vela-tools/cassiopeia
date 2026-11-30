@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cassiopeia-ngsi-ld.workspace = true
 derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
 percent-encoding = "2.3.2"
 serde_json = "1.0.154"
@@ -16,7 +17,6 @@ thiserror = "2.0.21"
 unicode-normalization = "0.1.26"
 
 [dev-dependencies]
-cassiopeia-ngsi-ld.workspace = true
 pretty_assertions = "1.4.1"
 urn-rs = "1.0.0"
 
