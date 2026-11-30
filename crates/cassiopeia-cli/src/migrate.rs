@@ -1,4 +1,7 @@
-use crate::error::{CliError, IoAction, Result};
+use crate::{
+    convert::plain_json,
+    error::{CliError, IoAction, Result},
+};
 use cassiopeia_manifest::{manifest::Manifest, mapping_binding::MappingBinding};
 use cassiopeia_mapping_v4::migration::{
     migrate::migrate,
@@ -7,6 +10,7 @@ use cassiopeia_mapping_v4::migration::{
 };
 use getset::Getters;
 use std::{
+    borrow::Cow,
     fs::{metadata, read_to_string, write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -214,18 +218,30 @@ fn write_migrated(files: &[FileMigration], target: &MigrationTarget) -> Result<(
     });
     match target {
         MigrationTarget::Stdout | MigrationTarget::Check => Ok(()),
-        MigrationTarget::Output(output) => migrated.next().map_or(Ok(()), |(_, migrated)| write_text(output, migrated.text())),
-        MigrationTarget::Replace => migrated.try_for_each(|(path, migrated)| write_text(path, migrated.text())),
+        MigrationTarget::Output(output) => migrated.next().map_or(Ok(()), |(_, migrated)| write_mapping(output, migrated)),
+        MigrationTarget::Replace => migrated.try_for_each(|(path, migrated)| write_mapping(path, migrated)),
     }
 }
 
-/// Writes `text` to the file at `path`.
-fn write_text(path: &Path, text: &str) -> Result<()> {
-    write(path, text).map_err(|source| CliError::FileOperation {
+/// Writes the migrated mapping `migrated` to the file at `path`: as plain JSON when it is a `.json`
+/// file, which a JSON reader of the file has to keep reading, and as the JSON5 the migration printed
+/// otherwise.
+fn write_mapping(path: &Path, migrated: &MigratedMapping) -> Result<()> {
+    let text = if is_json_file(path) {
+        Cow::Owned(plain_json(migrated.text(), path, path)?)
+    } else {
+        Cow::Borrowed(migrated.text().as_str())
+    };
+    write(path, text.as_bytes()).map_err(|source| CliError::FileOperation {
         source,
         path: path.to_path_buf(),
         action: IoAction::Write,
     })
+}
+
+/// Whether the file at `path` is a `.json` file, whatever the case of its extension.
+fn is_json_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
 }
 
 #[cfg(test)]
@@ -236,6 +252,7 @@ mod tests {
     };
     use cassiopeia_mapping_v4::migration::migration_style::MigrationStyle;
     use pretty_assertions::assert_eq;
+    use serde_json::Value;
     use std::{
         fs::{read_to_string, write},
         path::{Path, PathBuf},
@@ -302,6 +319,28 @@ mod tests {
         migrate_mappings(&mapping(&path), &MigrationTarget::Replace, MigrationStyle::Exact).unwrap();
 
         assert!(read_to_string(&path).unwrap().contains(r#"version: "v5""#));
+    }
+
+    #[test]
+    fn a_json_file_replaced_or_written_as_the_output_holds_the_migration_as_plain_json() {
+        let directory = TempDir::new().unwrap();
+        let replaced = file(&directory, "m.json", EXACT);
+        let output = directory.path().join("v5.JSON");
+
+        let run = migrate_mappings(&mapping(&replaced), &MigrationTarget::Replace, MigrationStyle::Exact).unwrap();
+        migrate_mappings(
+            &mapping(&file(&directory, "n.json5", EXACT)),
+            &MigrationTarget::Output(output.clone()),
+            MigrationStyle::Exact,
+        )
+        .unwrap();
+
+        let printed: Value = serde_json5::from_str(run.printed_text().unwrap()).unwrap();
+        for written in [replaced, output] {
+            let content = read_to_string(&written).unwrap();
+            let document: Value = serde_json::from_str(&content).unwrap_or_else(|error| panic!("{}: {error}\n{content}", written.display()));
+            assert_eq!(document, printed, "{}", written.display());
+        }
     }
 
     #[test]
