@@ -6,7 +6,7 @@ A mapping format version stays supported for at least two minor releases after t
 
 Mapping format v5 arrived in Cassiopeia 1.4.0 and is the format [Write a mapping](mapping.md) describes. Format v4, which [Write a mapping in format v4](mapping-v4.md) describes, is deprecated: it stays supported in 1.5.0 and 1.6.0, and Cassiopeia 1.7.0 removes it, provided no reported gap between the two formats is open then. If one is, the removal moves to a later release, announced the same way.
 
-Every run that loads a format v4 mapping warns about it under `mapping-format-deprecated`, once per mapping file per run, before any record is read. A scheduled run warns in its first cycle only, and a mapping file that several inputs read is named once. The warning names the file, the release that removes the format, and the command that converts the file; see [Mapping problems](running.md#mapping-problems).
+Every run that loads a format v4 mapping warns about it under `mapping-format-deprecated`, once per mapping file per run, before any record is read. A scheduled run warns in its first cycle only, and a mapping file that several inputs read is named once, by the path it is first read from, however the other inputs write its path, such as `stations.json5`, `./stations.json5` or an absolute path. The warning names the file, the release that removes the format, and the command that converts the file; see [Mapping problems](running.md#mapping-problems).
 
 `cassiopeia mapping migrate` converts a format v4 mapping into format v5 and lists anything it does not convert exactly; see [Migrate a mapping to format v5](mapping-migration.md). The command reads format v4, so it is removed with it: 1.6.x is the last release series that can migrate a mapping.
 

@@ -8,6 +8,7 @@ use crate::{
     first_cycle::CycleOrder,
     format_deprecation_report::report_deprecated_formats,
     input_config::InputConfig,
+    mapping_file::MappingFile,
     mapping_finding_report::report_mapping_findings,
     mapping_loading::{LoadedMapping, load_mapping},
     memory_sampler::MemorySampler,
@@ -26,10 +27,7 @@ use cassiopeia_mapping::{compiled::compiled_mapping::CompiledMapping, template::
 use cassiopeia_ngsi_ld::entity::context::ContextSource;
 use cassiopeia_value_type_expansion::value_type_expander::ValueTypeExpander;
 use indexmap::IndexMap;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 impl Pipeline {
     /// Resolves every input into the store, then extracts, transforms, validates, and writes the
@@ -47,11 +45,12 @@ impl Pipeline {
     pub(crate) fn run_cycle(&self, run: &ScheduledRun) -> Result<CycleOutcome> {
         let mut runner = TemplateRunner::new();
 
-        // Compile every input's mappings into the shared runner, deduplicating by path so a mapping
-        // referenced by two collections (or two inputs) compiles once and is shared behind one `Arc`.
-        // Each input's binding becomes a router the expander selects mappings from. The mappings keep
-        // the order they were first loaded in, which is the order their warnings are reported in.
-        let mut compiled: IndexMap<PathBuf, LoadedMapping> = IndexMap::new();
+        // Compile every input's mappings into the shared runner, deduplicating by file so a mapping
+        // referenced by two collections (or two inputs), under any path naming its file, compiles once
+        // and is shared behind one `Arc`. Each input's binding becomes a router the expander selects
+        // mappings from. The mappings keep the order they were first loaded in, which is the order
+        // their warnings are reported in, each naming its file by the path it was first loaded from.
+        let mut compiled: IndexMap<MappingFile, LoadedMapping> = IndexMap::new();
         let mut loaded: Vec<(&InputConfig, MappingRouter)> = Vec::with_capacity(self.inputs.len());
         for input in &self.inputs {
             let router = build_router(&input.mapping_binding, &mut compiled, &mut runner)?;
@@ -101,9 +100,9 @@ impl Pipeline {
         // cycle makes the run's one check for unread `MultiDatastreams`.
         let unread_check = match self.first_cycle.claim() {
             CycleOrder::First => {
-                let formats = compiled.iter().map(|(path, loaded)| (path.as_path(), loaded.format));
+                let formats = compiled.values().map(|loaded| (loaded.path.as_path(), loaded.format));
                 telemetry.add_warnings(report_deprecated_formats(self.context.reporter, formats));
-                let findings = compiled.iter().map(|(path, loaded)| (path.as_path(), loaded.findings.as_slice()));
+                let findings = compiled.values().map(|loaded| (loaded.path.as_path(), loaded.findings.as_slice()));
                 telemetry.add_warnings(report_mapping_findings(self.context.reporter, findings));
                 UnreadCheck::Due
             }
@@ -185,7 +184,7 @@ impl Pipeline {
 }
 
 /// Builds the mapping router for one input's binding, compiling each distinct path once.
-fn build_router(binding: &MappingBinding, compiled: &mut IndexMap<PathBuf, LoadedMapping>, runner: &mut TemplateRunner) -> Result<MappingRouter> {
+fn build_router(binding: &MappingBinding, compiled: &mut IndexMap<MappingFile, LoadedMapping>, runner: &mut TemplateRunner) -> Result<MappingRouter> {
     match binding {
         MappingBinding::Single { mapping } => Ok(MappingRouter::Single(compile_mapping(compiled, runner, mapping)?)),
         MappingBinding::Collections { mappings } => {
@@ -200,15 +199,16 @@ fn build_router(binding: &MappingBinding, compiled: &mut IndexMap<PathBuf, Loade
     }
 }
 
-/// Loads and compiles a mapping, reusing an already-compiled one for the same path.
-fn compile_mapping(compiled: &mut IndexMap<PathBuf, LoadedMapping>, runner: &mut TemplateRunner, path: &Path) -> Result<Arc<CompiledMapping>> {
-    if let Some(existing) = compiled.get(path) {
+/// Loads and compiles the mapping at `path`, reusing an already-compiled one for the same file.
+fn compile_mapping(compiled: &mut IndexMap<MappingFile, LoadedMapping>, runner: &mut TemplateRunner, path: &Path) -> Result<Arc<CompiledMapping>> {
+    let file = MappingFile::of(path)?;
+    if let Some(existing) = compiled.get(&file) {
         return Ok(Arc::clone(&existing.mapping));
     }
 
     let loaded = load_mapping(path, runner)?;
     let mapping = Arc::clone(&loaded.mapping);
-    compiled.insert(path.to_path_buf(), loaded);
+    compiled.insert(file, loaded);
     Ok(mapping)
 }
 
@@ -232,7 +232,7 @@ mod tests {
         cycle::{build_router, check_declared_value_types},
         error::PipelineError,
     };
-    use cassiopeia_common::{collection::CollectionName, user_agent::UserAgent};
+    use cassiopeia_common::{collection::CollectionName, error::io::IoError, user_agent::UserAgent};
     use cassiopeia_diagnostic::{
         cause::Cause,
         code::{diagnostic_code::DiagnosticCode, run_code::RunCode},
@@ -327,6 +327,50 @@ mod tests {
         let camera_area = &by_label[&CollectionName::from("Camera Area")];
         assert!(Arc::ptr_eq(camera, camera_area));
         assert!(!Arc::ptr_eq(camera, &by_label[&CollectionName::from("Flowcount")]));
+    }
+
+    #[test]
+    fn collections_naming_one_file_by_two_paths_compile_it_once_under_the_first_path() {
+        let dir = TempDir::new().unwrap();
+        let camera = write_mapping(&dir, "camera.json5", "Camera");
+        let binding = MappingBinding::Collections {
+            mappings: vec![
+                CollectionMapping::new(CollectionName::from("Camera"), camera.clone()),
+                CollectionMapping::new(CollectionName::from("Camera Area"), dir.path().join(".").join("camera.json5")),
+            ],
+        };
+
+        let mut compiled = IndexMap::new();
+        let router = build_router(&binding, &mut compiled, &mut TemplateRunner::new()).unwrap();
+
+        let MappingRouter::Collections(by_label) = router else {
+            panic!("a mappings binding must build a collections router");
+        };
+        assert_eq!(compiled.len(), 1);
+        assert_eq!(compiled.values().map(|loaded| &loaded.path).collect::<Vec<&PathBuf>>(), [&camera]);
+        assert!(Arc::ptr_eq(
+            &by_label[&CollectionName::from("Camera")],
+            &by_label[&CollectionName::from("Camera Area")]
+        ));
+    }
+
+    #[test]
+    fn a_mapping_path_naming_no_file_fails_to_load_naming_the_path() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("absent.json5");
+        let binding = MappingBinding::Single { mapping: path.clone() };
+
+        let mut compiled = IndexMap::new();
+        let Err(error) = build_router(&binding, &mut compiled, &mut TemplateRunner::new()) else {
+            panic!("a path naming no file must not build a router");
+        };
+
+        assert!(
+            matches!(&error, PipelineError::Mapping(MappingError::Io(IoError::FileOperation { path: failed, .. })) if *failed == path),
+            "{error:?}"
+        );
+        assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Run(RunCode::MappingUnusable));
+        assert!(compiled.is_empty());
     }
 
     #[test]

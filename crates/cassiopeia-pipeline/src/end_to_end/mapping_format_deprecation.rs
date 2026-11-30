@@ -168,6 +168,36 @@ fn one_v4_mapping_file_read_by_two_inputs_warns_once() {
 }
 
 #[test]
+fn one_v4_mapping_file_named_by_three_paths_warns_once_under_the_first() {
+    for store in STORES {
+        let files = RunFiles::new();
+        let mapping = files.write("stations.json5", STATIONS);
+        fs::create_dir(files.folder.path().join("inputs")).unwrap();
+        let declared = [
+            input(&files.write("north.csv", "code,name\nS1,Main\n"), &mapping),
+            input(
+                &files.write("south.csv", "code,name\nS2,Harbour\n"),
+                &files.folder.path().join(".").join("stations.json5"),
+            ),
+            input(
+                &files.write("east.csv", "code,name\nS3,Pier\n"),
+                &files.folder.path().join("inputs").join("..").join("stations.json5"),
+            ),
+        ];
+
+        let outcome = run(store, &declared);
+
+        assert_eq!(deprecated_documents(&outcome), [&ContextField::MappingDocument(mapping)], "{store:?}");
+        assert_eq!(outcome.warnings, V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(
+            entity_ids(&outcome),
+            ["urn:ngsi-ld:Station:S1", "urn:ngsi-ld:Station:S2", "urn:ngsi-ld:Station:S3"],
+            "{store:?}"
+        );
+    }
+}
+
+#[test]
 fn a_scheduled_run_of_three_cycles_over_one_v4_mapping_file_warns_once() {
     let files = RunFiles::new();
     let mapping = files.write("stations.json5", STATIONS);
