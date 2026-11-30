@@ -138,10 +138,12 @@ impl GoldenCase {
 
     /// The case's manifest, writing `view` as files into `directory`.
     pub(crate) fn manifest(&self, view: View, directory: &Path) -> Manifest {
-        let document = RunDocument {
-            case: &self.document,
-            output: view.output(directory),
-        };
+        self.manifest_with_output(view.output(directory))
+    }
+
+    /// The case's manifest with the manifest `output` member `output`.
+    pub(crate) fn manifest_with_output(&self, output: Value) -> Manifest {
+        let document = RunDocument { case: &self.document, output };
         let content = serde_json::to_string(&document).unwrap();
         Manifest::from_json5(&content, &self.origin).unwrap().resolved_against(&self.directory)
     }

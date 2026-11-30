@@ -3,6 +3,8 @@ mod divergence;
 mod migration;
 mod mismatch;
 mod record;
+mod resolution;
+mod resolution_catalog;
 mod run;
 mod stored_snapshot;
 mod view;
