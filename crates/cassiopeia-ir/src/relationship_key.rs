@@ -33,6 +33,20 @@ pub enum RelationshipKey {
     },
 }
 
+impl RelationshipKey {
+    /// The top-level attribute whose declaration holds the relationship, as the relationship itself
+    /// or beneath it, with the instance of the attribute the key names: `None` for an attribute that
+    /// declares no instances.
+    #[must_use]
+    pub fn top_level(&self) -> (&NameBuf, Option<InstanceIndex>) {
+        match self {
+            RelationshipKey::Path(RelationshipPath::Flat(name)) => (name, None),
+            RelationshipKey::Path(RelationshipPath::Nested(steps)) => (steps.first().name(), steps.first().instance()),
+            RelationshipKey::Instance { attribute, index } => (attribute, Some(*index)),
+        }
+    }
+}
+
 // `derive_more::FromStr` only derives parsing for newtypes and field-less enums; reading a key back
 // means choosing the variant from the text itself, so it is written by hand.
 impl FromStr for RelationshipKey {
@@ -72,6 +86,22 @@ mod tests {
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
+    }
+
+    #[test]
+    fn every_key_names_the_top_level_attribute_holding_its_relationship_and_the_instance_it_names() {
+        for (key, instance) in [
+            ("refRoad", None),
+            ("hasLeadActor.playsCharacter", None),
+            ("hasLeadActor{urn:ngsi-ld:Dataset:a.b}.playsCharacter", None),
+            ("hasLeadActor#1.playsCharacter", Some(InstanceIndex::from(1))),
+            ("hasLeadActor#2", Some(InstanceIndex::from(2))),
+        ] {
+            let parsed = key.parse::<RelationshipKey>().unwrap();
+            let expected = if key.starts_with("refRoad") { name("refRoad") } else { name("hasLeadActor") };
+
+            assert_eq!(parsed.top_level(), (&expected, instance), "{key}");
+        }
     }
 
     #[test]

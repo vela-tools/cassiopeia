@@ -249,7 +249,7 @@ fn measurements(outcome: &RunOutcome) -> Vec<(Value, Value, Vec<Value>)> {
 }
 
 #[test]
-fn each_dataset_s_instance_takes_the_relationships_nested_beneath_it_from_the_records_naming_it_alone_in_every_store_and_order() {
+fn each_dataset_s_instance_takes_the_relationships_nested_beneath_it_from_the_record_it_is_kept_from_in_every_store_and_order() {
     let devices = ["E1", "G", "E2"];
     let records: Vec<Value> = forecasts()
         .into_iter()
@@ -264,11 +264,10 @@ fn each_dataset_s_instance_takes_the_relationships_nested_beneath_it_from_the_re
         for order in EVERY_ORDER_OF_THREE {
             let outcome = run(store, MEASURED_FORECAST, &records, &order, "");
 
-            // The objects of an instance's relationships are those of the records naming its
-            // dataset, joined in the order the records are listed, the first one for a
-            // `Relationship`.
-            let ecmwf_devices: Vec<Value> = order.iter().filter(|index| **index != 1).map(|index| device(devices[*index])).collect();
-            let ecmwf = (json!("urn:ngsi-ld:Dataset:ecmwf"), ecmwf_devices[0].clone(), ecmwf_devices);
+            // An instance's sub-attributes are kept with it (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3),
+            // so the objects of its relationships are those of the latest record naming its
+            // dataset, the `11:00` one for `ecmwf`, whichever order the records are listed in.
+            let ecmwf = (json!("urn:ngsi-ld:Dataset:ecmwf"), device("E1"), vec![device("E1")]);
             let gfs = (json!("urn:ngsi-ld:Dataset:gfs"), device("G"), vec![device("G")]);
             let expected = if order[0] == 1 { [gfs, ecmwf] } else { [ecmwf, gfs] };
             assert_eq!(measurements(&outcome), expected, "{store:?} {order:?}");

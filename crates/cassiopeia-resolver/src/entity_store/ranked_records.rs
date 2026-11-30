@@ -5,7 +5,7 @@ use crate::{
         mapping_expiry::MappingExpiry,
         observations::Observations,
         record_failures::RecordFailures,
-        store::AssembledFragment,
+        store::{AssembledFragment, RecordObject},
         supersession::{RecordOrdinal, SlotRanking, Supersession},
     },
     mapping_id::MappingId,
@@ -13,6 +13,7 @@ use crate::{
 use cassiopeia_ir::{
     kept_record::KeptRecord,
     observed_records::{ObservedRecords, RecordChoice},
+    relationship_object::RelationshipObject,
     shared_record::SharedRecord,
     source_position::SourcePosition,
 };
@@ -35,6 +36,8 @@ pub(crate) struct ObservedRecord {
     pub(crate) observations: Observations,
     /// The entity `expiresAt` the record declares.
     pub(crate) expires_at: Option<DateTime<Utc>>,
+    /// The objects of the relationships the record observes, in the order it names them.
+    pub(crate) objects: Vec<RelationshipObject>,
 }
 
 /// A temporal mapping's records for one id in a current-state store: the record observed last, the
@@ -80,6 +83,9 @@ struct RetainedRecord {
     bindings: RecordBindings,
     /// The losses its templates met, counted should the record be released.
     failures: RecordFailures,
+    /// The objects of the relationships it observes, which the entity takes from it for the
+    /// declarations a ranking kept from it.
+    objects: Vec<RelationshipObject>,
 }
 
 impl RankedRecords {
@@ -92,6 +98,7 @@ impl RankedRecords {
             record,
             observations,
             expires_at,
+            objects,
         } = incoming;
         let (latest, slots, instances, failures) = observations.into_parts();
         // A first record holds every ranking, so it opens each slot its mapping has, and each instance
@@ -105,6 +112,7 @@ impl RankedRecords {
                 data,
                 bindings,
                 failures,
+                objects,
             },
             slots,
             observed: Vec::new(),
@@ -123,6 +131,7 @@ impl RankedRecords {
             record,
             observations,
             expires_at,
+            objects,
         } = incoming;
         let (latest, slots, instances, failures) = observations.into_parts();
         let mut held = self.instances.rank(instances, position, record) == Supersession::Supersedes;
@@ -136,6 +145,7 @@ impl RankedRecords {
             data,
             bindings,
             failures,
+            objects,
         };
         match self.newest.rank(latest, position, record) {
             Supersession::Supersedes => {
@@ -193,6 +203,7 @@ impl RankedRecords {
             discarded,
             ..
         } = self;
+        let mut objects: Vec<RecordObject> = RecordObject::given_by(RecordChoice::Newest, newest_record.objects).collect();
         let observed = if observed.is_empty() {
             None
         } else {
@@ -205,11 +216,15 @@ impl RankedRecords {
             };
             let by_slot = slots.iter().map(|slot| choice_of(slot.record())).collect();
             let by_instance = instances.into_choices(choice_of);
-            Some(Box::new(ObservedRecords::new(
-                observed.into_iter().map(|retained| KeptRecord::new(retained.data, retained.bindings)).collect(),
-                by_slot,
-                by_instance,
-            )))
+            let kept = observed
+                .into_iter()
+                .enumerate()
+                .map(|(index, retained)| {
+                    objects.extend(RecordObject::given_by(RecordChoice::Observed(index), retained.objects));
+                    KeptRecord::new(retained.data, retained.bindings)
+                })
+                .collect();
+            Some(Box::new(ObservedRecords::new(kept, by_slot, by_instance)))
         };
         let fragment = AssembledFragment {
             mapping_id,
@@ -219,7 +234,7 @@ impl RankedRecords {
             records,
             conflict: None,
             discarded,
-            objects: Vec::new(),
+            objects,
         };
         (fragment, expires_at)
     }
@@ -288,6 +303,7 @@ mod tests {
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
             observations: Observations::of(record.rendered.iter().cloned().map(RecordTimestamp::read), slots, Vec::new()),
             expires_at: record.expires_at,
+            objects: Vec::new(),
         }
     }
 
@@ -500,6 +516,7 @@ mod tests {
                     record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
                     observations: ranked_naming(time, dataset).into_observations(),
                     expires_at: None,
+                    objects: Vec::new(),
                 }
             });
             let mut ranked = RankedRecords::first(arrivals.next().unwrap());

@@ -192,7 +192,7 @@ mod tests {
         stored_slot::StoredSlot,
         supersession::RecordOrdinal,
     };
-    use cassiopeia_ir::source_position::SourcePosition;
+    use cassiopeia_ir::{relationship_object::RelationshipObject, source_position::SourcePosition};
     use cassiopeia_mapping::{observed_template::ObservedTemplateIndex, source_reads::SourceReads};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -225,7 +225,8 @@ mod tests {
         assert_eq!(decode_slot(&value).unwrap(), (first, slot()));
     }
 
-    /// The record `data`, the `count`-th of its mapping, observed at `a` and `b`, each its own slot.
+    /// The record `data`, the `count`-th of its mapping, observed at `a` and `b`, each its own slot,
+    /// which names the site its count numbers as the object of a relationship it observes.
     fn observed(data: Value, count: u64, [a, b]: [&str; 2]) -> ObservedRecord {
         ObservedRecord {
             data: data.into(),
@@ -238,6 +239,10 @@ mod tests {
                 Vec::new(),
             ),
             expires_at: None,
+            objects: vec![RelationshipObject::new(
+                "hasSite".parse().unwrap(),
+                format!("urn:ngsi-ld:Site:{count}").parse().unwrap(),
+            )],
         }
     }
 
