@@ -22,7 +22,7 @@ cassiopeia mapping migrate --manifest <MANIFEST> (--replace | --check) [--idioma
 
 A file already in format v5 is reported as such and left unchanged.
 
-Without `--check`, the command exits `0` once every mapping is migrated, and non-zero when one cannot be read. With `--check`, it exits `0` when every mapping migrates exactly, `1` when the report lists a `changed` finding, and `2` when a mapping cannot be read, which is reported rather than stopping the check.
+Without `--check`, the command exits `0` once every mapping is migrated, and non-zero when one cannot be read. With `--check`, it exits `0` when every mapping migrates exactly, `1` when the report lists a `changed` finding, or with `--idiomatic` an `applied` one, since each writes other output, and `2` when a mapping cannot be read, which is reported rather than stopping the check.
 
 ## Read the report
 
