@@ -308,7 +308,9 @@ impl EntityMigration<'_> {
         let form = IdentifierForm::Rewritten {
             text: guarded.as_str().to_owned(),
             idiomatic: Some(idiomatic),
-            cause: format!("v4 writes this entity only for a record whose `{relationship}` names an entity, which the guard on its `id` keeps"),
+            cause: format!(
+                "v4 writes this entity only for a record whose `{relationship}` names an entity, which the guard on its `id` keeps; v5 warns `expander-id-absent` for each record the guard refuses, where v4 left the entity out without a warning"
+            ),
             difference,
         };
         self.written(path, form)
