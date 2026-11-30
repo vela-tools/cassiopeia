@@ -1,8 +1,15 @@
 use crate::migrate::{FileMigration, FileOutcome};
+use cassiopeia_diagnostic::{
+    code::{diagnostic_code::DiagnosticCode, run_code::RunCode},
+    diagnostic_builder::from_error,
+    severity::Severity,
+    verbosity::Verbosity,
+};
 use cassiopeia_mapping_v4::migration::{
     migrated_mapping::MigratedMapping,
     migration_finding::{FindingKind, FindingPath, MigrationFinding},
 };
+use cassiopeia_reporter::backend::terminal::diagnostic_lines::diagnostic_lines;
 use cassiopeia_terminal_style::{
     paint::paint,
     palette::{ACCENT, ERROR, HIGHLIGHT, MUTED, PRIMARY},
@@ -14,18 +21,30 @@ use cassiopeia_terminal_style::{
 /// finding it lists, such as ``rewritten `station.name`: <cause>. Idiomatic: <form>.``
 ///
 /// A file in mapping format v5 already is reported as left unchanged, and one that cannot be
-/// migrated, which `--check` reports rather than fails on, with why.
+/// migrated, which `--check` reports rather than fails on, with why: its causes beneath it, as much
+/// of them as `verbosity` shows of a command that fails.
 #[must_use]
-pub fn render_migration_report(files: &[FileMigration], rendering: Rendering) -> String {
-    files.iter().flat_map(|file| file_lines(file, rendering)).collect::<Vec<String>>().join("\n")
+pub fn render_migration_report(files: &[FileMigration], verbosity: Verbosity, rendering: Rendering) -> String {
+    files
+        .iter()
+        .flat_map(|file| file_lines(file, verbosity, rendering))
+        .collect::<Vec<String>>()
+        .join("\n")
 }
 
 /// The lines of one file.
-fn file_lines(file: &FileMigration, rendering: Rendering) -> Vec<String> {
+fn file_lines(file: &FileMigration, verbosity: Verbosity, rendering: Rendering) -> Vec<String> {
     let name = paint(PRIMARY, &file.path().display().to_string(), rendering);
     match file.outcome() {
         FileOutcome::AlreadyV5 => vec![format!("{name}: already in mapping format v5, left unchanged")],
-        FileOutcome::Unreadable(error) => vec![format!("{name}: {}: {error}", paint(ERROR, "cannot be migrated", rendering))],
+        FileOutcome::Unreadable(error) => {
+            // The code a migration that fails outside `--check` is reported under; the lines show none.
+            let diagnostic = from_error(Severity::Error, DiagnosticCode::Run(RunCode::Failed), error).build();
+            let mut lines = vec![format!("{name}: {}: {}", paint(ERROR, "cannot be migrated", rendering), diagnostic.headline())];
+            // The headline is on the file's line, so only the rows beneath it are taken.
+            lines.extend(diagnostic_lines(&diagnostic, verbosity, rendering).into_iter().skip(1));
+            lines
+        }
         FileOutcome::Migrated(migrated) => {
             let mut lines = vec![format!("{name}: {}", counts(migrated))];
             lines.extend(migrated.findings().iter().map(|finding| finding_line(finding, rendering)));
@@ -74,9 +93,10 @@ fn finding_line(finding: &MigrationFinding, rendering: Rendering) -> String {
 #[cfg(test)]
 mod tests {
     use crate::{
-        migrate::{MigrationSource, MigrationTarget, migrate_mappings},
+        migrate::{FileOutcome, MigrationSource, MigrationTarget, migrate_mappings},
         migration_report::render_migration_report,
     };
+    use cassiopeia_diagnostic::{cause::causes_of, verbosity::Verbosity};
     use cassiopeia_mapping_v4::migration::migration_style::MigrationStyle;
     use cassiopeia_terminal_style::rendering::Rendering;
     use pretty_assertions::assert_eq;
@@ -118,7 +138,7 @@ mod tests {
         write(&path, EXAMPLE).unwrap();
         let run = migrate_mappings(&MigrationSource::Mapping(path.clone()), &MigrationTarget::Check, MigrationStyle::Exact).unwrap();
 
-        let report = render_migration_report(run.files(), Rendering::Plain);
+        let report = render_migration_report(run.files(), Verbosity::Concise, Rendering::Plain);
 
         let name = path.display();
         assert_eq!(
@@ -140,8 +160,37 @@ mod tests {
         let run = migrate_mappings(&MigrationSource::Mapping(path.clone()), &MigrationTarget::Check, MigrationStyle::Exact).unwrap();
 
         assert_eq!(
-            render_migration_report(run.files(), Rendering::Plain),
+            render_migration_report(run.files(), Verbosity::Concise, Rendering::Plain),
             format!("{}: already in mapping format v5, left unchanged", path.display())
         );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_migrated_is_reported_with_its_causes_at_the_run_s_verbosity() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("broken.json5");
+        write(&path, "{ version: ").unwrap();
+        let run = migrate_mappings(&MigrationSource::Mapping(path.clone()), &MigrationTarget::Check, MigrationStyle::Exact).unwrap();
+        let FileOutcome::Unreadable(error) = run.files()[0].outcome() else {
+            panic!("a truncated document cannot be migrated");
+        };
+        let causes = causes_of(error);
+
+        let concise = render_migration_report(run.files(), Verbosity::Concise, Rendering::Plain);
+        let full = render_migration_report(run.files(), Verbosity::Full, Rendering::Plain);
+
+        // A cause can span lines of its own, such as a parser's excerpt of the document, so the
+        // report is searched for each cause rather than split into one line per cause.
+        let [outermost, .., root] = causes.as_slice() else {
+            panic!("a document that cannot be parsed fails with a cause beneath its outermost one: {error:?}");
+        };
+        let headline = format!("{}: cannot be migrated: {error}\n", path.display());
+        assert!(concise.starts_with(&headline), "{concise}");
+        assert!(concise.contains(outermost.as_str()), "{concise}");
+        assert!(concise.contains(root.as_str()), "{concise}");
+        assert!(full.starts_with(&headline), "{full}");
+        for cause in &causes {
+            assert!(full.contains(cause.as_str()), "{cause:?} not in {full}");
+        }
     }
 }

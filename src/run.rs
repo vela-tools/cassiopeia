@@ -41,6 +41,7 @@ use cassiopeia_cli::{
     wizard,
 };
 use cassiopeia_configuration::{config::Config, loader::ConfigLoader};
+use cassiopeia_diagnostic::verbosity::Verbosity;
 use cassiopeia_directories::locations::config_file;
 use cassiopeia_reporter::reporter::Reporter;
 use cassiopeia_terminal_style::rendering::{Stream, detect_rendering};
@@ -67,7 +68,7 @@ pub fn run() -> Result<ExitCode> {
         download: config.download.clone(),
     };
 
-    dispatch(&cli.command, &config, &cli_config, reporter)
+    dispatch(&cli.command, &config, &cli_config, reporter, cli.verbosity())
 }
 
 /// Loads the configuration, layering the file and the command's CLI overrides.
@@ -110,11 +111,12 @@ fn build_thread_pool(config: &Config) -> Result<()> {
 /// One-shot commands do their work and render a structured completion report at this boundary (the
 /// human-facing confirmation to stderr, the machine-consumable listing to stdout), so the handlers
 /// themselves stay free of presentation. Only the streaming commands (`map`, `sdm download`) still
-/// thread the live reporter.
-fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig, reporter: &'static dyn Reporter) -> Result<ExitCode> {
+/// thread the live reporter; a report that renders a problem's causes renders as many as `verbosity`
+/// shows of a reported one.
+fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig, reporter: &'static dyn Reporter, verbosity: Verbosity) -> Result<ExitCode> {
     match command {
         Commands::Sdm(command) => dispatch_sdm(&command.command, cli_config, reporter).map(|()| ExitCode::SUCCESS),
-        Commands::Mapping(command) => dispatch_mapping(&command.command),
+        Commands::Mapping(command) => dispatch_mapping(&command.command, verbosity),
         Commands::Schema(command) => dispatch_schema(&command.command).map(|()| ExitCode::SUCCESS),
         Commands::Manifest(command) => dispatch_manifest(&command.command).map(|()| ExitCode::SUCCESS),
         Commands::Config(command) => dispatch_config(&command.command).map(|()| ExitCode::SUCCESS),
@@ -214,8 +216,9 @@ fn dispatch_cursor(command: &CursorSubcommand, cursors: &Path) -> Result<()> {
 }
 
 /// Dispatches a `mapping` subcommand. `migrate` prints the v5 text to stdout when it writes no
-/// file, and its report to stderr; under `--check` it exits with its verdict.
-fn dispatch_mapping(command: &MappingSubcommand) -> Result<ExitCode> {
+/// file, and its report to stderr, naming why a mapping cannot be migrated as fully as `verbosity`
+/// says; under `--check` it exits with its verdict.
+fn dispatch_mapping(command: &MappingSubcommand, verbosity: Verbosity) -> Result<ExitCode> {
     match command {
         MappingSubcommand::Format { mapping, replace } => {
             match format::format_mapping(mapping, *replace)? {
@@ -241,7 +244,7 @@ fn dispatch_mapping(command: &MappingSubcommand) -> Result<ExitCode> {
             {
                 print!("{text}");
             }
-            eprintln!("{}", render_migration_report(run.files(), detect_rendering(Stream::Stderr)));
+            eprintln!("{}", render_migration_report(run.files(), verbosity, detect_rendering(Stream::Stderr)));
             Ok(match target {
                 MigrationTarget::Check => run.verdict().exit_code(),
                 MigrationTarget::Stdout | MigrationTarget::Output(_) | MigrationTarget::Replace => ExitCode::SUCCESS,
