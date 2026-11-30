@@ -93,6 +93,8 @@ fn as_string_reads_as_the_string_transformation_does() {
         &[
             json!("Station-42"),
             json!(42),
+            json!(3.0),
+            json!(1e16),
             json!(true),
             json!({"street": "Ring"}),
             json!({"a": null, "b": [1, null]}),

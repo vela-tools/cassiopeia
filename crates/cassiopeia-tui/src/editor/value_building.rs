@@ -48,7 +48,7 @@ pub fn geometry_value(attribute: &NameBuf, value: &MappedValue<'_>) -> Result<Va
                 MemberName::from("coordinates".to_owned()),
                 StructuredValue::Array(coordinates.iter().copied().map(template).collect()),
             );
-            Ok(ValueDeclaration::Object(point))
+            Ok(ValueDeclaration::Structured(StructuredValue::Object(point)))
         }
         other => Err(ConversionError::PointCoordinates {
             // The refusal outlives the document the name is read from.

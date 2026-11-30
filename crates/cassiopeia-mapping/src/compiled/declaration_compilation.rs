@@ -1,4 +1,5 @@
 use crate::{
+    declaration_root::DeclarationRoot,
     declaration_trail::{DeclarationTrail, Nesting},
     document::{
         attribute_declaration::{AttributeDeclaration, SubAttributes},
@@ -105,8 +106,7 @@ impl<'r> DeclarationCompiler<'r> {
     /// Where a template declared at `site` of the document is.
     pub(crate) fn location(&self, site: TemplateSite) -> TemplateLocation {
         TemplateLocation {
-            document: Arc::clone(&self.document),
-            entity: self.entity.as_ref().map(Arc::clone),
+            root: DeclarationRoot::new(Arc::clone(&self.document), self.entity.as_ref().map(Arc::clone)),
             site,
         }
     }
@@ -365,6 +365,7 @@ mod tests {
             qualifiers::{QualifierDeclaration, Qualifiers},
             relationship_declaration::RelationshipDeclaration,
             relationship_objects::RelationshipObjects,
+            structured_value::StructuredValue,
             template_form::{Compiled, Written},
             value_declaration::ValueDeclaration,
             value_part::ValuePart,
@@ -406,7 +407,7 @@ mod tests {
     }
 
     fn compiled_value(template: &str, site: TemplateSite) -> ValueDeclaration<Compiled> {
-        ValueDeclaration::Template(compiled(template, site))
+        ValueDeclaration::Structured(StructuredValue::Template(compiled(template, site)))
     }
 
     fn qualifier(template: &str) -> QualifierDeclaration<Written> {
@@ -815,18 +816,28 @@ mod tests {
 
     #[test]
     fn a_literal_value_is_kept_as_declared_and_reads_nothing() {
-        let compiled = compile(property_holding(ValueDeclaration::Literal(json!(21.5)), SubAttributes::default()));
+        let compiled = compile(property_holding(
+            ValueDeclaration::Structured(StructuredValue::Literal(json!(21.5))),
+            SubAttributes::default(),
+        ));
 
         assert_eq!(
             compiled,
             AttributeDeclaration::Property(
                 PropertyDeclaration::builder()
-                    .value(PropertyValue::new(ValueDeclaration::Literal(json!(21.5)), text(), GeometryPolicy::default()))
+                    .value(PropertyValue::new(
+                        ValueDeclaration::Structured(StructuredValue::Literal(json!(21.5))),
+                        text(),
+                        GeometryPolicy::default()
+                    ))
                     .build()
             )
         );
         assert_eq!(
-            reads_of(property_holding(ValueDeclaration::Literal(json!(21.5)), SubAttributes::default())),
+            reads_of(property_holding(
+                ValueDeclaration::Structured(StructuredValue::Literal(json!(21.5))),
+                SubAttributes::default()
+            )),
             SourceReads::nothing()
         );
     }

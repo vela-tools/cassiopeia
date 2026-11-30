@@ -171,6 +171,26 @@ mod tests {
     }
 
     #[test]
+    fn the_tokens_a_list_relationship_s_peers_are_built_from_are_no_read_of_the_declaring_template() {
+        let mapping = compiled(&sensor(
+            r#"{
+                lines: {
+                    type: "ListRelationship",
+                    source: "{{ codes }}",
+                    target: { entity: "Line" },
+                    syntheticEntity: { dataModel: "Line", identity: { entityName: "{{ this[0] }}" }, attributes: {} },
+                },
+            }"#,
+        ))
+        .unwrap();
+        let [_, main] = mapping.entities() else {
+            panic!("a peer and the document's entity");
+        };
+
+        assert_eq!(main.source_reads(), &keys(&["id"]));
+    }
+
+    #[test]
     fn a_template_that_cannot_be_compiled_is_refused_naming_its_site() {
         let observed = compiled(&sensor(
             r#"{ temperature: { source: "{{ t }}", properties: { observedAt: { source: "{{ ts | upper " } } } }"#,

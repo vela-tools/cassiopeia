@@ -49,17 +49,17 @@ impl EntityMigration<'_> {
         reading: IdentifierReading,
     ) -> Option<VocabPropertyValue<Written>> {
         let template = match value {
-            ValueDeclaration::Template(template) => self.templates.template(template),
+            ValueDeclaration::Structured(StructuredValue::Template(template)) => self.templates.template(template),
             ValueDeclaration::Parts(parts) => match self.parts(path, parts, PartsMerge::Joined)? {
                 StructuredValue::Template(template) => template,
                 StructuredValue::Literal(_) | StructuredValue::Object(_) | StructuredValue::Array(_) => return None,
             },
-            ValueDeclaration::Literal(JsonValue::Null) => {
+            ValueDeclaration::Structured(StructuredValue::Literal(JsonValue::Null)) => {
                 self.log.dropped(path, NULL_SOURCE_CAUSE.to_owned());
                 return None;
             }
-            ValueDeclaration::Literal(literal) => TemplateSource::new(literal.to_string()),
-            ValueDeclaration::Members(_) | ValueDeclaration::Object(_) | ValueDeclaration::Array(_) => {
+            ValueDeclaration::Structured(StructuredValue::Literal(literal)) => TemplateSource::new(literal.to_string()),
+            ValueDeclaration::Members(_) | ValueDeclaration::Structured(StructuredValue::Object(_) | StructuredValue::Array(_)) => {
                 self.log.changed(path, VOCAB_SHAPE_CAUSE.to_owned());
                 return None;
             }

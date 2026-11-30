@@ -2,7 +2,7 @@
 mod tests {
     use cassiopeia_mapping::{
         compiled::compiled_mapping::CompiledMapping,
-        document::{attribute_declaration::AttributeDeclaration, value_declaration::ValueDeclaration},
+        document::{attribute_declaration::AttributeDeclaration, structured_value::StructuredValue, value_declaration::ValueDeclaration},
         error::MappingError,
         source_reads::{SourceKey, SourceReads},
         template::{CompiledTemplate, TemplateSource, runner::TemplateRunner},
@@ -28,7 +28,7 @@ mod tests {
     fn rejection(document: &str) -> (TemplateSite, TemplateSource) {
         match compiled(document) {
             Err(MappingError::UncompilableTemplate { location, source }) => {
-                assert_eq!(*location.document, *Path::new(ORIGIN));
+                assert_eq!(*location.root.document, *Path::new(ORIGIN));
                 (location.site, source.template().clone())
             }
             other => panic!("expected an uncompilable template, got {other:?}"),
@@ -69,7 +69,7 @@ mod tests {
         let AttributeDeclaration::Property(property) = mapping.entities()[0].attributes()[&name(attribute_name)].first() else {
             panic!("{attribute_name} is a Property");
         };
-        let ValueDeclaration::Template(template) = property.value().value() else {
+        let ValueDeclaration::Structured(StructuredValue::Template(template)) = property.value().value() else {
             panic!("{attribute_name} reads one template");
         };
         template
@@ -166,7 +166,7 @@ mod tests {
     fn unwritable_scope(document: &str) -> NgsiLdError {
         match compiled(document) {
             Err(MappingError::UnwritableScope { location, source }) => {
-                assert_eq!(*location.document, *Path::new(ORIGIN));
+                assert_eq!(*location.root.document, *Path::new(ORIGIN));
                 assert_eq!(location.site, TemplateSite::Scope);
                 source
             }
@@ -323,7 +323,7 @@ mod tests {
             panic!("temperature is a Property");
         };
         let observed_at = temperature.qualifiers().observed_at().as_ref().expect("the attribute declares an observedAt");
-        let ValueDeclaration::Template(CompiledTemplate::Expression(template)) = observed_at.value() else {
+        let ValueDeclaration::Structured(StructuredValue::Template(CompiledTemplate::Expression(template))) = observed_at.value() else {
             panic!("expected one typed Tera template");
         };
         assert_eq!(template.origin.location.site, sub_attribute("temperature", &["observedAt"]));
@@ -414,7 +414,7 @@ mod tests {
         let CompiledTemplate::Expression(template) = value_template(&mapping, "temperature") else {
             panic!("expected one typed Tera template");
         };
-        assert_eq!(*template.origin.location.document, *Path::new(ORIGIN));
+        assert_eq!(*template.origin.location.root.document, *Path::new(ORIGIN));
         assert_eq!(template.origin.location.site, attribute("temperature"));
     }
 

@@ -45,13 +45,12 @@ impl MetadataExtractor {
     /// is named by its path.
     pub(crate) fn extract(ctx: &ResolutionContext, attr_name: &NameBuf, instances: &AttributeInstances<Compiled>) -> Result<Option<MetadataStorage>> {
         let owner = DeclarationTrail::below(attr_name, Nesting::SubAttribute, ctx.owners);
-        let ctx = &ctx.beneath(&owner);
         match instances {
             AttributeInstances::Single(declaration) => {
-                let metadata = Self::metadata_of(ctx, &Self::base_path(ctx, attr_name, None, declaration), declaration, &[])?;
+                let metadata = Self::metadata_of(ctx, &owner, &Self::base_path(ctx, attr_name, None, declaration), declaration, &[])?;
                 Ok((!metadata.is_empty()).then(|| MetadataStorage::shared(metadata)))
             }
-            AttributeInstances::Multiple(declarations) => Self::extract_instances(ctx, attr_name, declarations.as_slice()).map(Some),
+            AttributeInstances::Multiple(declarations) => Self::extract_instances(ctx, &owner, attr_name, declarations.as_slice()).map(Some),
         }
     }
 
@@ -96,7 +95,12 @@ impl MetadataExtractor {
     /// An instance the context does not select is not read and holds no metadata. A qualifier or
     /// sub-attribute an instance declares exactly as an earlier one did takes what that one
     /// resolved to (see [`EarlierInstance`]).
-    fn extract_instances(ctx: &ResolutionContext, attr_name: &NameBuf, declarations: &[AttributeDeclaration<Compiled>]) -> Result<MetadataStorage> {
+    fn extract_instances(
+        ctx: &ResolutionContext,
+        owner: &DeclarationTrail<'_>,
+        attr_name: &NameBuf,
+        declarations: &[AttributeDeclaration<Compiled>],
+    ) -> Result<MetadataStorage> {
         let mut per_item: Vec<AttributeMetadata> = Vec::with_capacity(declarations.len());
         for (index, declaration) in declarations.iter().enumerate() {
             let metadata = if ctx.instances.selects(index) {
@@ -109,6 +113,7 @@ impl MetadataExtractor {
                     .collect();
                 Self::metadata_of(
                     ctx,
+                    owner,
                     &Self::base_path(ctx, attr_name, Some(InstanceIndex::from(index)), declaration),
                     declaration,
                     &earlier,
@@ -121,19 +126,22 @@ impl MetadataExtractor {
         Ok(MetadataStorage::per_item(per_item))
     }
 
-    /// Resolves what `declaration` is qualified by: its qualifiers, then its sub-attributes.
+    /// Resolves what `declaration`, resolved in `ctx` and named by `owner`, is qualified by: its
+    /// qualifiers, then its sub-attributes, each beneath it, so a loss among them is named by its
+    /// path.
     ///
     /// `path` is the path to the declaration, used only to key nested relationships; it is empty
     /// when the entity has no nested relationships. `earlier` holds the instances of the same
     /// attribute already resolved, when the declaration is one of its instances.
     fn metadata_of(
         ctx: &ResolutionContext,
+        owner: &DeclarationTrail<'_>,
         path: &[PathStep],
         declaration: &AttributeDeclaration<Compiled>,
         earlier: &[EarlierInstance<'_>],
     ) -> Result<AttributeMetadata> {
-        let qualifiers = resolve_qualifiers(ctx, declaration, earlier)?;
-        let sub_attributes = Self::resolve_sub_attributes(ctx, path, declaration.sub_attributes(), earlier)?;
+        let qualifiers = resolve_qualifiers(ctx, owner, declaration, earlier)?;
+        let sub_attributes = Self::resolve_sub_attributes(&ctx.beneath(owner), path, declaration.sub_attributes(), earlier)?;
         Ok(AttributeMetadata::new(qualifiers, sub_attributes))
     }
 
@@ -228,15 +236,15 @@ impl MetadataExtractor {
             return Ok(None);
         };
         let owner = DeclarationTrail::below(name, Nesting::SubAttribute, ctx.owners);
-        let child = ctx.beneath(&owner).child(ctx.input.record());
+        let child = ctx.child(ctx.input.record());
         // Grow the path only when nested relationships exist, so a deeper one under this Property
         // sub-attribute can still be keyed; otherwise recurse with an empty path.
         let metadata = if ctx.relationships.nested().is_some() {
             let mut deeper = path.to_vec();
             deeper.push(Self::step(name, instance));
-            Self::metadata_of(&child, &deeper, sub, &[])?
+            Self::metadata_of(&child, &owner, &deeper, sub, &[])?
         } else {
-            Self::metadata_of(&child, &[], sub, &[])?
+            Self::metadata_of(&child, &owner, &[], sub, &[])?
         };
         // The declaration is shared by every record, and each sub-attribute owns its copy of the
         // datatype it names.
@@ -291,7 +299,7 @@ impl MetadataExtractor {
         };
 
         let owner = DeclarationTrail::below(name, Nesting::SubAttribute, ctx.owners);
-        let metadata = Self::metadata_of(&ctx.beneath(&owner).child(ctx.input.record()), &steps, sub, &[])?;
+        let metadata = Self::metadata_of(&ctx.child(ctx.input.record()), &owner, &steps, sub, &[])?;
 
         // The sub-attribute owns the target type its declaration names for every record.
         Ok(Some(SubAttribute::new_relationship(sub.kind(), value, object_type.clone(), metadata)))

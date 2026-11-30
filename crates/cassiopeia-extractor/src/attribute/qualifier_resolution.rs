@@ -13,6 +13,7 @@ use crate::{
 use cassiopeia_geometry::policy::GeometryPolicy;
 use cassiopeia_ir::{attribute_content::AttributeContent, dataset_id_value::DatasetIdValue, qualifier_values::QualifierValues};
 use cassiopeia_mapping::{
+    declaration_trail::DeclarationTrail,
     document::{
         attribute_declaration::AttributeDeclaration,
         dataset_id_declaration::DatasetIdDeclaration,
@@ -53,8 +54,9 @@ impl From<ReadQualifier> for AttributeQualifier {
 
 /// Resolves the qualifiers `declaration` declares against the record, each by what it is.
 ///
-/// `ctx` is the context the declaration's sub-attributes resolve in, beneath the declaration, so a
-/// loss among the qualifiers is named by its path. A read qualifier one of the `earlier` instances of
+/// `ctx` is the context the declaration resolves in and `owner` names the declaration: the
+/// qualifiers resolve beneath it, so a loss among them is named by its path, and a `datasetId` that
+/// names no instance costs the declaration. A read qualifier one of the `earlier` instances of
 /// the same attribute declares alike takes what it resolved to (see [`EarlierInstance`]). The
 /// `datasetId` is resolved first, then each read qualifier as a `Property` value through its own
 /// reading, in a fixed order: `observedAt`, `expiresAt`, then a `Property`'s `unitCode`. A qualifier
@@ -65,9 +67,11 @@ impl From<ReadQualifier> for AttributeQualifier {
 /// [`ResolutionError::RecursionLimitExceeded`] past the guard depth.
 pub(crate) fn resolve_qualifiers(
     ctx: &ResolutionContext,
+    owner: &DeclarationTrail<'_>,
     declaration: &AttributeDeclaration<Compiled>,
     earlier: &[EarlierInstance<'_>],
 ) -> Result<QualifierValues> {
+    let ctx = &ctx.beneath(owner);
     let value = |qualifier| -> Result<Option<Value>> {
         let Some(declared) = declared_qualifier(declaration, qualifier) else {
             return Ok(None);
@@ -79,11 +83,11 @@ pub(crate) fn resolve_qualifiers(
             // Each instance owns its metadata, so the value an identical declaration resolved is
             // copied into it rather than resolved again.
             Some(instance) => Ok(resolved_qualifier(instance.metadata.qualifiers(), qualifier).cloned()),
-            None => resolve_qualifier(ctx, AttributeQualifier::from(qualifier), declared),
+            None => resolve_qualifier(ctx, owner, AttributeQualifier::from(qualifier), declared),
         }
     };
     Ok(QualifierValues::builder()
-        .dataset_id(resolve_dataset_id(ctx, declaration.qualifiers().dataset_id().as_ref())?)
+        .dataset_id(resolve_dataset_id(ctx, owner, declaration.qualifiers().dataset_id().as_ref())?)
         .observed_at(value(ReadQualifier::ObservedAt)?)
         .expires_at(value(ReadQualifier::ExpiresAt)?)
         .unit_code(value(ReadQualifier::UnitCode)?)
@@ -109,25 +113,31 @@ fn resolved_qualifier(values: &QualifierValues, qualifier: ReadQualifier) -> Opt
     }
 }
 
-/// Resolves the `datasetId` `declared`, or `None` when it names the default instance.
+/// Resolves the `datasetId` `declared` of the declaration `owner` names, or `None` when it names the
+/// default instance.
 ///
 /// A URI template that renders nothing names the default instance; its rendered text, `@none`
 /// included, is the value, which the stage writing the instance judges as it judges a mapping format
 /// v4 `datasetId`. A value that is no text inserted into the template, and text a section's filter
-/// refuses, are recorded, and the instance is lost with its `datasetId`.
+/// refuses, are recorded under the declaration, which is lost with its `datasetId`.
 ///
 /// # Errors
 /// Returns [`ResolutionError::Template`] when the template fails to render, and
 /// [`ResolutionError::RecursionLimitExceeded`] past the guard depth.
-fn resolve_dataset_id(ctx: &ResolutionContext, declared: Option<&DatasetIdDeclaration<Compiled>>) -> Result<Option<DatasetIdValue>> {
+fn resolve_dataset_id(
+    ctx: &ResolutionContext,
+    owner: &DeclarationTrail<'_>,
+    declared: Option<&DatasetIdDeclaration<Compiled>>,
+) -> Result<Option<DatasetIdValue>> {
     let template = match declared {
         None | Some(DatasetIdDeclaration::DefaultInstance) => return Ok(None),
-        Some(DatasetIdDeclaration::V4(declared)) => return Ok(resolve_qualifier(ctx, AttributeQualifier::DatasetId, declared)?.map(DatasetIdValue::Value)),
+        Some(DatasetIdDeclaration::V4(declared)) => {
+            return Ok(resolve_qualifier(ctx, owner, AttributeQualifier::DatasetId, declared)?.map(DatasetIdValue::Value));
+        }
         Some(DatasetIdDeclaration::Uri(template)) => template,
     };
     let name = NameBuf::from(AttributeQualifier::DatasetId);
-    // The instance a lost `datasetId` costs is the declaration the qualifiers are resolved beneath.
-    let instance = || ctx.owners.map_or_else(|| ctx.path_of(&name), |owner| ctx.sited(owner.path()));
+    let instance = || ctx.sited(owner.path());
     let text = match ctx.resolver.resolve_uri_text(template, ctx.input) {
         Ok(None) => return Ok(None),
         Ok(Some(text)) => text,
@@ -157,22 +167,25 @@ fn resolve_dataset_id(ctx: &ResolutionContext, declared: Option<&DatasetIdDeclar
     Ok(Some(DatasetIdValue::Value(Value::String(CompactString::from(text)))))
 }
 
-/// Resolves the qualifier `qualifier` as `declared`, or `None` when it carries nothing.
+/// Resolves the qualifier `qualifier` of the declaration `owner` names as `declared`, or `None` when
+/// it carries nothing.
 ///
-/// An `observedAt` that does not read as a date-time is the loss of the attribute or sub-attribute it
-/// qualifies, named by its path; any other refusal is filed under the qualifier's own path, as a
-/// sub-attribute's is.
-fn resolve_qualifier(ctx: &ResolutionContext, qualifier: AttributeQualifier, declared: &QualifierDeclaration<Compiled>) -> Result<Option<Value>> {
+/// An `observedAt` that does not read as a date-time is the loss of that declaration, named by its
+/// path; any other refusal is filed under the qualifier's own path, as a sub-attribute's is.
+fn resolve_qualifier(
+    ctx: &ResolutionContext,
+    owner: &DeclarationTrail<'_>,
+    qualifier: AttributeQualifier,
+    declared: &QualifierDeclaration<Compiled>,
+) -> Result<Option<Value>> {
     let child = ctx.child(ctx.input.record());
     if child.recursion_limit_exceeded() {
         return Err(ResolutionError::RecursionLimitExceeded { depth: child.depth });
     }
     let name = NameBuf::from(qualifier);
-    let timestamps = match (qualifier, child.owners) {
-        (AttributeQualifier::ObservedAt, Some(owner)) => TimestampFiling::ObservedAt(owner),
-        (AttributeQualifier::ObservedAt, None) | (AttributeQualifier::DatasetId | AttributeQualifier::ExpiresAt | AttributeQualifier::UnitCode, _) => {
-            TimestampFiling::Value
-        }
+    let timestamps = match qualifier {
+        AttributeQualifier::ObservedAt => TimestampFiling::ObservedAt(owner),
+        AttributeQualifier::DatasetId | AttributeQualifier::ExpiresAt | AttributeQualifier::UnitCode => TimestampFiling::Value,
     };
     let read = read_value(&child, &name, declared.value(), StructureRule::Text)?;
     let conversion = ValueConversion::Property(declared.reading(), GeometryPolicy::default());
@@ -242,9 +255,8 @@ mod tests {
     fn resolved_beneath_value(resolution: &Resolution, index: usize, earlier: &[EarlierInstance<'_>]) -> Result<QualifierValues> {
         let attribute = name("value");
         let owner = DeclarationTrail::below(&attribute, Nesting::SubAttribute, None);
-        let base = resolution.context();
 
-        resolve_qualifiers(&base.beneath(&owner), &resolution.declarations()[index], earlier)
+        resolve_qualifiers(&resolution.context(), &owner, &resolution.declarations()[index], earlier)
     }
 
     /// Resolves the qualifiers of the attribute's first declaration beneath the attribute `value`.
@@ -336,29 +348,15 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_observed_at_beneath_no_attribute_is_filed_as_the_loss_of_its_own_value() {
-        let resolution = Resolution::new(QUALIFIED, json!({"v": 1, "t": "soon"}));
-
-        let qualifiers = resolve_qualifiers(&resolution.context(), resolution.declaration(), &[]).unwrap();
-
-        assert_eq!(qualifiers.observed_at(), &None);
-        assert_eq!(
-            resolution.timestamp_losses(),
-            [(TimestampLoss::AttributeValue, "observedAt".to_owned(), "soon".to_owned(), 1)]
-        );
-    }
-
-    #[test]
     fn qualifiers_nested_past_the_guard_depth_fail_the_resolution() {
         let resolution = Resolution::new(QUALIFIED, json!({"v": 1, "u": "CEL"}));
         let attribute = name("value");
         let owner = DeclarationTrail::below(&attribute, Nesting::SubAttribute, None);
-        let base = resolution.context();
-        let mut ctx = base.beneath(&owner);
+        let mut ctx = resolution.context();
         ctx.depth = 50;
 
         assert!(matches!(
-            resolve_qualifiers(&ctx, resolution.declaration(), &[]),
+            resolve_qualifiers(&ctx, &owner, resolution.declaration(), &[]),
             Err(ResolutionError::RecursionLimitExceeded { depth: 51 })
         ));
     }

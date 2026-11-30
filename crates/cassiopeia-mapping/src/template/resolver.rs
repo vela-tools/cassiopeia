@@ -6,6 +6,7 @@ use crate::{
         error::{ResolutionFailure, Result},
         field_path::{IDS, ITEM},
         filter::tokens::collect_tokens,
+        printed_text::printed_text,
         reading_log,
         registered_template::RegisteredTemplate,
         render_diagnosis::diagnose,
@@ -14,7 +15,6 @@ use crate::{
     },
 };
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
-use cassiopeia_uri_template::number_text::number_text;
 use serde_json::{Map, Value as JsonValue};
 use std::{borrow::Cow, sync::Arc};
 use tera::{Context, Tera};
@@ -69,9 +69,14 @@ impl TemplateResolver {
         }
     }
 
-    /// Resolves one compiled template as [`resolve`](Self::resolve) does, or `None` when it is a plain
-    /// reference to a field the input does not have, so a field the input holds as `null` is told
-    /// apart from one it lacks. Every other template is judged by the value it gives alone.
+    /// Resolves one compiled template as [`resolve`](Self::resolve) does, or `None` when it holds no
+    /// value: a plain reference to a field the input does not have, or any other template resolving
+    /// to `null`.
+    ///
+    /// Only a plain reference tells a field the input holds as `null` apart from one it lacks, and
+    /// gives that `null`. Any other template gives `null` for nothing at all: a `Composite` with a
+    /// field absent and a suppressed `Expression` alike, and Tera cannot report which fields a
+    /// template read.
     ///
     /// # Errors
     /// Returns the errors of [`resolve`](Self::resolve).
@@ -81,7 +86,7 @@ impl TemplateResolver {
                 counted_on_success(omitted, |read| Ok(reference.value(input, read)?.map(Cow::into_owned))).map_err(|refusal| origin.unreadable(refusal))
             }
             CompiledTemplate::Static(_) | CompiledTemplate::Composite { .. } | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
-                self.resolve(compiled, input, omitted).map(Some)
+                Ok(Some(self.resolve(compiled, input, omitted)?).filter(|value| !value.is_null()))
             }
         }
     }
@@ -390,17 +395,6 @@ fn append_value(out: &mut String, value: &JsonValue) {
     out.push_str(&printed_text(value));
 }
 
-/// The text a value is printed as where a template joins it into text: a string as itself, a number
-/// as the template engine writes it (see [`number_text`]), and any other value as its compact JSON
-/// text.
-pub(crate) fn printed_text(value: &JsonValue) -> Cow<'_, str> {
-    match value {
-        JsonValue::String(text) => Cow::Borrowed(text),
-        JsonValue::Number(number) => Cow::Owned(number_text(number)),
-        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Array(_) | JsonValue::Object(_)) => Cow::Owned(other.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -413,7 +407,6 @@ mod tests {
             field_path::FieldPath,
             field_reference::FieldReference,
             registered_template::RegisteredTemplate,
-            resolver::printed_text,
             run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
@@ -827,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_plain_reference_tells_a_null_field_from_a_missing_one_and_any_other_template_gives_its_value() {
+    fn a_held_plain_reference_tells_a_null_field_from_a_missing_one_and_any_other_template_holds_nothing_for_null() {
         let mut runner = TemplateRunner::new();
         let location = TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::Scope);
         let plain = runner
@@ -835,6 +828,13 @@ mod tests {
             .unwrap();
         let text = runner
             .compile(&TemplateSource::new("T-{{ t }}"), &location, TemplateNamespaces::Entities)
+            .unwrap();
+        let guarded = runner
+            .compile(
+                &TemplateSource::new("{% if t %}{{ t | upper }}{% endif %}"),
+                &location,
+                TemplateNamespaces::Entities,
+            )
             .unwrap();
         let resolver = runner.resolver();
         let variables = RunVariables::none();
@@ -847,7 +847,11 @@ mod tests {
         assert_eq!(held(&plain, &json!({"t": null})), Some(JsonValue::Null));
         assert_eq!(held(&plain, &json!({})), None);
         assert_eq!(held(&plain, &json!({"t": 7})), Some(json!(7)));
-        assert_eq!(held(&text, &json!({})), Some(JsonValue::Null));
+        assert_eq!(held(&text, &json!({})), None);
+        assert_eq!(held(&text, &json!({"t": null})), None);
+        assert_eq!(held(&text, &json!({"t": 7})), Some(json!("T-7")));
+        assert_eq!(held(&guarded, &json!({})), None);
+        assert_eq!(held(&guarded, &json!({"t": "a"})), Some(json!("A")));
     }
 
     #[test]
@@ -1092,16 +1096,6 @@ mod tests {
                 .unwrap(),
             JsonValue::Null
         );
-    }
-
-    #[test]
-    fn a_value_prints_as_its_text_or_its_compact_json() {
-        assert_eq!(printed_text(&json!("E 7/W")), "E 7/W");
-        assert_eq!(printed_text(&json!(1.5)), "1.5");
-        assert_eq!(printed_text(&json!(1e16)), "1e16");
-        assert_eq!(printed_text(&json!(3.0)), "3.0");
-        assert_eq!(printed_text(&json!(["a", "b"])), r#"["a","b"]"#);
-        assert_eq!(printed_text(&json!(null)), "null");
     }
 
     /// What `source`, compiled, resolves to against `record`, with the nulls its reading filters

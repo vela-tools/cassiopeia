@@ -1,4 +1,5 @@
 use crate::{
+    empty_literal::EmptyLiteral,
     reader::Reader,
     template_text::{TemplateRole, template},
 };
@@ -9,18 +10,6 @@ use cassiopeia_mapping::{
 };
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
-
-/// What a literal empty object or array is where a value declaration stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EmptyLiteral {
-    /// Nothing, which no record changes, so it is refused: the value of a `Property`, a
-    /// `GeoProperty` or a `ListProperty`, and any member or item of it, gives no value when it is an
-    /// empty object or array, as one read from a record gives none.
-    Refused,
-    /// The empty object or array itself, which a `JsonProperty` keeps as built, since its payload is
-    /// never interpreted (ETSI GS CIM 009 v1.9.1 clause 4.5.24.2).
-    Kept,
-}
 
 /// Reads the value declaration at `path`: a template, a literal that keeps its JSON type, an object
 /// whose members are value declarations, or an array of them. Text is a template, and text with no

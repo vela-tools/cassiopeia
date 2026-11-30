@@ -25,12 +25,12 @@ use serde_json::Value as JsonValue;
 /// empty array of templates, which never give a text.
 pub(crate) fn read_language_map(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue) -> Result<LanguageValue<Written>> {
     match value {
-        JsonValue::String(text) => Ok(LanguageValue::Whole(ValueDeclaration::Template(template(
+        JsonValue::String(text) => Ok(LanguageValue::Whole(ValueDeclaration::Structured(StructuredValue::Template(template(
             reader,
             path,
             text,
             TemplateRole::Member,
-        )?))),
+        )?)))),
         JsonValue::Object(entries) if entries.is_empty() => Err(reader.refuse(path, RefusalReason::EmptyLiteral)),
         JsonValue::Object(entries) => {
             let mut map = LanguageMapDeclaration::new();
@@ -53,9 +53,14 @@ pub(crate) fn read_language_map(reader: &Reader<'_>, path: &DeclarationPath, val
 /// The value of the entry at `path`: one template, or an array of them.
 fn entry_value(reader: &Reader<'_>, path: &DeclarationPath, entry: JsonValue) -> Result<ValueDeclaration<Written>> {
     match entry {
-        JsonValue::String(text) => Ok(ValueDeclaration::Template(template(reader, path, text, TemplateRole::Member)?)),
+        JsonValue::String(text) => Ok(ValueDeclaration::Structured(StructuredValue::Template(template(
+            reader,
+            path,
+            text,
+            TemplateRole::Member,
+        )?))),
         JsonValue::Array(items) if items.is_empty() => Err(reader.refuse(path, RefusalReason::EmptyLiteral)),
-        JsonValue::Array(items) => Ok(ValueDeclaration::Array(
+        JsonValue::Array(items) => Ok(ValueDeclaration::Structured(StructuredValue::Array(
             items
                 .into_iter()
                 .enumerate()
@@ -73,7 +78,7 @@ fn entry_value(reader: &Reader<'_>, path: &DeclarationPath, entry: JsonValue) ->
                     }
                 })
                 .collect::<Result<Vec<StructuredValue<Written>>>>()?,
-        )),
+        ))),
         other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_)) => Err(reader.refuse(
             path,
             RefusalReason::LanguageEntryShape {

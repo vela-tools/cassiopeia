@@ -19,6 +19,7 @@ pub mod item_position;
 pub mod lexer;
 pub mod namespace_reads;
 pub mod numeric_value;
+pub mod printed_text;
 pub mod produced_identifiers;
 pub(crate) mod reading_log;
 pub mod record_bindings;

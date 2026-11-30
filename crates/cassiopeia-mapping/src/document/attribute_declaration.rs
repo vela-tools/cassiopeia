@@ -214,6 +214,7 @@ mod tests {
             qualifiers::{QualifierDeclaration, Qualifiers},
             relationship_declaration::RelationshipDeclaration,
             relationship_objects::RelationshipObjects,
+            structured_value::StructuredValue,
             template_form::Written,
             value_declaration::ValueDeclaration,
             vocab_property_declaration::{VocabPropertyDeclaration, VocabPropertyValue},
@@ -233,7 +234,7 @@ mod tests {
     use strum::IntoEnumIterator;
 
     fn value() -> ValueDeclaration<Written> {
-        ValueDeclaration::Template(TemplateSource::new("{{ v }}"))
+        ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ v }}")))
     }
 
     fn object() -> UriTemplate {
@@ -242,7 +243,7 @@ mod tests {
 
     fn unit() -> QualifierDeclaration<Written> {
         QualifierDeclaration::new(
-            ValueDeclaration::Template(TemplateSource::new("CEL")),
+            ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("CEL"))),
             PropertyConversion::One(ValueReading::Text),
         )
     }

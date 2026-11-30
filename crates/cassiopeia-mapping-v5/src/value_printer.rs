@@ -29,20 +29,14 @@ use serde_json::{Map, Value as JsonValue};
 /// template or a structure, and for the parts of a list or a value built member by member.
 pub(crate) fn print_value(path: &DeclarationPath, value: &ValueDeclaration<Written>) -> Result<JsonValue, PrintError> {
     match value {
-        ValueDeclaration::Template(template) => Ok(JsonValue::String(template.as_str().to_owned())),
-        // The printed text owns its values, apart from the document it is printed from.
-        ValueDeclaration::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_))) => Ok(literal.clone()),
-        ValueDeclaration::Literal(JsonValue::Null | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_)) => {
-            Err(PrintError::new(path.clone(), UnprintableConstruct::Literal))
-        }
-        ValueDeclaration::Object(members) => print_members(path, members),
-        ValueDeclaration::Array(items) => print_items(path, items),
+        ValueDeclaration::Structured(value) => print_structured(path, value),
         ValueDeclaration::Parts(_) => Err(PrintError::new(path.clone(), UnprintableConstruct::Parts)),
         ValueDeclaration::Members(_) => Err(PrintError::new(path.clone(), UnprintableConstruct::Members)),
     }
 }
 
-/// The text of one member or item of a structure at `path`, as [`print_value`] prints a value.
+/// The text of the structured value at `path`: a template as its text, a number or boolean literal
+/// as itself, and an object or array of structured values as the structure of their texts.
 ///
 /// # Errors
 /// Returns [`PrintError`] for a literal of text, null or a structure.
@@ -86,9 +80,11 @@ fn print_items(path: &DeclarationPath, items: &[StructuredValue<Written>]) -> Re
 /// Returns [`PrintError`] for a map, or an entry, of another shape.
 pub(crate) fn print_language_map(path: &DeclarationPath, value: &LanguageValue<Written>) -> Result<JsonValue, PrintError> {
     match value {
-        LanguageValue::Whole(ValueDeclaration::Template(template)) => Ok(JsonValue::String(template.as_str().to_owned())),
+        LanguageValue::Whole(ValueDeclaration::Structured(StructuredValue::Template(template))) => Ok(JsonValue::String(template.as_str().to_owned())),
         LanguageValue::Whole(
-            ValueDeclaration::Literal(_) | ValueDeclaration::Object(_) | ValueDeclaration::Array(_) | ValueDeclaration::Parts(_) | ValueDeclaration::Members(_),
+            ValueDeclaration::Structured(StructuredValue::Literal(_) | StructuredValue::Object(_) | StructuredValue::Array(_))
+            | ValueDeclaration::Parts(_)
+            | ValueDeclaration::Members(_),
         ) => Err(PrintError::new(path.clone(), UnprintableConstruct::LanguageEntry)),
         LanguageValue::Map(entries) => entries
             .iter()
@@ -102,8 +98,8 @@ pub(crate) fn print_language_map(path: &DeclarationPath, value: &LanguageValue<W
 fn print_language_entry(path: &DeclarationPath, entry: &ValueDeclaration<Written>) -> Result<JsonValue, PrintError> {
     let refused = || PrintError::new(path.clone(), UnprintableConstruct::LanguageEntry);
     match entry {
-        ValueDeclaration::Template(template) => Ok(JsonValue::String(template.as_str().to_owned())),
-        ValueDeclaration::Array(items) => items
+        ValueDeclaration::Structured(StructuredValue::Template(template)) => Ok(JsonValue::String(template.as_str().to_owned())),
+        ValueDeclaration::Structured(StructuredValue::Array(items)) => items
             .iter()
             .map(|item| match item {
                 StructuredValue::Template(template) => Ok(JsonValue::String(template.as_str().to_owned())),
@@ -111,7 +107,9 @@ fn print_language_entry(path: &DeclarationPath, entry: &ValueDeclaration<Written
             })
             .collect::<Result<Vec<JsonValue>, PrintError>>()
             .map(JsonValue::Array),
-        ValueDeclaration::Literal(_) | ValueDeclaration::Object(_) | ValueDeclaration::Parts(_) | ValueDeclaration::Members(_) => Err(refused()),
+        ValueDeclaration::Structured(StructuredValue::Literal(_) | StructuredValue::Object(_)) | ValueDeclaration::Parts(_) | ValueDeclaration::Members(_) => {
+            Err(refused())
+        }
     }
 }
 

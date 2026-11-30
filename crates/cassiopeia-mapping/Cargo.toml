@@ -20,7 +20,7 @@ cefact-units = "1.0.0"
 chrono = { version = "0.4.45", features = ["serde"] }
 compact_str = "0.10.0"
 derive-where = "1.7.0"
-derive_more = { version = "2.1.1", features = ["deref", "display", "into"] }
+derive_more = { version = "2.1.1", features = ["deref", "display", "from", "into"] }
 deunicode = "1.6.2"
 geohash = "0.13.2"
 geojson = "1.0.0"

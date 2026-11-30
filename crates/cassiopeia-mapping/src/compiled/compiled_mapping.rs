@@ -83,6 +83,7 @@ mod tests {
             mapping_document::MappingDocument,
             property_declaration::{PropertyDeclaration, PropertyValue},
             qualifiers::{QualifierDeclaration, Qualifiers},
+            structured_value::StructuredValue,
             template_form::Written,
             v4_declarer::V4Declarer,
             value_declaration::ValueDeclaration,
@@ -115,14 +116,14 @@ mod tests {
         let temperature = AttributeDeclaration::Property(
             PropertyDeclaration::builder()
                 .value(PropertyValue::new(
-                    ValueDeclaration::Template(source("{{ t }}")),
+                    ValueDeclaration::Structured(StructuredValue::Template(source("{{ t }}"))),
                     PropertyConversion::One(ValueReading::Text),
                     GeometryPolicy::default(),
                 ))
                 .qualifiers(Qualifiers::new(
                     None,
                     Some(QualifierDeclaration::new(
-                        ValueDeclaration::Template(source("{{ at }}")),
+                        ValueDeclaration::Structured(StructuredValue::Template(source("{{ at }}"))),
                         PropertyConversion::One(ValueReading::Text),
                     )),
                     None,
@@ -210,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn what_a_declarer_reads_is_added_to_the_template_declaring_the_relationship() {
+    fn what_a_declarer_s_gate_reads_is_added_to_the_template_declaring_the_relationship_and_what_its_each_list_reads_is_not() {
         let document = document(vec![
             ("station", entity("Station", "urn:ngsi-ld:Station:{{ code }}")),
             ("owner", declared_by("station", &entity("Owner", "urn:ngsi-ld:Owner:{{ owner }}"))),
@@ -218,7 +219,7 @@ mod tests {
 
         let mapping = compile(&document).unwrap();
 
-        assert_eq!(mapping.entities()[0].source_reads(), &keys(&["code", "gate", "tokens"]));
+        assert_eq!(mapping.entities()[0].source_reads(), &keys(&["code", "gate"]));
         assert_eq!(mapping.entities()[1].source_reads(), &keys(&["owner"]));
     }
 
@@ -243,7 +244,7 @@ mod tests {
 
         let mapping = compile(&document).unwrap();
 
-        assert_eq!(mapping.entities()[1].source_reads(), &keys(&["code", "gate", "tokens"]));
+        assert_eq!(mapping.entities()[1].source_reads(), &keys(&["code", "gate"]));
     }
 
     #[test]

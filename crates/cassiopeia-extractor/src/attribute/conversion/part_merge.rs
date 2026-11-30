@@ -1,5 +1,5 @@
 use crate::attribute::conversion::source_parts::{SourceParts, is_absent};
-use cassiopeia_mapping::conversion::value_reading::ValueReading;
+use cassiopeia_mapping::{conversion::value_reading::ValueReading, template::printed_text::printed_text};
 use serde_json::Value as JsonValue;
 
 /// How the parts of a declaration merge into the one value a reading reads.
@@ -9,8 +9,8 @@ use serde_json::Value as JsonValue;
 pub(crate) enum PartMerge {
     /// Of several parts, the first that is not null, as a scalar reading takes it.
     First,
-    /// Several parts concatenated into one text, each text part as written and any other part as
-    /// its compact JSON text, as the text, temporal, identifier, object, and JSON readings take them.
+    /// Several parts concatenated into one text, each part as a template prints it (see
+    /// [`printed_text`]), as the text, temporal, identifier, object, and JSON readings take them.
     Text,
     /// Several parts kept in their array structure, so their order, the coordinate order, survives,
     /// as a geometry reading takes them.
@@ -44,7 +44,7 @@ impl PartMerge {
             PartMerge::Structured if parts.iter().all(is_absent) => None,
             PartMerge::First | PartMerge::Text | PartMerge::Structured if parts.len() == 1 => lone(parts),
             PartMerge::First => parts.into_iter().find(|part| !part.is_null()),
-            PartMerge::Text => concatenated(parts),
+            PartMerge::Text => concatenated(&parts),
             PartMerge::Structured => Some(JsonValue::Array(parts.into_iter().filter(|part| !part.is_null()).collect())),
         }
     }
@@ -55,17 +55,10 @@ fn lone(mut parts: SourceParts) -> Option<JsonValue> {
     Some(parts.swap_remove(0)).filter(|part| !part.is_null())
 }
 
-/// Concatenates the parts that are not null into one text, each text part as written and any other
-/// part as its compact JSON text, or `None` when nothing is left.
-fn concatenated(parts: SourceParts) -> Option<JsonValue> {
-    let combined = parts
-        .into_iter()
-        .filter(|part| !part.is_null())
-        .map(|part| match part {
-            JsonValue::String(text) => text,
-            other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_)) => other.to_string(),
-        })
-        .collect::<String>();
+/// Concatenates the parts that are not null into one text, each as a template prints it (see
+/// [`printed_text`]), or `None` when nothing is left.
+fn concatenated(parts: &SourceParts) -> Option<JsonValue> {
+    let combined = parts.iter().filter(|part| !part.is_null()).map(printed_text).collect::<String>();
 
     if combined.is_empty() { None } else { Some(JsonValue::String(combined)) }
 }
@@ -133,6 +126,14 @@ mod tests {
             Some(json!("a-1[true]"))
         );
         assert_eq!(PartMerge::Text.merge(smallvec![JsonValue::Null, json!("")]), None);
+    }
+
+    #[test]
+    fn the_text_merge_writes_a_float_as_a_template_prints_it() {
+        assert_eq!(
+            PartMerge::Text.merge(smallvec![json!("T-"), json!(1e16), json!("/"), json!(3.0)]),
+            Some(json!("T-1e16/3.0"))
+        );
     }
 
     #[test]

@@ -1,13 +1,15 @@
 use serde_json::Number;
 
-/// The text a number stands for where a template inserts it into text: an integer in its digits,
-/// and a float as the template engine writes one, its shortest digits that read back as the same
-/// float, with `.0` kept on an integral value and an exponent from the seventeenth digit on, such as
-/// `2.5`, `3.0` or `1e16`.
+/// The text a JSON number stands for where a template inserts it into text: an integer in its
+/// digits, and a float as the template engine writes one, its shortest digits that read back as the
+/// same float, with `.0` kept on an integral value and an exponent from the seventeenth digit on,
+/// such as `2.5`, `3.0` or `1e16`.
 ///
 /// Tera writes a float through Rust's `Debug`, so writing it the same way here makes a value
-/// Cassiopeia renders itself read exactly as the engine would render it, whichever of the two
-/// renders a template.
+/// Cassiopeia inserts itself read exactly as the engine would insert it, whichever of the two
+/// renders a template. A reading that converts a value to text, such as `as_string`, writes a float
+/// in its shortest decimal form instead (see
+/// [`Value::into_text`](crate::value::types::Value::into_text)).
 #[must_use]
 pub fn number_text(number: &Number) -> String {
     match number.as_f64() {
@@ -18,7 +20,7 @@ pub fn number_text(number: &Number) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::number_text::number_text;
+    use crate::value::number_text::number_text;
     use pretty_assertions::assert_eq;
     use serde_json::{Number, Value, json};
 

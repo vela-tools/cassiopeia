@@ -8,10 +8,6 @@ use serde_json::Value as JsonValue;
 use std::str::FromStr;
 use vec1::Vec1;
 
-/// The start of the name of every repository Smart Data Models publishes a model from, such as
-/// `dataModel.Weather`.
-const REPOSITORY_PREFIX: &str = "dataModel.";
-
 /// Reads the `dataModel` at `path`: one qualified Smart Data Model identifier, or an array of them,
 /// in the order the entity template follows them. An attribute declaration in its place is refused,
 /// since no attribute takes the name of a directive.
@@ -57,7 +53,7 @@ fn read_data_model(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue
         };
         reader.refuse(path, reason)
     })?;
-    if model.repository().as_str().starts_with(REPOSITORY_PREFIX) {
+    if model.repository().has_published_name() {
         Ok(model)
     } else {
         Err(reader.refuse(

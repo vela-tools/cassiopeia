@@ -196,6 +196,7 @@ mod tests {
         entity_extractor::EntityExtractor,
         extractor::Extractor,
         metadata_entries::entry_names,
+        value_loss::ValueLoss,
     };
     use cassiopeia_batch_sink::{batch_sink::BatchSink, recurring::Recurring};
     use cassiopeia_common::parallelism::Parallelism;
@@ -233,7 +234,7 @@ mod tests {
     use cassiopeia_mapping_v5::read::compile as compile_v5;
     use cassiopeia_ngsi_ld::{
         entity::{
-            attribute::{NgsiLdAttributeKind, vocab_term::VocabTerm},
+            attribute::{NgsiLdAttributeKind, language_key::LanguageKey, vocab_term::VocabTerm},
             attribute_path::AttributePath,
             name::NameBuf,
             ngsi_ld_uri::NgsiLdUri,
@@ -424,6 +425,93 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(unusable, ["flight.code"]);
         assert_eq!(entity.site_of(0).map(ToString::to_string), Some("flight".to_owned()));
+    }
+
+    /// Extracts the entity of the one entity template `sensor` of the mapping format v5 document
+    /// `document` from `record`, with the losses recorded.
+    fn extract_sensor(document: &str, record: JsonValue) -> (Entity, DroppedAttributes) {
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = compile_v5(document, Path::new("test.json5"), &mut runner).unwrap();
+        let template = Arc::clone(&mapping.entities()[0]);
+        let fragment = AssembledFragment::new(record.into(), RecordBindings::none(), None, template, RunVariables::none());
+        let assembled = AssembledEntity::new(
+            urn("urn:ngsi-ld:Sensor:1"),
+            None,
+            None,
+            EntityRelationships::default(),
+            AssembledFragments::new(fragment),
+        );
+        let dropped = DroppedAttributes::new();
+
+        let (entity, _) = EntityExtractor::new(runner.resolver()).extract(assembled, &dropped).unwrap().into_parts();
+        (entity, dropped)
+    }
+
+    /// Each value recorded as unusable in `dropped`, as the declaration it was recorded under, what
+    /// it cost and what it had to be.
+    fn unusable_losses(dropped: DroppedAttributes) -> Vec<(String, ValueLoss, RequiredValue)> {
+        BatchSink::from(dropped.unusable_values)
+            .into_entries()
+            .map(|(unusable, _)| (unusable.attribute.to_string(), unusable.loss, unusable.required))
+            .collect()
+    }
+
+    #[test]
+    fn a_dataset_id_naming_no_instance_is_recorded_as_the_loss_of_its_instance_and_the_other_instance_keeps_its_own() {
+        let (entity, dropped) = extract_sensor(
+            r#"{
+                version: "v5",
+                entities: {
+                    sensor: {
+                        id: "urn:ngsi-ld:Sensor:1",
+                        type: "Sensor",
+                        reading: [
+                            { value: "{{ a }}", datasetId: "urn:ngsi-ld:Dataset:{{ ds }}" },
+                            { value: "{{ b }}", datasetId: "urn:ngsi-ld:Dataset:b" },
+                        ],
+                    },
+                },
+            }"#,
+            json!({"a": 1, "b": 2, "ds": true}),
+        );
+
+        assert_eq!(per_item_dataset_ids(&entity, "reading"), [None, Some(json!("urn:ngsi-ld:Dataset:b"))]);
+        assert_eq!(
+            unusable_losses(dropped),
+            [("sensor.reading".to_owned(), ValueLoss::DatasetId, RequiredValue::UriText)]
+        );
+    }
+
+    #[test]
+    fn a_language_map_entry_of_another_shape_is_recorded_as_the_loss_of_that_entry_and_the_others_are_kept() {
+        let (entity, dropped) = extract_sensor(
+            r#"{
+                version: "v5",
+                entities: {
+                    sensor: {
+                        id: "urn:ngsi-ld:Sensor:1",
+                        type: "Sensor",
+                        label: { type: "LanguageProperty", languageMap: { en: "{{ en }}", sl: "{{ sl }}" } },
+                    },
+                },
+            }"#,
+            json!({"en": "Hello", "sl": {"x": 1}}),
+        );
+
+        let ResolvedAttribute::Single(AttributeContent::Language(map)) =
+            entity.values().as_ref().and_then(|values| values.get("label")).expect("label resolved")
+        else {
+            panic!("expected a language map");
+        };
+        assert_eq!(map.iter().map(|(tag, _)| tag.as_str()).collect::<Vec<_>>(), ["en"]);
+        assert_eq!(
+            unusable_losses(dropped),
+            [(
+                "sensor.label".to_owned(),
+                ValueLoss::LanguageEntry(LanguageKey::new("sl").unwrap()),
+                RequiredValue::LanguageMap
+            )]
+        );
     }
 
     #[test]
@@ -2489,7 +2577,7 @@ mod tests {
         let entries = BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>();
         let error = &entries[0].1.error;
         assert_eq!(error.location.site, TemplateSite::Attribute(AttributePath::top_level(name("codes"))));
-        assert_eq!(*error.location.document, *Path::new("test.json5"));
+        assert_eq!(*error.location.root.document, *Path::new("test.json5"));
         assert!(matches!(error.failure.as_ref(), ResolutionFailure::NullField { field, .. } if field.as_str() == "code"));
     }
 

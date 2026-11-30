@@ -4,7 +4,13 @@ use crate::{
 };
 use cassiopeia_mapping::{
     conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
-    document::{dataset_id_declaration::DatasetIdDeclaration, qualifiers::QualifierDeclaration, template_form::Written, value_declaration::ValueDeclaration},
+    document::{
+        dataset_id_declaration::DatasetIdDeclaration,
+        qualifiers::QualifierDeclaration,
+        structured_value::StructuredValue,
+        template_form::Written,
+        value_declaration::ValueDeclaration,
+    },
     refusal::declaration_path::DeclarationPath,
 };
 use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
@@ -16,7 +22,7 @@ use serde_json::Value as JsonValue;
 /// # Errors
 /// Returns [`PrintError`] for a qualifier that is not one template read as text.
 pub(crate) fn print_qualifier(path: &DeclarationPath, qualifier: &QualifierDeclaration<Written>) -> Result<JsonValue, PrintError> {
-    let ValueDeclaration::Template(template) = qualifier.value() else {
+    let ValueDeclaration::Structured(StructuredValue::Template(template)) = qualifier.value() else {
         return Err(PrintError::new(path.clone(), UnprintableConstruct::QualifierReading));
     };
     if qualifier.reading() != PropertyConversion::One(ValueReading::Text) {

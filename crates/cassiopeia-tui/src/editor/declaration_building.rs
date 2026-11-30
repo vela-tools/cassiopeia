@@ -17,6 +17,7 @@ use cassiopeia_mapping::{
         language_property_declaration::{LanguagePropertyDeclaration, LanguageValue},
         list_property_declaration::{ListPropertyDeclaration, ListPropertyValue},
         property_declaration::{PropertyDeclaration, PropertyValue},
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
         vocab_property_declaration::{VocabPropertyDeclaration, VocabPropertyValue},
@@ -100,7 +101,7 @@ fn language_property(name: &NameBuf, parts: &Vec1<&TemplateSource>) -> Result<La
     };
     Ok(LanguagePropertyDeclaration::builder()
         // The model owns its templates, apart from the editing tree they are typed in.
-        .value(LanguageValue::Whole(ValueDeclaration::Template((*whole).clone())))
+        .value(LanguageValue::Whole(ValueDeclaration::Structured(StructuredValue::Template((*whole).clone()))))
         .reading(LanguageMapReading::Localized)
         .build())
 }

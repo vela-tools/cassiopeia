@@ -8,6 +8,7 @@ use cassiopeia_mapping::{
     document::{
         dataset_id_declaration::DatasetIdDeclaration,
         qualifiers::{QualifierDeclaration, Qualifiers},
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
     },
@@ -76,7 +77,7 @@ fn text_member(reader: &Reader<'_>, path: &DeclarationPath, partition: &mut Part
             let text = reader.text(&member_path, value)?;
             let source = template(reader, &member_path, text, TemplateRole::Member)?;
             Ok(QualifierDeclaration::new(
-                ValueDeclaration::Template(source),
+                ValueDeclaration::Structured(StructuredValue::Template(source)),
                 PropertyConversion::One(ValueReading::Text),
             ))
         })
