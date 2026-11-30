@@ -6,26 +6,28 @@ use serde_json::Value;
 /// disagreed with what `dst` already held.
 ///
 /// For objects, keys from `src` are added to `dst` without overwriting existing keys, except nested
-/// objects, which merge recursively. Any other pair keeps the existing value; when the two differ,
-/// `src`'s value is discarded and that field is a conflict. Only brand-new keys pay a clone: existing
-/// keys are looked up by reference.
+/// objects, which merge recursively. A field that is `null` on either side is one that record does
+/// not carry, as a `null` is wherever a record is read: a value on the other side is kept, and a
+/// `null` no record replaces stays, since a template tells a `null` field from a missing one. Any
+/// other pair keeps the existing value; when the two differ, `src`'s value is discarded and that
+/// field is a conflict. Only brand-new keys and values replacing a `null` pay a clone: existing keys
+/// are looked up by reference.
 ///
 /// What counts as a conflict:
 /// - only a field beneath a top-level key in `reads`: a field the mapping never reads cannot change
 ///   what it emits, so losing it loses nothing (the merge itself still keeps every field the same
 ///   way);
-/// - only a field both sides hold: a key only `src` carries is added, never a conflict;
+/// - only a field both sides hold: a key only `src` carries, or carries where `dst` holds `null`, is
+///   taken, never a conflict;
 /// - only where the two are not both objects: two objects merge key by key, so only their leaves can
 ///   disagree;
-/// - any two unequal values otherwise, compared as strict JSON: an array is kept or discarded whole,
-///   so any difference in it is a conflict, and `null` is a value like any other.
+/// - any two unequal values otherwise, neither of them `null`, compared as strict JSON: an array is
+///   kept or discarded whole, so any difference in it is a conflict.
 ///
-/// `null` has to count. The existing value is kept even when it is `null`, so a `null` arriving first
-/// discards a later reading, and the same pair arriving the other way round keeps it: excusing `null`
-/// in either direction would make whether a conflict is found depend on arrival order.
-///
-/// Counted this way, the earliest conflicting field (in [`FieldPath`] order) is the same whichever
-/// order the records arrive in. A field is found in conflict only where two records hold unequal,
+/// Every record therefore merges as it would with its `null` fields left out, so whichever of two
+/// records carrying a value and a `null` for one field arrives first, the value is kept and nothing
+/// conflicts. Counted this way, the earliest conflicting field (in [`FieldPath`] order) is the same
+/// whichever order the records arrive in. A field is found in conflict only where two records hold unequal,
 /// not-both-object values beneath keys that are objects in both, and the earliest such field in the
 /// whole set of records is always met: every record reaching it finds objects above it, since an
 /// earlier non-object there would itself be an earlier conflict. Every record is an object at its
@@ -55,17 +57,10 @@ pub(crate) fn first_conflict<'a>(records: impl IntoIterator<Item = &'a Value>, r
 /// the path a template reads it through, such as `ids.owner` or `item.code`.
 ///
 /// Every binding counts: a record binds only what the entity's templates read. The item's position
-/// stays the one `dst` holds, so the entity is named by the first item that produced it.
+/// stays the one `dst` holds, so the entity is named by the first item that produced it. Nothing
+/// bound yet, a `null`, takes what the later record binds whole.
 #[must_use]
 pub(crate) fn merge_bindings(dst: &mut RecordBindings, src: &RecordBindings) -> Option<FieldPath> {
-    if src.namespaces().is_null() {
-        return None;
-    }
-    if dst.namespaces().is_null() {
-        // Nothing bound yet takes what the later record binds whole.
-        *dst.namespaces_mut() = src.namespaces().clone();
-        return None;
-    }
     deep_merge(dst.namespaces_mut(), src.namespaces(), &SourceReads::Everything)
 }
 
@@ -85,6 +80,12 @@ fn merge_at<'a>(dst: &mut Value, src: &'a Value, path: &mut Vec<&'a str>, reads:
                 }
             }
             earliest
+        }
+        (_, Value::Null) => None,
+        (kept, offered) if kept.is_null() => {
+            // The merged record owns its copy of the value, which stays with the record that gave it.
+            kept.clone_from(offered);
+            None
         }
         (kept, offered) => (*kept != *offered && path.first().is_none_or(|key| reads.reads(key))).then(|| FieldPath::new(path)),
     }
@@ -149,10 +150,37 @@ mod tests {
     }
 
     #[test]
-    fn null_against_a_value_conflicts_in_either_direction() {
-        assert_eq!(merged(json!({"t": null}), &json!({"t": 20})), (json!({"t": null}), Some("t".to_string())));
-        assert_eq!(merged(json!({"t": 20}), &json!({"t": null})), (json!({"t": 20}), Some("t".to_string())));
-        assert_eq!(merged(json!({"t": null}), &json!({"t": null})).1, None);
+    fn a_null_is_a_field_the_record_does_not_carry_so_the_value_beside_it_is_kept_in_either_direction() {
+        assert_eq!(merged(json!({"t": null}), &json!({"t": 20})), (json!({"t": 20}), None));
+        assert_eq!(merged(json!({"t": 20}), &json!({"t": null})), (json!({"t": 20}), None));
+        assert_eq!(merged(json!({"q": null}), &json!({"q": {"a": 1}})), (json!({"q": {"a": 1}}), None));
+        assert_eq!(merged(json!({"q": {"a": 1}}), &json!({"q": null})), (json!({"q": {"a": 1}}), None));
+    }
+
+    #[test]
+    fn a_null_no_record_replaces_stays_a_null() {
+        assert_eq!(merged(json!({"t": null}), &json!({"t": null})), (json!({"t": null}), None));
+        assert_eq!(merged(json!({"x": 1}), &json!({"t": null})), (json!({"x": 1, "t": null}), None));
+    }
+
+    #[test]
+    fn records_holding_a_null_merge_in_every_arrival_order_as_they_would_without_it() {
+        let filled = [json!({"t": null, "x": 1}), json!({"t": 5})];
+        let disagreeing = [json!({"t": null}), json!({"t": 5}), json!({"t": 6})];
+        for order in [[0, 1], [1, 0]] {
+            assert_eq!(
+                first_conflict(order.iter().map(|index| &filled[*index]), &SourceReads::Everything),
+                None,
+                "{order:?}"
+            );
+        }
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            assert_eq!(
+                first_conflict(order.iter().map(|index| &disagreeing[*index]), &SourceReads::Everything),
+                Some(FieldPath::new(&["t"])),
+                "{order:?}"
+            );
+        }
     }
 
     #[test]

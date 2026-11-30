@@ -338,3 +338,32 @@ fn a_static_mapping_disagreeing_on_an_id_in_a_series_run_warns_too() {
         );
     }
 }
+
+/// A thing whose one property is read as the record holds it.
+const THING: &str = r#"{
+    version: "v5",
+    entities: { thing: { id: "urn:ngsi-ld:Thing:{{ k }}", type: "Thing", p: { value: "{{ t }}" } } },
+}"#;
+
+#[test]
+fn a_null_field_is_one_the_record_does_not_hold_so_another_record_s_value_is_kept_in_either_order_without_a_warning() {
+    for store in STORES {
+        for null_first in [true, false] {
+            let (unset, five) = (json!({ "k": "1", "t": null }), json!({ "k": "1", "t": 5 }));
+            let records = if null_first { json!([unset, five]) } else { json!([five, unset]) };
+            let outcome = run_end_to_end(
+                store,
+                &[RunInput {
+                    binding: RunBinding::Mapping(THING),
+                    records,
+                }],
+                &["Thing"],
+                "",
+            );
+
+            assert_eq!(entity_ids(&outcome), ["urn:ngsi-ld:Thing:1"], "{store:?} {null_first}");
+            assert_eq!(outcome.entities[0]["p"]["value"], json!(5), "{store:?} {null_first}");
+            assert_eq!(outcome.warnings, 0, "{store:?} {null_first}: {:?}", outcome.diagnostics);
+        }
+    }
+}
