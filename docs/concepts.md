@@ -4,7 +4,7 @@ Cassiopeia takes records from a source and turns them into NGSI-LD entities. You
 
 ## Entities
 
-Cassiopeia writes NGSI-LD entities. Each entity has an `id`, a `type`, and a set of attributes. IDs use the form `urn:ngsi-ld:<Type>:<name>`. The type comes from the data model you target.
+Cassiopeia writes NGSI-LD entities. Each entity has an `id`, a `type`, and a set of attributes. An `id` is an absolute URI, often of the form `urn:ngsi-ld:<Type>:<name>`. The type is the name or IRI the mapping declares, or the one a Smart Data Model it follows gives.
 
 Cassiopeia supports all NGSI-LD attribute types defined in [ETSI GS CIM 009 v1.9.1](https://www.etsi.org/deliver/etsi_gs/CIM/001_099/009/01.09.01_60/gs_cim009v010901p.pdf): `Property`, `Relationship`, `GeoProperty`, `LanguageProperty`, `VocabProperty`, `ListProperty`, `ListRelationship`, and `JsonProperty`. A `Property` holds a value, a `Relationship` points to another entity's URN, and a `GeoProperty` holds geometry. A `LanguageProperty` stores text in several languages. A `VocabProperty` stores a vocabulary IRI. `ListProperty` and `JsonProperty` hold list and JSON values, while `ListRelationship` holds a list of entity URNs. The [attribute-type reference](ngsi-ld/attribute-types.md) describes each type in detail, including its canonical payload, value member, and when to choose it over the alternatives.
 
@@ -41,13 +41,13 @@ All three represent the same entity. The choice affects how Cassiopeia writes th
 
 A source is a sequence of records. A record might be a CSV row, an object in a JSON array, a GeoJSON feature, or a repeated element in an XML document. Cassiopeia splits the source into records and passes each one to the mapping.
 
-Usually, one record produces one entity. A mapping can also produce a synthetic entity from the same record. This allows a source that contains only a partial reference to something else, such as an owner name in a column, to produce that related entity too.
+Usually, one record produces one entity. A mapping can also produce several entities from one record: one for each entity template it declares, such as a station and the operator named in one of its columns, and one for each item of a list with `each`, such as every station of a feed published as one document. The entities of one record can link to each other.
 
 ## Mappings
 
-A mapping tells Cassiopeia how to turn a record into an entity. It chooses the data model, defines the entity's identity and, optionally, the scopes it belongs to, and declares its attributes. Templates read values from the record with `{{ field }}` placeholders. For example, `Station-{{ id }}` becomes `Station-7` when `id` is `7`.
+A mapping tells Cassiopeia what a record becomes. It declares one or more entity templates, each under a label. An entity template gives an entity its `id`, its `type` and, optionally, the Smart Data Models it follows, the scopes it belongs to, and when it expires, and declares its attributes in the shape NGSI-LD gives them. Templates read values from the record with `{{ field }}` expressions, so `urn:ngsi-ld:Station:{{ id }}` becomes `urn:ngsi-ld:Station:7` when `id` is `7`. A template also reads the identifiers of the record's other entities as `{{ ids.<label> }}`, which is how one entity links to another, and, in an entity template with `each`, the item its entity is produced for as `{{ item }}`.
 
-Mappings are JSON5 documents. They contain the detailed rules for the transformation.
+Mappings are JSON5 documents. They contain the detailed rules for the transformation. This describes mapping format v5; format v4 is deprecated, and Cassiopeia still runs it (see [Mapping format support](mapping-format-support.md)).
 
 ## Manifests
 
@@ -62,7 +62,7 @@ The pipeline handles the data in stages:
 1. Collect each source.
 2. Detect its format from the content, unless you declared the format.
 3. Parse the source into records.
-4. Apply the mapping to each record and produce attribute fragments.
+4. Apply the mapping to each record and produce a fragment for each entity the record gives.
 5. Resolve the fragments into entities, merging fragments that belong together and adding relationships.
 6. Validate each entity against a schema for its data model, when one exists. Smart Data Models are the usual source of these schemas, but they are [one option among several](data-models.md). A model you define yourself is equally valid and remains unchecked when it has no schema.
 7. Write the entities to files or send them to a context broker.
@@ -72,5 +72,5 @@ Because Cassiopeia detects formats automatically, most inputs need no format set
 ## Next steps
 
 - [Source formats](source-formats.md): see the record shape each input produces before you write a mapping.
-- [Write a mapping](mapping.md): turn a record into an entity.
+- [Write a mapping](mapping.md): turn a record into entities.
 - [Architecture](architecture.md): see how the same pipeline works internally.
