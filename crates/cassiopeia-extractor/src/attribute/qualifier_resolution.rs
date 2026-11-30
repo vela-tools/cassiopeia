@@ -3,7 +3,7 @@ use crate::attribute::{
     earlier_instance::EarlierInstance,
     resolution_context::ResolutionContext,
     resolution_error::{ResolutionError, Result},
-    structured_value::MissingPart,
+    structured_value::StructureRule,
     timestamp_filing::TimestampFiling,
     value_resolution::{bind_refusal, convert, read_value},
 };
@@ -158,7 +158,7 @@ fn resolve_qualifier(ctx: &ResolutionContext, qualifier: AttributeQualifier, dec
             TimestampFiling::Value
         }
     };
-    let read = read_value(&child, &name, declared.value(), MissingPart::LeftOut)?;
+    let read = read_value(&child, &name, declared.value(), StructureRule::Text)?;
     let conversion = ValueConversion::Property(declared.reading(), GeometryPolicy::default());
     Ok(match convert(&child, &name, conversion, read, timestamps) {
         Some(AttributeContent::Value(value)) => Some(value),

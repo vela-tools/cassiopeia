@@ -362,7 +362,7 @@ Every string in a value position is a template. A string with no template syntax
 
 | Template | Example | Result |
 | --- | --- | --- |
-| Plain reference | `"{{ t }}"` | The field's value, with its JSON type. Missing, null, or empty: nothing. |
+| Plain reference | `"{{ t }}"` | The field's value, with its JSON type, empty text included. Missing or null: nothing. |
 | One expression | `"{{ codes \| split(pat=' ') }}"` | The expression's value, with its JSON type. |
 | Literal text and plain references | `"{{ street }} {{ house_number }}"` | Text. If any field it reads is missing, null, or empty: nothing. |
 | Any other template | `"{% if open %}available{% else %}closed{% endif %}"` | Text, judged by its output: empty output is nothing. |
@@ -386,6 +386,7 @@ address: {
 - An object's keys are JSON member names, not attribute names, so any string is valid, `pt-BR` included.
 - A member that resolves to nothing is left out, and an object left with no member is nothing.
 - An item that resolves to nothing is left out of an array, and an array left with no item is nothing.
+- A member or item takes empty text, an empty object, and an empty array as the value would if it were read whole: on a `Property`, empty text is written as `""`, and an empty object or array is left out. A `JsonProperty` keeps every member and item as built, empty ones included, since NGSI-LD never interprets its payload (ETSI GS CIM 009 v1.9.1 clause 4.5.24.2). A coordinate of a geometry template that resolves to empty text gives no geometry, as a missing one does.
 - An array is always a list. It is never text joined from parts: join text with one template, such as `"{{ street }} {{ house_number }}"`.
 - A member reads its value with a [reading filter](templates.md#reading-filters), such as `as_number` above, since `as` applies to the whole value.
 
@@ -431,9 +432,9 @@ Without `as`, a value keeps the JSON type it has: a JSON number stays a number, 
 
 A reading the type does not admit stops the mapping from loading, naming the attribute, the reading, and the readings the type admits.
 
-A missing field, a `null`, blank text, an empty array, and an empty object on a `Property` give no value and no warning, so the attribute is left out. A value that is there but that a reading or the type cannot use drops the attribute, sub-attribute, or instance, keeps the entity, and warns under the code of what was required. A container that held something but is empty once its `null`s are left out, such as `{"maybe": null}`, warns under `extractor-value-only-null`.
+A missing field, a `null`, an empty array, and an empty object on a `Property` give no value and no warning, so the attribute is left out, and so does blank text under every `as` but `"string"`; read with no `as`, or as a string, blank text is a value. A value that is there but that a reading or the type cannot use drops the attribute, sub-attribute, or instance, keeps the entity, and warns under the code of what was required. A container that held something but is empty once its `null`s are left out, such as `{"maybe": null}`, warns under `extractor-value-only-null`.
 
-NGSI-LD admits no `null` in an entity's values (ETSI GS CIM 009 v1.9.1 clause 4.5.0). On a `Property` and a `ListProperty`, a `null` inside an array or object is left out, and the run warns once per attribute under `extractor-null-dropped`. On a `JsonProperty`, every `null` is kept, since its payload is never interpreted (clause 4.5.24.2). An empty string is a value and is written as `""`.
+NGSI-LD admits no `null` in an entity's values (ETSI GS CIM 009 v1.9.1 clause 4.5.0). On a `Property` and a `ListProperty`, a `null` inside an array or object is left out, and the run warns once per attribute under `extractor-null-dropped`. On a `JsonProperty`, every `null` is kept, since its payload is never interpreted (clause 4.5.24.2). An empty string is a value and is written as `""`, as the attribute's value and as a member or item of one.
 
 `json_decode`, a format v4 filter, is refused in a format v5 template, and the error names `as_json`, which decodes the same way and reports malformed text under `extractor-json-text-unreadable`.
 
