@@ -8,8 +8,24 @@ use crate::end_to_end::{
     sensorthings::SERIES_OUTPUT,
 };
 use cassiopeia_common::store_kind::StoreKind;
+use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
+
+/// A forecast declared twice, each declaration naming its dataset from a field of its own.
+const TWO_DECLARATIONS: &str = r#"{
+    version: "v5",
+    entities: {
+        forecast: {
+            id: "urn:ngsi-ld:WeatherForecast:{{ station }}",
+            type: "WeatherForecast",
+            temperature: [
+                { value: "{{ first }}", as: "number", datasetId: "urn:ngsi-ld:Dataset:{{ m }}", observedAt: "{{ time }}" },
+                { value: "{{ second }}", as: "number", datasetId: "urn:ngsi-ld:Dataset:{{ n }}", observedAt: "{{ time }}" },
+            ],
+        },
+    },
+}"#;
 
 /// A forecast whose records each name the model they come from.
 const FORECAST: &str = r#"{
@@ -182,6 +198,45 @@ fn a_newer_record_naming_a_dataset_without_a_value_leaves_its_instance_out_and_k
                 "{store:?} {order:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_dataset_two_declarations_name_is_one_instance_from_the_latest_record_naming_it_in_every_store_and_order() {
+    let records = [
+        json!({ "station": "S1", "m": "a", "n": "a", "first": 1.0, "second": 2.0, "time": "2026-03-01T10:00:00Z" }),
+        json!({ "station": "S1", "m": "b", "n": "a", "first": 3.0, "second": 4.0, "time": "2026-03-01T11:00:00Z" }),
+    ];
+    for store in STORES {
+        for order in [[0, 1], [1, 0]] {
+            let outcome = run(store, TWO_DECLARATIONS, &records, &order, "");
+
+            // Each declaration writes the instances it gives in the order their datasets first appear.
+            assert_eq!(
+                temperatures(&outcome),
+                [
+                    (json!(3.0), json!("2026-03-01T11:00:00Z"), json!("urn:ngsi-ld:Dataset:b")),
+                    (json!(4.0), json!("2026-03-01T11:00:00Z"), json!("urn:ngsi-ld:Dataset:a")),
+                ],
+                "{store:?} {order:?}"
+            );
+            assert_eq!(outcome.warnings, 0, "{store:?} {order:?} {:?}", outcome.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn one_record_naming_a_dataset_through_two_declarations_keeps_the_first_instance_with_a_warning_in_every_store() {
+    let records = [json!({ "station": "S1", "m": "a", "n": "a", "first": 1.0, "second": 2.0, "time": "2026-03-01T10:00:00Z" })];
+    for store in STORES {
+        let outcome = run(store, TWO_DECLARATIONS, &records, &[0], "");
+
+        assert_eq!(
+            temperatures(&outcome),
+            [(json!(1.0), json!("2026-03-01T10:00:00Z"), json!("urn:ngsi-ld:Dataset:a"))],
+            "{store:?}"
+        );
+        assert_eq!(outcome.codes(), [DiagnosticCode::Extractor(ExtractorCode::DatasetIdDuplicate)], "{store:?}");
     }
 }
 

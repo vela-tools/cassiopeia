@@ -44,8 +44,9 @@ pub struct ObservedRecords {
     records: Vec<KeptRecord>,
     /// The record each slot kept, slot by slot.
     by_slot: Vec<RecordChoice>,
-    /// The instances of every declaration keyed by `datasetId`, declaration by declaration, each
-    /// declaration's in the order their `datasetId`s first appear in the source.
+    /// The instances of every declaration keyed by `datasetId`, in the order their `datasetId`s first
+    /// appear in the source, each once for every declaration through which the record kept for it
+    /// names it.
     by_instance: Vec<InstanceChoice>,
 }
 

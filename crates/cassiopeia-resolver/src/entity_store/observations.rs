@@ -35,6 +35,9 @@ pub struct Observations {
 pub struct InstanceObservation {
     /// The declaration.
     keyed: DatasetKeyedIndex,
+    /// The position of the top-level attribute the declaration declares among the entity template's
+    /// attributes.
+    attribute: usize,
     /// The instance the record names.
     key: InstanceKey,
     /// The instant the declaration's `observedAt` names in the record.
@@ -42,10 +45,10 @@ pub struct InstanceObservation {
 }
 
 impl InstanceObservation {
-    /// The declaration, the instance and the instant, taken apart.
+    /// The declaration, the position of its attribute, the instance and the instant, taken apart.
     #[must_use]
-    pub fn into_parts(self) -> (DatasetKeyedIndex, InstanceKey, Option<ObservationInstant>) {
-        (self.keyed, self.key, self.instant)
+    pub fn into_parts(self) -> (DatasetKeyedIndex, usize, InstanceKey, Option<ObservationInstant>) {
+        (self.keyed, self.attribute, self.key, self.instant)
     }
 }
 
@@ -78,6 +81,7 @@ impl Observations {
                 .into_iter()
                 .map(|instance| InstanceObservation {
                     keyed: instance.keyed(),
+                    attribute: instance.attribute(),
                     instant: instant_of(instance.observed_at()),
                     key: instance.into_key(),
                 })
@@ -133,7 +137,7 @@ mod tests {
         record_timestamp::RecordTimestamp,
     };
     use cassiopeia_mapping::{
-        dataset_keyed_declaration::DatasetKeyedIndex,
+        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
         instance_key::InstanceKey,
         observed_at::ObservedAt,
         observed_template::ObservedTemplateIndex,
@@ -199,8 +203,16 @@ mod tests {
             [timestamp("2026-03-01T09:00:00Z"), timestamp("2026-03-01T12:00:00Z")],
             &[],
             vec![
-                RenderedInstance::new(DatasetKeyedIndex::new(0), ObservedTemplateIndex::new(1), default.clone()),
-                RenderedInstance::new(DatasetKeyedIndex::new(1), ObservedTemplateIndex::new(0), InstanceKey::Unwritable),
+                RenderedInstance::new(
+                    DatasetKeyedIndex::new(0),
+                    DatasetKeyedDeclaration::new(0, 0, ObservedTemplateIndex::new(1)),
+                    default.clone(),
+                ),
+                RenderedInstance::new(
+                    DatasetKeyedIndex::new(1),
+                    DatasetKeyedDeclaration::new(2, 0, ObservedTemplateIndex::new(0)),
+                    InstanceKey::Unwritable,
+                ),
             ],
         );
 
@@ -209,8 +221,8 @@ mod tests {
         assert_eq!(
             instances.into_iter().map(InstanceObservation::into_parts).collect::<Vec<_>>(),
             [
-                (DatasetKeyedIndex::new(0), default, Some(instant("2026-03-01T12:00:00Z"))),
-                (DatasetKeyedIndex::new(1), InstanceKey::Unwritable, Some(instant("2026-03-01T09:00:00Z"))),
+                (DatasetKeyedIndex::new(0), 0, default, Some(instant("2026-03-01T12:00:00Z"))),
+                (DatasetKeyedIndex::new(1), 2, InstanceKey::Unwritable, Some(instant("2026-03-01T09:00:00Z"))),
             ]
         );
     }
