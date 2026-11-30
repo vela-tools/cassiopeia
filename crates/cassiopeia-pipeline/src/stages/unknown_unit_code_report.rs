@@ -8,7 +8,6 @@ use cassiopeia_diagnostic::{
     severity::Severity,
     unit_text::UnitText,
 };
-use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use cassiopeia_transformer::unknown_unit_code::UnknownUnitCode;
 
 /// What to change, carried as the diagnostic's cause so the concise form shows it under the headline.
@@ -29,7 +28,7 @@ pub(crate) fn unknown_unit_code_diagnostic(UnknownUnitCode { attribute, text }: 
     DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Transform(TransformCode::UnitCodeUnknown), headline)
         .with_cause(HINT)
         .with_optional_context(entity_template_field(&attribute))
-        .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
+        .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_context(ContextField::UnitText(UnitText::new(text)))
         .with_occurrences(record.occurrences())
         .build()
@@ -60,6 +59,11 @@ mod tests {
         NameBuf::new(value).expect("valid name")
     }
 
+    /// The path of the top-level attribute `value`.
+    fn path(value: &str) -> AttributePath {
+        AttributePath::top_level(name(value))
+    }
+
     /// The diagnostic for `attribute` losing its `unitCode` to `text` on `occurrences` records.
     fn diagnostic(attribute: &str, text: &str, occurrences: u64) -> Diagnostic {
         let mut record = Occurrences::first();
@@ -67,7 +71,7 @@ mod tests {
             record.count_another();
         }
         let key = UnknownUnitCode {
-            attribute: Sited::new(None, name(attribute)),
+            attribute: Sited::new(None, path(attribute)),
             text: Box::from(text),
         };
 
@@ -78,8 +82,8 @@ mod tests {
     fn unknown_unit_code_diagnostic_names_attribute_and_text() {
         let sink = RecordingReporter::new();
         let unknown = UnknownUnitCodes::new();
-        unknown.record(SitedRef::new(None, &name("pm10")), "ug/m3x");
-        unknown.record(SitedRef::new(None, &name("pm10")), "ug/m3x");
+        unknown.record(SitedRef::new(None, &path("pm10")), "ug/m3x");
+        unknown.record(SitedRef::new(None, &path("pm10")), "ug/m3x");
 
         let total = report_sink(&sink, unknown, unknown_unit_code_diagnostic);
 
@@ -94,10 +98,7 @@ mod tests {
         assert_eq!(reported[0].occurrences, 2);
         assert_eq!(
             reported[0].defining,
-            [
-                ContextField::Attribute(AttributePath::top_level(name("pm10"))),
-                ContextField::UnitText(UnitText::new("ug/m3x")),
-            ]
+            [ContextField::Attribute(path("pm10")), ContextField::UnitText(UnitText::new("ug/m3x")),]
         );
         assert!(reported[0].causes[0].contains("| cefact_unit"), "{:?}", reported[0].causes);
     }

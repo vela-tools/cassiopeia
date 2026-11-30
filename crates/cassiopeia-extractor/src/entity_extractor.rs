@@ -497,7 +497,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::AttributeValue,
-                attribute: Sited::new(None, name("reading"))
+                attribute: Sited::new(None, AttributePath::top_level(name("reading")))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "the third of March");
@@ -554,7 +554,7 @@ mod tests {
                 (
                     AttributeLoss {
                         loss: TimestampLoss::ObservedAt,
-                        attribute: Sited::new(None, name("temperature"))
+                        attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
                     },
                     "soon".to_owned(),
                     1
@@ -562,7 +562,7 @@ mod tests {
                 (
                     AttributeLoss {
                         loss: TimestampLoss::AttributeValue,
-                        attribute: Sited::new(None, name("note"))
+                        attribute: Sited::new(None, AttributePath::new(name("temperature"), vec![name("note")], Vec::new()))
                     },
                     "soon".to_owned(),
                     1
@@ -609,7 +609,7 @@ mod tests {
             [(
                 AttributeLoss {
                     loss: TimestampLoss::ObservedAt,
-                    attribute: Sited::new(None, name("temperature"))
+                    attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
                 },
                 "soon".to_owned(),
                 1
@@ -618,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_observed_at_on_a_sub_attribute_is_filed_under_the_top_level_attribute() {
+    fn an_unreadable_observed_at_on_a_sub_attribute_is_filed_under_the_sub_attribute_s_path() {
         let (result, losses) = extract_unreadable_observed_at(
             r#"{
                 temperature: {
@@ -639,7 +639,7 @@ mod tests {
             [(
                 AttributeLoss {
                     loss: TimestampLoss::ObservedAt,
-                    attribute: Sited::new(None, name("temperature"))
+                    attribute: Sited::new(None, AttributePath::new(name("temperature"), vec![name("accuracy")], Vec::new()))
                 },
                 "soon".to_owned(),
                 1

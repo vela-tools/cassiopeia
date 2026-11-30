@@ -238,17 +238,11 @@ pub(crate) fn bind_refusal<T>(
             None
         }
         Err(ValueRefusal::UnreadableTimestamp { text }) => {
-            match timestamps {
-                TimestampFiling::ObservedAt(attribute) => {
-                    ctx.dropped
-                        .timestamps
-                        .record(TimestampLoss::ObservedAt, SitedRef::new(ctx.site, attribute), &text);
-                }
-                TimestampFiling::Value => ctx
-                    .dropped
-                    .timestamps
-                    .record(TimestampLoss::AttributeValue, SitedRef::new(ctx.site, name), &text),
-            }
+            let (loss, path) = match timestamps {
+                TimestampFiling::ObservedAt(owner) => (TimestampLoss::ObservedAt, owner.path()),
+                TimestampFiling::Value => (TimestampLoss::AttributeValue, DeclarationTrail::path_of(ctx.owners, name)),
+            };
+            ctx.dropped.timestamps.record(loss, SitedRef::new(ctx.site, &path), &text);
             None
         }
         Err(ValueRefusal::UnusableValue { required, text }) => {
@@ -663,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_date_time_is_the_loss_of_the_declaration_s_own_value() {
+    fn an_unreadable_date_time_is_the_loss_of_the_declaration_s_own_value_named_by_its_path() {
         let refusal = ValueRefusal::UnreadableTimestamp { text: "soon".into() };
 
         let (bound, resolution) = binding(Err(refusal), TimestampFiling::Value);
@@ -671,21 +665,25 @@ mod tests {
         assert_eq!(bound, None);
         assert_eq!(
             resolution.timestamp_losses(),
-            [(TimestampLoss::AttributeValue, "value".to_owned(), "soon".to_owned(), 1)]
+            [(TimestampLoss::AttributeValue, "temperature.value".to_owned(), "soon".to_owned(), 1)]
         );
     }
 
     #[test]
-    fn an_unreadable_date_time_of_an_observed_at_is_the_loss_of_the_attribute_it_qualifies() {
+    fn an_unreadable_date_time_of_an_observed_at_is_the_loss_of_the_declaration_it_qualifies_named_by_its_path() {
         let refusal = ValueRefusal::UnreadableTimestamp { text: "soon".into() };
-        let attribute = name("pressure");
+        let (pressure, accuracy) = (name("pressure"), name("accuracy"));
+        let outer = DeclarationTrail::below(&pressure, Nesting::SubAttribute, None);
+        let inner = DeclarationTrail::below(&accuracy, Nesting::SubAttribute, Some(&outer));
 
-        let (bound, resolution) = binding(Err(refusal), TimestampFiling::ObservedAt(&attribute));
+        for (owner, path) in [(&outer, "pressure"), (&inner, "pressure.accuracy")] {
+            let (bound, resolution) = binding(Err(refusal.clone()), TimestampFiling::ObservedAt(owner));
 
-        assert_eq!(bound, None);
-        assert_eq!(
-            resolution.timestamp_losses(),
-            [(TimestampLoss::ObservedAt, "pressure".to_owned(), "soon".to_owned(), 1)]
-        );
+            assert_eq!(bound, None);
+            assert_eq!(
+                resolution.timestamp_losses(),
+                [(TimestampLoss::ObservedAt, path.to_owned(), "soon".to_owned(), 1)]
+            );
+        }
     }
 }

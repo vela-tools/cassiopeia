@@ -21,12 +21,17 @@ mod tests {
         test_reporter::RecordingReporter,
     };
     use cassiopeia_ir::sited_ref::SitedRef;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use cassiopeia_unreadable_timestamps::{timestamp_loss::TimestampLoss, unreadable_timestamps::UnreadableTimestamps};
     use pretty_assertions::assert_eq;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
+    }
+
+    /// The path of the top-level attribute `value`.
+    fn path(value: &str) -> AttributePath {
+        AttributePath::top_level(name(value))
     }
 
     #[test]
@@ -41,9 +46,9 @@ mod tests {
     fn one_diagnostic_is_published_per_record_and_the_total_sums_their_occurrences() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableTimestamps::new();
-        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "one");
-        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "two");
-        unreadable.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &name("humidity")), "three");
+        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("temperature")), "one");
+        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("temperature")), "two");
+        unreadable.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &path("humidity")), "three");
 
         let total = report_sink(&sink, unreadable, unreadable_timestamp_diagnostic);
 

@@ -144,16 +144,17 @@ fn resolve_dataset_id(ctx: &ResolutionContext, declared: Option<&DatasetIdDeclar
 
 /// Resolves the qualifier `qualifier` as `declared`, or `None` when it carries nothing.
 ///
-/// An `observedAt` that does not read as a date-time is the loss of the top-level attribute it
-/// qualifies; any other refusal is filed under the qualifier's own name, as a sub-attribute's is.
+/// An `observedAt` that does not read as a date-time is the loss of the attribute or sub-attribute it
+/// qualifies, named by its path; any other refusal is filed under the qualifier's own path, as a
+/// sub-attribute's is.
 fn resolve_qualifier(ctx: &ResolutionContext, qualifier: AttributeQualifier, declared: &QualifierDeclaration<Compiled>) -> Result<Option<Value>> {
     let child = ctx.child(ctx.input.record());
     if child.recursion_limit_exceeded() {
         return Err(ResolutionError::RecursionLimitExceeded { depth: child.depth });
     }
     let name = NameBuf::from(qualifier);
-    let timestamps = match (qualifier, child.root_attribute()) {
-        (AttributeQualifier::ObservedAt, Some(attribute)) => TimestampFiling::ObservedAt(attribute),
+    let timestamps = match (qualifier, child.owners) {
+        (AttributeQualifier::ObservedAt, Some(owner)) => TimestampFiling::ObservedAt(owner),
         (AttributeQualifier::ObservedAt, None) | (AttributeQualifier::DatasetId | AttributeQualifier::ExpiresAt | AttributeQualifier::UnitCode, _) => {
             TimestampFiling::Value
         }
@@ -307,7 +308,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_expires_at_is_filed_as_the_loss_of_an_attribute_value_named_expires_at() {
+    fn an_unreadable_expires_at_is_filed_as_the_loss_of_an_attribute_value_named_by_the_qualifier_s_path() {
         let resolution = Resolution::new(QUALIFIED, json!({"v": 1, "e": "later"}));
 
         let qualifiers = resolved(&resolution);
@@ -315,7 +316,7 @@ mod tests {
         assert_eq!(qualifiers.expires_at(), &None);
         assert_eq!(
             resolution.timestamp_losses(),
-            [(TimestampLoss::AttributeValue, "expiresAt".to_owned(), "later".to_owned(), 1)]
+            [(TimestampLoss::AttributeValue, "value.expiresAt".to_owned(), "later".to_owned(), 1)]
         );
     }
 

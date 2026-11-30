@@ -1,5 +1,5 @@
 use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use indexmap::Equivalent;
 
 /// An attribute that lost its `unitCode` to text that is no UN/CEFACT Recommendation No. 20 code:
@@ -11,9 +11,9 @@ use indexmap::Equivalent;
 /// `ug/m3` wants the `cefact_unit` filter, a typo such as `GQQ` wants correcting.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct UnknownUnitCode {
-    /// The top-level attribute that was emitted without its `unitCode`, with the entity it is
-    /// declared in.
-    pub attribute: Sited<NameBuf>,
+    /// The attribute or sub-attribute that was emitted without its `unitCode`, named by its path,
+    /// with the entity it is declared in.
+    pub attribute: Sited<AttributePath>,
     /// The text given as the `unitCode`, as the run reports it: text without the whitespace around
     /// it, and any other value as its JSON rendering.
     pub text: Box<str>,
@@ -26,9 +26,9 @@ pub struct UnknownUnitCode {
 /// key, as [`Equivalent`] requires.
 #[derive(Clone, Copy, Debug, Hash)]
 pub(crate) struct UnknownUnitCodeRef<'a> {
-    /// The top-level attribute that was emitted without its `unitCode`, with the entity it is
-    /// declared in.
-    pub(crate) attribute: SitedRef<'a, NameBuf>,
+    /// The attribute or sub-attribute that was emitted without its `unitCode`, named by its path,
+    /// with the entity it is declared in.
+    pub(crate) attribute: SitedRef<'a, AttributePath>,
     /// The text given as the `unitCode`.
     pub(crate) text: &'a str,
 }
@@ -55,18 +55,19 @@ impl Equivalent<UnknownUnitCode> for UnknownUnitCodeRef<'_> {
 mod tests {
     use crate::unknown_unit_code::{UnknownUnitCode, UnknownUnitCodeRef};
     use cassiopeia_ir::{sited::Sited, sited_ref::SitedRef};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use indexmap::Equivalent;
     use pretty_assertions::assert_eq;
     use std::hash::{BuildHasher, RandomState};
 
-    fn name(value: &str) -> NameBuf {
-        NameBuf::new(value).expect("valid name")
+    /// The path of the top-level attribute `value`.
+    fn path(value: &str) -> AttributePath {
+        AttributePath::top_level(NameBuf::new(value).expect("valid name"))
     }
 
     #[test]
     fn a_borrowed_key_is_equivalent_to_and_hashes_like_its_owned_key() {
-        let attribute = name("pm10");
+        let attribute = path("pm10");
         let borrowed = UnknownUnitCodeRef {
             attribute: SitedRef::new(None, &attribute),
             text: "ug/m3",
@@ -80,18 +81,18 @@ mod tests {
 
     #[test]
     fn a_borrowed_key_is_not_equivalent_to_another_attribute_or_another_text() {
-        let attribute = name("pm10");
+        let attribute = path("pm10");
         let borrowed = UnknownUnitCodeRef {
             attribute: SitedRef::new(None, &attribute),
             text: "ug/m3",
         };
 
         assert!(!borrowed.equivalent(&UnknownUnitCode {
-            attribute: Sited::new(None, name("no2")),
+            attribute: Sited::new(None, path("no2")),
             text: Box::from("ug/m3"),
         }));
         assert!(!borrowed.equivalent(&UnknownUnitCode {
-            attribute: Sited::new(None, name("pm10")),
+            attribute: Sited::new(None, path("pm10")),
             text: Box::from("GQQ"),
         }));
     }

@@ -122,12 +122,6 @@ impl<'a> ResolutionContext<'a> {
         Sited::new(self.site.cloned(), declaration)
     }
 
-    /// The top-level attribute the declarations this context resolves are held beneath, or `None`
-    /// at the top level.
-    pub(crate) fn root_attribute(&self) -> Option<&'a NameBuf> {
-        self.owners.map(DeclarationTrail::root)
-    }
-
     /// Whether resolution has recursed past the guard depth.
     pub(crate) const fn recursion_limit_exceeded(&self) -> bool {
         self.depth > RECURSION_LIMIT
@@ -150,9 +144,9 @@ mod tests {
         NameBuf::new(value).unwrap()
     }
 
-    /// The top-level attribute a context resolving beneath the declarations `owners` frames is held
-    /// beneath.
-    fn root_attribute(owners: Option<&DeclarationTrail<'_>>) -> Option<String> {
+    /// The path a context resolving beneath the declarations `owners` frames names the declaration
+    /// `leaf` by.
+    fn path_of(owners: Option<&DeclarationTrail<'_>>, leaf: &str) -> String {
         let record = json!({});
         let variables = RunVariables::none();
         let resolver = TemplateRunner::new().resolver();
@@ -163,36 +157,36 @@ mod tests {
             ..ResolutionContext::new(TemplateInput::new(&record, &variables), &resolver, &relationships, &dropped, None, None)
         };
 
-        context.root_attribute().map(ToString::to_string)
+        context.path_of(&name(leaf)).to_string()
     }
 
     #[test]
-    fn the_top_level_context_is_held_beneath_no_attribute() {
-        assert_eq!(root_attribute(None), None);
+    fn the_top_level_context_names_a_declaration_alone() {
+        assert_eq!(path_of(None, "temperature"), "temperature");
     }
 
     #[test]
-    fn a_context_beneath_an_attribute_is_held_beneath_it() {
+    fn a_context_beneath_an_attribute_names_a_declaration_beneath_it() {
         let temperature = name("temperature");
         let frame = DeclarationTrail::below(&temperature, Nesting::SubAttribute, None);
 
-        assert_eq!(root_attribute(Some(&frame)), Some("temperature".to_owned()));
+        assert_eq!(path_of(Some(&frame), "accuracy"), "temperature.accuracy");
     }
 
     #[test]
-    fn a_context_beneath_a_member_is_held_beneath_the_attribute_holding_it() {
+    fn a_context_beneath_a_member_names_a_declaration_as_a_member() {
         let reading = name("reading");
         let frame = DeclarationTrail::below(&reading, Nesting::Member, None);
 
-        assert_eq!(root_attribute(Some(&frame)), Some("reading".to_owned()));
+        assert_eq!(path_of(Some(&frame), "origin"), "reading[origin]");
     }
 
     #[test]
-    fn a_context_two_levels_down_is_held_beneath_the_top_level_attribute() {
+    fn a_context_two_levels_down_names_a_declaration_from_the_top_level_attribute_down() {
         let (temperature, accuracy) = (name("temperature"), name("accuracy"));
         let outer = DeclarationTrail::below(&temperature, Nesting::SubAttribute, None);
         let inner = DeclarationTrail::below(&accuracy, Nesting::SubAttribute, Some(&outer));
 
-        assert_eq!(root_attribute(Some(&inner)), Some("temperature".to_owned()));
+        assert_eq!(path_of(Some(&inner), "level"), "temperature.accuracy.level");
     }
 }

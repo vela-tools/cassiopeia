@@ -97,14 +97,23 @@ enum DatasetIdQualifier {
     Refused,
 }
 
-/// Reads a `datasetId` qualifier, recording it against `attribute` when it names no dataset.
+/// The path of the declaration whose metadata is read: the top-level attribute `attribute`, or the
+/// sub-attribute the trail `beneath` it names.
+fn path_of(attribute: &NameBuf, beneath: &[&NameBuf]) -> AttributePath {
+    // The path owns its names, since a sink keeps it past the entity; only a lost qualifier, or a
+    // duplicate instance, pays for it.
+    AttributePath::new(attribute.clone(), beneath.iter().map(|&name| name.clone()).collect(), Vec::new())
+}
+
+/// Reads a `datasetId` qualifier, recording it against the declaration `attribute` and `beneath`
+/// name when it names no dataset.
 ///
 /// ETSI GS CIM 009 v1.9.1 clause 4.5.5.1 types a `datasetId` as a URI or the keyword `@none`, which
 /// names the default instance. The value is read as the run would quote it ([`Value::reported_text`]):
 /// a value the record does not carry, like `@none`, names the default instance, so only text that
 /// names a dataset is judged. Written without its `datasetId`, a refused instance would become the
 /// default instance, so the declaration is lost rather than left without the qualifier.
-fn dataset_id(value: &Value, attribute: &NameBuf, losses: EntityLosses<'_>) -> DatasetIdQualifier {
+fn dataset_id(value: &Value, attribute: &NameBuf, beneath: &[&NameBuf], losses: EntityLosses<'_>) -> DatasetIdQualifier {
     let Some(text) = value.reported_text() else {
         return DatasetIdQualifier::Default;
     };
@@ -112,13 +121,14 @@ fn dataset_id(value: &Value, attribute: &NameBuf, losses: EntityLosses<'_>) -> D
         Ok(DatasetReference::Default) => DatasetIdQualifier::Default,
         Ok(DatasetReference::Named(dataset_id)) => DatasetIdQualifier::Named(dataset_id),
         Err(_) => {
-            losses.sinks.dataset_ids.record(SitedRef::new(losses.site, attribute), &text);
+            losses.sinks.dataset_ids.record(SitedRef::new(losses.site, &path_of(attribute, beneath)), &text);
             DatasetIdQualifier::Refused
         }
     }
 }
 
-/// Records a temporal qualifier that would not read as an instant.
+/// Records a temporal qualifier that would not read as an instant against the declaration
+/// `attribute` and `beneath` name.
 ///
 /// An attribute whose qualifier is dropped is still published, so nothing downstream can tell the
 /// qualifier was ever meant to be there: a temporal series built from `observedAt` has no instant to
@@ -126,9 +136,12 @@ fn dataset_id(value: &Value, attribute: &NameBuf, losses: EntityLosses<'_>) -> D
 /// value's validity is gone (clause 4.22). Which values are "not carried" rather than unreadable is
 /// the shared rule in
 /// [`Value::reported_text`].
-fn record_unreadable(loss: TimestampLoss, attribute: &NameBuf, value: &Value, losses: EntityLosses<'_>) {
+fn record_unreadable(loss: TimestampLoss, attribute: &NameBuf, beneath: &[&NameBuf], value: &Value, losses: EntityLosses<'_>) {
     if let Some(text) = value.reported_text() {
-        losses.sinks.timestamps.record(loss, SitedRef::new(losses.site, attribute), text.as_ref());
+        losses
+            .sinks
+            .timestamps
+            .record(loss, SitedRef::new(losses.site, &path_of(attribute, beneath)), text.as_ref());
     }
 }
 
@@ -137,15 +150,16 @@ fn record_unreadable(loss: TimestampLoss, attribute: &NameBuf, value: &Value, lo
 ///
 /// ETSI GS CIM 009 v1.9.1 clause 4.5.2 admits only a Recommendation No. 20 common code as a
 /// `unitCode`, so any other text leaves the attribute without one; the attribute is still published,
-/// and the loss is recorded against `attribute` so the run can name the text. The code is looked up
+/// and the loss is recorded against the declaration `attribute` and `beneath` name so the run can name
+/// the text. The code is looked up
 /// as the run would quote it, by the rule that tells a value "not carried" from one that is present
 /// ([`Value::reported_text`]): text without the whitespace around it, and any other value by its JSON
 /// rendering, so a source that holds the code `59` as a number still yields it.
-fn unit_code(value: &Value, attribute: &NameBuf, cache: &mut QualifierCache<'_>, losses: EntityLosses<'_>) -> Option<UnitCode> {
+fn unit_code(value: &Value, attribute: &NameBuf, beneath: &[&NameBuf], cache: &mut QualifierCache<'_>, losses: EntityLosses<'_>) -> Option<UnitCode> {
     let text = value.reported_text()?;
     let code = cache.unit_code(&text);
     if code.is_none() {
-        losses.sinks.unit_codes.record(SitedRef::new(losses.site, attribute), &text);
+        losses.sinks.unit_codes.record(SitedRef::new(losses.site, &path_of(attribute, beneath)), &text);
     }
     code
 }
@@ -169,10 +183,10 @@ fn empty_summary() -> MetadataSummary {
 /// qualifiers and, recursively, its own sub-attributes (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2). A
 /// sub-attribute whose builder rejects its value is dropped rather than emitted malformed.
 ///
-/// `attribute` names the attribute this metadata qualifies, so an `observedAt` or `expiresAt` that
-/// will not read, a `unitCode` that is no code, or a `datasetId` that is no URI is recorded against
-/// it, including one declared on a nested sub-attribute, which is a qualifier that same attribute
-/// lost.
+/// `attribute` names the top-level attribute and `beneath` the sub-attributes down to the one this
+/// metadata qualifies, so an `observedAt` or `expiresAt` that will not read, a `unitCode` that is no
+/// code, or a `datasetId` that is no URI is recorded against that declaration's path: a qualifier a
+/// sub-attribute declares is that sub-attribute's to lose.
 ///
 /// Returns `None` when the `datasetId` is no URI. It is read first, so a declaration lost to it
 /// reports no other qualifier it carried. A sub-attribute lost to its own `datasetId` drops only that
@@ -191,7 +205,7 @@ fn summary_from(
         None => {}
         // The loss was recorded where the `datasetId` was rendered.
         Some(DatasetIdValue::Lost) => return None,
-        Some(DatasetIdValue::Value(declared)) => match dataset_id(declared, attribute, losses) {
+        Some(DatasetIdValue::Value(declared)) => match dataset_id(declared, attribute, beneath, losses) {
             DatasetIdQualifier::Default => {}
             DatasetIdQualifier::Named(dataset_id) => summary.dataset_id = Some(dataset_id),
             DatasetIdQualifier::Refused => return None,
@@ -200,17 +214,17 @@ fn summary_from(
     if let Some(observed_at) = qualifiers.observed_at() {
         match cache.instant(observed_at) {
             Some(datetime) => summary.observed_at = Some(datetime),
-            None => record_unreadable(TimestampLoss::ObservedAt, attribute, observed_at, losses),
+            None => record_unreadable(TimestampLoss::ObservedAt, attribute, beneath, observed_at, losses),
         }
     }
     if let Some(expires_at) = qualifiers.expires_at() {
         match cache.instant(expires_at) {
             Some(datetime) => summary.expires_at = Some(datetime),
-            None => record_unreadable(TimestampLoss::ExpiresAt, attribute, expires_at, losses),
+            None => record_unreadable(TimestampLoss::ExpiresAt, attribute, beneath, expires_at, losses),
         }
     }
     if let Some(declared) = qualifiers.unit_code() {
-        summary.unit_code = unit_code(declared, attribute, cache, losses);
+        summary.unit_code = unit_code(declared, attribute, beneath, cache, losses);
     }
 
     for (name, instances) in metadata.sub_attributes() {
@@ -231,7 +245,7 @@ fn summary_from(
                 // Only a mapping format v5 declaration gives a sub-attribute instances, and only by
                 // its own `datasetId`s, which may resolve to one dataset in one record.
                 // A duplicate is recorded under the sub-attribute's own path, which owns its names.
-                let path = || AttributePath::new(attribute.clone(), trail.iter().map(|&name| name.clone()).collect(), Vec::new());
+                let path = || path_of(attribute, &trail);
                 let built = distinct_instances(&path, built, losses);
                 (!built.is_empty()).then_some(NgsiLdAttributeWrapper::Multi(built))
             }
@@ -293,6 +307,7 @@ mod tests {
                 localized_text::LocalizedText,
                 vocab_term::VocabTerm,
             },
+            attribute_path::AttributePath,
             dataset_id::DatasetId,
             entity_types::EntityTypes,
             name::NameBuf,
@@ -464,7 +479,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ObservedAt,
-                attribute: Sited::new(None, name("temperature"))
+                attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "2026");
@@ -541,7 +556,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ExpiresAt,
-                attribute: Sited::new(None, name("temperature"))
+                attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "tomorrow");
@@ -587,14 +602,14 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ObservedAt,
-                attribute: Sited::new(None, name("temperature"))
+                attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
             }
         );
         assert_eq!(
             entries[1].0,
             AttributeLoss {
                 loss: TimestampLoss::ExpiresAt,
-                attribute: Sited::new(None, name("temperature"))
+                attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
             }
         );
     }
@@ -688,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_unit_code_on_a_sub_attribute_is_recorded_against_its_attribute() {
+    fn an_unknown_unit_code_on_a_sub_attribute_is_recorded_against_its_path() {
         let losses = QualifierLosses::new();
         let max = SubAttribute::new(
             NgsiLdAttributeKind::Property,
@@ -710,7 +725,47 @@ mod tests {
             panic!("expected a property sub-attribute");
         };
         assert_eq!(max.unit_code, None);
-        assert_eq!(unknown_unit_codes(losses), [entry("temperature", "x", 1)]);
+        assert_eq!(unknown_unit_codes(losses), [entry("temperature.max", "x", 1)]);
+    }
+
+    #[test]
+    fn an_unreadable_observed_at_or_expires_at_of_a_sub_attribute_is_recorded_against_its_path_at_any_depth() {
+        let losses = QualifierLosses::new();
+        let level = SubAttribute::new(
+            NgsiLdAttributeKind::Property,
+            AttributeContent::Value(Value::try_from(json!(2)).unwrap()),
+            qualified(QualifierValues::builder().expires_at(Some(qualifier(json!("later")))).build()),
+        );
+        let accuracy = SubAttribute::new(
+            NgsiLdAttributeKind::Property,
+            AttributeContent::Value(Value::try_from(json!(0.5)).unwrap()),
+            AttributeMetadata::new(
+                QualifierValues::builder().observed_at(Some(qualifier(json!("nope")))).build(),
+                [(name("level"), SubAttributeInstances::Single(Box::new(level)))].into_iter().collect(),
+            ),
+        );
+        let metadata = entity_metadata("temperature", with_sub_attributes([(name("accuracy"), accuracy)]));
+
+        transform_metadata(
+            Some(&metadata),
+            &name("temperature"),
+            None,
+            &mut QualifierCache::new(&mut InstantCache::new(), &mut UnitCodeCache::new()),
+            losses.of_entity(None),
+        )
+        .unwrap();
+
+        let entries = BatchSink::from(losses.timestamps)
+            .into_entries()
+            .map(|(lost, _)| (lost.loss, lost.attribute.to_string()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            entries,
+            [
+                (TimestampLoss::ObservedAt, "temperature.accuracy".to_owned()),
+                (TimestampLoss::ExpiresAt, "temperature.accuracy.level".to_owned()),
+            ]
+        );
     }
 
     /// The summary for a `temperature` whose metadata is `declared`, or `None` when its declaration
@@ -826,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sub_attribute_lost_to_its_own_dataset_id_leaves_its_attribute_and_is_recorded_against_it() {
+    fn a_sub_attribute_lost_to_its_own_dataset_id_leaves_its_attribute_and_is_recorded_against_its_path() {
         let losses = QualifierLosses::new();
         let accuracy = SubAttribute::new(
             NgsiLdAttributeKind::Property,
@@ -841,7 +896,7 @@ mod tests {
         let summary = summary_with(with_sub_attributes([(name("accuracy"), accuracy)]), &losses).expect("the attribute is kept");
 
         assert!(!summary.custom_attributes.contains_key(&name("accuracy")));
-        assert_eq!(unusable_dataset_ids(losses), [entry("temperature", "x y", 1)]);
+        assert_eq!(unusable_dataset_ids(losses), [entry("temperature.accuracy", "x y", 1)]);
     }
 
     #[test]

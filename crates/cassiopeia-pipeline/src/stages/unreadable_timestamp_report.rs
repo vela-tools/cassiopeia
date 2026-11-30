@@ -8,7 +8,7 @@ use cassiopeia_diagnostic::{
     severity::Severity,
 };
 use cassiopeia_ir::sited::Sited;
-use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use cassiopeia_unreadable_timestamps::{attribute_loss::AttributeLoss, timestamp_loss::TimestampLoss};
 
 /// The code the loss of one attribute timestamp is published under.
@@ -28,7 +28,7 @@ pub(crate) const fn code(loss: TimestampLoss) -> DiagnosticCode {
 /// The headline carries all three because the concise form shows nothing else: the attribute
 /// travels as a context field, but that field is only rendered under `-v`, and a reader who
 /// cannot see which attribute and which spelling has nothing to go and fix.
-fn headline(loss: TimestampLoss, attribute: &Sited<NameBuf>, record: &CountedExample) -> String {
+fn headline(loss: TimestampLoss, attribute: &Sited<AttributePath>, record: &CountedExample) -> String {
     let cost = match loss {
         TimestampLoss::AttributeValue => "dropped",
         TimestampLoss::ObservedAt => "emitted without `observedAt`",
@@ -50,7 +50,7 @@ fn headline(loss: TimestampLoss, attribute: &Sited<NameBuf>, record: &CountedExa
 pub(crate) fn unreadable_timestamp_diagnostic(AttributeLoss { loss, attribute }: AttributeLoss, record: &CountedExample) -> Diagnostic {
     DiagnosticBuilder::new(Severity::Warning, code(loss), headline(loss, &attribute, record))
         .with_optional_context(entity_template_field(&attribute))
-        .with_context(ContextField::Attribute(AttributePath::top_level(attribute.into_declaration())))
+        .with_context(ContextField::Attribute(attribute.into_declaration()))
         .with_occurrences(record.occurrences())
         .build()
 }
@@ -63,12 +63,17 @@ mod tests {
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode, transform_code::TransformCode};
     use cassiopeia_ir::sited_ref::SitedRef;
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use cassiopeia_unreadable_timestamps::{timestamp_loss::TimestampLoss, unreadable_timestamps::UnreadableTimestamps};
     use pretty_assertions::assert_eq;
 
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).expect("valid name")
+    }
+
+    /// The path of the top-level attribute `value`.
+    fn path(value: &str) -> AttributePath {
+        AttributePath::top_level(name(value))
     }
 
     #[test]
@@ -77,17 +82,17 @@ mod tests {
         let unreadable = UnreadableTimestamps::new();
         unreadable.record(
             TimestampLoss::AttributeValue,
-            SitedRef::new(None, &name("dateObserved")),
+            SitedRef::new(None, &path("dateObserved")),
             "2026-03-01 11:04:35+00:00",
         );
         unreadable.record(
             TimestampLoss::AttributeValue,
-            SitedRef::new(None, &name("dateObserved")),
+            SitedRef::new(None, &path("dateObserved")),
             "2026-03-01 11:04:36+00:00",
         );
         unreadable.record(
             TimestampLoss::AttributeValue,
-            SitedRef::new(None, &name("dateObserved")),
+            SitedRef::new(None, &path("dateObserved")),
             "2026-03-01 11:04:37+00:00",
         );
 
@@ -106,7 +111,7 @@ mod tests {
     fn a_lost_observed_at_is_published_under_its_own_code_and_says_what_it_cost() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableTimestamps::new();
-        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "not a timestamp");
+        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("temperature")), "not a timestamp");
 
         report_sink(&sink, unreadable, unreadable_timestamp_diagnostic);
 
@@ -119,7 +124,7 @@ mod tests {
     fn a_lost_expires_at_is_published_under_its_own_code_and_says_what_it_cost() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableTimestamps::new();
-        unreadable.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &name("until")), "the day after tomorrow");
+        unreadable.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &path("until")), "the day after tomorrow");
 
         report_sink(&sink, unreadable, unreadable_timestamp_diagnostic);
 
@@ -133,8 +138,8 @@ mod tests {
     fn two_losses_on_one_attribute_are_two_diagnostics_under_their_own_codes() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableTimestamps::new();
-        unreadable.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &name("temperature")), "later");
-        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "earlier");
+        unreadable.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &path("temperature")), "later");
+        unreadable.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("temperature")), "earlier");
 
         report_sink(&sink, unreadable, unreadable_timestamp_diagnostic);
 
@@ -148,8 +153,8 @@ mod tests {
     fn two_attributes_are_two_diagnostics_in_the_order_they_failed() {
         let sink = RecordingReporter::new();
         let unreadable = UnreadableTimestamps::new();
-        unreadable.record(TimestampLoss::AttributeValue, SitedRef::new(None, &name("dateObservedTo")), "later");
-        unreadable.record(TimestampLoss::AttributeValue, SitedRef::new(None, &name("dateObserved")), "earlier");
+        unreadable.record(TimestampLoss::AttributeValue, SitedRef::new(None, &path("dateObservedTo")), "later");
+        unreadable.record(TimestampLoss::AttributeValue, SitedRef::new(None, &path("dateObserved")), "earlier");
 
         let total = report_sink(&sink, unreadable, unreadable_timestamp_diagnostic);
 

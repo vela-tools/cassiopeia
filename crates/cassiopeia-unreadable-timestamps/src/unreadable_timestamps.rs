@@ -4,7 +4,7 @@ use crate::{
 };
 use cassiopeia_batch_sink::{batch_sink::BatchSink, counted_example::CountedExample};
 use cassiopeia_ir::sited_ref::SitedRef;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use derive_more::{Deref, Into};
 use std::num::NonZeroU64;
 
@@ -20,11 +20,12 @@ impl UnreadableTimestamps {
     }
 
     /// Records that `attribute`'s `loss` timestamp carried `text`, which is not a timestamp.
-    /// `attribute` is named with the entity of a mapping format v5 document it is declared in, if any.
+    /// `attribute` is named by its path, with the entity of a mapping format v5 document it is
+    /// declared in, if any.
     ///
     /// The first text an attribute fails on is kept as its example; every later one is counted
     /// against that same record.
-    pub fn record(&self, loss: TimestampLoss, attribute: SitedRef<'_, NameBuf>, text: &str) {
+    pub fn record(&self, loss: TimestampLoss, attribute: SitedRef<'_, AttributePath>, text: &str) {
         self.record_occurrences(loss, attribute, text, NonZeroU64::MIN);
     }
 
@@ -34,7 +35,7 @@ impl UnreadableTimestamps {
     /// For losses counted before they reach the sink, such as the records a current-state store
     /// discarded, which keep only their first text. `text` is kept as the example only when the
     /// attribute has not failed on another one first.
-    pub fn record_occurrences(&self, loss: TimestampLoss, attribute: SitedRef<'_, NameBuf>, text: &str, occurrences: NonZeroU64) {
+    pub fn record_occurrences(&self, loss: TimestampLoss, attribute: SitedRef<'_, AttributePath>, text: &str, occurrences: NonZeroU64) {
         let key = AttributeLossRef { loss, attribute };
         self.0.tally_occurrences(&key, occurrences, || {
             (
@@ -54,7 +55,7 @@ mod tests {
     use cassiopeia_batch_sink::{batch_sink::BatchSink, counted_example::CountedExample, recurring::Recurring};
     use cassiopeia_ir::{entity_site::EntitySite, sited::Sited, sited_ref::SitedRef};
     use cassiopeia_mapping::{document::entity_label::EntityLabel, template::item_position::ItemPosition};
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
     use std::num::NonZeroU64;
 
@@ -62,10 +63,15 @@ mod tests {
         NameBuf::new(value).expect("valid name")
     }
 
+    /// The path of the top-level attribute `value`.
+    fn path(value: &str) -> AttributePath {
+        AttributePath::top_level(name(value))
+    }
+
     fn loss(loss: TimestampLoss, attribute: &str) -> AttributeLoss {
         AttributeLoss {
             loss,
-            attribute: Sited::new(None, name(attribute)),
+            attribute: Sited::new(None, path(attribute)),
         }
     }
 
@@ -83,12 +89,12 @@ mod tests {
         let sink = UnreadableTimestamps::new();
         sink.record(
             TimestampLoss::AttributeValue,
-            SitedRef::new(None, &name("dateObserved")),
+            SitedRef::new(None, &path("dateObserved")),
             "2026-03-01 11:04:35+00:00",
         );
         sink.record(
             TimestampLoss::AttributeValue,
-            SitedRef::new(None, &name("dateObserved")),
+            SitedRef::new(None, &path("dateObserved")),
             "2026-03-01 11:04:36+00:00",
         );
 
@@ -102,20 +108,20 @@ mod tests {
     #[test]
     fn two_attributes_that_lose_a_timestamp_are_two_records_in_the_order_they_failed() {
         let sink = UnreadableTimestamps::new();
-        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("dateObservedTo")), "later");
-        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("dateObserved")), "earlier");
+        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("dateObservedTo")), "later");
+        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("dateObserved")), "earlier");
 
         let entries = entries(sink);
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].0.attribute, Sited::new(None, name("dateObservedTo")));
-        assert_eq!(entries[1].0.attribute, Sited::new(None, name("dateObserved")));
+        assert_eq!(entries[0].0.attribute, Sited::new(None, path("dateObservedTo")));
+        assert_eq!(entries[1].0.attribute, Sited::new(None, path("dateObserved")));
     }
 
     #[test]
     fn one_attribute_losing_two_different_timestamps_is_two_records() {
         let sink = UnreadableTimestamps::new();
-        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "not a timestamp");
-        sink.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &name("temperature")), "tomorrow");
+        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("temperature")), "not a timestamp");
+        sink.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &path("temperature")), "tomorrow");
 
         let entries = entries(sink);
         assert_eq!(entries.len(), 2);
@@ -130,14 +136,14 @@ mod tests {
         let sink = UnreadableTimestamps::new();
         sink.record_occurrences(
             TimestampLoss::ObservedAt,
-            SitedRef::new(None, &name("temperature")),
+            SitedRef::new(None, &path("temperature")),
             "soon",
             NonZeroU64::new(3).unwrap(),
         );
-        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &name("temperature")), "later");
+        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("temperature")), "later");
         sink.record_occurrences(
             TimestampLoss::AttributeValue,
-            SitedRef::new(None, &name("dateObserved")),
+            SitedRef::new(None, &path("dateObserved")),
             "never",
             NonZeroU64::new(2).unwrap(),
         );
@@ -151,10 +157,22 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_attribute_is_a_record_of_its_own_named_by_its_path() {
+        let accuracy = AttributePath::new(name("temperature"), vec![name("accuracy")], Vec::new());
+        let sink = UnreadableTimestamps::new();
+        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &path("temperature")), "soon");
+        sink.record(TimestampLoss::ObservedAt, SitedRef::new(None, &accuracy), "later");
+
+        let entries = entries(sink);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].0.attribute.to_string(), "temperature.accuracy");
+    }
+
+    #[test]
     fn the_same_attribute_and_loss_meet_again_in_one_record_not_two() {
         let sink = UnreadableTimestamps::new();
-        sink.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &name("until")), "one");
-        sink.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &name("until")), "two");
+        sink.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &path("until")), "one");
+        sink.record(TimestampLoss::ExpiresAt, SitedRef::new(None, &path("until")), "two");
 
         let entries = entries(sink);
         assert_eq!(entries.len(), 1);
@@ -168,7 +186,7 @@ mod tests {
             EntitySite::new(label.clone(), Some(ItemPosition::of_index(1))),
             EntitySite::new(label, Some(ItemPosition::of_index(2))),
         );
-        let code = name("code");
+        let code = path("code");
         let sink = UnreadableTimestamps::new();
         sink.record(TimestampLoss::AttributeValue, SitedRef::new(Some(&second), &code), "one");
         sink.record(TimestampLoss::AttributeValue, SitedRef::new(Some(&third), &code), "two");

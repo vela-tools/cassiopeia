@@ -8,8 +8,8 @@ input_file: crates/cassiopeia-pipeline/golden/qualifiers/attribute-expires-at/ma
       "code": "extractor-timestamp-unreadable",
       "occurrences": 1,
       "message": [
-        "! Attribute `expiresAt` dropped: `tonight` is not a date-time in any spelling Cassiopeia reads",
-        "  ╰─ attribute   expiresAt"
+        "! Attribute `alert.expiresAt` dropped: `tonight` is not a date-time in any spelling Cassiopeia reads",
+        "  ╰─ attribute   alert.expiresAt"
       ]
     }
   ]
