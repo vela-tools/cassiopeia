@@ -245,6 +245,32 @@ fn a_value_read_as_it_is_holding_only_nulls_is_dropped_with_a_warning_and_one_ho
     }
 }
 
+/// A place whose address and payload are built from members that resolve to empty text, and to an
+/// empty object.
+const PLACE: &str = r#"{
+    version: "v5",
+    entities: {
+        place: {
+            id: "urn:ngsi-ld:Place:{{ id }}",
+            type: "Place",
+            address: { value: { street: "{{ street }}", note: "", tags: ["{{ tag }}"], extra: "{{ extra }}" } },
+            payload: { type: "JsonProperty", json: { a: {}, b: "{{ b }}", c: "{{ extra }}" } },
+        },
+    },
+}"#;
+
+#[test]
+fn a_member_that_resolves_to_empty_text_is_a_value_and_a_json_payload_keeps_every_member_as_built() {
+    let records = json!([{ "id": "1", "street": "", "tag": "", "extra": {}, "b": "" }]);
+    for outcome in run(PLACE, &records, &["Place"], "") {
+        let place = entity(&outcome, "urn:ngsi-ld:Place:1");
+
+        assert_eq!(place["address"]["value"], json!({ "street": "", "note": "", "tags": [""] }), "{place}");
+        assert_eq!(place["payload"]["json"], json!({ "a": {}, "b": "", "c": {} }), "{place}");
+        assert_eq!(outcome.warnings, 0, "{:?}", outcome.diagnostics);
+    }
+}
+
 /// A sensor whose identifier, owner and dataset are rendered from URI templates.
 const SENSOR: &str = r#"{
     version: "v5",
