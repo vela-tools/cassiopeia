@@ -1,5 +1,6 @@
 use crate::stages::{batch_sink_report::report_sink, unreadable_timestamp_report::unreadable_timestamp_diagnostic};
 use cassiopeia_ir::sited_ref::SitedRef;
+use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use cassiopeia_reporter::reporter::DiagnosticSink;
 use cassiopeia_resolver::unreadable_observations::UnreadableObservations;
 use cassiopeia_unreadable_timestamps::{timestamp_loss::TimestampLoss, unreadable_timestamps::UnreadableTimestamps};
@@ -21,8 +22,9 @@ pub(crate) fn report_unreadable_observations(sink: &dyn DiagnosticSink, unreadab
     for entry in unreadable.into_entries() {
         for attribute in entry.attributes() {
             // The discarded records are tallied across every entity of the template, so the attribute
-            // is named without one.
-            timestamps.record_occurrences(TimestampLoss::ObservedAt, SitedRef::new(None, attribute), entry.example.as_str(), entry.records);
+            // is named without one. The path owns the attribute's name, which the entry keeps.
+            let path = AttributePath::top_level(attribute.clone());
+            timestamps.record_occurrences(TimestampLoss::ObservedAt, SitedRef::new(None, &path), entry.example.as_str(), entry.records);
         }
     }
     report_sink(sink, timestamps, unreadable_timestamp_diagnostic)

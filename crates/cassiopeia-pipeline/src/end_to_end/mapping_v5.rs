@@ -5,7 +5,13 @@ use crate::end_to_end::{
     harness::{RunBinding, RunInput, RunOutcome, STORES, attempt_inputs_end_to_end, entity_ids, run_end_to_end},
     sensorthings::SERIES_OUTPUT,
 };
-use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode, extractor_code::ExtractorCode, resolver_code::ResolverCode};
+use cassiopeia_diagnostic::code::{
+    diagnostic_code::DiagnosticCode,
+    expander_code::ExpanderCode,
+    extractor_code::ExtractorCode,
+    resolver_code::ResolverCode,
+    transform_code::TransformCode,
+};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::fs;
@@ -325,6 +331,57 @@ fn a_series_run_folds_the_records_templates_of_different_types_give_one_id_into_
             1,
             "{:?}",
             outcome.diagnostics
+        );
+    }
+}
+
+/// A sensor reading whose sub-attributes carry qualifiers the record cannot supply.
+const QUALIFIED: &str = r#"{
+    version: "v5",
+    entities: {
+        s: {
+            id: "urn:ngsi-ld:Sensor:{{ id }}",
+            type: "Sensor",
+            p: {
+                value: 1,
+                q: { value: 2, observedAt: "{{ seen }}", unitCode: "{{ unit }}", r: { value: 3, expiresAt: "{{ until }}" } },
+                d: { value: 4, datasetId: "{{ dataset }}" },
+            },
+        },
+    },
+}"#;
+
+#[test]
+fn a_qualifier_a_sub_attribute_loses_is_named_by_the_sub_attribute_s_path() {
+    let records = json!([{ "id": "1", "seen": "soon", "unit": "ug/m3x", "until": "later", "dataset": "bad uri" }]);
+    for outcome in run(QUALIFIED, &records, &["Sensor"], "") {
+        let headline = |code| {
+            let coded = outcome.coded(code);
+            assert_eq!(coded.len(), 1, "{code} {:?}", outcome.diagnostics);
+            coded[0].headline.clone()
+        };
+
+        assert_eq!(
+            headline(DiagnosticCode::Transform(TransformCode::ObservedAtUnreadable)),
+            "Attribute `s.p.q` emitted without `observedAt`: `soon` is not a date-time in any spelling Cassiopeia reads"
+        );
+        assert_eq!(
+            headline(DiagnosticCode::Transform(TransformCode::ExpiresAtUnreadable)),
+            "Attribute `s.p.q.r` emitted without `expiresAt`: `later` is not a date-time in any spelling Cassiopeia reads"
+        );
+        assert_eq!(
+            headline(DiagnosticCode::Transform(TransformCode::UnitCodeUnknown)),
+            "Attribute `s.p.q` is emitted without `unitCode`: `ug/m3x` is not a UN/CEFACT Recommendation 20 code"
+        );
+        assert_eq!(
+            headline(DiagnosticCode::Extractor(ExtractorCode::DatasetIdNotAUri)),
+            "Attribute `s.p.d` dropped where its `datasetId` is `bad uri`, which is not an absolute URI"
+        );
+        let sensor = entity(&outcome, "urn:ngsi-ld:Sensor:1");
+        assert_eq!(
+            (&sensor["p"]["value"], &sensor["p"]["q"]["value"], &sensor["p"]["d"]),
+            (&json!(1), &json!(2), &Value::Null),
+            "{sensor}"
         );
     }
 }

@@ -196,6 +196,7 @@ mod tests {
                 relationship::NgsiLdRelationship,
                 vocab_term::VocabTerm,
             },
+            attribute_path::AttributePath,
             dataset_id::DatasetId,
             entity_types::EntityTypes,
             name::NameBuf,
@@ -826,7 +827,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ExpiresAt,
-                attribute: Sited::new(None, name("temperature"))
+                attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "the day after tomorrow");
@@ -850,7 +851,7 @@ mod tests {
             entries[0].0,
             AttributeLoss {
                 loss: TimestampLoss::ObservedAt,
-                attribute: Sited::new(None, name("temperature"))
+                attribute: Sited::new(None, AttributePath::top_level(name("temperature")))
             }
         );
         assert_eq!(entries[0].1.example.as_ref(), "the third of March");

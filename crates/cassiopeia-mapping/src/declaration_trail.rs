@@ -52,14 +52,10 @@ impl<'a> DeclarationTrail<'a> {
         self.parent
     }
 
-    /// The top-level attribute this frame is held beneath, or that this frame descended through
-    /// when it is the outermost one.
+    /// The path of the declaration this frame descended through.
     #[must_use]
-    pub const fn root(&self) -> &'a NameBuf {
-        match self.parent {
-            Some(parent) => parent.root(),
-            None => self.name,
-        }
+    pub fn path(&self) -> AttributePath {
+        DeclarationTrail::path_of(self.parent, self.name)
     }
 
     /// The path of `leaf`, a declaration held beneath the declarations `owners` frames, or a
@@ -114,22 +110,22 @@ mod tests {
     }
 
     #[test]
-    fn the_root_of_the_outermost_frame_is_its_own_declaration() {
+    fn the_outermost_frame_is_the_path_of_its_top_level_attribute() {
         let temperature = name("temperature");
         let frame = DeclarationTrail::below(&temperature, Nesting::SubAttribute, None);
 
-        assert_eq!(frame.root(), &temperature);
+        assert_eq!(frame.path(), AttributePath::top_level(name("temperature")));
     }
 
     #[test]
-    fn the_root_of_a_nested_frame_is_the_top_level_attribute_it_is_held_beneath() {
-        let (temperature, accuracy, origin) = (name("temperature"), name("accuracy"), name("origin"));
+    fn a_nested_frame_is_the_path_of_its_declaration_from_the_top_level_attribute_down() {
+        let (temperature, accuracy, level) = (name("temperature"), name("accuracy"), name("level"));
         let outer = DeclarationTrail::below(&temperature, Nesting::SubAttribute, None);
-        let middle = DeclarationTrail::below(&accuracy, Nesting::Member, Some(&outer));
-        let inner = DeclarationTrail::below(&origin, Nesting::SubAttribute, Some(&middle));
+        let middle = DeclarationTrail::below(&accuracy, Nesting::SubAttribute, Some(&outer));
+        let inner = DeclarationTrail::below(&level, Nesting::SubAttribute, Some(&middle));
 
-        assert_eq!(inner.root(), &temperature);
-        assert_eq!(middle.root(), &temperature);
+        assert_eq!(inner.path().to_string(), "temperature.accuracy.level");
+        assert_eq!(middle.path().to_string(), "temperature.accuracy");
     }
 
     #[test]

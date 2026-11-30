@@ -1,12 +1,12 @@
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_mapping::declaration_trail::DeclarationTrail;
 
 /// Whose loss a date-time that does not read is, when a declaration's value is refused as one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum TimestampFiling<'a> {
-    /// The value of the declaration being read, filed under its own name.
+    /// The value of the declaration being read, filed under its own path.
     Value,
-    /// The `observedAt` of the top-level attribute `attribute`, filed under that attribute: an
-    /// `observedAt` that does not read costs its attribute the qualifier whatever reading it
-    /// declares (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2).
-    ObservedAt(&'a NameBuf),
+    /// The `observedAt` of the declaration `owner` frames, filed under that declaration's path: an
+    /// `observedAt` that does not read costs the attribute or sub-attribute it qualifies the
+    /// qualifier whatever reading it declares (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2).
+    ObservedAt(&'a DeclarationTrail<'a>),
 }
