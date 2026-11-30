@@ -9,9 +9,9 @@ use serde_json::Value as JsonValue;
 /// A `Property`'s value, any NGSI-LD Value (ETSI GS CIM 009 v1.9.1 clause 4.5.2).
 ///
 /// `array` gathers every part into one list, and every other conversion reads one value (see
-/// [`value_reading::read`]). What the `object`, `json`, and `array` readings keep as raw JSON is
-/// admitted without its nulls (see [`value_admission::admit`]); every other reading already built a
-/// value.
+/// [`value_reading::read`]). What the `object`, `json`, and `array` readings, and the reading of an
+/// array or object as it is, keep as raw JSON is admitted without its nulls (see
+/// [`value_admission::admit`]); every other reading already built a value.
 impl AttributeConversion for PropertyConversion {
     type Content = Value;
     type Reading = ReadValue;
@@ -47,6 +47,7 @@ mod tests {
         member,
         omitted,
         property,
+        read_as_it_is,
         street,
     };
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
@@ -420,6 +421,30 @@ mod tests {
         assert_eq!(
             apply(smallvec![json!([null, null])], property(Transformation::Array), None),
             Err(ValueRefusal::unusable(RequiredValue::NonNull, "[null,null]"))
+        );
+    }
+
+    #[test]
+    fn an_array_or_object_of_only_nulls_read_as_it_is_on_a_property_is_refused_quoting_it_and_counts_nothing() {
+        for (part, quoted) in [(json!({"m": null}), r#"{"m":null}"#), (json!([null, null]), "[null,null]")] {
+            let (content, omitted) = applied_counting(smallvec![part], read_as_it_is());
+
+            assert_eq!(content, Err(ValueRefusal::unusable(RequiredValue::NonNull, quoted)));
+            assert!(omitted.is_empty(), "{quoted}");
+        }
+    }
+
+    #[test]
+    fn an_array_or_object_read_as_it_is_on_a_property_is_written_without_its_nulls_and_counts_them() {
+        let (value, omitted) = omitted(smallvec![json!({"v": 1, "u": null, "tags": ["a", null]})], read_as_it_is());
+
+        assert_eq!(value, Some(Value::try_from(json!({"v": 1, "tags": ["a"]})).unwrap()));
+        assert_eq!(
+            omitted,
+            OmittedNulls {
+                array_items: 1,
+                object_members: 1,
+            }
         );
     }
 

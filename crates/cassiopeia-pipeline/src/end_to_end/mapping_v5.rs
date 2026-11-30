@@ -193,6 +193,58 @@ fn every_value_keeps_its_type_or_reads_as_its_declaration_says() {
     }
 }
 
+/// A sample whose object and list values are each read as the record holds it.
+const SAMPLE: &str = r#"{
+    version: "v5",
+    entities: {
+        sample: { id: "urn:ngsi-ld:Sample:{{ id }}", type: "Sample", reading: { value: "{{ r }}" }, series: { value: "{{ s }}" } },
+    },
+}"#;
+
+#[test]
+fn a_value_read_as_it_is_holding_only_nulls_is_dropped_with_a_warning_and_one_holding_more_is_written_without_them() {
+    let records = json!([
+        { "id": "1", "r": { "m": null }, "s": [null] },
+        { "id": "2", "r": { "v": 1, "u": null }, "s": [1, null] },
+    ]);
+    for outcome in run(SAMPLE, &records, &["Sample"], "") {
+        assert_eq!(
+            entity_ids(&outcome),
+            ["urn:ngsi-ld:Sample:1", "urn:ngsi-ld:Sample:2"],
+            "{:?}",
+            outcome.diagnostics
+        );
+        let only_nulls = entity(&outcome, "urn:ngsi-ld:Sample:1");
+        assert!(only_nulls.get("reading").is_none(), "{only_nulls}");
+        assert!(only_nulls.get("series").is_none(), "{only_nulls}");
+        let some_nulls = entity(&outcome, "urn:ngsi-ld:Sample:2");
+        assert_eq!(some_nulls["reading"]["value"], json!({ "v": 1 }));
+        assert_eq!(some_nulls["series"]["value"], json!([1]));
+        let mut only_null = outcome
+            .coded(DiagnosticCode::Extractor(ExtractorCode::ValueOnlyNull))
+            .into_iter()
+            .map(|diagnostic| diagnostic.headline.as_str())
+            .collect::<Vec<_>>();
+        only_null.sort_unstable();
+        assert_eq!(
+            only_null,
+            [
+                r#"Attribute `sample.reading` dropped: `{"m":null}` is not a value holding something other than null"#,
+                "Attribute `sample.series` dropped: `[null]` is not a value holding something other than null",
+            ],
+            "{:?}",
+            outcome.diagnostics
+        );
+        assert_eq!(
+            outcome.coded(DiagnosticCode::Extractor(ExtractorCode::NullDropped)).len(),
+            2,
+            "{:?}",
+            outcome.diagnostics
+        );
+        assert_eq!(outcome.warnings, 4, "{:?}", outcome.diagnostics);
+    }
+}
+
 /// A sensor whose identifier, owner and dataset are rendered from URI templates.
 const SENSOR: &str = r#"{
     version: "v5",
