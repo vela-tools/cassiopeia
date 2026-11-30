@@ -16,7 +16,6 @@ use cassiopeia_ir::{
 };
 use cassiopeia_mapping::{
     document::{attribute_instances::AttributeInstances, template_form::Compiled},
-    observation_slot::AttributeSlots,
     template::resolver::TemplateResolver,
 };
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
@@ -81,25 +80,14 @@ impl ObservedFragment<'_> {
     /// order its declarations are declared in, each keyed declaration's in the order its instances
     /// are written.
     fn instance_sources(&self, index: usize, config: &AttributeInstances<Compiled>) -> SmallVec<[InstanceSource; 4]> {
-        let plan = self.fragment.template().observation_plan();
-        let slots = plan.slots_of(index);
-        let mut sources = SmallVec::new();
-        for declaration in 0..config.declarations().len() {
-            if let Some(keyed) = plan.keyed_index(index, declaration) {
-                let choices = self.fragment.instance_choices(keyed);
-                sources.extend(choices.into_iter().map(|choice| InstanceSource { declaration, choice }));
-            } else {
-                let slot = match config {
-                    AttributeInstances::Single(_) => slots.and_then(AttributeSlots::declaration),
-                    AttributeInstances::Multiple(_) => slots.and_then(|slots| slots.instance(declaration)),
-                };
-                sources.push(InstanceSource {
-                    declaration,
-                    choice: self.fragment.choice(slot),
-                });
-            }
-        }
-        sources
+        (0..config.declarations().len())
+            .flat_map(|declaration| {
+                self.fragment
+                    .declaration_choices(index, declaration)
+                    .into_iter()
+                    .map(move |choice| InstanceSource { declaration, choice })
+            })
+            .collect()
     }
 
     /// Resolves the attribute against the record `choice` names, rendering the instances `instances`

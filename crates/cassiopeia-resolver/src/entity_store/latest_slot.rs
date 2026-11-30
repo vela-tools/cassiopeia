@@ -6,7 +6,7 @@ use crate::entity_store::{
     supersession::RecordOrdinal,
     write_batch::WriteBatch,
 };
-use cassiopeia_ir::{shared_record::SharedRecord, source_position::SourcePosition};
+use cassiopeia_ir::{relationship_object::RelationshipObject, shared_record::SharedRecord, source_position::SourcePosition};
 use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use chrono::{DateTime, Utc};
 use smallvec::{SmallVec, smallvec};
@@ -26,6 +26,9 @@ pub(crate) struct IncomingRecord {
     pub(crate) ranking: RecordRanking,
     /// The entity `expiresAt` the record declares.
     pub(crate) expires_at: Option<DateTime<Utc>>,
+    /// The objects of the relationships the record observes, in the order it names them. A static
+    /// mapping declares no `observedAt`, so it observes no relationship and its records carry none.
+    pub(crate) objects: Vec<RelationshipObject>,
 }
 
 /// One mapping's slot for a base id in a current-state store: how many of the mapping's records
@@ -113,6 +116,7 @@ impl LatestSlot {
                 record: RecordOrdinal::new(records),
                 observations,
                 expires_at: incoming.expires_at,
+                objects: incoming.objects,
             })),
             RecordRanking::Unranked => Kept::Merged(MergedRecords {
                 inputs: smallvec![InputRecords::first(incoming)],
@@ -135,6 +139,7 @@ impl LatestSlot {
                 record: RecordOrdinal::new(self.records),
                 observations: incoming.ranking.into_observations(),
                 expires_at: incoming.expires_at,
+                objects: incoming.objects,
             }),
             Kept::Merged(merged) => merged.absorb(incoming, reads),
         }
@@ -320,6 +325,7 @@ mod tests {
             batch,
             ranking: RecordRanking::Unranked,
             expires_at: None,
+            objects: Vec::new(),
         }
     }
 

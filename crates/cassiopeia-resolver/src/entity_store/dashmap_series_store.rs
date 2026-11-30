@@ -7,12 +7,12 @@ use crate::{
         mapping_expiry::{MappingExpiry, join_observations},
         mapping_reads::MappingReads,
         retention::Retention,
-        store::{AssembledFragment, AssembledFragments, EntityStore, FragmentWrite, StoredUnit},
+        store::{AssembledFragment, AssembledFragments, EntityStore, FragmentWrite, RecordObject, StoredUnit},
     },
     store_write_strategy::StoreWriteStrategy,
 };
 use ahash::RandomState;
-use cassiopeia_ir::source_position::SourcePosition;
+use cassiopeia_ir::{observed_records::RecordChoice, source_position::SourcePosition};
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use dashmap::DashMap;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -98,7 +98,7 @@ impl EntityStore for DashMapSeriesEntityStore {
                 records: NonZeroU64::MIN,
                 conflict: None,
                 discarded: DiscardedTimestamps::default(),
-                objects,
+                objects: RecordObject::given_by(RecordChoice::Newest, objects).collect(),
             },
             expires_at: MappingExpiry::first(expires_at),
         };

@@ -13,7 +13,6 @@ use cassiopeia_ir::{
     mapped::Mapped,
     relationship_key::RelationshipKey,
     relationship_object::RelationshipObject,
-    relationship_path::RelationshipPath,
     shared_record::SharedRecord,
     source_position::SourcePosition,
 };
@@ -29,28 +28,25 @@ use std::sync::Arc;
 /// Where the objects of one fragment's relationships are stored.
 pub(crate) struct FragmentLinks {
     /// The parent-child edges joined across the entity's records in the relationship store, in the
-    /// order the record names their targets: every edge of a current-state run, and in a series those
-    /// of the relationships it does not observe (see [`observes`]).
+    /// order the record names their targets: those of the relationships the record does not observe
+    /// (see [`observes`]).
     pub(crate) edges: Vec<RelationshipEdge>,
-    /// The objects of the relationships a series observes, which the entity store keeps with the
-    /// fragment's own observation, in the order its record names them; none in a current-state run.
+    /// The objects of the relationships the record observes, which the entity store keeps with the
+    /// record, in the order the record names them.
     pub(crate) kept: Vec<RelationshipObject>,
 }
 
-/// Whether a series observes the relationship `key` of `template` with each record: its top-level
-/// declaration has an `observedAt` of its own, so a series writes it, and every relationship nested
-/// beneath it, at each observation's instant (ETSI GS CIM 009 v1.9.1 clause 5.2.20), each observation
-/// with the objects its own record gives.
+/// Whether each record of `template` observes the relationship `key` on its own: its top-level
+/// declaration has an `observedAt` of its own, so the relationship, and every relationship nested
+/// beneath it, is observed at the instant each record names.
 ///
-/// Any other relationship is written once in a series, as the fold keeps an attribute without
-/// `observedAt`, and holds the objects joined across every record of the entity, as current-state
-/// output does.
+/// A current-state store keeps such a relationship with the record its declaration is kept from, as
+/// it keeps any attribute observed several times (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3), and a series
+/// writes it at each observation's instant (clause 5.2.20), each observation with the objects its own
+/// record gives. Any other relationship holds the objects joined across every record of the entity,
+/// which a series writes once, as the fold keeps an attribute without `observedAt`.
 fn observes(template: &CompiledEntityTemplate, key: &RelationshipKey) -> bool {
-    let (name, instance) = match key {
-        RelationshipKey::Path(RelationshipPath::Flat(name)) => (name, None),
-        RelationshipKey::Path(RelationshipPath::Nested(steps)) => (steps.first().name(), steps.first().instance()),
-        RelationshipKey::Instance { attribute, index } => (attribute, Some(*index)),
-    };
+    let (name, instance) = key.top_level();
     template
         .attributes()
         .get(name)
@@ -116,10 +112,7 @@ impl FragmentResolver {
             objects,
             variables: _,
         } = fragment.into_parts();
-        let (kept, joined) = match self.retention {
-            Retention::CurrentState => (Vec::new(), objects),
-            Retention::Series => objects.into_iter().partition(|object| observes(&mapping, object.key())),
-        };
+        let (kept, joined) = objects.into_iter().partition(|object| observes(&mapping, object.key()));
         let links = FragmentLinks {
             edges: self.build_edges(&base_id, joined, temporal, position),
             kept,
@@ -140,7 +133,8 @@ impl FragmentResolver {
     }
 
     /// Writes one prepared fragment's relationship edges, at its position, then the fragment itself,
-    /// with the objects a series keeps, each straight to its store, as part of `batch`.
+    /// with the objects of the relationships its record observes, each straight to its store, as part
+    /// of `batch`.
     ///
     /// # Errors
     ///
@@ -188,12 +182,12 @@ mod tests {
         relationship_store::dashmap_store::DashMapRelationshipStore,
         test_order::next_position,
     };
-    use cassiopeia_ir::{fragment::Fragment, mapped::Mapped};
+    use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, relationship_object::RelationshipObject};
     use cassiopeia_mapping::template::runner::TemplateRunner;
     use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{path::Path, sync::Arc};
+    use std::{path::Path, slice, sync::Arc};
 
     const TEMPORAL: &str = r#"{
         version: "v4",
@@ -237,5 +231,41 @@ mod tests {
     #[test]
     fn a_static_mapping_has_no_observation_time_rendered() {
         assert_eq!(rendered(Box::new(DashMapLatestEntityStore::new()), STATIC), None);
+    }
+
+    /// A sensor whose site is observed at a time of its own, beside the lines serving it, which no
+    /// record observes.
+    const LINKED: &str = r#"{
+        version: "v4",
+        dataModel: "Sensor",
+        identity: { entityName: "{{ id }}" },
+        attributes: {
+            hasSite: { type: "Relationship", target: { entity: "Site" }, source: "{{ site }}", properties: { observedAt: { source: "{{ at }}" } } },
+            servedBy: { type: "ListRelationship", target: { entity: "Line" }, source: "{{ lines }}" },
+        },
+    }"#;
+
+    #[test]
+    fn every_store_keeps_an_observed_relationship_s_objects_with_the_record_and_joins_the_others_across_records() {
+        let stores: [Box<dyn EntityStore>; 2] = [Box::new(DashMapLatestEntityStore::new()), Box::new(DashMapSeriesEntityStore::new())];
+        let site = RelationshipObject::new("hasSite".parse().unwrap(), "urn:ngsi-ld:Site:9".parse().unwrap());
+        let line = RelationshipObject::new("servedBy".parse().unwrap(), "urn:ngsi-ld:Line:L1".parse().unwrap());
+        for store in stores {
+            let mut runner = TemplateRunner::new();
+            let mapping = Arc::clone(&compile(LINKED, Path::new("sensor.json5"), &mut runner).unwrap().0.entities()[0]);
+            let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
+            let fragment = Fragment::builder()
+                .source_data(json!({"id": "S1", "at": "2026-03-01T11:00:00Z"}))
+                .target_id("urn:ngsi-ld:Sensor:S1".parse().unwrap())
+                .position(next_position())
+                // Every store is handed its own copy of the record's objects.
+                .objects(vec![site.clone(), line.clone()])
+                .build();
+
+            let links = resolver.prepare(Mapped::new(fragment, mapping), MappingId::new(1)).links;
+
+            assert_eq!(links.kept, slice::from_ref(&site));
+            assert_eq!(links.edges.iter().map(|edge| edge.property.as_str()).collect::<Vec<_>>(), ["servedBy"]);
+        }
     }
 }

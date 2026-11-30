@@ -77,8 +77,9 @@ impl FragmentResolver {
     }
 
     /// The relationships of one emit-unit: the objects `joined` across the id's records, then the
-    /// objects `kept` with the unit's own observation, each target once under its key at its first
-    /// place, split by the key each was minted under (see [`EntityRelationships`]).
+    /// objects `kept` from the records the unit's observed relationships were kept from, each target
+    /// once under its key at its first place, split by the key each was minted under (see
+    /// [`EntityRelationships`]).
     fn unit_relationships(mut joined: KeyedObjects, kept: Vec<RelationshipObject>) -> EntityRelationships {
         for object in kept {
             let (key, target) = object.into_parts();
@@ -207,27 +208,35 @@ impl FragmentResolver {
             let mut fragments: AssembledFragments = SmallVec::with_capacity(unit.len());
             let mut kept = Vec::new();
             for stored in unit {
-                kept.extend(stored.objects);
                 let (_, bound, _) = resolved
                     .iter()
                     .find(|(known, _, _)| *known == stored.mapping_id)
                     .ok_or_else(|| ResolverError::MissingConfigForEntity { entity: base_id.clone() })?;
                 // Each fragment owns handles on its mapping and variables, which only bumps their
                 // reference counts.
-                fragments.push(AssembledFragment::new(
+                let fragment = AssembledFragment::new(
                     stored.data,
                     stored.bindings,
                     stored.observed,
                     Arc::clone(bound.template()),
                     bound.variables().clone(),
-                ));
+                );
+                kept.extend(
+                    stored
+                        .objects
+                        .into_iter()
+                        .filter(|given| fragment.takes_objects(given.object.key(), given.record))
+                        .map(|given| given.object),
+                );
+                fragments.push(fragment);
             }
 
             // Relationships, scope, and expiry render on every unit; a unit's mappings pick up only the
             // relationships they declare. Every unit takes the relationships joined across the id's
-            // records, and each observation of a series the objects of the relationships it observes
-            // besides, which its own record gave. The last unit moves what is shared rather than
-            // cloning it; earlier ones clone.
+            // records, and the objects of the relationships its records observe besides, each from the
+            // record its declaration was kept from: a series observation's own record, and for a
+            // current-state unit the record each ranking kept. The last unit moves what is shared
+            // rather than cloning it; earlier ones clone.
             let is_last = index + 1 == unit_count;
             let (joined, unit_scope) = if is_last {
                 (mem::take(&mut relationships), scope.take())
@@ -1062,6 +1071,116 @@ mod tests {
             let lines = vec![urn("urn:ngsi-ld:Line:U2"), urn("urn:ngsi-ld:Line:U1")];
             let served: Vec<Option<&Vec<NgsiLdUri>>> = units.iter().map(|unit| unit.relationships().top_level().get(&name("servedBy"))).collect();
             assert_eq!(served, [Some(&lines), Some(&lines), Some(&lines)]);
+        }
+    }
+
+    /// A station whose temperature, with the device that measured it, and whose site are each
+    /// observed at a time of their own, beside the lines serving it, which no record observes.
+    const LINKED_IN_TWO_SLOTS: &str = r#"{
+        version: "v4",
+        dataModel: "AirQualityObserved",
+        identity: { entityName: "Station-{{ id }}" },
+        attributes: {
+            temperature: {
+                source: "{{ temperature }}",
+                properties: {
+                    observedAt: { source: "{{ t_at }}" },
+                    measuredBy: { type: "Relationship", target: { entity: "Device" }, source: "{{ device }}" },
+                },
+            },
+            hasSite: {
+                type: "Relationship",
+                target: { entity: "Site" },
+                source: "{{ site }}",
+                properties: { observedAt: { source: "{{ site_at }}" } },
+            },
+            servedBy: { type: "ListRelationship", target: { entity: "Line" }, source: "{{ lines }}" },
+        },
+    }"#;
+
+    #[test]
+    fn a_current_state_entity_takes_each_observed_relationship_s_objects_from_the_record_its_attribute_was_kept_from_and_joins_the_others_in_every_store_and_order()
+     {
+        let flat = |attribute: &str, target: &str| RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name(attribute))), urn(target));
+        let sensor = RelationshipPath::flat(name("temperature")).push(name("measuredBy"));
+        let measured = |target: &str| RelationshipObject::new(RelationshipKey::Path(sensor.clone()), urn(target));
+        // The first record holds the latest temperature, the second the latest site and is the
+        // newest over all, and the third is older in both, so it is released.
+        let records = [
+            (
+                vec![
+                    flat("hasSite", "urn:ngsi-ld:Site:A"),
+                    measured("urn:ngsi-ld:Device:D1"),
+                    flat("servedBy", "urn:ngsi-ld:Line:U2"),
+                ],
+                "2026-04-03T11:00:00Z",
+                "2026-04-03T09:00:00Z",
+            ),
+            (
+                vec![
+                    flat("hasSite", "urn:ngsi-ld:Site:B"),
+                    measured("urn:ngsi-ld:Device:D2"),
+                    flat("servedBy", "urn:ngsi-ld:Line:U1"),
+                ],
+                "2026-04-03T10:00:00Z",
+                "2026-04-03T12:00:00Z",
+            ),
+            (
+                vec![
+                    flat("hasSite", "urn:ngsi-ld:Site:C"),
+                    measured("urn:ngsi-ld:Device:D3"),
+                    flat("servedBy", "urn:ngsi-ld:Line:U2"),
+                ],
+                "2026-04-03T08:00:00Z",
+                "2026-04-03T08:00:00Z",
+            ),
+        ];
+        for reversed in [false, true] {
+            let latest_stores: [Box<dyn EntityStore>; 2] = [Box::new(DashMapLatestEntityStore::new()), Box::new(RedbLatestEntityStore::new().unwrap())];
+            for store in latest_stores {
+                let (resolver, mappings) = resolver_with(store, &[LINKED_IN_TWO_SLOTS]);
+                let base = urn("urn:ngsi-ld:Station:1");
+                let first = SourcePosition::first_of(0);
+                let mut batch: Vec<Mapped<Fragment>> = records
+                    .iter()
+                    .enumerate()
+                    .map(|(record, (objects, t_at, site_at))| {
+                        Mapped::new(
+                            Fragment::builder()
+                                .source_data(json!({"temperature": record, "t_at": t_at, "site_at": site_at}))
+                                .target_id(base.clone())
+                                .position(first.advanced(record))
+                                // Every run hands the store its own copy of the record's objects.
+                                .objects(objects.clone())
+                                .build(),
+                            Arc::clone(&mappings[0]),
+                        )
+                    })
+                    .collect();
+                if reversed {
+                    batch.reverse();
+                }
+
+                assert!(resolver.resolve_batch(batch).iter().all(Result::is_ok));
+
+                let units = resolver.assemble(&base).unwrap().units;
+                let relationships = units[0].relationships();
+                assert_eq!(
+                    relationships.top_level().get(&name("hasSite")),
+                    Some(&vec![urn("urn:ngsi-ld:Site:B")]),
+                    "{reversed}"
+                );
+                assert_eq!(
+                    relationships.nested().as_ref().and_then(|nested| nested.get(&sensor)),
+                    Some(&vec![urn("urn:ngsi-ld:Device:D1")]),
+                    "{reversed}"
+                );
+                assert_eq!(
+                    relationships.top_level().get(&name("servedBy")),
+                    Some(&vec![urn("urn:ngsi-ld:Line:U2"), urn("urn:ngsi-ld:Line:U1")]),
+                    "{reversed}"
+                );
+            }
         }
     }
 

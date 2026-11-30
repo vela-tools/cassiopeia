@@ -9,14 +9,17 @@ use crate::{
         redb_scope::{PendingScopes, SCOPES_TABLE, read_scope},
         redb_source_order::{for_each_id_chunk_in_source_order, ids_in_source_order},
         retention::Retention,
-        store::{AssembledFragment, AssembledFragments, EntityStore, FragmentWrite, StoredUnit},
+        store::{AssembledFragment, AssembledFragments, EntityStore, FragmentWrite, RecordObject, StoredUnit},
         stored_observation::StoredObservation,
     },
     mapping_id::MappingId,
     store_action::StoreAction,
     store_write_strategy::StoreWriteStrategy,
 };
-use cassiopeia_ir::source_position::{SOURCE_POSITION_BYTES, SourcePosition};
+use cassiopeia_ir::{
+    observed_records::RecordChoice,
+    source_position::{SOURCE_POSITION_BYTES, SourcePosition},
+};
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use redb::{Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use smallvec::smallvec;
@@ -178,7 +181,7 @@ impl EntityStore for RedbSeriesEntityStore {
                 records: NonZeroU64::MIN,
                 conflict: None,
                 discarded: DiscardedTimestamps::default(),
-                objects: stored.objects,
+                objects: RecordObject::given_by(RecordChoice::Newest, stored.objects).collect(),
             }]);
         }
 

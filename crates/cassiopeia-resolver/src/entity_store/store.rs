@@ -11,7 +11,12 @@ use crate::{
     mapping_id::MappingId,
     store_write_strategy::StoreWriteStrategy,
 };
-use cassiopeia_ir::{observed_records::ObservedRecords, relationship_object::RelationshipObject, shared_record::SharedRecord, source_position::SourcePosition};
+use cassiopeia_ir::{
+    observed_records::{ObservedRecords, RecordChoice},
+    relationship_object::RelationshipObject,
+    shared_record::SharedRecord,
+    source_position::SourcePosition,
+};
 use cassiopeia_mapping::{source_reads::SourceReads, template::record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
@@ -54,11 +59,10 @@ pub struct FragmentWrite<'a> {
     /// The top-level source keys the producing mapping reads: a current-state store counts a
     /// disagreement between merged records only beneath one of them.
     pub reads: &'a SourceReads,
-    /// The objects of the relationships a series observes with the fragment's record, in the order
-    /// the record names them, which a series store keeps with the observation: each observation of
-    /// such a relationship holds the objects its own record gives. Every other object is joined
-    /// across the entity's records in the relationship store, and a current-state run writes none
-    /// here.
+    /// The objects of the relationships the fragment's record observes, in the order the record
+    /// names them, which the store keeps with the record: a series store with the observation, and a
+    /// current-state store for as long as some ranking holds the record. Every other object is joined
+    /// across the entity's records in the relationship store.
     pub objects: Vec<RelationshipObject>,
 }
 
@@ -92,10 +96,30 @@ pub struct AssembledFragment {
     /// [`DiscardedTimestamps`](crate::entity_store::discarded_timestamps::DiscardedTimestamps)).
     /// Always empty for a series observation, which releases nothing.
     pub discarded: DiscardedTimestamps,
-    /// The objects the record of a series observation gave the relationships the series observes
-    /// with it, in the order it names them. Always empty for a current-state fragment, whose
-    /// relationships are all joined across its records in the relationship store.
-    pub objects: Vec<RelationshipObject>,
+    /// The objects the fragment's records gave the relationships they observe, each with the record
+    /// that gave it, in the order each record names them: a series observation's own, and those of
+    /// every record a current-state fragment keeps.
+    pub objects: Vec<RecordObject>,
+}
+
+/// One object of a relationship a fragment's record observes, with the record that gave it.
+///
+/// A current-state fragment carries the objects of every record it keeps, and the entity takes each
+/// relationship's from the record its declaration was kept from (ETSI GS CIM 009 v1.9.1 clause
+/// 4.5.5.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordObject {
+    /// The record that gave the object: the fragment's own, or one its slots kept besides.
+    pub record: RecordChoice,
+    /// The object.
+    pub object: RelationshipObject,
+}
+
+impl RecordObject {
+    /// Each of `objects`, which the record `record` names gave, in their order.
+    pub fn given_by(record: RecordChoice, objects: Vec<RelationshipObject>) -> impl Iterator<Item = RecordObject> {
+        objects.into_iter().map(move |object| RecordObject { record, object })
+    }
 }
 
 /// The fragments contributing to one emit-unit.
@@ -254,7 +278,7 @@ pub(crate) mod tests {
         entity_store::{
             observations::{Observations, RecordRanking},
             record_timestamp::RecordTimestamp,
-            store::{EntityStore, FragmentWrite},
+            store::{EntityStore, FragmentWrite, RecordObject},
         },
         field_path::FieldPath,
         mapping_id::MappingId,
@@ -557,6 +581,49 @@ pub(crate) mod tests {
         }
     }
 
+    /// Contract every current-state [`EntityStore`] must honour: the objects of the relationships a
+    /// record observes stay with the record for as long as a ranking holds it, each handed back with
+    /// the record that gave it, and go with a record released. Of a record newer in the first slot, a
+    /// record newer in the second and over all, and a record older in both, the fragment hands back
+    /// the objects of the second as the newest record's and those of the first as the record kept
+    /// beside it, in either order of arrival, across separate writes as well as within one batch.
+    pub(crate) fn assert_keeps_the_objects_of_the_records_its_rankings_hold(store: &dyn EntityStore) {
+        let written: NgsiLdUri = "urn:ngsi-ld:Sensor:written".parse().unwrap();
+        let batched: NgsiLdUri = "urn:ngsi-ld:Sensor:batched".parse().unwrap();
+        let site = |name: &str| RelationshipObject::new("hasSite".parse().unwrap(), format!("urn:ngsi-ld:Site:{name}").parse().unwrap());
+        let record = |id: &NgsiLdUri, index: usize, [a, b]: [&str; 2], name: &str| FragmentWrite {
+            ranking: ranked_in_two_slots(a, b),
+            objects: vec![site(name)],
+            ..write_at(id, at(index), json!({ "record": index }))
+        };
+        let first = |id: &NgsiLdUri| record(id, 0, ["2026-03-01T11:00:00Z", "2026-03-01T09:00:00Z"], "A");
+        let second = |id: &NgsiLdUri| record(id, 1, ["2026-03-01T10:00:00Z", "2026-03-01T12:00:00Z"], "B");
+        let third = |id: &NgsiLdUri| record(id, 2, ["2026-03-01T08:00:00Z", "2026-03-01T08:00:00Z"], "C");
+
+        store.store_fragment(first(&written)).unwrap();
+        store.store_fragment(second(&written)).unwrap();
+        store.store_fragment(third(&written)).unwrap();
+        store.store_fragment_batch(vec![third(&batched), second(&batched), first(&batched)]).unwrap();
+
+        for id in [written, batched] {
+            let units = store.assemble_entity(&id, &ReadsEverything).unwrap().units;
+            assert_eq!(
+                units[0][0].objects,
+                [
+                    RecordObject {
+                        record: RecordChoice::Newest,
+                        object: site("B"),
+                    },
+                    RecordObject {
+                        record: RecordChoice::Observed(0),
+                        object: site("A"),
+                    },
+                ],
+                "{id}"
+            );
+        }
+    }
+
     /// Contract every current-state [`EntityStore`] must honour: each `datasetId` the records of a
     /// declaration keyed by it name is one instance (ETSI GS CIM 009 v1.9.1 clause 4.5.5), held by the
     /// latest record naming it (clause 4.5.5.3), and the instances are handed on in the order the
@@ -770,7 +837,7 @@ pub(crate) mod tests {
             .unwrap()
             .units
             .into_iter()
-            .map(|unit| unit.into_iter().flat_map(|fragment| fragment.objects).collect())
+            .map(|unit| unit.into_iter().flat_map(|fragment| fragment.objects).map(|given| given.object).collect())
             .collect();
         assert_eq!(kept, [first, second, Vec::new()]);
     }

@@ -88,9 +88,7 @@ impl EntityStore for DashMapLatestEntityStore {
             scope,
             expires_at,
             reads,
-            // A current-state run joins its relationship objects in the relationship store, so none
-            // reach this store.
-            objects: _,
+            objects,
         } = write;
 
         // A repeated id is the common case: every later record of a mapping lands on a key that is
@@ -103,6 +101,7 @@ impl EntityStore for DashMapLatestEntityStore {
             batch,
             ranking,
             expires_at,
+            objects,
         };
         let unplaced = match self.data.get_mut(&base_id) {
             Some(mut entity) => place(&mut entity, mapping_id, incoming, reads),
@@ -215,6 +214,7 @@ mod tests {
                     assert_hands_ids_on_in_order_of_their_first_records,
                     assert_joins_expiries_across_mappings,
                     assert_joins_inputs_in_the_order_of_the_manifest,
+                    assert_keeps_the_objects_of_the_records_its_rankings_hold,
                     assert_keeps_the_record_observed_last_whole_without_a_value,
                     assert_merges_scopes_per_id,
                     assert_ranks_by_instant,
@@ -264,6 +264,11 @@ mod tests {
     #[test]
     fn each_slot_of_a_temporal_mapping_keeps_the_record_observed_last_in_it() {
         assert_ranks_each_slot_on_its_own(&DashMapLatestEntityStore::new());
+    }
+
+    #[test]
+    fn the_objects_of_the_relationships_a_record_observes_stay_with_it_while_a_slot_holds_it() {
+        assert_keeps_the_objects_of_the_records_its_rankings_hold(&DashMapLatestEntityStore::new());
     }
 
     #[test]

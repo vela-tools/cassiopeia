@@ -2,12 +2,14 @@ use crate::{
     entity::{Entity, EntityParts},
     entity_relationships::EntityRelationships,
     observed_records::{ObservedRecords, RecordChoice},
+    relationship_key::RelationshipKey,
     shared_record::SharedRecord,
 };
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
     dataset_keyed_declaration::DatasetKeyedIndex,
-    observation_slot::SlotIndex,
+    document::attribute_instances::AttributeInstances,
+    observation_slot::{AttributeSlots, SlotIndex},
     template::{record_bindings::RecordBindings, run_variables::RunVariables, template_input::TemplateInput},
 };
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
@@ -82,6 +84,36 @@ impl AssembledFragment {
         self.observed
             .as_deref()
             .map_or_else(|| smallvec![RecordChoice::Newest], |observed| observed.instance_choices(keyed).collect())
+    }
+
+    /// The records the instances that the declaration at `declaration` of the top-level attribute at
+    /// `attribute` gives were kept from, in the order the instances are written: one for each
+    /// `datasetId` its records named for a declaration keyed by `datasetId`, and for any other the
+    /// record its slot kept.
+    #[must_use]
+    pub fn declaration_choices(&self, attribute: usize, declaration: usize) -> SmallVec<[RecordChoice; 1]> {
+        let plan = self.template.observation_plan();
+        if let Some(keyed) = plan.keyed_index(attribute, declaration) {
+            return self.instance_choices(keyed);
+        }
+        let slots = plan.slots_of(attribute);
+        let slot = match self.template.attributes().get_index(attribute) {
+            Some((_, AttributeInstances::Multiple(_))) => slots.and_then(|slots| slots.instance(declaration)),
+            Some((_, AttributeInstances::Single(_))) | None => slots.and_then(AttributeSlots::declaration),
+        };
+        smallvec![self.choice(slot)]
+    }
+
+    /// Whether the entity is written with the objects the record `choice` names gave the relationship
+    /// recorded under `key`: the record is one that the declaration holding the relationship, as the
+    /// relationship itself or beneath it, was kept from (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3).
+    #[must_use]
+    pub fn takes_objects(&self, key: &RelationshipKey, choice: RecordChoice) -> bool {
+        let (name, instance) = key.top_level();
+        self.template
+            .attributes()
+            .get_index_of(name)
+            .is_some_and(|attribute| self.declaration_choices(attribute, instance.map_or(0, usize::from)).contains(&choice))
     }
 
     /// The record `choice` names.
@@ -287,6 +319,51 @@ mod tests {
             fragment.instance_choices(DatasetKeyedIndex::new(0)).as_slice(),
             [RecordChoice::Observed(0), RecordChoice::Newest]
         );
+    }
+
+    #[test]
+    fn the_entity_takes_each_relationship_s_objects_from_the_record_its_declaration_was_kept_from() {
+        let document = r#"{
+            version: "v4",
+            dataModel: "Sensor",
+            identity: { entityName: "S-{{ id }}" },
+            attributes: {
+                temperature: {
+                    source: "{{ t }}",
+                    properties: {
+                        observedAt: { source: "{{ t_at }}" },
+                        measuredBy: { type: "Relationship", target: { entity: "Device" }, source: "{{ device }}" },
+                    },
+                },
+                hasSite: { type: "Relationship", target: { entity: "Site" }, source: "{{ site }}", properties: { observedAt: { source: "{{ site_at }}" } } },
+                servedBy: { type: "ListRelationship", target: { entity: "Line" }, source: "{{ lines }}" },
+            },
+        }"#;
+        let (mapping, _) = compile(document, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap();
+        // Slot 0 ranks `temperature` and kept the earlier record; slot 1 ranks `hasSite` and kept the
+        // newest one.
+        let observed = ObservedRecords::new(
+            vec![KeptRecord::unbound(json!({"v": 0}).into())],
+            vec![RecordChoice::Observed(0), RecordChoice::Newest],
+            Vec::new(),
+        );
+        let fragment = AssembledFragment::new(
+            json!({"v": 1}).into(),
+            RecordBindings::none(),
+            Some(Box::new(observed)),
+            Arc::clone(&mapping.entities()[0]),
+            RunVariables::none(),
+        );
+
+        let taken = |key: &str| {
+            let key = key.parse().unwrap();
+            [RecordChoice::Newest, RecordChoice::Observed(0)].map(|choice| fragment.takes_objects(&key, choice))
+        };
+        assert_eq!(taken("temperature.measuredBy"), [false, true]);
+        assert_eq!(taken("hasSite"), [true, false]);
+        assert_eq!(taken("servedBy"), [true, false]);
+        assert_eq!(taken("unknown"), [false, false]);
+        assert_eq!(fragment.declaration_choices(0, 0).as_slice(), [RecordChoice::Observed(0)]);
     }
 
     #[test]

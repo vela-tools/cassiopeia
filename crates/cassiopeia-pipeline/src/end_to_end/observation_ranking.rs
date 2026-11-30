@@ -347,3 +347,62 @@ fn a_series_over_three_records_writes_three_observations_of_each_attribute_in_ev
         assert_eq!(counts, [3, 3], "{store:?}");
     }
 }
+
+/// A vehicle whose stop and speed, with the device that measured it, are each observed at a time of
+/// their own, beside the lines serving it, which no record observes.
+const VEHICLE: &str = r#"{
+    version: "v5",
+    entities: {
+        vehicle: {
+            id: "urn:ngsi-ld:Vehicle:{{ v }}",
+            type: "Vehicle",
+            atStop: { type: "Relationship", object: "urn:ngsi-ld:Stop:{{ stop }}", observedAt: "{{ stop_at }}" },
+            speed: {
+                value: "{{ speed }}",
+                as: "number",
+                observedAt: "{{ speed_at }}",
+                measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device }}" },
+            },
+            servedBy: { type: "ListRelationship", objectList: ["urn:ngsi-ld:Line:{{ line }}"] },
+        },
+    },
+}"#;
+
+/// Three records of one vehicle: the first holds the latest speed, the third the latest stop and is
+/// the newest over all.
+const VEHICLE_RECORDS: &str = "v,stop,stop_at,speed,speed_at,device,line
+V1,S1,2026-03-01T12:00:00Z,30.5,2026-03-01T13:30:00Z,D1,L1
+V1,S2,2026-03-01T13:00:00Z,40.5,2026-03-01T12:30:00Z,D2,L2
+V1,S3,2026-03-01T14:00:00Z,35.5,2026-03-01T11:00:00Z,D3,L1
+";
+
+#[test]
+fn an_observed_relationship_takes_the_objects_of_the_record_it_was_observed_last_in_and_an_unobserved_one_joins_every_record_s_in_every_store_and_order() {
+    for store in STORES {
+        for csv in [VEHICLE_RECORDS.to_owned(), reversed(VEHICLE_RECORDS)] {
+            let outcome = run(store, &csv, VEHICLE, "Vehicle", "");
+            let vehicle = entity(&outcome, "urn:ngsi-ld:Vehicle:V1");
+
+            assert_eq!(
+                vehicle["atStop"],
+                json!({ "type": "Relationship", "object": "urn:ngsi-ld:Stop:S3", "observedAt": "2026-03-01T14:00:00Z" }),
+                "{store:?} {csv}"
+            );
+            assert_eq!(
+                vehicle["speed"],
+                json!({
+                    "type": "Property",
+                    "value": 30.5,
+                    "observedAt": "2026-03-01T13:30:00Z",
+                    "measuredBy": { "type": "Relationship", "object": "urn:ngsi-ld:Device:D1" },
+                }),
+                "{store:?} {csv}"
+            );
+            assert_eq!(
+                vehicle["servedBy"],
+                json!({ "type": "ListRelationship", "objectList": [{ "object": "urn:ngsi-ld:Line:L1" }, { "object": "urn:ngsi-ld:Line:L2" }] }),
+                "{store:?} {csv}"
+            );
+        }
+    }
+}
