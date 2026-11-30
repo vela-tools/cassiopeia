@@ -123,7 +123,9 @@ impl RecordExpansion<'_> {
     /// objects and the record bindings of every entity read, so that no entity links to one that is
     /// not written, as format v4 never does. A failure costs only the entity it belongs to.
     ///
-    /// Every entity read from the record holds the one record, however many entities it gives.
+    /// Every entity read from the record holds one record, however many entities it gives: the
+    /// record itself, shared, or, for the entities of an `each`, one record cut to what their
+    /// template reads, shared by all of them.
     pub(crate) fn expand(&self, mapping: &CompiledMapping, data: JsonValue) -> Vec<Result<Mapped<Fragment>, ExpanderError>> {
         let data = SharedRecord::new(data);
         let input = TemplateInput::new(&data, self.variables);
@@ -160,6 +162,11 @@ impl RecordExpansion<'_> {
             Outcome::Entity(_, Err(_)) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
         }));
         let holders = declaring_holders(&outcomes);
+        // The entities of an `each` keep the record cut to what their template's own templates read,
+        // cut once per template and shared by all of them, so a store that keeps the record of every
+        // entity it holds, as one on disk does, keeps only that. Any other entity keeps the record it
+        // shares with the record's other entities whole, which costs no copy.
+        let kept = kept_records(mapping, &data);
 
         let mut entries: Vec<Result<Written<'_>, ExpanderError>> = Vec::with_capacity(outcomes.len());
         for outcome in outcomes {
@@ -182,9 +189,7 @@ impl RecordExpansion<'_> {
             .enumerate()
             .map(|(ordinal, entry)| {
                 let written = entry?;
-                // Every entity read from the source record shares it, so the clone only bumps its
-                // reference count.
-                let source_data = written.record.map_or_else(|| data.clone(), SharedRecord::new);
+                let source_data = written.record.map_or_else(|| kept_record(&kept, written.template, &data), SharedRecord::new);
                 let fragment = Fragment::builder()
                     .source_data(source_data)
                     .target_id(written.id)
@@ -312,6 +317,26 @@ impl RecordExpansion<'_> {
             bindings,
         })
     }
+}
+
+/// The record `data` cut, for each template of `mapping` that gives one entity per item it binds as
+/// `item`, to the top-level keys that template's own templates read.
+fn kept_records<'m>(mapping: &'m CompiledMapping, data: &SharedRecord) -> Vec<(&'m Arc<CompiledEntityTemplate>, SharedRecord)> {
+    mapping
+        .entities()
+        .iter()
+        .filter(|template| template.each().as_ref().is_some_and(|each| each.binding() == ItemBinding::Namespace))
+        .map(|template| (template, data.kept_for(template.source_reads())))
+        .collect()
+}
+
+/// The record the entities of `template` keep: the one `kept` cut for it, or `data` whole.
+fn kept_record(kept: &[(&Arc<CompiledEntityTemplate>, SharedRecord)], template: &Arc<CompiledEntityTemplate>, data: &SharedRecord) -> SharedRecord {
+    kept.iter()
+        .find(|(cut, _)| Arc::ptr_eq(cut, template))
+        .map_or(data, |(_, record)| record)
+        // Every entity holding the record shares it, so the clone only bumps its reference count.
+        .clone()
 }
 
 /// Whether `template`'s templates read the `ids` and `item` namespaces, as every mapping format v5
