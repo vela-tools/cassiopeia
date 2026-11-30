@@ -1182,6 +1182,12 @@ mod tests {
     }
 
     #[test]
+    fn the_number_filter_reads_a_whole_number_as_a_float_and_writes_it_with_its_decimal_point() {
+        assert_eq!(read_through("{{ t | as_number }}", &json!({"t": 5})), json!(5.0));
+        assert_eq!(read_through("{{ t | as_number }} °C", &json!({"t": 5})), json!("5.0 °C"));
+    }
+
+    #[test]
     fn a_reading_filter_decides_a_condition() {
         let condition = "{% if open | as_boolean %}open{% else %}closed{% endif %}";
 

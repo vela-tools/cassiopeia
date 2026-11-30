@@ -8,11 +8,15 @@ use strum::{Display, EnumCount, EnumIter};
 pub enum MappingCode {
     /// An attribute, a sub-attribute, a member under `mappings`, a `languageMap` entry, an instance
     /// or a target of a v4 mapping declares a key it does not read, so the key has no effect.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[strum(serialize = "v4-unknown-key")]
     V4UnknownKey,
     /// A v4 mapping declares a key that has no effect where it is declared: a target's
     /// `sourceField` or `idPattern`, which nothing reads, or a `syntheticEntity` on an attribute
     /// that no entity is written from.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     #[strum(serialize = "v4-key-without-effect")]
     V4KeyWithoutEffect,
     /// A mapping document is written in mapping format v4, which a later release removes.

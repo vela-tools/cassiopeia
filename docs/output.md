@@ -139,6 +139,8 @@ File output is split by entity type. The file name combines the entity type with
 | `line-delimited` | No | `.jsonl` | One JSON entity per line |
 | `line-delimited` | Yes | `.ndjsonld` | One JSON-LD entity per line |
 
+The file name is the entity's types as they are written, joined by `+` for an entity of several types, such as `Building+Venue.json`. The types are a set, so they are sorted by their text and each is written once, and entities whose `type` lists the same types in another order, such as `["Venue", "Building"]`, share the one file; the `type` of each entity is written in the order the mapping declares it. A file name cannot hold every character a type can, so in every type, a type name such as `ex:Device` as much as an IRI, `%`, `+`, `/`, `:`, `?` and `*` are percent-encoded as `%25`, `%2B`, `%2F`, `%3A`, `%3F` and `%2A`. Entities of the type `ex:Device` go to `ex%3ADevice.json`, and entities of the type `https://example.org/Device` to `https%3A%2F%2Fexample.org%2FDevice.json`. The name is the same on every system.
+
 The default framing is `array`. An array file is valid, pretty-printed JSON. Empty array output is `[]`.
 
 A file lists its entities in the order their first records come in the source. Within one input, that is the order the input lists its records, and an entity whose records are spread through the input is listed at the place of its first one. Over several inputs, the entities of the first input in the manifest come first, then those first met in the next input, and so on. Two runs over the same input write the same files, whichever entity store they use.

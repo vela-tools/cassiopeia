@@ -67,6 +67,7 @@ fn parse_node_recursive(
         let data_type = schema.get("type").and_then(|value| value.as_str()).unwrap_or("Mixed/Complex").to_string();
 
         details_map.insert(
+            // The details own the path they are keyed by, apart from the borrowed one the walk descends.
             path.clone(),
             SchemaNodeDetails {
                 description,
@@ -93,7 +94,9 @@ fn parse_node_recursive(
                 continue;
             }
 
+            // The schema owns its property names; the key is the editing tree's own copy.
             let child_key = EditorKey::SchemaField(key.clone());
+            // The tree owns its keys and the path owns its segments, so each takes its own copy.
             let child_path = path.child(child_key.clone());
             let attribute = match sub_schema.get("oneOf").and_then(|value| value.as_array()) {
                 Some(options) => parse_choice(sub_schema, options, details_map, &child_path, role),
@@ -129,6 +132,7 @@ fn parse_choice(
             .and_then(|value| value.as_str())
             .map_or_else(|| format!("Choice {position}"), str::to_string);
         let option_key = EditorKey::OneOfOption { index: position, title };
+        // The choice owns its key and the path owns its segments, so each takes its own copy.
         let option_path = path.child(option_key.clone());
         let attribute = parse_attribute(option, option_kind(option), details_map, &option_path, role);
         choice.children.insert(option_key, attribute);
@@ -232,8 +236,8 @@ mod tests {
 
     /// The attribute the wizard derives for the one schema property `node`.
     fn derived(node: &Value) -> EditorAttribute {
-        let parsed = parse_schema(&json!({"properties": {"field": node}}));
-        parsed.attributes[&field("field")].clone()
+        let mut parsed = parse_schema(&json!({"properties": {"field": node}}));
+        parsed.attributes.swap_remove(&field("field")).expect("the one property parses to an attribute")
     }
 
     /// The type and reading the wizard derives for the one schema property `node`.

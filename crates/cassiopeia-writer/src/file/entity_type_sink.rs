@@ -1,16 +1,16 @@
 use crate::{
     error::{Result, WriterError},
-    file::{indent_prefix_writer::IndentPrefixWriter, type_file_stem::type_file_stem},
+    file::{indent_prefix_writer::IndentPrefixWriter, type_file_stem::TypeFileStem},
 };
 use cassiopeia_common::{
     error::io::{IoAction, IoError},
     file_framing::FileFraming,
     representation::NgsiLdRepresentation,
 };
-use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, entity_types::EntityTypes, representation::ReprAdapter};
+use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, representation::ReprAdapter};
 use std::{
     fs::File,
-    io::{BufWriter, Write},
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
 };
 
@@ -37,18 +37,24 @@ pub struct EntityTypeSink {
 }
 
 impl EntityTypeSink {
-    /// Opens the file backing one entity type, or one set of types, under the given framing (see
-    /// [`type_file_stem`]).
+    /// Opens the file named by `stem`, which backs one entity type, or one set of types, under the
+    /// given framing.
     ///
     /// # Errors
     /// Returns a [`WriterError`] when the file cannot be created.
-    pub fn open(output_dir: &Path, entity_type: &EntityTypes, extension: &str, framing: FileFraming) -> Result<EntityTypeSink> {
-        let path = output_dir.join(format!("{}.{extension}", type_file_stem(entity_type)));
-        let file = File::create(&path).map_err(|source| IoError::FileOperation {
-            source,
-            path: path.clone(),
-            action: IoAction::Create,
-        })?;
+    pub fn open(output_dir: &Path, stem: &TypeFileStem, extension: &str, framing: FileFraming) -> Result<EntityTypeSink> {
+        let path = output_dir.join(format!("{stem}.{extension}"));
+        let file = match File::create(&path) {
+            Ok(file) => file,
+            Err(source) => {
+                return Err(IoError::FileOperation {
+                    source,
+                    path,
+                    action: IoAction::Create,
+                }
+                .into());
+            }
+        };
 
         Ok(EntityTypeSink {
             path,
@@ -79,6 +85,7 @@ impl EntityTypeSink {
         }
         .map_err(|source| WriterError::SimdSerialization {
             source,
+            // The error owns its context after the borrowed entity is released.
             entity_type: entity.entity_type.clone(),
         })?;
 
@@ -93,33 +100,17 @@ impl EntityTypeSink {
         match self.framing {
             FileFraming::Array => {
                 let separator: &[u8] = if self.first_written { b",\n  " } else { b"[\n  " };
-                self.writer.write_all(separator).map_err(|source| IoError::FileOperation {
-                    source,
-                    path: self.path.clone(),
-                    action: IoAction::Write,
-                })?;
+                self.writer.write_all(separator).map_err(|source| write_error(&self.path, source))?;
 
                 let mut indented = IndentPrefixWriter {
                     inner: &mut self.writer,
                     indent: b"  ",
                 };
-                indented.write_all(serialized).map_err(|source| IoError::FileOperation {
-                    source,
-                    path: self.path.clone(),
-                    action: IoAction::Write,
-                })?;
+                indented.write_all(serialized).map_err(|source| write_error(&self.path, source))?;
             }
             FileFraming::LineDelimited => {
-                self.writer.write_all(serialized).map_err(|source| IoError::FileOperation {
-                    source,
-                    path: self.path.clone(),
-                    action: IoAction::Write,
-                })?;
-                self.writer.write_all(b"\n").map_err(|source| IoError::FileOperation {
-                    source,
-                    path: self.path.clone(),
-                    action: IoAction::Write,
-                })?;
+                self.writer.write_all(serialized).map_err(|source| write_error(&self.path, source))?;
+                self.writer.write_all(b"\n").map_err(|source| write_error(&self.path, source))?;
             }
         }
 
@@ -146,11 +137,7 @@ impl EntityTypeSink {
         // line-delimited sink stays a zero-byte file. Only the array framing brackets its content.
         if self.framing == FileFraming::Array {
             let closing: &[u8] = if self.first_written { b"\n]" } else { b"[]" };
-            self.writer.write_all(closing).map_err(|source| IoError::FileOperation {
-                source,
-                path: self.path.clone(),
-                action: IoAction::Write,
-            })?;
+            self.writer.write_all(closing).map_err(|source| write_error(&self.path, source))?;
         }
         self.writer.flush().map_err(|source| IoError::FileOperation {
             source,
@@ -162,9 +149,19 @@ impl EntityTypeSink {
     }
 }
 
+/// The error of a failed write to the file at `path`.
+fn write_error(path: &Path, source: io::Error) -> IoError {
+    IoError::FileOperation {
+        source,
+        // The error owns its path after the sink that borrowed it is gone; it is built only on failure.
+        path: path.to_path_buf(),
+        action: IoAction::Write,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::file::entity_type_sink::EntityTypeSink;
+    use crate::file::{entity_type_sink::EntityTypeSink, type_file_stem::TypeFileStem};
     use cassiopeia_common::{file_framing::FileFraming, representation::NgsiLdRepresentation};
     use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, entity_types::EntityTypes, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
@@ -180,7 +177,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let sink = EntityTypeSink::open(
             directory.path(),
-            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            &TypeFileStem::of(&EntityTypes::from(NameBuf::new("Sensor").unwrap())),
             "json",
             FileFraming::Array,
         )
@@ -196,7 +193,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let mut sink = EntityTypeSink::open(
             directory.path(),
-            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            &TypeFileStem::of(&EntityTypes::from(NameBuf::new("Sensor").unwrap())),
             "json",
             FileFraming::Array,
         )
@@ -219,7 +216,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let sink = EntityTypeSink::open(
             directory.path(),
-            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            &TypeFileStem::of(&EntityTypes::from(NameBuf::new("Sensor").unwrap())),
             "jsonl",
             FileFraming::LineDelimited,
         )
@@ -235,7 +232,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let mut sink = EntityTypeSink::open(
             directory.path(),
-            &EntityTypes::from(NameBuf::new("Sensor").unwrap()),
+            &TypeFileStem::of(&EntityTypes::from(NameBuf::new("Sensor").unwrap())),
             "jsonl",
             FileFraming::LineDelimited,
         )

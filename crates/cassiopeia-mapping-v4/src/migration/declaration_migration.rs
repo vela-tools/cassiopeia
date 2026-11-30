@@ -47,13 +47,12 @@ const SUB_ATTRIBUTE_NAME_CAUSE: &str = "v5 reads a key of this name as a member 
 /// Why a declaration keyed by its templated `datasetId` changes what current-state output keeps.
 const TEMPLATED_DATASET_ID_CAUSE: &str = "the `datasetId` is a template and the declaration has an `observedAt` of its own: in current-state output v4 keeps one instance per declaration, while v5 keeps one per `datasetId` the records of an entity render";
 
-/// Why a second default instance is left out.
-const SEVERAL_DEFAULTS_CAUSE: &str =
-    "the attribute declares several default instances, without a `datasetId` or with `@none`, which v5 refuses, so all but the first are left out";
+/// Why an instance that is a further default instance is left out.
+const SEVERAL_DEFAULTS_CAUSE: &str = "this instance is a further default instance, without a `datasetId` or with `@none`, which v5 refuses, so it is left out and the first default instance is kept";
 
-/// Why a second instance of one literal `datasetId` is left out.
+/// Why an instance repeating the literal `datasetId` of an earlier one is left out.
 const REPEATED_DATASET_ID_CAUSE: &str =
-    "the attribute declares several instances of one literal `datasetId`, which v5 refuses, so all but the first are left out";
+    "this instance repeats the literal `datasetId` of an earlier instance, which v5 refuses, so it is left out and the earlier instance is kept";
 
 /// What one declaration converts to before its sub-attributes are added.
 enum Head {
@@ -177,7 +176,10 @@ impl EntityMigration<'_> {
             AttributeInstances::Multiple(declarations) => {
                 let mut converted = Vec::with_capacity(declarations.len());
                 for (index, declaration) in declarations.iter().enumerate() {
-                    converted.extend(self.declaration(&path.element(index), declaration, attribute)?);
+                    let instance_path = path.element(index);
+                    if let Some(instance) = self.declaration(&instance_path, declaration, attribute)? {
+                        converted.push((instance_path, instance));
+                    }
                 }
                 let distinct = self.distinct_instances(path, converted);
                 Ok(Vec1::try_from_vec(distinct).ok().map(AttributeInstances::Multiple))
@@ -187,22 +189,27 @@ impl EntityMigration<'_> {
 
     /// The instances of the multi-attribute at `path` v5 reads (ETSI GS CIM 009 v1.9.1 clause
     /// 4.5.5): at most one default instance, and no two of one literal `datasetId`, each further one
-    /// left out and listed as changed, as an instance keyed by its templated `datasetId` is.
-    fn distinct_instances(&mut self, path: &DeclarationPath, instances: Vec<AttributeDeclaration<Written>>) -> Vec<AttributeDeclaration<Written>> {
+    /// left out and listed as changed at its own path, as an instance keyed by its templated
+    /// `datasetId` is at the path of the attribute. Each of `instances` comes with its own path.
+    fn distinct_instances(
+        &mut self,
+        path: &DeclarationPath,
+        instances: Vec<(DeclarationPath, AttributeDeclaration<Written>)>,
+    ) -> Vec<AttributeDeclaration<Written>> {
         let mut kept = Vec::with_capacity(instances.len());
         let mut default_kept = false;
         let mut literals: Vec<NgsiLdUri> = Vec::new();
         let mut keyed = false;
-        for instance in instances {
+        for (instance_path, instance) in instances {
             match instance.qualifiers().dataset_id() {
                 None | Some(DatasetIdDeclaration::DefaultInstance) if default_kept => {
-                    self.log.changed(path, SEVERAL_DEFAULTS_CAUSE.to_owned());
+                    self.log.changed(&instance_path, SEVERAL_DEFAULTS_CAUSE.to_owned());
                     continue;
                 }
                 None | Some(DatasetIdDeclaration::DefaultInstance) => default_kept = true,
                 Some(DatasetIdDeclaration::Uri(template)) => match template.form() {
                     UriForm::Literal(dataset_id) if literals.contains(dataset_id) => {
-                        self.log.changed(path, REPEATED_DATASET_ID_CAUSE.to_owned());
+                        self.log.changed(&instance_path, REPEATED_DATASET_ID_CAUSE.to_owned());
                         continue;
                     }
                     // The list keeps its own copy of each literal, while the instance moves on.
@@ -307,6 +314,7 @@ impl EntityMigration<'_> {
             AttributeDeclaration::VocabProperty(vocab) => {
                 let value = match vocab.value() {
                     VocabPropertyValue::V4 { value, reading } => self.vocab_value(&path.key("vocab"), value, *reading),
+                    // The migrated document owns its terms; the lowered ones are only borrowed.
                     terms @ VocabPropertyValue::Terms { .. } => Some(terms.clone()),
                 };
                 let Some(value) = value else {
@@ -348,11 +356,13 @@ impl EntityMigration<'_> {
             AttributeDeclaration::Relationship(relationship) => {
                 let object = self.objects(&path.key("object"), relationship.object())?;
                 let qualifiers = self.qualifiers(path, relationship.qualifiers());
+                // The migrated declaration owns its object type; the lowered one is only borrowed.
                 Some(Head::Relationship(object, relationship.object_type().clone(), qualifiers))
             }
             AttributeDeclaration::ListRelationship(relationship) => {
                 let object_list = self.object_list(&path.key("objectList"), relationship.object_list())?;
                 let qualifiers = self.qualifiers(path, relationship.qualifiers());
+                // The migrated declaration owns its object type; the lowered one is only borrowed.
                 Some(Head::ListRelationship(object_list, relationship.object_type().clone(), qualifiers))
             }
         })

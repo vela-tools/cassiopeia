@@ -237,7 +237,7 @@ A reading reads a declaration's whole value: `as: "number"` reads `"21,5"` as `2
 - **The declaration still reads the result.** As for any template whose whole output is one expression (see [Keep a value's type](#keep-a-values-type)), the declaration's `as`, or its type's default, then reads what the filter gave. A `Property` or `ListProperty` without `as` keeps what the filter gave as it is. In format v4, the declaration's `transformation` reads it instead, and a `Property` without one writes a number or a boolean as its text.
 - **Nulls.** A null a reading filter leaves out is counted under `extractor-null-dropped` for the attribute whose template ran the filter, once each time the filter runs, so a template that reads the same value twice, as a guard and then as the expression it guards, counts its nulls twice. A null left out of an identity, a scope, a relationship target, or an `expiresAt` or `observedAt` template is not counted, since no attribute holds it.
 - **No arguments.** A reading filter takes no arguments, as `ascii_id` and `tokens` take none. A filter given one, as in `{{ t | as_integer(base=2) }}`, is rendered by Tera and fails the template.
-- **`json_decode` keeps working.** `as_json` is the reading-filter form of the same decoding. It differs only in that malformed text is counted under `extractor-json-text-unreadable`, where `json_decode` counts it under `extractor-template-unresolvable`.
+- **`json_decode` keeps working in format v4.** A format v5 mapping that calls `json_decode` is refused, and `as_json` replaces it: it is the reading-filter form of the same decoding. It differs only in that malformed text is counted under `extractor-json-text-unreadable`, where `json_decode` counts it under `extractor-template-unresolvable`.
 
 | Template | Record | Gives |
 | --- | --- | --- |
@@ -247,6 +247,7 @@ A reading reads a declaration's whole value: `as: "number"` reads `"21,5"` as `2
 | `{{ t \| as_string }}` | `t` is `""` | `""` |
 | `{{ t \| as_number }}` | no `t`, or `t` is `""` | nothing |
 | `{{ t \| as_number }} °C` | `t` is `"21,5"` | `"21.5 °C"` |
+| `{{ t \| as_number }} °C` | `t` is `5` | `"5.0 °C"` |
 | `{% if open \| as_boolean %}open{% else %}closed{% endif %}` | `open` is `"no"` | `"closed"` |
 | `{{ s \| split(pat=',') \| as_integer }}` | `s` is `"5,12"` | `[5, 12]` |
 | `{{ payload \| as_json }}` | `payload` is `"{\"a\":1}"` or `{"a": 1}` | `{"a": 1}` |

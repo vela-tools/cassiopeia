@@ -1,7 +1,7 @@
 use crate::{
     context_delivery::ContextDelivery,
     error::Result,
-    file::entity_type_sink::EntityTypeSink,
+    file::{entity_type_sink::EntityTypeSink, type_file_stem::TypeFileStem},
     run_outcome::RunOutcome,
     writer::{Writer, WriterProgress, WriterStats},
 };
@@ -11,7 +11,7 @@ use cassiopeia_common::{
     file_framing::FileFraming,
     representation::NgsiLdRepresentation,
 };
-use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, context::ContextSource, entity_types::EntityTypes};
+use cassiopeia_ngsi_ld::entity::{NgsiLdEntity, context::ContextSource};
 use rayon::prelude::*;
 use std::{collections::hash_map::Entry, fs, mem, num::NonZeroUsize, path::PathBuf, time::Duration};
 
@@ -63,7 +63,7 @@ const fn file_extension(framing: FileFraming, has_context: bool) -> &'static str
 /// input order. Memory is therefore proportional to the batch rather than the whole dataset.
 pub struct FileWriter {
     output_dir: PathBuf,
-    sinks: AHashMap<EntityTypes, EntityTypeSink>,
+    sinks: AHashMap<TypeFileStem, EntityTypeSink>,
     pending: Vec<NgsiLdEntity>,
     batch_size: NonZeroUsize,
     written_count: usize,
@@ -82,7 +82,7 @@ const INITIAL_SIZE_ESTIMATE: usize = 256;
 
 /// One entity after context resolution and JSON serialization, ready for ordered output.
 struct PreparedEntity {
-    entity_type: EntityTypes,
+    stem: TypeFileStem,
     extension: &'static str,
     serialized: Vec<u8>,
 }
@@ -95,11 +95,14 @@ impl FileWriter {
     /// directory cannot be created.
     pub fn new(config: FileWriterConfig) -> Result<FileWriter> {
         if !config.output_dir.exists() {
-            fs::create_dir_all(&config.output_dir).map_err(|source| IoError::DirectoryOperation {
-                source,
-                path: config.output_dir.clone(),
-                action: IoAction::Create,
-            })?;
+            if let Err(source) = fs::create_dir_all(&config.output_dir) {
+                return Err(IoError::DirectoryOperation {
+                    source,
+                    path: config.output_dir,
+                    action: IoAction::Create,
+                }
+                .into());
+            }
         } else if !config.output_dir.is_dir() {
             return Err(IoError::NotADirectory { path: config.output_dir }.into());
         }
@@ -139,15 +142,11 @@ impl FileWriter {
             entity.context = Some(context.into_owned());
         }
 
-        let entity_type = entity.entity_type.clone();
+        let stem = TypeFileStem::of(&entity.entity_type);
         let extension = file_extension(framing, entity.context.is_some());
         let serialized = EntityTypeSink::serialize_entity(&entity, representation, framing, capacity_hint)?;
 
-        Ok(PreparedEntity {
-            entity_type,
-            extension,
-            serialized,
-        })
+        Ok(PreparedEntity { stem, extension, serialized })
     }
 
     /// Converts a bounded batch into ordered serialized buffers, seeding each entity's output buffer
@@ -163,7 +162,7 @@ impl FileWriter {
 
     /// Appends one prepared entity to its type sink, opening that sink on first use.
     fn write_prepared(&mut self, prepared: PreparedEntity) -> Result<()> {
-        match self.sinks.entry(prepared.entity_type) {
+        match self.sinks.entry(prepared.stem) {
             Entry::Occupied(mut occupied) => occupied.get_mut().write_serialized(&prepared.serialized)?,
             Entry::Vacant(vacant) => {
                 let mut sink = EntityTypeSink::open(&self.output_dir, vacant.key(), prepared.extension, self.framing)?;
@@ -266,13 +265,16 @@ mod tests {
     use cassiopeia_ngsi_ld::entity::{
         NgsiLdEntity,
         context::{ContextSource, NgsiLdContext},
+        entity_types::EntityTypes,
         name::NameBuf,
         ngsi_ld_uri::NgsiLdUri,
+        type_name::TypeName,
     };
     use pretty_assertions::assert_eq;
     use std::{fs, num::NonZeroUsize};
     use tempfile::TempDir;
     use url::Url;
+    use vec1::Vec1;
 
     fn writer(directory: &TempDir) -> FileWriter {
         framed_writer(directory, FileFraming::Array, ContextSource::None)
@@ -324,6 +326,25 @@ mod tests {
     }
 
     #[test]
+    fn entities_of_one_set_of_types_declared_in_different_orders_share_one_file() {
+        let directory = TempDir::new().unwrap();
+        let mut writer = writer(&directory);
+        let typed = |texts: &[&str], id: &str| {
+            let types = EntityTypes::from(Vec1::try_from_vec(texts.iter().map(|text| TypeName::new(text).unwrap()).collect()).unwrap());
+            NgsiLdEntity::new(id.parse::<NgsiLdUri>().unwrap(), types)
+        };
+
+        writer.write(typed(&["Building", "Venue"], "urn:ngsi-ld:Building:1")).unwrap();
+        writer.write(typed(&["Venue", "Building"], "urn:ngsi-ld:Building:2")).unwrap();
+        writer.finalize(RunOutcome::Committed).unwrap();
+
+        let content = fs::read_to_string(directory.path().join("Building+Venue.json")).unwrap();
+        let array: Vec<serde_json::Value> = serde_json::from_str(&content).unwrap();
+        assert_eq!(array.len(), 2);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn a_finalized_file_is_a_json_array_of_its_entities() {
         let directory = TempDir::new().unwrap();
         let mut writer = writer(&directory);
@@ -368,7 +389,7 @@ mod tests {
         let parent = TempDir::new().unwrap();
         let nested = parent.path().join("nested/output");
         let mut writer = FileWriter::new(FileWriterConfig {
-            output_dir: nested.clone(),
+            output_dir: parent.path().join("nested/output"),
             representation: NgsiLdRepresentation::Normalized,
             parallelism: Parallelism::Sequential,
             context: ContextSource::None,

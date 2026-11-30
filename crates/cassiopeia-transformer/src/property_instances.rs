@@ -61,6 +61,7 @@ pub(crate) fn build_multi_instance_attribute(
         .collect::<Vec<NgsiLdAttribute>>();
 
     let built = if renders_datasets(declared) {
+        // The path owns its name, and is built only for a duplicate instance.
         distinct_instances(&|| AttributePath::top_level(name.clone()), built, losses)
     } else {
         built

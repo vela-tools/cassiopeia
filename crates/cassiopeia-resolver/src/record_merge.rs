@@ -6,18 +6,22 @@ use std::num::NonZeroU64;
 /// One entity id that several records of the same mapping resolved to and disagreed on, so that
 /// merging them into a single entity discarded a value.
 ///
-/// A record is a description of one entity, so two records of one mapping landing on one id with
-/// different values for the same field are either the same entity described inconsistently or two
-/// entities the identity failed to tell apart; either way the entity written keeps one value and
-/// drops the other, which is what the author has to be told. Records that only add fields to one
-/// another, or repeat one another exactly, lose nothing and are not a merge worth reporting.
+/// A record here is whatever one entity template resolves to one id once: a record of the source, or
+/// one item of an `each` expanded from a record. It is a description of one entity, so two records
+/// of one mapping landing on one id with different values for the same field are either the same
+/// entity described inconsistently or two entities the identity failed to tell apart; either way the
+/// entity written keeps one value and drops the other, which is what the author has to be told.
+/// Records that only add fields to one another, or repeat one another exactly, lose nothing and are
+/// not a merge worth reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordMerge {
     /// The entity id the records resolved to.
     pub id: NgsiLdUri,
     /// The type of the entity the records were merged into.
     pub entity_type: EntityTypes,
-    /// How many records the disagreeing mappings resolved to the id.
+    /// How many records the disagreeing mappings resolved to the id. Each item of an `each` counts as
+    /// a record of its own: the resolver counts what resolves to the id, and keeps nothing of the
+    /// source record an item was expanded from.
     pub records: NonZeroU64,
     /// The earliest source field the records disagreed on, the same whichever order they arrived in.
     pub field: FieldPath,

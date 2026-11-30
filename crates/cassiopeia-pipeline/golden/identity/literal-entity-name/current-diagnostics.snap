@@ -8,7 +8,7 @@ input_file: crates/cassiopeia-pipeline/golden/identity/literal-entity-name/manif
       "code": "resolver-records-merged",
       "occurrences": 1,
       "message": [
-        "! 2 records resolved to `urn:ngsi-ld:Headquarters:Main` and disagreed on `name`; one value of each disagreeing field was kept and the others were discarded",
+        "! 2 records or `each` items resolved to `urn:ngsi-ld:Headquarters:Main` and disagreed on `name`; one value of each disagreeing field was kept and the others were discarded",
         "  ├─ entity type Headquarters",
         "  ╰─ entities    urn:ngsi-ld:Headquarters:Main"
       ]

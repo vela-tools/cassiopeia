@@ -124,12 +124,6 @@ impl MigrationRun {
     }
 }
 
-/// The migration style the `--idiomatic` flag asks for.
-#[must_use]
-pub const fn style_from_flag(idiomatic: bool) -> MigrationStyle {
-    if idiomatic { MigrationStyle::Idiomatic } else { MigrationStyle::Exact }
-}
-
 /// Migrates the mappings `source` names to mapping format v5, converting as `style` says, and writes
 /// them as `target` says.
 ///
@@ -248,7 +242,7 @@ fn is_json_file(path: &Path) -> bool {
 mod tests {
     use crate::{
         error::CliError,
-        migrate::{FileOutcome, MigrationSource, MigrationTarget, MigrationVerdict, migrate_mappings, style_from_flag},
+        migrate::{FileOutcome, MigrationSource, MigrationTarget, MigrationVerdict, migrate_mappings},
     };
     use cassiopeia_mapping_v4::migration::migration_style::MigrationStyle;
     use pretty_assertions::assert_eq;
@@ -303,11 +297,12 @@ mod tests {
         let directory = TempDir::new().unwrap();
         let path = file(&directory, "m.json5", EXACT);
         let output = directory.path().join("v5.json5");
+        let target = MigrationTarget::Output(directory.path().join("v5.json5"));
 
-        migrate_mappings(&mapping(&path), &MigrationTarget::Output(output.clone()), MigrationStyle::Exact).unwrap();
+        migrate_mappings(&mapping(&path), &target, MigrationStyle::Exact).unwrap();
         assert!(read_to_string(&output).unwrap().contains(r#"version: "v5""#));
 
-        let refused = migrate_mappings(&mapping(&path), &MigrationTarget::Output(output.clone()), MigrationStyle::Exact).unwrap_err();
+        let refused = migrate_mappings(&mapping(&path), &target, MigrationStyle::Exact).unwrap_err();
         assert!(matches!(refused, CliError::FileAlreadyExists { path } if path == output));
     }
 
@@ -330,7 +325,7 @@ mod tests {
         let run = migrate_mappings(&mapping(&replaced), &MigrationTarget::Replace, MigrationStyle::Exact).unwrap();
         migrate_mappings(
             &mapping(&file(&directory, "n.json5", EXACT)),
-            &MigrationTarget::Output(output.clone()),
+            &MigrationTarget::Output(directory.path().join("v5.JSON")),
             MigrationStyle::Exact,
         )
         .unwrap();
@@ -421,12 +416,10 @@ mod tests {
     }
 
     #[test]
-    fn each_verdict_is_its_exit_status_and_the_flag_selects_the_style() {
+    fn each_verdict_is_its_exit_status() {
         assert_eq!(
             [MigrationVerdict::Exact, MigrationVerdict::Changed, MigrationVerdict::Unreadable].map(MigrationVerdict::status),
             [0, 1, 2]
         );
-        assert_eq!(style_from_flag(true), MigrationStyle::Idiomatic);
-        assert_eq!(style_from_flag(false), MigrationStyle::Exact);
     }
 }

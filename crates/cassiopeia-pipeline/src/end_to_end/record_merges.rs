@@ -104,7 +104,7 @@ fn records_whose_one_object_relationship_reads_different_ids_warn_naming_what_it
         assert_eq!(
             outcome.coded(RECORDS_MERGED).iter().map(|merged| merged.headline.as_str()).collect::<Vec<_>>(),
             [
-                "2 records resolved to `urn:ngsi-ld:Stop:S1` and disagreed on `ids.operator`; one value of each disagreeing field was kept and the others were discarded"
+                "2 records or `each` items resolved to `urn:ngsi-ld:Stop:S1` and disagreed on `ids.operator`; one value of each disagreeing field was kept and the others were discarded"
             ],
             "{store:?}"
         );
@@ -128,7 +128,7 @@ fn two_differing_readings_under_one_constant_identity_become_one_entity_and_exac
         assert_eq!(outcome.coded(RECORDS_MERGED).len(), 1, "{store:?}");
         assert_eq!(
             outcome.coded(RECORDS_MERGED)[0].headline,
-            "2 records resolved to `urn:ngsi-ld:WeatherStation:WeatherStation` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
+            "2 records or `each` items resolved to `urn:ngsi-ld:WeatherStation:WeatherStation` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
             "{store:?}"
         );
         assert_eq!(outcome.coded(RECORDS_MERGED)[0].occurrences, 1, "{store:?}");
@@ -157,7 +157,7 @@ fn records_disagreeing_on_one_id_warn_once_for_that_id_and_never_for_an_id_seen_
         assert_eq!(outcome.coded(RECORDS_MERGED).len(), 1, "{store:?}");
         assert_eq!(
             outcome.coded(RECORDS_MERGED)[0].headline,
-            "2 records resolved to `urn:ngsi-ld:Station:a` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
+            "2 records or `each` items resolved to `urn:ngsi-ld:Station:a` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
             "{store:?}"
         );
         assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
@@ -254,7 +254,7 @@ fn per_level_slices_of_one_cell_warn_naming_the_level_once_the_mapping_reads_it(
         assert_eq!(outcome.coded(RECORDS_MERGED).len(), 1, "{store:?}");
         assert_eq!(
             outcome.coded(RECORDS_MERGED)[0].headline,
-            "2 records resolved to `urn:ngsi-ld:Station:cell` and disagreed on `level`; one value of each disagreeing field was kept and the others were discarded",
+            "2 records or `each` items resolved to `urn:ngsi-ld:Station:cell` and disagreed on `level`; one value of each disagreeing field was kept and the others were discarded",
             "{store:?}"
         );
         assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
@@ -280,7 +280,7 @@ fn records_placing_one_id_at_different_coordinates_warn_naming_the_coordinates()
         assert_eq!(outcome.coded(RECORDS_MERGED).len(), 1, "{store:?}");
         assert_eq!(
             outcome.coded(RECORDS_MERGED)[0].headline,
-            "2 records resolved to `urn:ngsi-ld:Station:shop` and disagreed on `geometry.coordinates`; one value of each disagreeing field was kept and the others were discarded",
+            "2 records or `each` items resolved to `urn:ngsi-ld:Station:shop` and disagreed on `geometry.coordinates`; one value of each disagreeing field was kept and the others were discarded",
             "{store:?}"
         );
         assert_eq!(outcome.warnings, 1 + V4_DEPRECATION, "{store:?}");
@@ -350,11 +350,13 @@ fn a_synthetic_entity_named_by_many_records_does_not_warn() {
 
 #[test]
 fn a_temporal_mapping_feeding_one_entity_from_several_records_does_not_warn() {
-    let records = json!([
-        { "price": 1900.5, "date": "2026-01-01T00:00:00Z" },
-        { "price": 1950.25, "date": "2026-02-01T00:00:00Z" },
-        { "price": 2010.0, "date": "2026-03-01T00:00:00Z" },
-    ]);
+    let records = || {
+        json!([
+            { "price": 1900.5, "date": "2026-01-01T00:00:00Z" },
+            { "price": 1950.25, "date": "2026-02-01T00:00:00Z" },
+            { "price": 2010.0, "date": "2026-03-01T00:00:00Z" },
+        ])
+    };
     for (store, output_extra) in STORES
         .into_iter()
         .flat_map(|store| [(store, ""), (store, r#", temporal: { representation: "series" }"#)])
@@ -363,7 +365,7 @@ fn a_temporal_mapping_feeding_one_entity_from_several_records_does_not_warn() {
             store,
             &[RunInput {
                 binding: RunBinding::Mapping(CONSTANT_GOLD_PRICE),
-                records: records.clone(),
+                records: records(),
             }],
             &["GoldPriceObserved"],
             output_extra,
@@ -396,7 +398,7 @@ fn a_static_mapping_disagreeing_on_an_id_in_a_series_run_warns_too() {
         assert_eq!(outcome.coded(RECORDS_MERGED).len(), 1, "{store:?}");
         assert_eq!(
             outcome.coded(RECORDS_MERGED)[0].headline,
-            "2 records resolved to `urn:ngsi-ld:Station:a` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
+            "2 records or `each` items resolved to `urn:ngsi-ld:Station:a` and disagreed on `temperature`; one value of each disagreeing field was kept and the others were discarded",
             "{store:?}"
         );
     }

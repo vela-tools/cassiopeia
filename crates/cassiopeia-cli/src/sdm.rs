@@ -13,7 +13,7 @@ use cassiopeia_smart_data_models::{
     download::{Downloader, progress::ProgressEvent},
     store::file_system::FileSystemStore,
 };
-use std::{num::NonZeroUsize, path::PathBuf};
+use std::num::NonZeroUsize;
 use tokio::{runtime::Builder, sync::mpsc::unbounded_channel};
 
 /// Downloads the published Smart Data Models catalog into the schemas folder, reporting progress.
@@ -26,8 +26,8 @@ use tokio::{runtime::Builder, sync::mpsc::unbounded_channel};
 ///
 /// Returns [`CliError`] when the async runtime cannot be built or the
 /// download fails.
-pub fn download_schemas(config: &CliConfig, reporter: &'static dyn Reporter) -> Result<PathBuf> {
-    let store = FileSystemStore::new(&config.schemas_folder)?;
+pub fn download_schemas(config: &CliConfig<'_>, reporter: &'static dyn Reporter) -> Result<()> {
+    let store = FileSystemStore::new(config.schemas_folder)?;
     let runtime = Builder::new_current_thread().enable_all().build().map_err(CliError::AsyncRuntime)?;
 
     // Attempts are retries plus the first try; `NonZeroUsize::MIN` is 1, so this is always non-zero.
@@ -51,7 +51,7 @@ pub fn download_schemas(config: &CliConfig, reporter: &'static dyn Reporter) -> 
         result
     })?;
 
-    Ok(config.schemas_folder.clone())
+    Ok(())
 }
 
 /// Forwards one download progress event to the reporter.
@@ -104,8 +104,8 @@ fn report_event(reporter: &dyn Reporter, event: ProgressEvent) {
 /// # Errors
 ///
 /// Returns [`CliError`] when the catalog store cannot be read.
-pub fn list_schemas(config: &CliConfig) -> Result<Vec<String>> {
-    let store = FileSystemStore::new(&config.schemas_folder)?;
+pub fn list_schemas(config: &CliConfig<'_>) -> Result<Vec<String>> {
+    let store = FileSystemStore::new(config.schemas_folder)?;
     let catalog = Catalog::new(store, Caching::Disabled);
     Ok(catalog.list()?.iter().map(ToString::to_string).collect())
 }
@@ -115,8 +115,8 @@ pub fn list_schemas(config: &CliConfig) -> Result<Vec<String>> {
 /// # Errors
 ///
 /// Returns [`CliError`] when the catalog store cannot be read.
-pub fn search_schemas(config: &CliConfig, query: &str) -> Result<Vec<String>> {
-    let store = FileSystemStore::new(&config.schemas_folder)?;
+pub fn search_schemas(config: &CliConfig<'_>, query: &str) -> Result<Vec<String>> {
+    let store = FileSystemStore::new(config.schemas_folder)?;
     let catalog = Catalog::new(store, Caching::Disabled);
     Ok(catalog.search(query)?.iter().map(ToString::to_string).collect())
 }

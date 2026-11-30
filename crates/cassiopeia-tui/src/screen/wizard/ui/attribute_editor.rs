@@ -40,7 +40,7 @@ fn render_field(frame: &mut Frame, editor: &AttributeEditorState, field: EditorF
         EditorField::Type => ("Type", Cow::Owned(editor.attribute_type.to_string()), editor.is_schema_locked()),
         EditorField::Reading => ("Reading", Cow::Owned(editor.reading.to_string()), editor.readings().len() < 2),
         EditorField::Geometry => ("Geometry", Cow::Owned(editor.geometry_label()), false),
-        EditorField::Value => return render_value_field(frame, editor, is_focused, area, theme),
+        EditorField::Value => return render_value_field(frame, editor, area, theme),
         EditorField::Target => ("Target", Cow::Borrowed(&editor.target_entity), false),
     };
     Field {
@@ -54,7 +54,8 @@ fn render_field(frame: &mut Frame, editor: &AttributeEditorState, field: EditorF
 
 /// Draws the value field, titled after the value member: the committed tags followed by the
 /// in-progress input.
-fn render_value_field(frame: &mut Frame, editor: &AttributeEditorState, is_focused: bool, area: Rect, theme: &Theme) {
+fn render_value_field(frame: &mut Frame, editor: &AttributeEditorState, area: Rect, theme: &Theme) {
+    let is_focused = editor.focus == EditorField::Value;
     let title = if is_focused {
         format!("> {} ", editor.value_title())
     } else {

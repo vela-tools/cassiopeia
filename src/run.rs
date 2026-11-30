@@ -29,7 +29,7 @@ use cassiopeia_cli::{
     explorer,
     format::{self, FormatOutcome},
     markdown,
-    migrate::{MigrationTarget, migrate_mappings, style_from_flag},
+    migrate::{MigrationTarget, migrate_mappings},
     migration_report::render_migration_report,
     outcome_report::{Outcome, render_outcome},
     profiler,
@@ -47,7 +47,7 @@ use cassiopeia_reporter::reporter::Reporter;
 use cassiopeia_terminal_style::rendering::{Stream, detect_rendering};
 use clap::Parser;
 use rayon::ThreadPoolBuilder;
-use std::{fs::metadata, path::Path, process::ExitCode};
+use std::{borrow::Cow, fs::metadata, path::Path, process::ExitCode};
 
 /// The pipeline worker threads run deep NGSI-LD resolution recursively, so they need a larger stack
 /// than the rayon default.
@@ -63,9 +63,9 @@ pub fn run() -> Result<ExitCode> {
     build_thread_pool(&config)?;
 
     let cli_config = CliConfig {
-        schemas_folder: config.schemas.folder.clone(),
-        mappings_folder: config.mappings.folder.clone(),
-        download: config.download.clone(),
+        schemas_folder: &config.schemas.folder,
+        mappings_folder: &config.mappings.folder,
+        download: &config.download,
     };
 
     dispatch(&cli.command, &config, &cli_config, reporter, cli.verbosity())
@@ -80,7 +80,7 @@ pub fn run() -> Result<ExitCode> {
 fn load_config(cli: &Cli) -> Result<Config> {
     let mut loader = ConfigLoader::new();
     if let Some(path) = &cli.config {
-        loader = loader.with_file(path.clone());
+        loader = loader.with_file(path);
     } else {
         let discovered = config_file();
         if discovered.exists() {
@@ -113,7 +113,7 @@ fn build_thread_pool(config: &Config) -> Result<()> {
 /// themselves stay free of presentation. Only the streaming commands (`map`, `sdm download`) still
 /// thread the live reporter; a report that renders a problem's causes renders as many as `verbosity`
 /// shows of a reported one.
-fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig, reporter: &'static dyn Reporter, verbosity: Verbosity) -> Result<ExitCode> {
+fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig<'_>, reporter: &'static dyn Reporter, verbosity: Verbosity) -> Result<ExitCode> {
     match command {
         Commands::Sdm(command) => dispatch_sdm(&command.command, cli_config, reporter).map(|()| ExitCode::SUCCESS),
         Commands::Mapping(command) => dispatch_mapping(&command.command, verbosity),
@@ -163,7 +163,7 @@ fn written_size(path: &Path) -> u64 {
 
 /// Dispatches an `sdm` subcommand. `download` streams progress through the reporter; `list` and
 /// `search` write their names to stdout so a pipe (`cass sdm list | grep …`) sees them.
-fn dispatch_sdm(command: &SdmSubcommand, cli_config: &CliConfig, reporter: &'static dyn Reporter) -> Result<()> {
+fn dispatch_sdm(command: &SdmSubcommand, cli_config: &CliConfig<'_>, reporter: &'static dyn Reporter) -> Result<()> {
     match command {
         SdmSubcommand::Download => {
             sdm::download_schemas(cli_config, reporter)?;
@@ -238,7 +238,7 @@ fn dispatch_mapping(command: &MappingSubcommand, verbosity: Verbosity) -> Result
         }
         MappingSubcommand::Migrate(args) => {
             let target = args.target();
-            let run = migrate_mappings(&args.source()?, &target, style_from_flag(args.idiomatic))?;
+            let run = migrate_mappings(&args.source()?, &target, args.style())?;
             if target == MigrationTarget::Stdout
                 && let Some(text) = run.printed_text()
             {
@@ -270,7 +270,7 @@ fn dispatch_schema(command: &SchemaSubcommand) -> Result<()> {
 fn dispatch_config(command: &ConfigSubcommand) -> Result<()> {
     match command {
         ConfigSubcommand::Generate(args) => {
-            let output = args.output.clone().unwrap_or_else(config_file);
+            let output = args.output.as_deref().map_or_else(|| Cow::Owned(config_file()), Cow::Borrowed);
             let path = config_scaffold::write_default_config(&output, args.overwrite())?;
             report_outcome(&Outcome::ConfigurationWritten {
                 size: written_size(&path),
