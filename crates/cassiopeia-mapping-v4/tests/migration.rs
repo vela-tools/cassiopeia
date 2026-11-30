@@ -640,6 +640,7 @@ mod tests {
         assert_eq!(exact.text(), MIGRATED);
         assert_eq!(findings(&exact), [found("rewritten", "`weatherObserved.name`")]);
         assert_eq!(exact.exact(), 5);
+        assert!(!exact.changes_output());
 
         let idiomatic = migrated_as(EXAMPLE, MigrationStyle::Idiomatic);
         assert_eq!(idiomatic.text(), IDIOMATIC);
@@ -651,6 +652,7 @@ mod tests {
                 found("applied", "`weatherObserved.refDevice.object`"),
             ]
         );
+        assert!(idiomatic.changes_output());
     }
 
     #[test]

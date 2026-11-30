@@ -323,6 +323,17 @@ mod tests {
     }
 
     #[test]
+    fn check_with_idiomatic_is_changed_once_an_alternative_is_applied() {
+        let directory = TempDir::new().unwrap();
+        let path = file(&directory, "m.json5", EXACT);
+
+        let run = migrate_mappings(&mapping(&path), &MigrationTarget::Check, MigrationStyle::Idiomatic).unwrap();
+
+        assert_eq!(run.verdict(), MigrationVerdict::Changed);
+        assert_eq!(read_to_string(&path).unwrap(), EXACT);
+    }
+
+    #[test]
     fn a_manifest_replace_migrates_its_v4_mappings_and_leaves_a_v5_one_as_it_was() {
         let directory = TempDir::new().unwrap();
         let v4 = file(&directory, "a.json5", EXACT);

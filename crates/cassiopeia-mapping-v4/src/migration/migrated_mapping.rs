@@ -33,10 +33,14 @@ impl MigratedMapping {
         MigratedMapping { text, findings, exact }
     }
 
-    /// Whether the migrated mapping writes something v4 did not: a finding is `changed`.
+    /// Whether the migrated mapping writes something v4 did not: a finding is `changed`, or `applied`,
+    /// an idiomatic alternative written in place of the exact form, each of which writes otherwise.
     #[must_use]
     pub fn changes_output(&self) -> bool {
-        self.findings.iter().any(|finding| *finding.kind() == FindingKind::Changed)
+        self.findings.iter().any(|finding| match finding.kind() {
+            FindingKind::Changed | FindingKind::Applied => true,
+            FindingKind::Rewritten { .. } | FindingKind::Dropped => false,
+        })
     }
 
     /// How many findings are of `kind`'s kind.
