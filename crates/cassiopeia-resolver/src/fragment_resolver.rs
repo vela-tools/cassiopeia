@@ -138,10 +138,11 @@ impl FragmentResolver {
     ///
     /// A temporal mapping re-declares its static relationships on every observation, so an identical
     /// edge from a temporal mapping is written only when no fragment earlier in the source has given
-    /// it yet, and every later repeat is dropped before it reaches the store. A fragment that comes
-    /// earlier in the source than the repeat written before it writes the edge again, so the store
-    /// reads the target back at its earliest place. A non-temporal mapping writes every edge, and the
-    /// store reads each target back once.
+    /// it yet, and every later fragment's repeat is dropped before it reaches the store. A fragment
+    /// that comes earlier in the source than the repeat written before it writes the edge again, so
+    /// the store reads the target back at its earliest place, and the fragment that first gives an
+    /// edge writes each of its own repeats, which the store keeps. A non-temporal mapping writes every
+    /// edge, and the store leaves out a target an earlier fragment gave.
     pub(crate) fn build_edges(&self, base_id: &NgsiLdUri, objects: Vec<RelationshipObject>, temporal: bool, position: SourcePosition) -> Vec<RelationshipEdge> {
         let mut edges = Vec::with_capacity(objects.len());
         for object in objects {
@@ -164,17 +165,19 @@ impl FragmentResolver {
         edges
     }
 
-    /// Whether `edge`, which a temporal mapping gives at `position`, comes earlier in the source than
-    /// every repeat of it given so far, keeping `position` as the earliest when it does.
+    /// Whether `edge`, which a temporal mapping gives at `position`, comes no later in the source than
+    /// every repeat of it given so far, keeping `position` as the earliest when it does: the fragment
+    /// at the earliest place may give the edge again, as a route passing one stop twice names it
+    /// twice (ETSI GS CIM 009 v1.9.1 clause 4.5.22).
     fn is_earliest_repeat(&self, edge: &RelationshipEdge, position: SourcePosition) -> bool {
         // A repeat, which every observation after the first is, is looked up without copying the
         // edge into a key.
         if let Some(mut earliest) = self.temporal_edge_dedup.get_mut(edge) {
-            return Self::keep_if_earlier(&mut earliest, position);
+            return Self::keep_if_no_later(&mut earliest, position);
         }
         // The map owns its key, while the fragment keeps the edge to write.
         match self.temporal_edge_dedup.entry(edge.clone()) {
-            Entry::Occupied(mut earliest) => Self::keep_if_earlier(earliest.get_mut(), position),
+            Entry::Occupied(mut earliest) => Self::keep_if_no_later(earliest.get_mut(), position),
             Entry::Vacant(first) => {
                 first.insert(position);
                 true
@@ -182,13 +185,13 @@ impl FragmentResolver {
         }
     }
 
-    /// Whether `position` comes before `earliest`, which it then replaces.
-    fn keep_if_earlier(earliest: &mut SourcePosition, position: SourcePosition) -> bool {
-        let earlier = position < *earliest;
-        if earlier {
+    /// Whether `position` comes no later than `earliest`, which it then replaces.
+    fn keep_if_no_later(earliest: &mut SourcePosition, position: SourcePosition) -> bool {
+        let no_later = position <= *earliest;
+        if no_later {
             *earliest = position;
         }
-        earlier
+        no_later
     }
 }
 
@@ -428,6 +431,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_temporal_mapping_keeps_one_observation_s_repeated_target_and_drops_a_later_observation_s() {
+        // A loop route names its first stop twice; the next observation repeats the route.
+        let (resolver, mappings) = latest_resolver(&[TEMPORAL]);
+        let station = urn("urn:ngsi-ld:Station:1");
+        let route = ["urn:ngsi-ld:Stop:A", "urn:ngsi-ld:Stop:B", "urn:ngsi-ld:Stop:A"];
+
+        for timestamp in ["2026-04-03T22:00:20Z", "2026-04-03T22:05:20Z"] {
+            let stops = route
+                .iter()
+                .map(|stop| RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name("route"))), urn(stop)))
+                .collect();
+            resolver
+                .resolve(Mapped::new(
+                    Fragment::builder()
+                        .source_data(json!({"temperature": 20, "timestamp": timestamp}))
+                        .target_id(station.clone())
+                        .position(next_position())
+                        .objects(stops)
+                        .build(),
+                    Arc::clone(&mappings[0]),
+                ))
+                .unwrap();
+        }
+
+        let mut units = resolver.assemble(&station).unwrap().units;
+        assert_eq!(units.remove(0).relationships().top_level().get(&name("route")), Some(&route.map(urn).to_vec()));
+    }
+
     /// How many times each pair of stores resolves the same batch, so an order that changed between
     /// runs would show.
     const RUNS: usize = 20;
@@ -486,14 +518,17 @@ mod tests {
         targets.into_iter().map(|target| RelationshipObject::new(key.clone(), urn(&target))).collect()
     }
 
-    /// Every target `targets` gives the records of [`station`], in the order of the source, each once
-    /// at its first place.
+    /// Every target `targets` gives the records of [`station`], in the order of the source: each at
+    /// the place of the earliest record that names it, as often as that record names it.
     fn in_source_order(targets: impl Fn(usize) -> Vec<String>) -> Vec<NgsiLdUri> {
         let mut ordered: Vec<NgsiLdUri> = Vec::new();
-        for target in (0..RECORDS.div_ceil(3)).flat_map(targets) {
-            let target = urn(&target);
-            if !ordered.contains(&target) {
-                ordered.push(target);
+        for record in 0..RECORDS.div_ceil(3) {
+            let earlier = ordered.len();
+            for target in targets(record) {
+                let target = urn(&target);
+                if !ordered.iter().take(earlier).any(|known| *known == target) {
+                    ordered.push(target);
+                }
             }
         }
         ordered

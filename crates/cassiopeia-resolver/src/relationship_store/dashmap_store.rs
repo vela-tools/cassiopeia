@@ -2,7 +2,8 @@ use crate::{
     relationship_store::{
         error::Result,
         relationship_edge::FragmentEdges,
-        store::{RelationshipStore, StoredRelationships, join},
+        source_order_join::SourceOrderJoin,
+        store::{RelationshipStore, StoredRelationships},
     },
     store_write_strategy::StoreWriteStrategy,
 };
@@ -45,8 +46,8 @@ type ParentEntries = SmallVec<[StoredTarget; 3]>;
 /// of the source when the parent's relationships are read. Every observation of one id shares the
 /// base id, so a temporal mapping's repeated static relationship accumulates under the one key; the
 /// resolver keeps the earliest of those repeats before they reach the store. Every other repeated
-/// edge is kept as written and collapses onto its earliest place when the parent's relationships are
-/// read.
+/// edge is kept as written, and when the parent's relationships are read a target an earlier
+/// fragment gave is left out, while one fragment's own repeats stay.
 ///
 /// Property names are interned through a separate `DashMap<String, Arc<String>>`:
 /// typical datasets have a handful of distinct relationship property names, so
@@ -84,11 +85,11 @@ impl DashMapRelationshipStore {
 /// stable.
 fn joined_in_source_order(mut entries: ParentEntries) -> StoredRelationships {
     entries.sort_by_key(|stored| stored.position);
-    let mut relationships = StoredRelationships::default();
+    let mut joined = SourceOrderJoin::default();
     for stored in entries {
-        join(&mut relationships, &stored.property, stored.child);
+        joined.give(&stored.property, stored.child, stored.position);
     }
-    relationships
+    joined.into_relationships()
 }
 
 impl RelationshipStore for DashMapRelationshipStore {

@@ -28,10 +28,11 @@ use cassiopeia_ir::{
 };
 use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use rayon::prelude::*;
 use smallvec::SmallVec;
 use std::{
+    collections::HashSet,
     mem,
     num::NonZeroU64,
     ops::ControlFlow,
@@ -40,11 +41,11 @@ use std::{
 };
 
 /// The objects of an entity's relationships under the key each was minted under, each key's targets
-/// once, in the order of the source.
+/// in the order of the source.
 ///
 /// The keys hold dataset URIs records rendered, so the map keeps the standard library's seeded
-/// hasher, as the targets do.
-type KeyedObjects = IndexMap<RelationshipKey, IndexSet<NgsiLdUri>>;
+/// hasher.
+type KeyedObjects = IndexMap<RelationshipKey, Vec<NgsiLdUri>>;
 
 /// Every distinct mapping, with the run variables it reads records with, that one base id's stored
 /// fragments were produced by, paired with its id and with how many records it contributed to the id.
@@ -76,16 +77,33 @@ impl FragmentResolver {
             .collect()
     }
 
-    /// The relationships of one emit-unit: the objects `joined` across the id's records, then the
-    /// objects `kept` from the records the unit's observed relationships were kept from, each target
-    /// once under its key at its first place, split by the key each was minted under (see
-    /// [`EntityRelationships`]).
-    fn unit_relationships(mut joined: KeyedObjects, kept: Vec<RelationshipObject>) -> EntityRelationships {
-        for object in kept {
-            let (key, target) = object.into_parts();
-            joined.entry(key).or_default().insert(target);
+    /// The relationships of one emit-unit: the objects `joined` across the id's records, then,
+    /// fragment by fragment, the objects `kept` from the records the unit's observed relationships
+    /// were kept from, split by the key each was minted under (see [`EntityRelationships`]).
+    ///
+    /// A fragment keeps each observed relationship's objects from one record, so its own repeats of
+    /// a target stay, as the relationship store keeps one record's (ETSI GS CIM 009 v1.9.1 clause
+    /// 4.5.22), while a target the key already holds from the records joined, or from an earlier
+    /// fragment, is left out.
+    fn unit_relationships(mut joined: KeyedObjects, kept: Vec<Vec<RelationshipObject>>) -> EntityRelationships {
+        for fragment in kept {
+            let mut given = KeyedObjects::default();
+            for object in fragment {
+                let (key, target) = object.into_parts();
+                given.entry(key).or_default().push(target);
+            }
+            for (key, targets) in given {
+                let known = joined.entry(key).or_default();
+                if known.is_empty() {
+                    *known = targets;
+                } else {
+                    let earlier: HashSet<&NgsiLdUri> = known.iter().collect();
+                    let fresh: Vec<NgsiLdUri> = targets.into_iter().filter(|target| !earlier.contains(target)).collect();
+                    known.extend(fresh);
+                }
+            }
         }
-        joined.into_iter().map(|(key, targets)| (key, targets.into_iter().collect())).collect()
+        joined.into_iter().collect()
     }
 
     /// Resolves each distinct mapping id across one base id's stored units into its mapping in
@@ -221,12 +239,13 @@ impl FragmentResolver {
                     Arc::clone(bound.template()),
                     bound.variables().clone(),
                 );
-                kept.extend(
+                kept.push(
                     stored
                         .objects
                         .into_iter()
                         .filter(|given| fragment.takes_objects(given.object.key(), given.record))
-                        .map(|given| given.object),
+                        .map(|given| given.object)
+                        .collect(),
                 );
                 fragments.push(fragment);
             }

@@ -2,7 +2,8 @@ use crate::{
     relationship_store::{
         error::{RelationshipStoreError, Result},
         relationship_edge::FragmentEdges,
-        store::{RelationshipStore, StoredRelationships, join},
+        source_order_join::SourceOrderJoin,
+        store::{RelationshipStore, StoredRelationships},
     },
     store_action::StoreAction,
     store_write_strategy::StoreWriteStrategy,
@@ -31,7 +32,8 @@ const RELATIONSHIPS_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new(
 /// target among that fragment's targets. Each maps to `{property}\x1F{child}`. Big-endian positions
 /// sort bytewise as the positions do, so a prefix range scan of one parent returns its targets in the
 /// order of the source without a sort, however the writes of a batch were ordered; a repeated edge
-/// is stored again and collapses onto its earliest place when read, matching
+/// is stored again, and when read a target an earlier fragment gave is left out while one fragment's
+/// own repeats stay, matching
 /// [`DashMapRelationshipStore`](crate::relationship_store::dashmap_store::DashMapRelationshipStore).
 /// No two fragments share a position and each records its edges in one call, so no two edges share
 /// a key. [`add_edges`](RelationshipStore::add_edges) and
@@ -147,6 +149,17 @@ impl RedbRelationshipStore {
         Ok((property, child))
     }
 
+    /// Reads the position of the fragment that gave a target back out of the target's key, where it
+    /// follows the `prefix` bytes naming the parent.
+    fn parse_position(key: &[u8], prefix: usize) -> Result<SourcePosition> {
+        key.get(prefix..prefix.saturating_add(SOURCE_POSITION_BYTES))
+            .and_then(|bytes| <[u8; SOURCE_POSITION_BYTES]>::try_from(bytes).ok())
+            .map(SourcePosition::from_be_bytes)
+            .ok_or_else(|| RelationshipStoreError::InvalidKey {
+                key: String::from_utf8_lossy(key).to_string(),
+            })
+    }
+
     /// Writes the edges of every fragment in `batch` into `table`.
     fn insert_edges(&self, table: &mut Table<'_, &'static [u8], &'static [u8]>, batch: &[FragmentEdges<'_>]) -> Result<()> {
         for fragment in batch {
@@ -213,13 +226,14 @@ impl RelationshipStore for RedbRelationshipStore {
         let range = table
             .range(prefix.as_slice()..end.as_slice())
             .map_err(|e| self.redb_err(e.into(), StoreAction::Iterate))?;
-        let mut result = StoredRelationships::default();
+        let mut joined = SourceOrderJoin::default();
         for entry in range {
-            let (_, value) = entry.map_err(|e| self.redb_err(e.into(), StoreAction::Iterate))?;
+            let (key, value) = entry.map_err(|e| self.redb_err(e.into(), StoreAction::Iterate))?;
+            let position = Self::parse_position(key.value(), prefix.len())?;
             let (property, child_id) = Self::parse_value(value.value())?;
-            join(&mut result, property, child_id);
+            joined.give(property, child_id, position);
         }
-        Ok(result)
+        Ok(joined.into_relationships())
     }
 
     fn destroy(&self) -> Result<()> {
