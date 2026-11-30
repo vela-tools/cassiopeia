@@ -99,6 +99,7 @@ An entity's `entityName` and a relationship's object convert by what the templat
 | A gating `source` and `target` on that `Relationship` | The gate folded into the peer's `id` as a guard, `{% if <every field present and the gate and the name not cleaning to nothing> %}urn:ngsi-ld:T:{{ (<name>) \| ascii_id }}{% endif %}`, `rewritten`. The idiomatic form leaves out the guard, so the peer is written for every record. A gate or name that is not literal text and plain references cannot be guarded: `changed`. |
 | `syntheticEntity` on a `ListRelationship` with a `target` | A peer with `each: "{{ <source> \| tokens }}"`, its `{{ this[0] }}` written as `{{ item }}`, and `objectList: "{{ ids.<label> }}"`. Any other read of the record in that peer is `changed`, since v4 replaced the record by the token. |
 | A peer that declares `observedAt` | `changed`, since v4 never ranks a synthetic entity's records, and v5 ranks every entity template's. |
+| A peer whose data models are not those of the document's own entity, a qualified `dataModel` such as `dataModel.Device/Device` naming one and an unqualified one none | `changed`, since v4 writes a synthetic entity with the `@context` of the document's own entity, and v5 writes the peer with that of its own data models, which under the `default` context mode can differ, and with it the extension of the file the entity is written to. |
 | A relationship of a synthetic entity | Left out, `dropped`, since v4 builds no object for it. |
 | A `ListRelationship` declaring a synthetic entity without a `source` | Its link is left out, `dropped`, since v4 writes the synthetic entity for no record. |
 | `syntheticEntity` anywhere else | Left out, `dropped`. |
@@ -161,6 +162,13 @@ A conversion listed as exact writes what v4 writes for every value a mapping is 
 - A guarded join writes a part that is a number as Tera writes it, which matches the JSON text v4 writes for integers and the usual decimals, and differs for a part that is an array or an object. A part reading a nested field beneath a value that is no object fails the template, where v4 read nothing.
 - A nested read of a field named after a v5 namespace, such as `{{ this['ids'].x }}` for v4's `{{ ids.x }}`, fails the template for a record without that field, where v4 read nothing.
 - A migrated mapping reports some diagnostics differently: a synthetic entity's failures are its own in v5, where v4 attributed them to the declaring relationship, and v5 reports records that merge into it.
+
+## Differences under run options
+
+A v4 run resolves no `@context` and no custom validation schema for a synthetic entity, while v5 resolves both for every entity template, its peer included. A peer converted exactly therefore writes what v4 writes except under two run settings:
+
+- A custom validation schema, from an input's `schema`, `output.validation.schema` or `--validation-schema`, checks the peer when it covers the peer's type. v4 checked a synthetic entity against such a schema only when the schema covered its type for an entity template that is not synthetic, and otherwise by the convention (see [Custom schemas](validation.md#custom-schemas)).
+- In a run whose other entity templates are written with different contexts, such as two mappings of different data models under the `default` mode, or two inputs with different `context` settings, the peer is written with the context its own template resolves to. v4 wrote a synthetic entity with none, unless it had the type and data models of one of those templates.
 
 ## Next steps
 
