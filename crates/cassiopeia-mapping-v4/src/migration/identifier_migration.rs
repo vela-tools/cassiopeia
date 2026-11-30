@@ -147,7 +147,7 @@ enum IdentifierForm {
         /// Why the wordy form is kept.
         cause: String,
         /// What the idiomatic form changes.
-        difference: &'static str,
+        difference: String,
     },
     /// A form whose output differs from v4's.
     Changed {
@@ -159,10 +159,23 @@ enum IdentifierForm {
 }
 
 impl IdentifierForm {
-    /// The text of the form that writes what v4 writes, or comes closest to it.
-    fn text(&self) -> &str {
+    /// The text a v5 author would write, and what writing it changes from the form's own text: the
+    /// alternative or the idiomatic form, when the form has one, and its own text otherwise, which
+    /// changes nothing.
+    fn into_idiomatic(self) -> (String, Option<String>) {
         match self {
-            IdentifierForm::Exact { text, .. } | IdentifierForm::Rewritten { text, .. } | IdentifierForm::Changed { text, .. } => text,
+            IdentifierForm::Exact {
+                alternative: Some(alternative),
+                ..
+            } => (alternative, Some(ASCII_ID_DIFFERENCE.to_owned())),
+            IdentifierForm::Rewritten {
+                idiomatic: Some(idiomatic),
+                difference,
+                ..
+            } => (idiomatic, Some(difference)),
+            IdentifierForm::Exact { text, alternative: None }
+            | IdentifierForm::Rewritten { text, idiomatic: None, .. }
+            | IdentifierForm::Changed { text, .. } => (text, None),
         }
     }
 }
@@ -241,7 +254,7 @@ fn identifier_form(prefix: &Prefix<'_>, body: &TemplateSource) -> IdentifierForm
                 text,
                 idiomatic: is_uri_template(&idiomatic).then_some(idiomatic),
                 cause: SECTION_CAUSE.to_owned(),
-                difference: SECTION_DIFFERENCE,
+                difference: SECTION_DIFFERENCE.to_owned(),
             }
         }
         Ok(UriForm::Literal(_) | UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_)) | Err(_) => {
@@ -289,11 +302,14 @@ impl EntityMigration<'_> {
             self.log.changed(path, UNGATED_CAUSE.to_owned());
             return self.written(path, plain);
         };
+        // Without its guard, the `id` is written as an identifier a v5 author would write.
+        let (idiomatic, plain_difference) = plain.into_idiomatic();
+        let difference = plain_difference.map_or_else(|| GATE_DIFFERENCE.to_owned(), |plain| format!("{GATE_DIFFERENCE}; {plain}"));
         let form = IdentifierForm::Rewritten {
             text: guarded.as_str().to_owned(),
-            idiomatic: Some(plain.text().to_owned()),
+            idiomatic: Some(idiomatic),
             cause: format!("v4 writes this entity only for a record whose `{relationship}` names an entity, which the guard on its `id` keeps"),
-            difference: GATE_DIFFERENCE,
+            difference,
         };
         self.written(path, form)
     }
@@ -354,7 +370,7 @@ impl EntityMigration<'_> {
                 },
                 MigrationStyle::Idiomatic,
             ) => {
-                self.log.applied(path, difference.to_owned());
+                self.log.applied(path, difference);
                 idiomatic
             }
             (
