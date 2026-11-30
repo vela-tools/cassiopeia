@@ -48,6 +48,8 @@ Each finding names the declaration of the v5 document by its entity label and pa
 
 JSON5 comments are not kept. A file that had any gets one `dropped` finding for the document.
 
+Under `--check`, a mapping that cannot be read is listed as `cannot be migrated`, with what went wrong, and the lines beneath it say why, as a failing command would: its outermost and its root cause, or every cause with `-v`.
+
 ## How each construct converts
 
 Every construct converts exactly unless its row says otherwise.
