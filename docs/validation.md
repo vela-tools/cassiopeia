@@ -112,7 +112,7 @@ A schema is stored by its model's repository and name. A repository-qualified mo
 
 The validator uses the same layout. An entity is checked against the schema of each Smart Data Model its entity template follows, looked up under the model's repository: an entity of a template declaring `dataModel: "dataModel.Transportation/BikeHireDockingStation"` is checked against `dataModel.Transportation/BikeHireDockingStation.json` (see [Bind a Smart Data Model](mapping.md#bind-a-smart-data-model)). An entity that follows no model is checked against the file at the folder root named after its first type, `<Type>.json`, which is also where the schema of a format v4 mapping's unqualified `dataModel`, such as `Sensor`, is found. If no file is found, that schema is missing and the mode above handles it. This is why the mapping's `dataModel` connects an entity to its schema.
 
-Schemas are chosen per entity template, not per type. Two templates that write the type `Building`, one following `dataModel.Building/Building` and one following `dataModel.S4BLDG/Building`, are each checked against their own model's schema only.
+Schemas are chosen per entity template, not per type. Two templates that write the type `Building`, one following `dataModel.Building/Building` and one following `dataModel.S4BLDG/Building`, are each checked against their own model's schema only. An entity both templates give is checked against the schemas of both. In a series run, the schema applies to the entity of each record, before the fold, so each record is checked against the schemas of its own template.
 
 That convention is the fallback. To validate against a schema of your own, whether one you authored for a custom model or a published schema stored elsewhere, point validation at it directly as described next.
 
@@ -168,7 +168,7 @@ Three levels resolve a type's schema, from most specific to least specific:
 2. **The global source**: `output.validation.schema` or `--validation-schema`, filling in every type no per-input schema already covers.
 3. **The Smart Data Models convention**: the folder lookup above, when neither of the first two names a schema for the type: the schema of each model the entity's template follows, or the one named after its type.
 
-The per-input source takes precedence over the global source, and either takes precedence over the convention. A custom source binds by type, so an entity of a type it covers is checked against it alone, in place of the schemas of every model the entity follows. The convention remains the fallback for any type a custom source does not cover, so a mixed run can validate one model against a hand-authored schema and its siblings against the catalog.
+The per-input source takes precedence over the global source, and either takes precedence over the convention. A custom source binds by type, so an entity of a type it covers is checked against it alone, in place of the schemas of every model the entity follows. An entity that templates of several types give is checked, for each template, against the custom schema of that template's type, or else against the schemas the convention finds for it. The convention remains the fallback for any type a custom source does not cover, so a mixed run can validate one model against a hand-authored schema and its siblings against the catalog.
 
 ### Local files and remote URLs
 

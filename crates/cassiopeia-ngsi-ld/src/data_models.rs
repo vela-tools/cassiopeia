@@ -2,6 +2,7 @@ use crate::{
     entity::{entity_types::EntityTypes, type_name::TypeName},
     qualified_data_model::QualifiedDataModel,
 };
+use serde::{Deserialize, Serialize};
 use std::{slice::Iter, sync::Arc};
 use vec1::Vec1;
 
@@ -10,7 +11,8 @@ use vec1::Vec1;
 /// `@context` it is written with. A custom type follows none.
 ///
 /// Every entity of one template shares one list, so a clone is a reference count bump.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct DataModels(Arc<[QualifiedDataModel]>);
 
 impl DataModels {

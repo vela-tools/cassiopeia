@@ -1,6 +1,11 @@
-use crate::{discarded_observations::DiscardedObservations, merged_records::MergedRecords, unreadable_observations::UnreadableObservations};
+use crate::{
+    discarded_observations::DiscardedObservations,
+    merged_records::MergedRecords,
+    types_joins::TypesJoins,
+    unreadable_observations::UnreadableObservations,
+};
 
-/// The records an assembly scan found lost, one tally per reason.
+/// What an assembly scan found lost or joined, one tally per reason.
 ///
 /// Each reason is a different problem with a different fix, so each keeps its own tally and is
 /// reported under its own code; they travel together because all are read off the same stored
@@ -13,6 +18,9 @@ pub struct AssemblyLosses {
     pub discarded: DiscardedObservations,
     /// Records a current-state store discarded because their `observedAt` text reads as no instant.
     pub unreadable: UnreadableObservations,
+    /// Ids entity templates of different typings gave, which are written as entities of every type
+    /// they declare.
+    pub joined: TypesJoins,
 }
 
 impl AssemblyLosses {
@@ -34,5 +42,6 @@ mod tests {
         assert!(losses.merged.is_empty());
         assert!(losses.discarded.is_empty());
         assert!(losses.unreadable.is_empty());
+        assert!(losses.joined.is_empty());
     }
 }

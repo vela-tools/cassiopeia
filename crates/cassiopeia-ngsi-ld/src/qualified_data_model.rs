@@ -4,6 +4,7 @@ use crate::{
 };
 use derive_more::Display;
 use iri_rs::{Iri, iri};
+use serde::{Deserialize, Serialize};
 use std::{result::Result as StdResult, str::FromStr};
 
 /// Where Smart Data Models publishes its models, each at `<repository>/<name>` below it.
@@ -14,8 +15,9 @@ const SMART_DATA_MODELS: Iri<&'static str> = iri!("https://smartdatamodels.org/"
 ///
 /// The repository is what tells two models of one name apart, such as `dataModel.Building/Building`
 /// and `dataModel.S4BLDG/Building`, so only a qualified identifier names one model.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Display)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Display, Serialize, Deserialize)]
 #[display("{repository}/{name}")]
+#[serde(try_from = "String", into = "String")]
 pub struct QualifiedDataModel {
     /// The publishing repository.
     repository: DataModelRepository,
@@ -73,6 +75,22 @@ impl FromStr for QualifiedDataModel {
     }
 }
 
+// Manual for the reason `FromStr` is.
+impl TryFrom<String> for QualifiedDataModel {
+    type Error = NgsiLdError;
+
+    fn try_from(text: String) -> StdResult<QualifiedDataModel, Self::Error> {
+        QualifiedDataModel::from_str(&text)
+    }
+}
+
+// Manual because the model is written as its qualified identifier, which no derive builds.
+impl From<QualifiedDataModel> for String {
+    fn from(model: QualifiedDataModel) -> String {
+        model.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -80,10 +98,21 @@ mod tests {
         qualified_data_model::QualifiedDataModel,
     };
     use pretty_assertions::assert_eq;
+    use serde_json::json;
     use std::str::FromStr;
 
     fn weather_observed() -> QualifiedDataModel {
         QualifiedDataModel::from_str("dataModel.Weather/WeatherObserved").unwrap()
+    }
+
+    #[test]
+    fn a_model_serializes_as_its_qualified_identifier_and_reads_back_only_from_one() {
+        assert_eq!(serde_json::to_value(weather_observed()).unwrap(), json!("dataModel.Weather/WeatherObserved"));
+        assert_eq!(
+            serde_json::from_value::<QualifiedDataModel>(json!("dataModel.Weather/WeatherObserved")).unwrap(),
+            weather_observed()
+        );
+        assert!(serde_json::from_value::<QualifiedDataModel>(json!("WeatherObserved")).is_err());
     }
 
     #[test]

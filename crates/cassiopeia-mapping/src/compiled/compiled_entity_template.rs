@@ -24,9 +24,11 @@ use crate::{
 use cassiopeia_ngsi_ld::{
     data_models::DataModels,
     entity::{entity_types::EntityTypes, name::NameBuf},
+    typing::Typing,
 };
 use getset::Getters;
 use indexmap::IndexMap;
+use std::sync::Arc;
 use typed_builder::TypedBuilder;
 
 /// One entity template with every template compiled, and what compiling it computed once: how its
@@ -40,11 +42,10 @@ pub struct CompiledEntityTemplate {
     label: EntityLabel,
     /// The URI template the entity's `id` is rendered from.
     id: CompiledUriTemplate,
-    /// The entity's type or types, written exactly as declared.
-    entity_type: EntityTypes,
-    /// The Smart Data Models the entity follows, in declaration order, which select its schemas and
-    /// `@context`; a custom type follows none.
-    data_models: DataModels,
+    /// The entity's type or types, written exactly as declared, and the Smart Data Models it follows,
+    /// in declaration order, which select its schemas and `@context`; a custom type follows none.
+    /// Every entity of the template shares it.
+    typing: Arc<Typing>,
     /// The `scope`.
     scope: Option<CompiledScope>,
     /// The entity `expiresAt` template.
@@ -72,6 +73,18 @@ pub struct CompiledEntityTemplate {
 }
 
 impl CompiledEntityTemplate {
+    /// The entity's type or types, written exactly as declared.
+    #[must_use]
+    pub fn entity_type(&self) -> &EntityTypes {
+        self.typing.types()
+    }
+
+    /// The Smart Data Models the entity follows, in declaration order; a custom type follows none.
+    #[must_use]
+    pub fn data_models(&self) -> &DataModels {
+        self.typing.models()
+    }
+
     /// Whether the template's records are ranked by an `observedAt` rather than merged.
     #[must_use]
     pub const fn is_temporal(&self) -> bool {

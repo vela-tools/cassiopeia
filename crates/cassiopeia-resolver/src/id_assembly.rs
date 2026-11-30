@@ -1,4 +1,4 @@
-use crate::{entity_store::discarded_timestamps::DiscardedTimestamps, mapping_id::MappingId, record_merge::RecordMerge};
+use crate::{entity_store::discarded_timestamps::DiscardedTimestamps, mapping_id::MappingId, record_merge::RecordMerge, types_join::TypesJoin};
 use cassiopeia_ir::assembled_entity::AssembledEntity;
 use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
 use smallvec::SmallVec;
@@ -22,7 +22,8 @@ pub struct MappingDiscards {
 pub type DiscardedRecords = SmallVec<[MappingDiscards; 1]>;
 
 /// Everything assembling one base id yields: the emit-units it streams downstream, the record merge
-/// its stored contributions reveal, and the records the store discarded for a failing template.
+/// and the join of different typings its stored contributions reveal, and the records the store
+/// discarded for a failing template.
 ///
 /// Both are read off the same stored fragments the units are built from, while the store hands
 /// them over for the one and only time, so it costs no second pass over the store.
@@ -34,6 +35,8 @@ pub struct IdAssembly {
     /// The records of one mapping that resolved to this id and disagreed on a field, when there were
     /// such records.
     pub merge: Option<RecordMerge>,
+    /// The typings of the entity templates that gave this id, when they differ.
+    pub joined: Option<TypesJoin>,
     /// The records of each mapping the store discarded for a failing `observedAt` template or
     /// unreadable `observedAt` text.
     pub discarded: DiscardedRecords,

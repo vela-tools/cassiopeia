@@ -18,11 +18,12 @@ mod tests {
     use cassiopeia_ngsi_ld::{
         data_models::DataModels,
         entity::{attribute::NgsiLdAttributeKind, context::ContextSource, entity_types::EntityTypes, name::NameBuf},
+        typing::Typing,
         value::types::TemporalValueType,
     };
     use cassiopeia_value_type_expansion::value_type_expander::ValueTypeExpander;
     use serde_json::json;
-    use std::{collections::HashMap, path::Path};
+    use std::{collections::HashMap, path::Path, sync::Arc};
 
     /// A document of one `Alert` entity template declaring `attributes`, a JSON5 object's members,
     /// checked to print back as itself.
@@ -35,9 +36,9 @@ mod tests {
     /// `attributes` checked against a `@context` that maps the term `Due` to the core `DateTime`.
     fn checked_with_due(attributes: &str) -> Result<(), MappingError> {
         let context = serde_json::from_value(json!({ "Due": "https://uri.etsi.org/ngsi-ld/DateTime" })).unwrap();
-        let contexts = ContextSource::PerTypeAndModels(HashMap::from([(
-            EntityTypes::from(NameBuf::new("Alert").unwrap()),
-            HashMap::from([(DataModels::default(), context)]),
+        let contexts = ContextSource::PerTyping(HashMap::from([(
+            Arc::new(Typing::new(EntityTypes::from(NameBuf::new("Alert").unwrap()), DataModels::default())),
+            context,
         )]));
         let expander = ValueTypeExpander::new(&UserAgent::from("test".to_owned())).unwrap();
         check_value_types(&mapping(attributes), &expander, &contexts)

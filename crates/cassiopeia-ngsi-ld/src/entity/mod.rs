@@ -22,7 +22,6 @@ pub mod validation;
 pub mod value_type;
 
 use crate::{
-    data_models::DataModels,
     entity::{
         attribute::Attributes,
         context::NgsiLdContext,
@@ -32,6 +31,7 @@ use crate::{
         representation::{DisplayStr, JsonLayout, NgsiLdSerializable, ReprAdapter, SerializeRepr, qualifiers::serialize_expires_at},
         scope::NgsiLdScope,
     },
+    typings::Typings,
 };
 use cassiopeia_common::representation::NgsiLdRepresentation;
 use chrono::{DateTime, Utc};
@@ -73,16 +73,19 @@ pub struct NgsiLdEntity {
     #[serde(flatten)]
     #[builder(default)]
     pub attributes: Attributes,
-    /// The Smart Data Models the entity follows, which select the schemas it is checked against and
-    /// the `@context` it is written with. They are Cassiopeia's own record of the entity template the
-    /// entity came from, never a member of the entity, so no representation writes them.
+    /// What each entity template that gave the entity's id declares of it: its types and the Smart
+    /// Data Models it follows, which select the schemas it is checked against and the `@context` it
+    /// is written with. They are Cassiopeia's own record of where the entity came from, never a member
+    /// of the entity, so no representation writes them; `entity_type` holds every type they name. An
+    /// entity built from its type alone is of that type and follows no model.
     #[serde(skip)]
-    #[builder(default)]
-    pub data_models: DataModels,
+    #[builder(default = Typings::undeclared(entity_type))]
+    pub typings: Typings,
 }
 
 impl NgsiLdEntity {
-    /// Builds an entity with the given id and type or types and no attributes.
+    /// Builds an entity with the given id and type or types and no attributes, which follows no Smart
+    /// Data Model.
     #[must_use]
     pub fn new(id: NgsiLdUri, entity_type: EntityTypes) -> NgsiLdEntity {
         NgsiLdEntity::builder().id(id).entity_type(entity_type).build()

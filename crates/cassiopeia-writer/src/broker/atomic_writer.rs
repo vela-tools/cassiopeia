@@ -1,4 +1,5 @@
 use crate::{
+    broker::spooled_entity::SpooledEntity,
     error::Result,
     run_outcome::RunOutcome,
     writer::{Writer, WriterStats},
@@ -60,8 +61,8 @@ pub enum AtomicSpoolError {
 
 /// A staging decorator that makes any [`Writer`] all-or-nothing.
 ///
-/// Each entity is serialized losslessly and appended to a temporary NDJSON spool via
-/// `serde-jsonlines`; no output reaches the inner writer until the pipeline finishes cleanly. On
+/// Each entity is serialized losslessly, as a [`SpooledEntity`], and appended to a temporary NDJSON
+/// spool via `serde-jsonlines`; no output reaches the inner writer until the pipeline finishes cleanly. On
 /// [`RunOutcome::Committed`] the spool is replayed into the inner writer and the inner writer is
 /// finalized; on [`RunOutcome::Aborted`] nothing is pushed and the inner writer is finalized so its
 /// threads shut down cleanly. The spool is a [`NamedTempFile`], removed when this writer drops.
@@ -105,15 +106,15 @@ impl AtomicWriter {
     fn replay(&mut self) -> Result<()> {
         self.writer.flush().map_err(|source| self.write_failure(source))?;
 
-        for entity in json_lines::<NgsiLdEntity, _>(&self.path).map_err(|source| AtomicSpoolError::Read {
+        for spooled in json_lines::<SpooledEntity, _>(&self.path).map_err(|source| AtomicSpoolError::Read {
             source,
             path: self.path.clone(),
         })? {
-            let entity = entity.map_err(|source| AtomicSpoolError::Read {
+            let spooled = spooled.map_err(|source| AtomicSpoolError::Read {
                 source,
                 path: self.path.clone(),
             })?;
-            self.inner.write(entity)?;
+            self.inner.write(NgsiLdEntity::from(spooled))?;
         }
         Ok(())
     }
@@ -129,7 +130,7 @@ impl AtomicWriter {
 
 impl Writer for AtomicWriter {
     fn write(&mut self, entity: NgsiLdEntity) -> Result<()> {
-        self.writer.write(&entity).map_err(|source| self.write_failure(source))?;
+        self.writer.write(&SpooledEntity::from(entity)).map_err(|source| self.write_failure(source))?;
         Ok(())
     }
 
@@ -148,7 +149,10 @@ impl Writer for AtomicWriter {
 #[cfg(test)]
 mod tests {
     use crate::{
-        broker::atomic_writer::{AtomicSpoolError, AtomicWriter},
+        broker::{
+            atomic_writer::{AtomicSpoolError, AtomicWriter},
+            spooled_entity::tests::joined_scoped_entity,
+        },
         error::Result,
         run_outcome::RunOutcome,
         writer::{Writer, WriterStats},
@@ -223,7 +227,7 @@ mod tests {
         };
         let mut writer = AtomicWriter::new(Box::new(inner)).unwrap();
 
-        let originals = vec![entity("urn:ngsi-ld:Sensor:1"), entity("urn:ngsi-ld:Sensor:2"), entity("urn:ngsi-ld:Sensor:3")];
+        let originals = vec![entity("urn:ngsi-ld:Sensor:1"), joined_scoped_entity(), entity("urn:ngsi-ld:Sensor:3")];
         for original in &originals {
             writer.write(original.clone()).unwrap();
         }

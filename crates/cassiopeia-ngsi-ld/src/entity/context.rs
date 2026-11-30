@@ -1,11 +1,8 @@
-use crate::{
-    data_models::DataModels,
-    entity::{context_document_error::ContextDocumentError, entity_types::EntityTypes},
-};
+use crate::{entity::context_document_error::ContextDocumentError, typing::Typing, typings::Typings};
 use jsonld_syntax::{Context, ContextEntry, TryFromJson, Value as JsonLdValue, context::Definition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap, slice, sync::Arc};
 use url::Url;
 
 /// One JSON-LD `@context` entry, as ETSI GS CIM 009 v1.9.1 (clause 4.4) and JSON-LD 1.1 (clause
@@ -60,6 +57,40 @@ impl NgsiLdContext {
         NgsiLdContext::try_from(context)
     }
 
+    /// The context an entity is written with when several declarations each give it one: the first,
+    /// when every other is the same, and otherwise one ordered array of the entries of each in turn
+    /// (ETSI GS CIM 009 v1.9.1 clause 4.4), an entry the array already holds left out, so each entry
+    /// is applied once, at its first place. `None` when no declaration gives one.
+    pub fn joined<'a>(contexts: impl IntoIterator<Item = &'a NgsiLdContext>) -> Option<Cow<'a, NgsiLdContext>> {
+        let mut contexts = contexts.into_iter();
+        let first = contexts.next()?;
+        let mut joined: Option<Vec<NgsiLdContextEntry>> = None;
+        for context in contexts.filter(|context| *context != first) {
+            // The joined context owns its entries, which each declaration's context keeps for every
+            // other entity it is written with.
+            let entries = joined.get_or_insert_with(|| first.entries().to_vec());
+            for entry in context.entries() {
+                if !entries.contains(entry) {
+                    // The same holds for each entry another context adds.
+                    entries.push(entry.clone());
+                }
+            }
+        }
+        match joined {
+            Some(entries) if entries.len() > first.entries().len() => Some(Cow::Owned(NgsiLdContext::List(entries))),
+            Some(_) | None => Some(Cow::Borrowed(first)),
+        }
+    }
+
+    /// The entries of the context, in the order they apply.
+    #[must_use]
+    pub fn entries(&self) -> &[NgsiLdContextEntry] {
+        match self {
+            NgsiLdContext::Single(entry) => slice::from_ref(entry),
+            NgsiLdContext::List(entries) => entries,
+        }
+    }
+
     /// The remote URL when this context is a single remote entry (suitable for a Link header).
     #[must_use]
     pub const fn as_url(&self) -> Option<&Url> {
@@ -107,19 +138,31 @@ pub enum ContextSource {
     None,
     /// A single context applied to every entity.
     Static(NgsiLdContext),
-    /// A context per entity template, keyed by the types its entities carry and then by the data
+    /// A context per entity template, keyed by its typing: the types its entities carry and the data
     /// models they follow, since two templates of one type may follow different models.
-    PerTypeAndModels(HashMap<EntityTypes, HashMap<DataModels, NgsiLdContext>>),
+    PerTyping(HashMap<Arc<Typing>, NgsiLdContext>),
 }
 
 impl ContextSource {
-    /// Looks up the context for an entity of `entity_type` following `data_models`.
+    /// Looks up the context the entities of a template declaring `typing` are written with.
     #[must_use]
-    pub fn resolve(&self, entity_type: &EntityTypes, data_models: &DataModels) -> Option<&NgsiLdContext> {
+    pub fn resolve(&self, typing: &Typing) -> Option<&NgsiLdContext> {
         match self {
             ContextSource::None => None,
             ContextSource::Static(context) => Some(context),
-            ContextSource::PerTypeAndModels(map) => map.get(entity_type)?.get(data_models),
+            ContextSource::PerTyping(map) => map.get(typing),
+        }
+    }
+
+    /// The context an entity is written with whose templates declare `typings`: the one context of
+    /// the run, or none, whatever they are, and otherwise the context of each typing,
+    /// [joined](NgsiLdContext::joined) in order.
+    #[must_use]
+    pub fn resolve_all(&self, typings: &Typings) -> Option<Cow<'_, NgsiLdContext>> {
+        match self {
+            ContextSource::None => None,
+            ContextSource::Static(context) => Some(Cow::Borrowed(context)),
+            ContextSource::PerTyping(map) => NgsiLdContext::joined(typings.iter().filter_map(|typing| map.get(typing))),
         }
     }
 }
@@ -131,16 +174,17 @@ mod tests {
         entity::{
             context::{ContextSource, NgsiLdContext, NgsiLdContextEntry},
             context_document_error::ContextDocumentError,
-            entity_types::EntityTypes,
             name::NameBuf,
         },
         qualified_data_model::QualifiedDataModel,
+        typing::Typing,
+        typings::Typings,
     };
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
-    use std::{collections::HashMap, str::FromStr};
+    use std::{borrow::Cow, collections::HashMap, str::FromStr, sync::Arc};
     use url::Url;
-    use vec1::vec1;
+    use vec1::Vec1;
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
@@ -151,38 +195,103 @@ mod tests {
         serde_json::to_value(&context).unwrap()
     }
 
-    fn building() -> EntityTypes {
-        EntityTypes::from(NameBuf::new("Building").unwrap())
+    /// The typing of a template of `entity_type` following `models`.
+    fn typing(entity_type: &str, models: &[&str]) -> Arc<Typing> {
+        let models = models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect::<Vec<_>>();
+        let models = Vec1::try_from_vec(models).map(DataModels::from).unwrap_or_default();
+        Arc::new(Typing::new(NameBuf::new(entity_type).unwrap().into(), models))
     }
 
-    fn following(model: &str) -> DataModels {
-        DataModels::from(vec1![QualifiedDataModel::from_str(model).unwrap()])
+    fn building(model: &str) -> Arc<Typing> {
+        typing("Building", &[model])
+    }
+
+    fn remote(text: &str) -> NgsiLdContext {
+        NgsiLdContext::remote(url(text))
+    }
+
+    /// A source resolving the typing each pair names to the context it pairs it with.
+    fn per_typing(pairs: &[(&Arc<Typing>, &NgsiLdContext)]) -> ContextSource {
+        ContextSource::PerTyping(
+            pairs
+                .iter()
+                .map(|(typing, context)| (Arc::clone(typing), (*context).clone()))
+                .collect::<HashMap<_, _>>(),
+        )
     }
 
     #[test]
     fn two_templates_of_one_type_following_different_models_resolve_their_own_contexts() {
-        let fiware = NgsiLdContext::remote(url("https://example.org/building.jsonld"));
-        let saref = NgsiLdContext::remote(url("https://example.org/s4bldg.jsonld"));
-        let source = ContextSource::PerTypeAndModels(HashMap::from([(
-            building(),
-            HashMap::from([
-                (following("dataModel.Building/Building"), fiware.clone()),
-                (following("dataModel.S4BLDG/Building"), saref.clone()),
-            ]),
-        )]));
+        let fiware = remote("https://example.org/building.jsonld");
+        let saref = remote("https://example.org/s4bldg.jsonld");
+        let (building_model, s4bldg) = (building("dataModel.Building/Building"), building("dataModel.S4BLDG/Building"));
+        let source = per_typing(&[(&building_model, &fiware), (&s4bldg, &saref)]);
 
-        assert_eq!(source.resolve(&building(), &following("dataModel.Building/Building")), Some(&fiware));
-        assert_eq!(source.resolve(&building(), &following("dataModel.S4BLDG/Building")), Some(&saref));
-        assert_eq!(source.resolve(&building(), &DataModels::default()), None);
+        assert_eq!(source.resolve(&building_model), Some(&fiware));
+        assert_eq!(source.resolve(&s4bldg), Some(&saref));
+        assert_eq!(source.resolve(&typing("Building", &[])), None);
     }
 
     #[test]
     fn a_static_context_ignores_the_type_and_the_models() {
-        let context = NgsiLdContext::remote(url("https://example.org/ctx.jsonld"));
+        let context = remote("https://example.org/ctx.jsonld");
         let source = ContextSource::Static(context.clone());
 
-        assert_eq!(source.resolve(&building(), &following("dataModel.Building/Building")), Some(&context));
-        assert_eq!(source.resolve(&building(), &DataModels::default()), Some(&context));
+        assert_eq!(source.resolve(&building("dataModel.Building/Building")), Some(&context));
+        assert_eq!(source.resolve(&typing("Building", &[])), Some(&context));
+        assert_eq!(source.resolve_all(&Typings::default()).as_deref(), Some(&context));
+        assert_eq!(ContextSource::None.resolve_all(&Typings::of(typing("Building", &[]))), None);
+    }
+
+    #[test]
+    fn an_entity_of_several_typings_is_written_with_the_context_of_each_in_order() {
+        let (shop, venue) = (typing("Shop", &[]), typing("Venue", &[]));
+        let source = per_typing(&[
+            (
+                &shop,
+                &NgsiLdContext::List(vec![NgsiLdContextEntry::Remote(url("https://example.org/a.jsonld"))]),
+            ),
+            (&venue, &remote("https://example.org/b.jsonld")),
+        ]);
+        let typings: Typings = [Arc::clone(&shop), Arc::clone(&venue)].into_iter().collect();
+
+        assert_eq!(
+            serde_json::to_value(source.resolve_all(&typings).unwrap()).unwrap(),
+            json!(["https://example.org/a.jsonld", "https://example.org/b.jsonld"])
+        );
+        assert_eq!(*source.resolve_all(&Typings::of(venue)).unwrap(), remote("https://example.org/b.jsonld"));
+    }
+
+    #[test]
+    fn typings_sharing_one_context_borrow_it_and_typings_with_none_add_nothing() {
+        let context = remote("https://example.org/ctx.jsonld");
+        let (shop, venue, custom) = (typing("Shop", &[]), typing("Venue", &[]), typing("Custom", &[]));
+        let source = per_typing(&[(&shop, &context), (&venue, &context)]);
+
+        let shared: Typings = [Arc::clone(&shop), venue].into_iter().collect();
+        assert!(matches!(source.resolve_all(&shared), Some(Cow::Borrowed(borrowed)) if *borrowed == context));
+        let partly: Typings = [custom, shop].into_iter().collect();
+        assert!(matches!(source.resolve_all(&partly), Some(Cow::Borrowed(borrowed)) if *borrowed == context));
+        assert_eq!(source.resolve_all(&Typings::of(typing("Custom", &[]))), None);
+    }
+
+    #[test]
+    fn joining_contexts_applies_each_entry_once_at_its_first_place() {
+        let (a, b, c) = (
+            NgsiLdContextEntry::Remote(url("https://example.org/a.jsonld")),
+            NgsiLdContextEntry::Remote(url("https://example.org/b.jsonld")),
+            NgsiLdContextEntry::Remote(url("https://example.org/c.jsonld")),
+        );
+        let first = NgsiLdContext::List(vec![a.clone(), b.clone()]);
+        let second = NgsiLdContext::List(vec![b.clone(), c.clone()]);
+        let within = NgsiLdContext::Single(a.clone());
+
+        assert_eq!(
+            NgsiLdContext::joined([&first, &second]).unwrap().into_owned(),
+            NgsiLdContext::List(vec![a, b, c])
+        );
+        assert!(matches!(NgsiLdContext::joined([&first, &within]), Some(Cow::Borrowed(borrowed)) if *borrowed == first));
+        assert_eq!(NgsiLdContext::joined([]), None);
     }
 
     #[test]

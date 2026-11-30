@@ -3,6 +3,7 @@ use crate::{
     pipeline_stage::PipelineStage,
     stages::{
         discarded_observation_report::report_discarded_observations,
+        joined_types_report::report_types_joins,
         merged_records_report::report_merged_records,
         stage_env::StageEnv,
         unreadable_observation_report::report_unreadable_observations,
@@ -136,9 +137,16 @@ pub(crate) fn spawn_assembler_thread(
                 let _ = tx.send(Signal::Error(PipelineError::from(error)));
             }
         }
-        let AssemblyLosses { merged, discarded, unreadable } = losses;
-        let warnings =
-            report_merged_records(reporter, merged) + report_discarded_observations(reporter, discarded) + report_unreadable_observations(reporter, unreadable);
+        let AssemblyLosses {
+            merged,
+            discarded,
+            unreadable,
+            joined,
+        } = losses;
+        let warnings = report_merged_records(reporter, merged)
+            + report_discarded_observations(reporter, discarded)
+            + report_unreadable_observations(reporter, unreadable)
+            + report_types_joins(reporter, joined);
         if warnings > 0 {
             stage.warn_inc_by(warnings);
             run_telemetry.add_warnings(warnings);

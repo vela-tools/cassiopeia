@@ -25,6 +25,17 @@ impl EntityTypes {
     pub fn first(&self) -> &TypeName {
         self.0.first()
     }
+
+    /// Adds each type of `other` not held yet, after the types held, in `other`'s order: the types of
+    /// one entity that several declarations give (ETSI GS CIM 009 v1.9.1 clause 4.16).
+    pub fn join(&mut self, other: &EntityTypes) {
+        for type_name in &other.0 {
+            if !self.0.contains(type_name) {
+                // The list owns each type it gains, which `other` keeps for its own entities.
+                self.0.push(type_name.clone());
+            }
+        }
+    }
 }
 
 // Manual because one name is one type, which no derive builds into a non-empty list.
@@ -73,6 +84,14 @@ mod tests {
     fn the_types_display_joined_in_order() {
         assert_eq!(types(&["Building", "Venue"]).to_string(), "Building, Venue");
         assert_eq!(types(&["Building"]).to_string(), "Building");
+    }
+
+    #[test]
+    fn joining_adds_the_types_not_held_yet_in_order() {
+        let mut joined = types(&["Building", "Shop"]);
+        joined.join(&types(&["Shop", "PointOfInterest"]));
+
+        assert_eq!(joined, types(&["Building", "Shop", "PointOfInterest"]));
     }
 
     #[test]

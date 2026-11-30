@@ -1,5 +1,4 @@
 use crate::{
-    data_models::DataModels,
     entity::{
         NgsiLdEntity,
         attribute::{Attributes, NgsiLdAttribute, NgsiLdAttributeWrapper},
@@ -9,6 +8,7 @@ use crate::{
         ngsi_ld_uri::NgsiLdUri,
         scope::NgsiLdScope,
     },
+    typings::Typings,
 };
 use chrono::{DateTime, Utc};
 use foldhash::fast::RandomState;
@@ -41,15 +41,16 @@ type AggregatedAttributes = IndexMap<NameBuf, AggregatedAttribute, RandomState>;
 /// Each observation reaches [`push`](TemporalAggregate::push) as its own [`NgsiLdEntity`] carrying
 /// one `observedAt`-stamped instance per temporal attribute. [`finish`](TemporalAggregate::finish)
 /// emits one entity whose every temporal attribute is a time-ordered array of those instances: the
-/// same wire shape a normalized or concise `EntityTemporal` takes. The `@context`, `id`, `type`,
-/// `scope`, and `expiresAt` are taken from the first observation, and so are the data models the
-/// entity follows.
+/// same wire shape a normalized or concise `EntityTemporal` takes. The `@context`, `id`, `scope`, and
+/// `expiresAt` are taken from the first observation. Observations of one id are of one entity, so the
+/// folded entity is of every type they carry (ETSI GS CIM 009 v1.9.1 clause 4.16), in the order they
+/// first carry it, and keeps the typing of every entity template that gave one.
 pub struct TemporalAggregate {
     /// The `@context` of the first observation, carried onto the folded entity.
     context: Option<NgsiLdContext>,
     /// The shared base id every observation resolves to.
     id: NgsiLdUri,
-    /// The entity type or types of the first observation.
+    /// The entity types every observation so far carries, each once, in the order first carried.
     entity_type: EntityTypes,
     /// The scopes of the first observation. The entity store merges every fragment's scopes per id
     /// before assembly, so every observation of one id carries the same set.
@@ -60,9 +61,8 @@ pub struct TemporalAggregate {
     expires_at: Option<DateTime<Utc>>,
     /// The accumulating attribute occurrences, in first-seen order.
     attributes: AggregatedAttributes,
-    /// The data models of the first observation. Every observation of one id comes from one entity
-    /// template, so every one follows the same models.
-    data_models: DataModels,
+    /// The typings of the entity templates every observation so far came from, each once.
+    typings: Typings,
 }
 
 impl TemporalAggregate {
@@ -76,7 +76,7 @@ impl TemporalAggregate {
             scope,
             expires_at,
             attributes,
-            data_models,
+            typings,
         } = entity;
         let mut aggregate = TemporalAggregate {
             context,
@@ -85,7 +85,7 @@ impl TemporalAggregate {
             scope,
             expires_at,
             attributes: AggregatedAttributes::default(),
-            data_models,
+            typings,
         };
         aggregate.merge_attributes(attributes);
         aggregate
@@ -102,9 +102,12 @@ impl TemporalAggregate {
 
     /// Merges a further observation of the same id into the aggregate.
     ///
-    /// Only the observation's attribute instances are taken; its `@context`, id, type, scope, expiry
-    /// and data models are ignored, since those come from the first observation.
+    /// The observation's attribute instances are taken, and its types and typings join the
+    /// aggregate's; its `@context`, id, scope and expiry are ignored, since those come from the first
+    /// observation.
     pub fn push(&mut self, entity: NgsiLdEntity) {
+        self.entity_type.join(&entity.entity_type);
+        self.typings.join(entity.typings);
         self.merge_attributes(entity.attributes);
     }
 
@@ -138,7 +141,7 @@ impl TemporalAggregate {
             scope: self.scope,
             expires_at: self.expires_at,
             attributes,
-            data_models: self.data_models,
+            typings: self.typings,
         }
     }
 
@@ -197,12 +200,16 @@ mod tests {
         entity::{
             NgsiLdEntity,
             attribute::{NgsiLdAttribute, NgsiLdAttributeWrapper, geo_property::NgsiLdGeoProperty, property::NgsiLdProperty},
+            entity_types::EntityTypes,
             name::NameBuf,
             ngsi_ld_uri::NgsiLdUri,
             representation::NgsiLdSerializable,
             temporal_aggregate::TemporalAggregate,
+            type_name::TypeName,
         },
         qualified_data_model::QualifiedDataModel,
+        typing::Typing,
+        typings::Typings,
         value::types::Value,
     };
     use cassiopeia_common::representation::NgsiLdRepresentation;
@@ -210,7 +217,7 @@ mod tests {
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::str::FromStr;
+    use std::{str::FromStr, sync::Arc};
     use vec1::vec1;
 
     fn storm_id() -> NgsiLdUri {
@@ -233,21 +240,66 @@ mod tests {
         entity
     }
 
-    /// The data model `model` alone.
-    fn following(model: &str) -> DataModels {
-        DataModels::from(vec1![QualifiedDataModel::from_str(model).unwrap()])
+    /// The typing of a template of `entity_type` following the data model `model` alone.
+    fn following(entity_type: &str, model: &str) -> Typings {
+        Typings::of(Arc::new(Typing::new(
+            NameBuf::new(entity_type).unwrap().into(),
+            DataModels::from(vec1![QualifiedDataModel::from_str(model).unwrap()]),
+        )))
+    }
+
+    /// `observation` as an entity template of `entity_type` following `model` gives it.
+    fn typed(mut observation: NgsiLdEntity, entity_type: &str, model: &str) -> NgsiLdEntity {
+        observation.entity_type = NameBuf::new(entity_type).unwrap().into();
+        observation.typings = following(entity_type, model);
+        observation
     }
 
     #[test]
-    fn the_folded_entity_follows_the_data_models_of_the_first_observation() {
-        let mut first = wind_observation(50.0, "2005-08-25T18:00:00Z");
-        first.data_models = following("dataModel.Weather/TropicalCyclone");
-        let mut later = wind_observation(45.0, "2005-08-25T12:00:00Z");
-        later.data_models = following("dataModel.Other/TropicalCyclone");
+    fn the_folded_entity_follows_the_data_models_of_every_observation_in_order() {
+        let first = typed(
+            wind_observation(50.0, "2005-08-25T18:00:00Z"),
+            "TropicalCyclone",
+            "dataModel.Weather/TropicalCyclone",
+        );
+        let later = typed(
+            wind_observation(45.0, "2005-08-25T12:00:00Z"),
+            "TropicalCyclone",
+            "dataModel.Other/TropicalCyclone",
+        );
+        let again = typed(
+            wind_observation(40.0, "2005-08-25T06:00:00Z"),
+            "TropicalCyclone",
+            "dataModel.Weather/TropicalCyclone",
+        );
         let mut aggregate = TemporalAggregate::new(first);
         aggregate.push(later);
+        aggregate.push(again);
 
-        assert_eq!(aggregate.finish().data_models, following("dataModel.Weather/TropicalCyclone"));
+        let mut expected = following("TropicalCyclone", "dataModel.Weather/TropicalCyclone");
+        expected.join(following("TropicalCyclone", "dataModel.Other/TropicalCyclone"));
+        let folded = aggregate.finish();
+        assert_eq!(folded.typings, expected);
+        assert_eq!(folded.entity_type.to_string(), "TropicalCyclone");
+    }
+
+    #[test]
+    fn observations_of_one_id_from_templates_of_different_types_fold_into_an_entity_of_every_type() {
+        let storm = typed(
+            wind_observation(50.0, "2005-08-25T18:00:00Z"),
+            "TropicalCyclone",
+            "dataModel.Weather/TropicalCyclone",
+        );
+        let hazard = typed(wind_observation(45.0, "2005-08-25T12:00:00Z"), "Hazard", "dataModel.Alert/Hazard");
+        let mut aggregate = TemporalAggregate::new(storm);
+        aggregate.push(hazard);
+
+        let folded = aggregate.finish();
+        assert_eq!(
+            folded.entity_type,
+            EntityTypes::from(vec1![TypeName::new("TropicalCyclone").unwrap(), TypeName::new("Hazard").unwrap()])
+        );
+        assert!(folded.typings.are_joined());
     }
 
     #[test]

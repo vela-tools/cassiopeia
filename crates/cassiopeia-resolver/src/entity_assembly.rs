@@ -19,6 +19,7 @@ use crate::{
     mapping_registry::BoundMapping,
     record_merge::RecordMerge,
     registered_mappings::RegisteredMappings,
+    types_join::TypesJoin,
 };
 use cassiopeia_ir::{
     assembled_entity::{AssembledEntity, AssembledFragment, AssembledFragments},
@@ -203,6 +204,9 @@ impl FragmentResolver {
             }),
         );
 
+        // Every unit of the id is of every typing its templates declare, whichever store holds it.
+        let joined = TypesJoin::among(base_id, resolved.iter().map(|(_, bound, _)| bound.template().as_ref()));
+
         // Taken before the fragments move into their emit-units: the store counted each discard on
         // the slot of the mapping that discarded it.
         let mut discarded = DiscardedRecords::new();
@@ -270,6 +274,7 @@ impl FragmentResolver {
         Ok(IdAssembly {
             units: entities,
             merge,
+            joined,
             discarded,
         })
     }
@@ -320,9 +325,17 @@ impl EntitySource for FragmentResolver {
 
             'chunk: for (base_id, result) in chunk.iter().zip(assembled) {
                 match result {
-                    Ok(IdAssembly { units, merge, discarded }) => {
+                    Ok(IdAssembly {
+                        units,
+                        merge,
+                        joined,
+                        discarded,
+                    }) => {
                         if let Some(merge) = merge {
                             losses.merged.record(merge);
+                        }
+                        if let Some(joined) = joined {
+                            losses.joined.record(joined);
                         }
                         for MappingDiscards {
                             mapping_id,

@@ -24,6 +24,7 @@ pub mod request_shape;
 pub mod response_verdict;
 pub mod sender;
 pub mod serialize;
+pub(crate) mod spooled_entity;
 pub mod tenant_header;
 pub mod tuning;
 

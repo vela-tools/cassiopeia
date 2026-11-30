@@ -20,7 +20,10 @@ use crate::{
     template_location::TemplateLocation,
     template_site::TemplateSite,
 };
-use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, scope::ScopeBuf};
+use cassiopeia_ngsi_ld::{
+    entity::{attribute_path::AttributePath, scope::ScopeBuf},
+    typing::Typing,
+};
 use std::{path::Path, sync::Arc};
 
 /// One entity template compiled, and what its declaring relationship reads on its behalf, which
@@ -111,8 +114,7 @@ pub(crate) fn compile_entity(
             // document; the models are shared, so theirs is a reference count bump.
             .label(label.clone())
             .id(id)
-            .entity_type(template.entity_type().clone())
-            .data_models(template.data_models().clone())
+            .typing(Arc::new(Typing::new(template.entity_type().clone(), template.data_models().clone())))
             .scope(scope)
             .expires_at(expires_at)
             .each(each)
