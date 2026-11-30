@@ -67,7 +67,8 @@ impl Extractor for EntityExtractor {
         } = assembled.into_parts();
         let mut values = AttributeValues::default();
         let mut metadata = EntityMetadata::default();
-        let templates: EntityTemplates = fragments.iter().map(|fragment| Arc::clone(fragment.template())).collect();
+        let mut templates = EntityTemplates::new(Arc::clone(fragments.first().template()));
+        templates.extend(fragments.iter().skip(1).map(|fragment| Arc::clone(fragment.template())));
         // What a loss names the entity a fragment's attributes belong to by, one per fragment.
         let sites: TemplateSites = fragments
             .iter()
@@ -200,7 +201,7 @@ mod tests {
     use cassiopeia_common::parallelism::Parallelism;
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use cassiopeia_ir::{
-        assembled_entity::{AssembledEntity, AssembledFragment},
+        assembled_entity::{AssembledEntity, AssembledFragment, AssembledFragments},
         attribute_content::AttributeContent,
         dataset_id_value::DatasetIdValue,
         entity::Entity,
@@ -254,7 +255,6 @@ mod tests {
 
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value as JsonValue, json};
-    use smallvec::smallvec;
     use std::{path::Path, sync::Arc};
     use vec1::Vec1;
 
@@ -383,7 +383,7 @@ mod tests {
             None,
             None,
             EntityRelationships::default(),
-            smallvec![fragment],
+            AssembledFragments::new(fragment),
         );
         let dropped = DroppedAttributes::new();
 
@@ -1962,13 +1962,13 @@ mod tests {
             None,
             EntityRelationships::default(),
             // The fragment owns its record, while the test keeps the source to compare with.
-            smallvec![AssembledFragment::new(
+            AssembledFragments::new(AssembledFragment::new(
                 record.clone().into(),
                 RecordBindings::none(),
                 None,
                 mapping,
-                RunVariables::new(variables)
-            )],
+                RunVariables::new(variables),
+            )),
         );
 
         let (result, _) = EntityExtractor::new(resolver)

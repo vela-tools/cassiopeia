@@ -1,4 +1,7 @@
-use crate::attribute::{resolution_context::ResolutionContext, resolution_error::Result, timestamp_filing::TimestampFiling, value_resolution::bind_refusal};
+use crate::{
+    attribute::{resolution_context::ResolutionContext, resolution_error::Result, timestamp_filing::TimestampFiling, value_resolution::bind_refusal},
+    value_loss::ValueLoss,
+};
 use cassiopeia_mapping::{
     conversion::value_reading::IdentifierReading,
     document::{template_form::Compiled, vocab_template::VocabTemplate},
@@ -44,7 +47,7 @@ pub(crate) fn read_vocab(
             Err(UriFailure::NotText { shape, .. }) => {
                 ctx.dropped
                     .unusable_values
-                    .record(ctx.path_of(name), RequiredValue::UriText, &shape.to_string());
+                    .record(ctx.path_of(name), ValueLoss::Declaration, RequiredValue::UriText, &shape.to_string());
                 return Ok(None);
             }
             Err(UriFailure::SectionRefused { refusal, .. }) => {
@@ -57,7 +60,7 @@ pub(crate) fn read_vocab(
             match read_vocab_value(&text, reading) {
                 Ok(value) => values.push(value),
                 Err(required) => {
-                    ctx.dropped.unusable_values.record(ctx.path_of(name), required, &text);
+                    ctx.dropped.unusable_values.record(ctx.path_of(name), ValueLoss::Declaration, required, &text);
                     return Ok(None);
                 }
             }

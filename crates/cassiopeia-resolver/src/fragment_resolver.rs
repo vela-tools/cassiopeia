@@ -1,4 +1,5 @@
 use crate::{
+    edge_repeats::EdgeRepeats,
     entity_store::{
         observations::{Observations, RecordRanking},
         record_timestamp::RecordTimestamp,
@@ -134,7 +135,7 @@ impl FragmentResolver {
     }
 
     /// Builds the parent-child edges the fragment at `position` records, keyed on base identifiers, in the
-    /// order its record names their targets.
+    /// order its record names their targets, keeping the repeats `repeats` says.
     ///
     /// A temporal mapping re-declares its static relationships on every observation, so an identical
     /// edge from a temporal mapping is written only when no fragment earlier in the source has given
@@ -143,7 +144,13 @@ impl FragmentResolver {
     /// the store reads the target back at its earliest place, and the fragment that first gives an
     /// edge writes each of its own repeats, which the store keeps. A non-temporal mapping writes every
     /// edge, and the store leaves out a target an earlier fragment gave.
-    pub(crate) fn build_edges(&self, base_id: &NgsiLdUri, objects: Vec<RelationshipObject>, temporal: bool, position: SourcePosition) -> Vec<RelationshipEdge> {
+    pub(crate) fn build_edges(
+        &self,
+        base_id: &NgsiLdUri,
+        objects: Vec<RelationshipObject>,
+        repeats: EdgeRepeats,
+        position: SourcePosition,
+    ) -> Vec<RelationshipEdge> {
         let mut edges = Vec::with_capacity(objects.len());
         for object in objects {
             // The store key is the relationship key's text form: a bare name for a top-level
@@ -157,10 +164,13 @@ impl FragmentResolver {
                 child: object.into_object(),
             };
 
-            if temporal && !self.is_earliest_repeat(&edge, position) {
-                continue;
+            let written = match repeats {
+                EdgeRepeats::Written => true,
+                EdgeRepeats::EarliestOnly => self.is_earliest_repeat(&edge, position),
+            };
+            if written {
+                edges.push(edge);
             }
-            edges.push(edge);
         }
         edges
     }
@@ -315,6 +325,7 @@ impl FragmentSink for FragmentResolver {
 #[cfg(test)]
 mod tests {
     use crate::{
+        edge_repeats::EdgeRepeats,
         entity_source::EntitySource,
         entity_store::{
             dashmap_latest_store::DashMapLatestEntityStore,
@@ -618,7 +629,7 @@ mod tests {
             ),
         ];
 
-        let edges = resolver.build_edges(&station, objects, false, SourcePosition::first_of(0));
+        let edges = resolver.build_edges(&station, objects, EdgeRepeats::Written, SourcePosition::first_of(0));
 
         assert_eq!(
             edges
@@ -643,14 +654,18 @@ mod tests {
         let first = SourcePosition::first_of(0);
 
         // Each call takes the fragment's objects, so every one is handed its own copy.
-        let edges_at = |record: usize| resolver.build_edges(&station, site.clone(), true, first.advanced(record)).len();
+        let edges_at = |record: usize| {
+            resolver
+                .build_edges(&station, site.clone(), EdgeRepeats::EarliestOnly, first.advanced(record))
+                .len()
+        };
 
         assert_eq!(
             [edges_at(5), edges_at(7), edges_at(2), edges_at(3), edges_at(0), edges_at(2)],
             [1, 0, 1, 0, 1, 0]
         );
         // A mapping without `observedAt` writes every repeat, and the store collapses them.
-        assert_eq!(resolver.build_edges(&station, site, false, first.advanced(9)).len(), 1);
+        assert_eq!(resolver.build_edges(&station, site, EdgeRepeats::Written, first.advanced(9)).len(), 1);
     }
 
     #[test]

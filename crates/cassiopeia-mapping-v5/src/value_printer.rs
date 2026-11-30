@@ -7,6 +7,8 @@ use cassiopeia_mapping::{
     conversion::value_reading::IdentifierReading,
     document::{
         language_property_declaration::LanguageValue,
+        member_name::MemberName,
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
         vocab_property_declaration::VocabPropertyValue,
@@ -15,6 +17,7 @@ use cassiopeia_mapping::{
     refusal::declaration_path::DeclarationPath,
     template::uri::uri_template::UriForm,
 };
+use indexmap::IndexMap;
 use serde_json::{Map, Value as JsonValue};
 
 /// The text of the value declaration at `path`, the inverse of reading one: a template as its text,
@@ -32,20 +35,47 @@ pub(crate) fn print_value(path: &DeclarationPath, value: &ValueDeclaration<Writt
         ValueDeclaration::Literal(JsonValue::Null | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_)) => {
             Err(PrintError::new(path.clone(), UnprintableConstruct::Literal))
         }
-        ValueDeclaration::Object(members) => members
-            .iter()
-            .map(|(member, value)| Ok((member.to_string(), print_value(&path.key(member.as_str()), value)?)))
-            .collect::<Result<Map<String, JsonValue>, PrintError>>()
-            .map(JsonValue::Object),
-        ValueDeclaration::Array(items) => items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| print_value(&path.element(index), item))
-            .collect::<Result<Vec<JsonValue>, PrintError>>()
-            .map(JsonValue::Array),
+        ValueDeclaration::Object(members) => print_members(path, members),
+        ValueDeclaration::Array(items) => print_items(path, items),
         ValueDeclaration::Parts(_) => Err(PrintError::new(path.clone(), UnprintableConstruct::Parts)),
         ValueDeclaration::Members(_) => Err(PrintError::new(path.clone(), UnprintableConstruct::Members)),
     }
+}
+
+/// The text of one member or item of a structure at `path`, as [`print_value`] prints a value.
+///
+/// # Errors
+/// Returns [`PrintError`] for a literal of text, null or a structure.
+fn print_structured(path: &DeclarationPath, value: &StructuredValue<Written>) -> Result<JsonValue, PrintError> {
+    match value {
+        StructuredValue::Template(template) => Ok(JsonValue::String(template.as_str().to_owned())),
+        // The printed text owns its values, apart from the document it is printed from.
+        StructuredValue::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_))) => Ok(literal.clone()),
+        StructuredValue::Literal(JsonValue::Null | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_)) => {
+            Err(PrintError::new(path.clone(), UnprintableConstruct::Literal))
+        }
+        StructuredValue::Object(members) => print_members(path, members),
+        StructuredValue::Array(items) => print_items(path, items),
+    }
+}
+
+/// The object of the members of a structure at `path`.
+fn print_members(path: &DeclarationPath, members: &IndexMap<MemberName, StructuredValue<Written>>) -> Result<JsonValue, PrintError> {
+    members
+        .iter()
+        .map(|(member, value)| Ok((member.to_string(), print_structured(&path.key(member.as_str()), value)?)))
+        .collect::<Result<Map<String, JsonValue>, PrintError>>()
+        .map(JsonValue::Object)
+}
+
+/// The array of the items of a structure at `path`.
+fn print_items(path: &DeclarationPath, items: &[StructuredValue<Written>]) -> Result<JsonValue, PrintError> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| print_structured(&path.element(index), item))
+        .collect::<Result<Vec<JsonValue>, PrintError>>()
+        .map(JsonValue::Array)
 }
 
 /// The text of the `languageMap` at `path`: one template for the whole map, or an object of
@@ -76,12 +106,8 @@ fn print_language_entry(path: &DeclarationPath, entry: &ValueDeclaration<Written
         ValueDeclaration::Array(items) => items
             .iter()
             .map(|item| match item {
-                ValueDeclaration::Template(template) => Ok(JsonValue::String(template.as_str().to_owned())),
-                ValueDeclaration::Literal(_)
-                | ValueDeclaration::Object(_)
-                | ValueDeclaration::Array(_)
-                | ValueDeclaration::Parts(_)
-                | ValueDeclaration::Members(_) => Err(refused()),
+                StructuredValue::Template(template) => Ok(JsonValue::String(template.as_str().to_owned())),
+                StructuredValue::Literal(_) | StructuredValue::Object(_) | StructuredValue::Array(_) => Err(refused()),
             })
             .collect::<Result<Vec<JsonValue>, PrintError>>()
             .map(JsonValue::Array),

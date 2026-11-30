@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+use cassiopeia_uri_template::number_text::number_text;
 use serde_json::{Map, Value as JsonValue};
 use std::{borrow::Cow, sync::Arc};
 use tera::{Context, Tera};
@@ -65,6 +66,23 @@ impl TemplateResolver {
                 .map_or(JsonValue::Null, JsonValue::String)),
             CompiledTemplate::Expression(template) => self.evaluate(template, input, omitted),
             CompiledTemplate::Complex(template) => Ok(JsonValue::String(self.render(template, input, omitted)?)),
+        }
+    }
+
+    /// Resolves one compiled template as [`resolve`](Self::resolve) does, or `None` when it is a plain
+    /// reference to a field the input does not have, so a field the input holds as `null` is told
+    /// apart from one it lacks. Every other template is judged by the value it gives alone.
+    ///
+    /// # Errors
+    /// Returns the errors of [`resolve`](Self::resolve).
+    pub fn resolve_held(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<Option<JsonValue>> {
+        match compiled {
+            CompiledTemplate::Simple { reference, origin } => {
+                counted_on_success(omitted, |read| Ok(reference.value(input, read)?.map(Cow::into_owned))).map_err(|refusal| origin.unreadable(refusal))
+            }
+            CompiledTemplate::Static(_) | CompiledTemplate::Composite { .. } | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
+                self.resolve(compiled, input, omitted).map(Some)
+            }
         }
     }
 
@@ -372,12 +390,14 @@ fn append_value(out: &mut String, value: &JsonValue) {
     out.push_str(&printed_text(value));
 }
 
-/// The text a value is printed as where a template joins it into text: a string as itself, and any
-/// other value as its compact JSON text.
+/// The text a value is printed as where a template joins it into text: a string as itself, a number
+/// as the template engine writes it (see [`number_text`]), and any other value as its compact JSON
+/// text.
 pub(crate) fn printed_text(value: &JsonValue) -> Cow<'_, str> {
     match value {
         JsonValue::String(text) => Cow::Borrowed(text),
-        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_)) => Cow::Owned(other.to_string()),
+        JsonValue::Number(number) => Cow::Owned(number_text(number)),
+        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Array(_) | JsonValue::Object(_)) => Cow::Owned(other.to_string()),
     }
 }
 
@@ -807,6 +827,30 @@ mod tests {
     }
 
     #[test]
+    fn a_held_plain_reference_tells_a_null_field_from_a_missing_one_and_any_other_template_gives_its_value() {
+        let mut runner = TemplateRunner::new();
+        let location = TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::Scope);
+        let plain = runner
+            .compile(&TemplateSource::new("{{ t }}"), &location, TemplateNamespaces::Entities)
+            .unwrap();
+        let text = runner
+            .compile(&TemplateSource::new("T-{{ t }}"), &location, TemplateNamespaces::Entities)
+            .unwrap();
+        let resolver = runner.resolver();
+        let variables = RunVariables::none();
+        let held = |template: &CompiledTemplate, record: &JsonValue| {
+            resolver
+                .resolve_held(template, TemplateInput::new(record, &variables), &mut OmittedNulls::default())
+                .unwrap()
+        };
+
+        assert_eq!(held(&plain, &json!({"t": null})), Some(JsonValue::Null));
+        assert_eq!(held(&plain, &json!({})), None);
+        assert_eq!(held(&plain, &json!({"t": 7})), Some(json!(7)));
+        assert_eq!(held(&text, &json!({})), Some(JsonValue::Null));
+    }
+
+    #[test]
     fn resolve_joined_concatenates_and_stringifies_numbers() {
         let resolver = TemplateRunner::new().resolver();
         let templates = vec![CompiledTemplate::Static("Airport-".to_string()), simple("id")];
@@ -1054,6 +1098,8 @@ mod tests {
     fn a_value_prints_as_its_text_or_its_compact_json() {
         assert_eq!(printed_text(&json!("E 7/W")), "E 7/W");
         assert_eq!(printed_text(&json!(1.5)), "1.5");
+        assert_eq!(printed_text(&json!(1e16)), "1e16");
+        assert_eq!(printed_text(&json!(3.0)), "3.0");
         assert_eq!(printed_text(&json!(["a", "b"])), r#"["a","b"]"#);
         assert_eq!(printed_text(&json!(null)), "null");
     }

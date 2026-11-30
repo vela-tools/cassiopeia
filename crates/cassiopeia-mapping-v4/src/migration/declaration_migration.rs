@@ -284,7 +284,7 @@ impl EntityMigration<'_> {
                     .and_then(|unit_code| self.unit_code(&path.key("unitCode"), unit_code));
                 let qualifiers = self.qualifiers(path, property.qualifiers());
                 Some(Head::Property(
-                    PropertyValue::new(value, reading, lowered.geometry()),
+                    PropertyValue::new(value.into(), reading, lowered.geometry()),
                     value_type,
                     unit_code,
                     qualifiers,
@@ -297,7 +297,7 @@ impl EntityMigration<'_> {
                 };
                 let qualifiers = self.qualifiers(path, geo.qualifiers());
                 Some(Head::GeoProperty(
-                    GeoPropertyValue::new(value, lowered.target(), lowered.geometry(), CoordinateReading::FromText),
+                    GeoPropertyValue::new(value.into(), lowered.target(), lowered.geometry(), CoordinateReading::FromText),
                     self.held_value_type(path, geo.value_type().as_ref()),
                     qualifiers,
                 ))
@@ -332,7 +332,7 @@ impl EntityMigration<'_> {
                 let (reading, value_type) = self.list_reading(path, lowered.reading(), list.value_type().as_ref());
                 let qualifiers = self.qualifiers(path, list.qualifiers());
                 Some(Head::ListProperty(
-                    ListPropertyValue::new(value, reading, lowered.geometry()),
+                    ListPropertyValue::new(value.into(), reading, lowered.geometry()),
                     value_type,
                     qualifiers,
                 ))
@@ -344,7 +344,7 @@ impl EntityMigration<'_> {
                 };
                 let qualifiers = self.qualifiers(path, json.qualifiers());
                 Some(Head::JsonProperty(
-                    JsonPropertyValue::new(value, lowered.reading()),
+                    JsonPropertyValue::new(value.into(), lowered.reading()),
                     self.held_value_type(path, json.value_type().as_ref()),
                     qualifiers,
                 ))

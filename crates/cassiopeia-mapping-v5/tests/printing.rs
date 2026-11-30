@@ -147,8 +147,11 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_object_and_an_empty_array_are_printed_as_written() {
-        assert_reprinted(&entity(&["empty: { value: {} }", "none: { value: [] }"]));
+    fn an_empty_object_and_an_empty_array_of_a_json_payload_are_printed_as_written() {
+        assert_reprinted(&entity(&[
+            r#"empty: { type: "JsonProperty", json: {} }"#,
+            r#"none: { type: "JsonProperty", json: [] }"#,
+        ]));
     }
 
     #[test]

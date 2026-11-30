@@ -1,6 +1,6 @@
 use crate::{
     reading::value_refusal::ValueRefusal,
-    template::{TemplateSource, error::TemplateError, filter::direct_filter::DirectFilter},
+    template::{TemplateSource, error::TemplateError, filter::direct_filter::DirectFilter, template_origin::TemplateOrigin},
 };
 use cassiopeia_ngsi_ld::entity::invalid_uri::InvalidUri;
 use cassiopeia_uri_template::non_text_shape::NonTextShape;
@@ -25,10 +25,18 @@ pub enum UriFailure {
     },
 
     /// The filter of a section refuses the text the section joined.
+    ///
+    /// The section is a template of its own, so where the refusal costs what a template's failure
+    /// costs it is reported as the failure of the section's template (see
+    /// [`TemplateOrigin::unreadable`]).
     #[error("The `{filter}` section of a URI template cannot read the text it joined")]
     SectionRefused {
         /// The section's filter.
         filter: DirectFilter,
+        /// The section as the mapping document wrote it, and where it is declared, boxed so this
+        /// variant does not enlarge every `Result` carrying the failure past the large-error
+        /// threshold.
+        origin: Box<TemplateOrigin>,
         /// Why it refused the text.
         #[source]
         refusal: ValueRefusal,

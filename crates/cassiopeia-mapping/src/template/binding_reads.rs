@@ -89,9 +89,11 @@ impl ItemMember {
 /// the item they read through `item`.
 ///
 /// The entity's `id`, `each`, `scope` and `expiresAt`, and the objects of its relationships, are
-/// rendered while the record is expanded, so what they read never travels with the record; every
-/// other template, such as an attribute's value or a qualifier, is resolved after the entity's
-/// records are merged, against what each record bound.
+/// rendered while the record is expanded, so what they read never travels with the record, but for
+/// the object of a `Relationship` of one object: records that give one entity keep the first such
+/// object, so what it reads travels with each record for a disagreement between them to be found.
+/// Every other template, such as an attribute's value or a qualifier, is resolved after the
+/// entity's records are merged, against what each record bound.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindingReads {
     /// The labels read through `ids`.

@@ -40,7 +40,9 @@ impl EntityMigration<'_> {
             LanguageValue::Whole(ValueDeclaration::Template(template)) => {
                 Some(LanguageValue::Whole(ValueDeclaration::Template(self.templates.value(template))))
             }
-            LanguageValue::Whole(ValueDeclaration::Parts(parts)) => self.parts(path, parts, PartsMerge::Joined).map(LanguageValue::Whole),
+            LanguageValue::Whole(ValueDeclaration::Parts(parts)) => self
+                .parts(path, parts, PartsMerge::Joined)
+                .map(|value| LanguageValue::Whole(ValueDeclaration::from(value))),
             LanguageValue::Whole(ValueDeclaration::Members(members)) => self.language_members(path, members),
             LanguageValue::Whole(ValueDeclaration::Literal(_) | ValueDeclaration::Object(_) | ValueDeclaration::Array(_)) => {
                 self.log.changed(path, LANGUAGE_SHAPE_CAUSE.to_owned());
@@ -67,7 +69,7 @@ impl EntityMigration<'_> {
                 JsonValue::String(text) => text.to_owned(),
                 JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_) => literal.to_string(),
             }))),
-            ValueDeclaration::Parts(parts) => self.parts(path, parts, PartsMerge::Joined),
+            ValueDeclaration::Parts(parts) => self.parts(path, parts, PartsMerge::Joined).map(ValueDeclaration::from),
             ValueDeclaration::Members(_) | ValueDeclaration::Object(_) | ValueDeclaration::Array(_) => {
                 self.log.changed(path, LANGUAGE_SHAPE_CAUSE.to_owned());
                 None

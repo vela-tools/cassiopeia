@@ -190,7 +190,7 @@ mod tests {
     /// What checking the value types of `attributes` against the `@context` `contexts` give finds.
     fn value_types_under(attributes: &str, contexts: &ContextSource) -> Result<(), MappingError> {
         let expander = ValueTypeExpander::new(&UserAgent::from("test".to_owned())).unwrap();
-        check_value_types(&compiled(&sensor(attributes)).unwrap(), &expander, contexts)
+        check_value_types(&compiled(&sensor(attributes)).unwrap(), Path::new("sensor.json5"), &expander, contexts)
     }
 
     /// What checking the value types of `attributes` against the core `@context` finds.
@@ -203,7 +203,7 @@ mod tests {
         assert!(value_types(r#"{ label: { type: "LanguageProperty", source: "{{ l }}", valueType: "langString" } }"#).is_ok());
         assert!(matches!(
             value_types(r#"{ label: { type: "LanguageProperty", source: "{{ l }}", valueType: "String" } }"#),
-            Err(MappingError::LanguagePropertyValueType { attribute, .. }) if attribute.to_string() == "label"
+            Err(MappingError::LanguagePropertyValueType { attribute, .. }) if attribute.attribute.to_string() == "label"
         ));
     }
 
@@ -213,11 +213,11 @@ mod tests {
 
         assert!(matches!(
             &error,
-            MappingError::ValueTypeContradictsTransformation { attribute, implied: TemporalValueType::DateTime, .. } if attribute.to_string() == "due"
+            MappingError::ValueTypeContradictsTransformation { attribute, implied: TemporalValueType::DateTime, .. } if attribute.attribute.to_string() == "due"
         ));
         assert_eq!(
             error.to_string(),
-            r#"Attribute `due` declares `valueType: "Date"`, but `transformation: "datetime"` produces a `DateTime`; declare `DateTime` or remove the `valueType`"#
+            r#"Attribute `due` in the mapping document at 'sensor.json5' declares `valueType: "Date"`, but `transformation: "datetime"` produces a `DateTime`; declare `DateTime` or remove the `valueType`"#
         );
     }
 
@@ -225,7 +225,7 @@ mod tests {
     fn a_time_value_type_without_a_time_reading_is_refused_naming_the_reading_to_add() {
         let error = value_types(r#"{ reading: { source: "{{ r }}", properties: { takenAt: { source: "{{ t }}", valueType: "DateTime" } } } }"#).unwrap_err();
 
-        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.to_string() == "reading.takenAt"));
+        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.attribute.to_string() == "reading.takenAt"));
         assert!(error.to_string().ends_with(r#"add `transformation: "datetime"`"#), "{error}");
     }
 
@@ -235,7 +235,7 @@ mod tests {
 
         assert!(matches!(
             value_types_under(r#"{ shape: { source: "{{ s }}", valueType: "Anonymous" } }"#, &ContextSource::Static(context)),
-            Err(MappingError::UnexpandableValueType { attribute, .. }) if attribute.to_string() == "shape"
+            Err(MappingError::UnexpandableValueType { attribute, .. }) if attribute.attribute.to_string() == "shape"
         ));
     }
 

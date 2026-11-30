@@ -1,13 +1,16 @@
-use crate::attribute::{
-    conversion::{attribute_conversion::ConversionOutput, source_parts::SourceParts, value_conversion::ValueConversion},
-    declaration_output::DeclarationOutput,
-    declared_value::DeclaredValue,
-    localized_text::LocalizedEntry,
-    resolution_context::ResolutionContext,
-    resolution_error::{ResolutionError, Result},
-    structured_value::{StructureRule, structured},
-    timestamp_filing::TimestampFiling,
-    vocab_resolution::read_vocab,
+use crate::{
+    attribute::{
+        conversion::{attribute_conversion::ConversionOutput, source_parts::SourceParts, value_conversion::ValueConversion},
+        declaration_output::DeclarationOutput,
+        declared_value::DeclaredValue,
+        localized_text::LocalizedEntry,
+        resolution_context::ResolutionContext,
+        resolution_error::{ResolutionError, Result},
+        structured_value::{StructureRule, built_array, built_object},
+        timestamp_filing::TimestampFiling,
+        vocab_resolution::read_vocab,
+    },
+    value_loss::ValueLoss,
 };
 use cassiopeia_geometry::refusal::GeometryRefusal;
 use cassiopeia_ir::{attribute_content::AttributeContent, sited_ref::SitedRef};
@@ -25,7 +28,7 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_ngsi_ld::{
     entity::{
-        attribute::{language_property::LanguageMap, localized_text::LocalizedText, vocab_term::VocabTerm},
+        attribute::{language_key::LanguageKey, language_property::LanguageMap, localized_text::LocalizedText, vocab_term::VocabTerm},
         name::NameBuf,
     },
     value::{json_payload::JsonObject, omitted_nulls::OmittedNulls, types::Value},
@@ -109,9 +112,8 @@ pub(crate) fn read_value(ctx: &ResolutionContext, name: &NameBuf, value: &ValueD
             .resolver
             .resolve_parts(templates, ctx.input, &mut omitted)?
             .map_or_else(SourceParts::new, SourceParts::from_vec),
-        ValueDeclaration::Object(_) | ValueDeclaration::Array(_) => {
-            structured(ctx, value, &mut omitted, rule)?.map_or_else(SourceParts::new, |built| smallvec![built])
-        }
+        ValueDeclaration::Object(members) => built_object(ctx, members, &mut omitted, rule)?.map_or_else(SourceParts::new, |built| smallvec![built]),
+        ValueDeclaration::Array(items) => built_array(ctx, items, &mut omitted, rule)?.map_or_else(SourceParts::new, |built| smallvec![built]),
         ValueDeclaration::Members(members) => assemble(ctx, name, members)?.map_or_else(SourceParts::new, |object| smallvec![JsonValue::Object(object)]),
     };
     Ok(ReadValue { parts, omitted })
@@ -159,7 +161,7 @@ fn read_language_map(
     for (language, entry) in entries {
         let read = read_value(ctx, name, entry, StructureRule::Text)?;
         let text = match reading {
-            LanguageMapReading::Localized => localized(ctx, name, read),
+            LanguageMapReading::Localized => localized(ctx, name, language, read),
             LanguageMapReading::V4 => match convert(ctx, name, ValueConversion::LanguageText, read, TimestampFiling::Value) {
                 Some(AttributeContent::Value(Value::String(text))) if !text.is_empty() => Some(LocalizedText::from(String::from(text))),
                 Some(_) | None => None,
@@ -174,17 +176,21 @@ fn read_language_map(
     Ok(if language_map.is_empty() { None } else { Some(language_map) })
 }
 
-/// The localized text one entry's value holds, or `None` when it holds none, recording a value of
-/// another shape against the declaration `name`.
-fn localized(ctx: &ResolutionContext, name: &NameBuf, read: ReadValue) -> Option<LocalizedText> {
+/// The localized text the entry for `language` holds, or `None` when it holds none, recording a
+/// value of another shape as the loss of that entry of the declaration `name`.
+fn localized(ctx: &ResolutionContext, name: &NameBuf, language: &LanguageKey, read: ReadValue) -> Option<LocalizedText> {
     let value = read.parts.into_iter().next()?;
     match LocalizedEntry::of(&value) {
         LocalizedEntry::Text(text) => Some(text),
         LocalizedEntry::Absent => None,
         LocalizedEntry::Misshapen => {
-            ctx.dropped
-                .unusable_values
-                .record(ctx.path_of(name), RequiredValue::LanguageMap, &value.to_string());
+            ctx.dropped.unusable_values.record(
+                ctx.path_of(name),
+                // The loss outlives the declaration the language is borrowed from.
+                ValueLoss::LanguageEntry(language.clone()),
+                RequiredValue::LanguageMap,
+                &value.to_string(),
+            );
             None
         }
     }
@@ -246,7 +252,7 @@ pub(crate) fn bind_refusal<T>(
             None
         }
         Err(ValueRefusal::UnusableValue { required, text }) => {
-            ctx.dropped.unusable_values.record(ctx.path_of(name), required, &text);
+            ctx.dropped.unusable_values.record(ctx.path_of(name), ValueLoss::Declaration, required, &text);
             None
         }
     }

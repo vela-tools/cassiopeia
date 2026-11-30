@@ -55,18 +55,19 @@ impl IdError {
     /// The error `failure` is for an identifier rendered from a template reading `namespaces`.
     ///
     /// A template's own failure is told apart from every other: it names the declaration that
-    /// failed. Under the namespaces of mapping format v4, which mints its identifiers, every other
-    /// failure is an identity that cannot be minted.
+    /// failed. A section whose reading filter refuses its text is a template of its own, so its
+    /// refusal is the failure of that template, which a run counts under the reader's code. Under
+    /// the namespaces of mapping format v4, which mints its identifiers, every other failure is an
+    /// identity that cannot be minted.
     #[must_use]
     pub fn rendering(failure: UriFailure, namespaces: TemplateNamespaces) -> IdError {
         match (failure, namespaces) {
             (UriFailure::Template(error), TemplateNamespaces::V4 | TemplateNamespaces::Entities) => IdError::Template(error),
-            (other @ (UriFailure::NotText { .. } | UriFailure::SectionRefused { .. } | UriFailure::Invalid(_)), TemplateNamespaces::V4) => {
-                IdError::Unminted(other)
+            (UriFailure::SectionRefused { origin, refusal, .. }, TemplateNamespaces::V4 | TemplateNamespaces::Entities) => {
+                IdError::Template(origin.unreadable(refusal))
             }
-            (other @ (UriFailure::NotText { .. } | UriFailure::SectionRefused { .. } | UriFailure::Invalid(_)), TemplateNamespaces::Entities) => {
-                IdError::Uri(other)
-            }
+            (other @ (UriFailure::NotText { .. } | UriFailure::Invalid(_)), TemplateNamespaces::V4) => IdError::Unminted(other),
+            (other @ (UriFailure::NotText { .. } | UriFailure::Invalid(_)), TemplateNamespaces::Entities) => IdError::Uri(other),
         }
     }
 }
@@ -76,10 +77,21 @@ mod tests {
     use crate::id_error::IdError;
     use cassiopeia_mapping::{
         document::entity_label::EntityLabel,
-        template::{template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure},
+        reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
+        template::{
+            TemplateSource,
+            error::ResolutionFailure,
+            filter::direct_filter::DirectFilter,
+            template_namespaces::TemplateNamespaces,
+            template_origin::TemplateOrigin,
+            uri::uri_failure::UriFailure,
+        },
+        template_location::TemplateLocation,
+        template_site::TemplateSite,
     };
     use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, invalid_uri::InvalidUri, name::NameBuf};
     use pretty_assertions::assert_eq;
+    use std::{path::Path, sync::Arc};
 
     fn invalid() -> UriFailure {
         UriFailure::Invalid(InvalidUri::NotAbsolute { text: Box::from("B 12") })
@@ -93,6 +105,28 @@ mod tests {
         assert!(matches!(v4, IdError::Unminted(UriFailure::Invalid(_))), "{v4:?}");
         assert!(matches!(v5, IdError::Uri(UriFailure::Invalid(_))), "{v5:?}");
         assert_eq!(v4.to_string(), v5.to_string());
+    }
+
+    #[test]
+    fn a_section_refusing_its_text_is_the_failure_of_the_section_s_template_in_either_format() {
+        let section = "{% filter as_integer %}{{ n | safe }}{% endfilter %}";
+        for namespaces in [TemplateNamespaces::V4, TemplateNamespaces::Entities] {
+            let refused = UriFailure::SectionRefused {
+                filter: DirectFilter::AsInteger,
+                origin: Box::new(TemplateOrigin::new(
+                    TemplateSource::new(section),
+                    TemplateLocation::new(Arc::from(Path::new("m.json5")), TemplateSite::Id),
+                )),
+                refusal: ValueRefusal::unusable(RequiredValue::Integer, "abc"),
+            };
+
+            let error = IdError::rendering(refused, namespaces);
+
+            assert!(
+                matches!(&error, IdError::Template(failed) if matches!(failed.failure.as_ref(), ResolutionFailure::Unreadable { template, .. } if template.as_str() == section)),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]

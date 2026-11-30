@@ -1,5 +1,5 @@
 use crate::stages::{batch_sink_report::report_sink, unreadable_timestamp_report::unreadable_timestamp_diagnostic};
-use cassiopeia_ir::sited_ref::SitedRef;
+use cassiopeia_ir::{entity_site::EntitySite, sited_ref::SitedRef};
 use cassiopeia_ngsi_ld::entity::attribute_path::AttributePath;
 use cassiopeia_reporter::reporter::DiagnosticSink;
 use cassiopeia_resolver::unreadable_observations::UnreadableObservations;
@@ -20,11 +20,18 @@ pub(crate) fn report_unreadable_observations(sink: &dyn DiagnosticSink, unreadab
 
     let timestamps = UnreadableTimestamps::new();
     for entry in unreadable.into_entries() {
+        // The discarded records are tallied across every entity of the template, so the attribute
+        // is named beneath the template's label alone, without the item of any one entity.
+        let site = EntitySite::of_template(entry.mapping());
         for attribute in entry.attributes() {
-            // The discarded records are tallied across every entity of the template, so the attribute
-            // is named without one. The path owns the attribute's name, which the entry keeps.
+            // The path owns the attribute's name, which the entry keeps.
             let path = AttributePath::top_level(attribute.clone());
-            timestamps.record_occurrences(TimestampLoss::ObservedAt, SitedRef::new(None, &path), entry.example.as_str(), entry.records);
+            timestamps.record_occurrences(
+                TimestampLoss::ObservedAt,
+                SitedRef::new(site.as_ref(), &path),
+                entry.example.as_str(),
+                entry.records,
+            );
         }
     }
     report_sink(sink, timestamps, unreadable_timestamp_diagnostic)
@@ -34,8 +41,14 @@ pub(crate) fn report_unreadable_observations(sink: &dyn DiagnosticSink, unreadab
 mod tests {
     use crate::{stages::unreadable_observation_report::report_unreadable_observations, test_reporter::RecordingReporter};
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, transform_code::TransformCode};
-    use cassiopeia_mapping::{observed_at::ObservedAt, observed_template::ObservedTemplateIndex, template::runner::TemplateRunner};
+    use cassiopeia_mapping::{
+        compiled::compiled_entity_template::CompiledEntityTemplate,
+        observed_at::ObservedAt,
+        observed_template::ObservedTemplateIndex,
+        template::runner::TemplateRunner,
+    };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_mapping_v5::read::compile as compile_v5;
     use cassiopeia_resolver::{entity_store::discarded_timestamps::UnreadableDiscards, mapping_id::MappingId, unreadable_observations::UnreadableObservations};
     use pretty_assertions::assert_eq;
     use std::{num::NonZeroU64, path::Path, sync::Arc};
@@ -52,19 +65,45 @@ mod tests {
         },
     }"#;
 
-    fn unreadable(records: u64) -> UnreadableObservations {
-        let mapping = Arc::clone(
+    /// A mapping format v5 entity template labelled `forecast`, whose `temperature` reads its
+    /// `observedAt` from `time`.
+    const FORECAST: &str = r#"{
+        version: "v5",
+        entities: {
+            forecast: {
+                id: "urn:ngsi-ld:Forecast:{{ code }}",
+                type: "Forecast",
+                temperature: { type: "Property", value: "{{ t }}", observedAt: "{{ time }}" },
+            },
+        },
+    }"#;
+
+    fn sensor() -> Arc<CompiledEntityTemplate> {
+        Arc::clone(
             compile(SENSOR, Path::new("sensor.json5"), &mut TemplateRunner::new())
                 .unwrap()
                 .0
                 .entities()
                 .last()
                 .unwrap(),
-        );
+        )
+    }
+
+    fn forecast() -> Arc<CompiledEntityTemplate> {
+        Arc::clone(
+            &compile_v5(FORECAST, Path::new("forecast.json5"), &mut TemplateRunner::new())
+                .unwrap()
+                .0
+                .entities()[0],
+        )
+    }
+
+    /// What `mapping` cost when a store released `records` of its records for the text `soon`.
+    fn unreadable_of(mapping: &Arc<CompiledEntityTemplate>, records: u64) -> UnreadableObservations {
         let mut unreadable = UnreadableObservations::new();
         unreadable.record(
             MappingId::new(1),
-            &mapping,
+            mapping,
             &UnreadableDiscards {
                 template: ObservedTemplateIndex::new(0),
                 example: ObservedAt::new("soon"),
@@ -86,7 +125,7 @@ mod tests {
     fn each_attribute_whose_observed_at_reads_the_text_is_named_with_the_qualifier_a_kept_record_would_have_cost_it() {
         let sink = RecordingReporter::new();
 
-        let total = report_unreadable_observations(&sink, unreadable(3));
+        let total = report_unreadable_observations(&sink, unreadable_of(&sensor(), 3));
 
         let reported = sink.diagnostics();
         assert_eq!(total, 6);
@@ -103,5 +142,20 @@ mod tests {
             "Attribute `status` emitted without `observedAt`: `soon` is not a date-time in any spelling Cassiopeia reads"
         );
         assert_eq!(reported[1].occurrences, 3);
+    }
+
+    #[test]
+    fn a_v5_attribute_is_named_beneath_the_label_of_its_entity_template_as_a_kept_record_names_it() {
+        let sink = RecordingReporter::new();
+
+        report_unreadable_observations(&sink, unreadable_of(&forecast(), 2));
+
+        let reported = sink.diagnostics();
+        assert_eq!(reported.len(), 1);
+        assert_eq!(
+            reported[0].headline,
+            "Attribute `forecast.temperature` emitted without `observedAt`: `soon` is not a date-time in any spelling Cassiopeia reads"
+        );
+        assert_eq!(reported[0].occurrences, 2);
     }
 }

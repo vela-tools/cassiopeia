@@ -2,6 +2,7 @@
 //! same whichever write path then stores it.
 
 use crate::{
+    edge_repeats::EdgeRepeats,
     entity_store::{retention::Retention, store::FragmentWrite, write_batch::WriteBatch},
     error::Result,
     fragment_resolver::FragmentResolver,
@@ -114,7 +115,7 @@ impl FragmentResolver {
         } = fragment.into_parts();
         let (kept, joined) = objects.into_iter().partition(|object| observes(&mapping, object.key()));
         let links = FragmentLinks {
-            edges: self.build_edges(&base_id, joined, temporal, position),
+            edges: self.build_edges(&base_id, joined, EdgeRepeats::of(&mapping), position),
             kept,
         };
 

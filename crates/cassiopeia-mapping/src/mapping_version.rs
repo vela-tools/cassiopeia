@@ -1,5 +1,7 @@
-use crate::error::{MappingError, Result};
-use serde::Deserialize;
+use crate::{
+    error::{MappingError, Result},
+    refusal::json_shape::JsonShape,
+};
 use serde_json::Value as JsonValue;
 use std::path::Path;
 use strum::{Display, EnumString};
@@ -18,27 +20,30 @@ pub enum MappingVersion {
     V5,
 }
 
-/// The one member of a mapping document the version is read from; every other member is skipped
-/// unread, for the reader of that version to read.
-#[derive(Deserialize)]
-struct DeclaredVersion {
-    /// The `version` the document declares, if any.
-    #[serde(default)]
-    version: Option<JsonValue>,
-}
-
 impl MappingVersion {
     /// The version the document `content`, read from `origin`, declares.
     ///
+    /// The document is read whole, so a document that is no object, such as an array, is refused as
+    /// what it is rather than read for a `version` it cannot declare.
+    ///
     /// # Errors
-    /// Returns [`MappingError::Parse`] when the content is no JSON5, and
+    /// Returns [`MappingError::Parse`] when the content is no JSON5,
+    /// [`MappingError::DocumentNotAnObject`] when it is no object, and
     /// [`MappingError::UnsupportedVersion`] when it declares another version, or none.
     pub fn of(content: &str, origin: &Path) -> Result<MappingVersion> {
-        let declared = serde_json5::from_str::<DeclaredVersion>(content).map_err(|source| MappingError::Parse {
+        let document = serde_json5::from_str::<JsonValue>(content).map_err(|source| MappingError::Parse {
             path: origin.to_path_buf(),
             source,
         })?;
-        MappingVersion::declared(declared.version.as_ref(), origin)
+        match document {
+            JsonValue::Object(members) => MappingVersion::declared(members.get("version"), origin),
+            other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_)) => {
+                Err(MappingError::DocumentNotAnObject {
+                    path: origin.to_path_buf(),
+                    found: JsonShape::from(&other),
+                })
+            }
+        }
     }
 
     /// The version `version`, the `version` member of the document at `origin`, names.
@@ -96,6 +101,15 @@ mod tests {
             r#"The mapping document at 'm.json5' declares no `version`, but Cassiopeia reads `version: "v4"` and `version: "v5"`"#
         );
         assert!(matches!(version_of("{ version: 4 }"), Err(MappingError::UnsupportedVersion { .. })));
+    }
+
+    #[test]
+    fn a_document_that_is_no_object_is_refused_naming_what_it_is_rather_than_a_version() {
+        assert_eq!(
+            version_of("[ 1 ]").unwrap_err().to_string(),
+            "The mapping document at 'm.json5' is an array, but a mapping document is an object that declares its `version`"
+        );
+        assert!(matches!(version_of("7"), Err(MappingError::DocumentNotAnObject { .. })));
     }
 
     #[test]

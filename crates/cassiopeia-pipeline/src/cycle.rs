@@ -63,7 +63,7 @@ impl Pipeline {
 
         let context = resolve_context_source(&loaded, &self.output.global_context_mode, &self.config.schemas_folder, self.context.reporter)?;
         check_declared_value_types(
-            compiled.values().map(|loaded| loaded.mapping.as_ref()),
+            compiled.values().map(|loaded| (loaded.path.as_path(), loaded.mapping.as_ref())),
             &context,
             &self.config.default_user_agent,
         )?;
@@ -212,16 +212,22 @@ fn compile_mapping(compiled: &mut IndexMap<MappingFile, LoadedMapping>, runner: 
     Ok(mapping)
 }
 
-/// Refuses the run when a mapping declares a `valueType` that disagrees with its attribute once
-/// expanded against the `@context` its entities are written with.
+/// Refuses the run when a mapping, read from the document beside it, declares a `valueType` that
+/// disagrees with its attribute once expanded against the `@context` its entities are written with.
 ///
 /// Expansion needs that `@context`, which only the run knows, so this runs once it is resolved and
 /// before a record is read. A `@context` that cannot be loaded refuses the run as well: a `valueType`
 /// that cannot be expanded cannot be checked.
-fn check_declared_value_types<'a>(mappings: impl IntoIterator<Item = &'a CompiledMapping>, context: &ContextSource, user_agent: &UserAgent) -> Result<()> {
+fn check_declared_value_types<'a>(
+    mappings: impl IntoIterator<Item = (&'a Path, &'a CompiledMapping)>,
+    context: &ContextSource,
+    user_agent: &UserAgent,
+) -> Result<()> {
     let expander = ValueTypeExpander::new(user_agent).map_err(PipelineError::ValueTypeExpander)?;
 
-    mappings.into_iter().try_for_each(|mapping| check_value_types(mapping, &expander, context))?;
+    mappings
+        .into_iter()
+        .try_for_each(|(document, mapping)| check_value_types(mapping, document, &expander, context))?;
 
     Ok(())
 }
@@ -271,7 +277,14 @@ mod tests {
     fn mappings_whose_value_types_agree_with_their_attributes_let_the_run_start() {
         let mapping = loaded_mapping(r#"{ due: { source: "{{ due }}", transformation: "datetime", valueType: "DateTime" } }"#);
 
-        assert!(check_declared_value_types([&mapping], &ContextSource::None, &UserAgent::from("test".to_owned())).is_ok());
+        assert!(
+            check_declared_value_types(
+                [(Path::new("alert.json5"), &mapping)],
+                &ContextSource::None,
+                &UserAgent::from("test".to_owned())
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -279,10 +292,18 @@ mod tests {
         let agreeing = loaded_mapping(r#"{ due: { source: "{{ due }}", transformation: "date", valueType: "Date" } }"#);
         let contradicting = loaded_mapping(r#"{ due: { source: "{{ due }}", transformation: "date", valueType: "Time" } }"#);
 
-        let error = check_declared_value_types([&agreeing, &contradicting], &ContextSource::None, &UserAgent::from("test".to_owned()))
-            .expect_err("the second mapping contradicts its transformation");
+        let error = check_declared_value_types(
+            [(Path::new("agreeing.json5"), &agreeing), (Path::new("alert.json5"), &contradicting)],
+            &ContextSource::None,
+            &UserAgent::from("test".to_owned()),
+        )
+        .expect_err("the second mapping contradicts its transformation");
 
         assert!(matches!(error, PipelineError::Mapping(MappingError::ValueTypeContradictsTransformation { .. })));
+        assert_eq!(
+            error.to_string(),
+            "Attribute `due` in the mapping document at 'alert.json5' declares `valueType: \"Time\"`, but `transformation: \"date\"` produces a `Date`; declare `Date` or remove the `valueType`"
+        );
         assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Run(RunCode::MappingUnusable));
     }
 

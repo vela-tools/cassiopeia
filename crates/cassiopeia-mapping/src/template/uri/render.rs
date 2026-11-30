@@ -1,7 +1,7 @@
 use crate::template::{
     CompiledTemplate,
     TemplateSource,
-    resolver::{TemplateResolver, is_absent, printed_text},
+    resolver::TemplateResolver,
     template_input::TemplateInput,
     uri::{
         compiled_uri_template::{CompiledUriForm, CompiledUriPart, CompiledUriTemplate},
@@ -94,17 +94,27 @@ impl TemplateResolver {
                         Insertion::Raw => assembly.push_raw(&text),
                     }
                 }
-                CompiledUriPart::Section { filter, body } => {
+                CompiledUriPart::Section { filter, body, origin } => {
                     let Some(joined) = self.resolve_joined(body.as_slice(), input)? else {
                         return Ok(None);
                     };
                     let filtered = filter
                         .apply(Cow::Owned(JsonValue::String(joined)), &mut OmittedNulls::default())
-                        .map_err(|refusal| UriFailure::SectionRefused { filter: *filter, refusal })?;
-                    if is_absent(&filtered) {
+                        .map_err(|refusal| UriFailure::SectionRefused {
+                            filter: *filter,
+                            // The failure outlives the record and the mapping the section is borrowed from.
+                            origin: Box::new(origin.clone()),
+                            refusal,
+                        })?;
+                    let Some(text) = inserted_text(&filtered).map_err(|NotText(shape)| UriFailure::NotText {
+                        // The failure outlives the record and the mapping the section is borrowed from.
+                        template: origin.source.clone(),
+                        shape,
+                    })?
+                    else {
                         return Ok(None);
-                    }
-                    assembly.push_raw(&printed_text(&filtered));
+                    };
+                    assembly.push_raw(&text);
                 }
             }
         }
@@ -184,6 +194,9 @@ mod tests {
             json!("!$&'()*+,;="),
             json!(7),
             json!(2.5),
+            json!(1e16),
+            json!(3.0),
+            json!(1.5e-7),
         ]
     }
 
@@ -257,6 +270,20 @@ mod tests {
         assert_eq!(rendered_text(template, &json!(null)), None);
         assert_eq!(rendered_text(template, &json!("")), None);
         assert_eq!(render(template, &json!({})).unwrap(), None);
+    }
+
+    #[test]
+    fn a_section_whose_value_is_no_text_is_refused_naming_its_shape_and_a_number_is_its_text() {
+        let section = "urn:ngsi-ld:T:{% filter as_json %}{{ x | safe }}{% endfilter %}";
+
+        assert!(matches!(
+            render(section, &json!({"x": "[1,2]"})),
+            Err(UriFailure::NotText {
+                shape: NonTextShape::Array,
+                ..
+            })
+        ));
+        assert_eq!(rendered_text(section, &json!("1e16")).as_deref(), Some("urn:ngsi-ld:T:1e16"));
     }
 
     #[test]

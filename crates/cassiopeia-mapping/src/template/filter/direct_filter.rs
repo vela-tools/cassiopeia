@@ -120,6 +120,24 @@ impl DirectFilter {
         }
     }
 
+    /// Whether every value this filter gives can be inserted into a URI as text: `ascii_id` and the
+    /// readings that give text or a number can, while `tokens` and `as_array` give an array,
+    /// `as_object` and `as_geometry` an object, and `as_boolean` a boolean, none of which a URI is
+    /// made of. `as_json` gives whatever the text encodes, so only the value it gives tells.
+    #[must_use]
+    pub const fn gives_uri_text(self) -> bool {
+        match self {
+            DirectFilter::AsciiId
+            | DirectFilter::AsString
+            | DirectFilter::AsNumber
+            | DirectFilter::AsInteger
+            | DirectFilter::AsJson
+            | DirectFilter::AsIri
+            | DirectFilter::AsUrn => true,
+            DirectFilter::Tokens | DirectFilter::AsBoolean | DirectFilter::AsArray | DirectFilter::AsObject | DirectFilter::AsGeometry => false,
+        }
+    }
+
     /// Whether this filter reads empty text as a value, rather than as a field the record does not
     /// carry: only a filter reading like `string`, since the text reading is the one reading that
     /// keeps blank text (see

@@ -1,11 +1,14 @@
-use crate::attribute::{
-    conversion::value_conversion::ValueConversion,
-    earlier_instance::EarlierInstance,
-    resolution_context::ResolutionContext,
-    resolution_error::{ResolutionError, Result},
-    structured_value::StructureRule,
-    timestamp_filing::TimestampFiling,
-    value_resolution::{bind_refusal, convert, read_value},
+use crate::{
+    attribute::{
+        conversion::value_conversion::ValueConversion,
+        earlier_instance::EarlierInstance,
+        resolution_context::ResolutionContext,
+        resolution_error::{ResolutionError, Result},
+        structured_value::StructureRule,
+        timestamp_filing::TimestampFiling,
+        value_resolution::{bind_refusal, convert, read_value},
+    },
+    value_loss::ValueLoss,
 };
 use cassiopeia_geometry::policy::GeometryPolicy;
 use cassiopeia_ir::{attribute_content::AttributeContent, dataset_id_value::DatasetIdValue, qualifier_values::QualifierValues};
@@ -16,7 +19,7 @@ use cassiopeia_mapping::{
         qualifiers::QualifierDeclaration,
         template_form::Compiled,
     },
-    reading::required_value::RequiredValue,
+    reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
     template::uri::uri_failure::UriFailure,
 };
 use cassiopeia_ngsi_ld::{
@@ -123,6 +126,8 @@ fn resolve_dataset_id(ctx: &ResolutionContext, declared: Option<&DatasetIdDeclar
         Some(DatasetIdDeclaration::Uri(template)) => template,
     };
     let name = NameBuf::from(AttributeQualifier::DatasetId);
+    // The instance a lost `datasetId` costs is the declaration the qualifiers are resolved beneath.
+    let instance = || ctx.owners.map_or_else(|| ctx.path_of(&name), |owner| ctx.sited(owner.path()));
     let text = match ctx.resolver.resolve_uri_text(template, ctx.input) {
         Ok(None) => return Ok(None),
         Ok(Some(text)) => text,
@@ -130,10 +135,20 @@ fn resolve_dataset_id(ctx: &ResolutionContext, declared: Option<&DatasetIdDeclar
         Err(UriFailure::NotText { shape, .. }) => {
             ctx.dropped
                 .unusable_values
-                .record(ctx.path_of(&name), RequiredValue::UriText, &shape.to_string());
+                .record(instance(), ValueLoss::DatasetId, RequiredValue::UriText, &shape.to_string());
             return Ok(Some(DatasetIdValue::Lost));
         }
-        Err(UriFailure::SectionRefused { refusal, .. }) => {
+        Err(UriFailure::SectionRefused {
+            refusal: ValueRefusal::UnusableValue { required, text },
+            ..
+        }) => {
+            ctx.dropped.unusable_values.record(instance(), ValueLoss::DatasetId, required, &text);
+            return Ok(Some(DatasetIdValue::Lost));
+        }
+        Err(UriFailure::SectionRefused {
+            refusal: refusal @ (ValueRefusal::Geometry(_) | ValueRefusal::JsonPayload(_) | ValueRefusal::UnreadableTimestamp { .. }),
+            ..
+        }) => {
             bind_refusal::<()>(ctx, &name, Err(refusal), TimestampFiling::Value);
             return Ok(Some(DatasetIdValue::Lost));
         }

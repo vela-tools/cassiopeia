@@ -13,6 +13,7 @@ use cassiopeia_mapping::{
         language_property_declaration::LanguageValue,
         member_declaration::MemberDeclaration,
         member_name::MemberName,
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
         vocab_property_declaration::VocabPropertyValue,
@@ -74,8 +75,8 @@ const fn identifier_filter(reading: IdentifierReading) -> DirectFilter {
 impl EntityMigration<'_> {
     /// The object nested v4 `mappings` at `path` build member by member, each member's template
     /// filtered by its reading.
-    pub(crate) fn members(&mut self, path: &DeclarationPath, members: &IndexMap<NameBuf, MemberDeclaration<Written>>) -> ValueDeclaration<Written> {
-        ValueDeclaration::Object(
+    pub(crate) fn members(&mut self, path: &DeclarationPath, members: &IndexMap<NameBuf, MemberDeclaration<Written>>) -> StructuredValue<Written> {
+        StructuredValue::Object(
             members
                 .iter()
                 .filter_map(|(name, member)| Some((MemberName::from(name.to_string()), self.member(&path.key(name.as_str()), member)?)))
@@ -84,7 +85,7 @@ impl EntityMigration<'_> {
     }
 
     /// The value declaration one member at `path` converts to.
-    fn member(&mut self, path: &DeclarationPath, member: &MemberDeclaration<Written>) -> Option<ValueDeclaration<Written>> {
+    fn member(&mut self, path: &DeclarationPath, member: &MemberDeclaration<Written>) -> Option<StructuredValue<Written>> {
         let (value, reading) = match member {
             MemberDeclaration::Property(property) => (property.value(), property_member_reading(property.reading(), property.geometry())),
             MemberDeclaration::GeoProperty(geo) => (
@@ -111,7 +112,7 @@ impl EntityMigration<'_> {
             MemberDeclaration::LanguageProperty(LanguageValue::Whole(value)) => (value, MemberReading::Unwritable),
             MemberDeclaration::LanguageProperty(LanguageValue::Map(entries)) => {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
-                return Some(ValueDeclaration::Object(
+                return Some(StructuredValue::Object(
                     entries
                         .iter()
                         .filter_map(|(language, entry)| {
@@ -126,11 +127,11 @@ impl EntityMigration<'_> {
     }
 
     /// The value declaration of a member at `path` read as `reading`.
-    fn member_value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, reading: MemberReading) -> Option<ValueDeclaration<Written>> {
+    fn member_value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, reading: MemberReading) -> Option<StructuredValue<Written>> {
         match (value, reading) {
             (ValueDeclaration::Template(template), _) => {
                 let template = self.templates.value(template);
-                Some(ValueDeclaration::Template(match reading {
+                Some(StructuredValue::Template(match reading {
                     MemberReading::AsIs => template,
                     MemberReading::Filter(filter) => match with_trailing_filter(&template, filter) {
                         Some(filtered) => filtered,
@@ -158,7 +159,7 @@ impl EntityMigration<'_> {
                 Some(self.members(path, members))
             }
             (ValueDeclaration::Literal(literal @ (JsonValue::Bool(_) | JsonValue::Number(_))), MemberReading::Filter(DirectFilter::AsString)) => {
-                Some(ValueDeclaration::Template(TemplateSource::new(literal.to_string())))
+                Some(StructuredValue::Template(TemplateSource::new(literal.to_string())))
             }
             (ValueDeclaration::Parts(parts), MemberReading::Filter(DirectFilter::AsString) | MemberReading::AsIs) => {
                 self.parts(path, parts, PartsMerge::Joined)

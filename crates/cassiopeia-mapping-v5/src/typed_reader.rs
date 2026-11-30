@@ -10,7 +10,7 @@ use crate::{
     template_text::TemplateRole,
     time_value_type::{holds_time, time_value_type},
     types_reader::read_types,
-    value_reader::read_value,
+    value_reader::{EmptyLiteral, read_value},
     vocab_reader::read_vocab,
 };
 use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
@@ -115,7 +115,7 @@ fn property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared) -> 
     Ok(AttributeDeclaration::Property(
         PropertyDeclaration::builder()
             .value(PropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member, EmptyLiteral::Refused)?,
                 PropertyConversion::named(declared.reading, declared.time, target),
                 policy,
             ))
@@ -136,7 +136,7 @@ fn geo_property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared)
     Ok(AttributeDeclaration::GeoProperty(
         GeoPropertyDeclaration::builder()
             .value(GeoPropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member, EmptyLiteral::Refused)?,
                 target,
                 policy,
                 CoordinateReading::FromText,
@@ -183,7 +183,7 @@ fn list_property(reader: &Reader<'_>, path: &DeclarationPath, declared: Declared
     Ok(AttributeDeclaration::ListProperty(
         ListPropertyDeclaration::builder()
             .value(ListPropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member, EmptyLiteral::Refused)?,
                 ListConversion::named(declared.reading, declared.time, target),
                 policy,
             ))
@@ -199,7 +199,7 @@ fn json_property(reader: &Reader<'_>, declared: Declared) -> Result<AttributeDec
     Ok(AttributeDeclaration::JsonProperty(
         JsonPropertyDeclaration::builder()
             .value(JsonPropertyValue::new(
-                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member)?,
+                read_value(reader, &declared.value_path, declared.value, TemplateRole::Member, EmptyLiteral::Kept)?,
                 JsonConversion::named(declared.reading),
             ))
             .value_type(declared.read.value_type)

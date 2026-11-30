@@ -7,7 +7,13 @@ use crate::migration::{
 };
 use cassiopeia_mapping::{
     conversion::value_reading::IdentifierReading,
-    document::{template_form::Written, value_declaration::ValueDeclaration, vocab_property_declaration::VocabPropertyValue, vocab_template::VocabTemplate},
+    document::{
+        structured_value::StructuredValue,
+        template_form::Written,
+        value_declaration::ValueDeclaration,
+        vocab_property_declaration::VocabPropertyValue,
+        vocab_template::VocabTemplate,
+    },
     reading::vocab_value::read_vocab_value,
     refusal::declaration_path::DeclarationPath,
     template::{
@@ -45,12 +51,8 @@ impl EntityMigration<'_> {
         let template = match value {
             ValueDeclaration::Template(template) => self.templates.template(template),
             ValueDeclaration::Parts(parts) => match self.parts(path, parts, PartsMerge::Joined)? {
-                ValueDeclaration::Template(template) => template,
-                ValueDeclaration::Literal(_)
-                | ValueDeclaration::Object(_)
-                | ValueDeclaration::Array(_)
-                | ValueDeclaration::Parts(_)
-                | ValueDeclaration::Members(_) => return None,
+                StructuredValue::Template(template) => template,
+                StructuredValue::Literal(_) | StructuredValue::Object(_) | StructuredValue::Array(_) => return None,
             },
             ValueDeclaration::Literal(JsonValue::Null) => {
                 self.log.dropped(path, NULL_SOURCE_CAUSE.to_owned());

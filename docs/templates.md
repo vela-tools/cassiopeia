@@ -113,11 +113,13 @@ A format v5 mapping renders a URI from a template wherever NGSI-LD expects one: 
 | Form | Example | Result |
 | --- | --- | --- |
 | Literal | `urn:ngsi-ld:Device:gateway` | The same URI for every record. A literal that is no absolute URI stops the mapping from loading. |
-| Whole expression | `{{ building_uri }}` | The value, used as written, as the complete URI. In a list position, an `object` array or an `objectList`, an array gives one URI per item. |
+| Whole expression | `{{ building_uri }}` | The value, used as written, as the complete URI. A value that is no text, a number included, is refused. In a list position, an `object` array or an `objectList`, an array gives one URI per item. |
 | Literal text with expressions | `urn:ngsi-ld:WeatherObserved:Station-{{ station_id }}` | The literal text kept verbatim, with each expression's value encoded by the encoding rule below. The literal text holds only characters a URI can, so a space in it stops the mapping from loading. |
 | Raw insertion | `https://data.example.org/{{ path \| safe }}` | The value inserted without encoding, as RFC 6570's `{+var}` inserts one. Use it only for a field that holds URI syntax on purpose, such as a path with its own `/` separators. |
 
 A template with tags, such as `{% if %}`, is rendered whole, and every value it prints is encoded by the same rule.
+
+A `{% filter %}` section whose every expression is marked `safe`, such as `urn:ngsi-ld:T:{% filter ascii_id %}Station-{{ station_id | safe }}{% endfilter %}`, joins its text, applies the filter to the whole of it, and inserts what the filter gives as it is, a number as its text. The filter is `ascii_id`, `as_string`, `as_number`, `as_integer`, `as_json`, `as_iri`, or `as_urn`; `tokens`, `as_array`, `as_object`, `as_geometry`, and `as_boolean` give no text, so a section of them stops the mapping from loading, and a value `as_json` decodes that is no text is refused as an inserted value is. Text the filter cannot read fails the section as a [reading filter](#reading-filters) fails a template: the run counts it under the reading's code, and it costs what the template's failure costs where it stands.
 
 A value inserted into literal text is turned into text and encoded:
 
@@ -140,7 +142,7 @@ Because `/`, `?`, `#`, and `%` are always encoded, an inserted value never adds 
 
 A URI template resolves to nothing when an expression in literal text renders nothing, from a missing, null, or empty field or a filter whose output is empty, when a template with tags renders empty output, or when a whole expression reads a missing, null, or empty field. What that costs depends on where the template stands: an entity whose `id` resolves to nothing is not produced, an object or `objectList` element is left out, a `datasetId` makes the instance the default instance, and a `vocab` value is left out.
 
-The rendered text is then checked. An `id`, an `object`, an `objectList` element, and a `datasetId` must be an absolute URI (RFC 3986), and one whose scheme is `urn` must also be a URN (RFC 8141), written in its normal form: the `urn:` prefix and the namespace identifier lowercased and percent-encodings in uppercase hex, the rest keeping its case. A `vocab` value follows its own rule (see [VocabProperty](mapping.md#vocabproperty)). Text that fails the check costs what an absent value costs, with a warning: `expander-id-not-a-uri` for an `id`, `expander-object-not-a-uri` for an object, and `extractor-dataset-id-not-a-uri` for a `datasetId`. A boolean, an array, or an object inserted into an `id` or an object warns under `expander-uri-value-not-text`, and inserted into a `vocab` or a `datasetId` under `extractor-uri-value-not-text`.
+The rendered text is then checked. An `id`, an `object`, an `objectList` element, and a `datasetId` must be an absolute URI (RFC 3986), and one whose scheme is `urn` must also be a URN (RFC 8141), written in its normal form: the `urn:` prefix and the namespace identifier lowercased and percent-encodings in uppercase hex, the rest keeping its case. A `vocab` value follows its own rule (see [VocabProperty](mapping.md#vocabproperty)). Text that fails the check costs an `id` its entity and an object itself, as an absent value does, with a warning: `expander-id-not-a-uri` for an `id` and `expander-object-not-a-uri` for an object. A `datasetId` that fails it drops its instance under `extractor-dataset-id-not-a-uri`, where an absent one names the default instance. A boolean, an array, or an object inserted into an `id` or an object warns under `expander-uri-value-not-text`, and inserted into a `vocab` or a `datasetId` under `extractor-uri-value-not-text`.
 
 ## Built-in filters
 
