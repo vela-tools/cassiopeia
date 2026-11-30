@@ -162,6 +162,8 @@ mod tests {
             ngsi_ld_uri::NgsiLdUri,
         },
         qualified_data_model::QualifiedDataModel,
+        typing::Typing,
+        typings::Typings,
         value::types::Value,
     };
     use cassiopeia_reporter::{backend::noop::NoopReporter, reporter::Reporter};
@@ -242,7 +244,8 @@ mod tests {
         let entities: Vec<NgsiLdEntity> = entities
             .into_iter()
             .map(|mut entity| {
-                entity.data_models = models.clone();
+                // Each entity owns the record of its types, apart from the entity it describes.
+                entity.typings = Typings::of(Arc::new(Typing::new(entity.entity_type.clone(), models.clone())));
                 entity
             })
             .collect();

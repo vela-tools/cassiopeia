@@ -12,8 +12,8 @@ use crate::{
 };
 use cassiopeia_common::representation::NgsiLdRepresentation;
 use cassiopeia_ngsi_ld::{
-    data_models::DataModels,
     entity::{NgsiLdEntity, entity_types::EntityTypes, representation::NgsiLdSerializable},
+    typings::Typings,
 };
 use dashmap::DashMap;
 use foldhash::fast::RandomState;
@@ -32,9 +32,10 @@ type ResolvedSchemas = SmallVec<[(Arc<SchemaLocation>, Option<Arc<JsonSchemaVali
 
 /// A JSON Schema validator for NGSI-LD entities.
 ///
-/// Each entity is serialized to JSON and checked against each of its schemas: the custom schema of
-/// its type when the run requested one, else the schema of each Smart Data Model it follows at
-/// `<schemas_folder>/<repository>/<Model>.json`, else `<schemas_folder>/<FirstType>.json`. A schema
+/// Each entity is serialized to JSON and checked against the schemas of each typing its entity
+/// templates declare: the custom schema of the typing's types when the run requested one, else the
+/// schema of each Smart Data Model it follows at `<schemas_folder>/<repository>/<Model>.json`, else
+/// `<schemas_folder>/<FirstType>.json`. A schema
 /// file that does not exist yields
 /// [`SchemaVerdict::Absent`](crate::schema_verdict::SchemaVerdict::Absent), so validation is opt-in.
 /// Compiled schemas are cached in a lock-free [`DashMap`], so [`check`](Validator::check) is safe to
@@ -156,8 +157,8 @@ impl SchemaValidator {
     /// Checks one entity against its already-resolved schemas, one check per schema, reporting a
     /// schema that does not exist as absent.
     ///
-    /// Taking the schemas as an argument is what lets a batch resolve once per distinct entity type
-    /// and data models instead of once per entity: the compiled validators are immutable once built
+    /// Taking the schemas as an argument is what lets a batch resolve once per distinct set of
+    /// typings instead of once per entity: the compiled validators are immutable once built
     /// and every entity of a run names the same handful of schemas, so the per-entity probe was
     /// contending on one shard for an answer that never changes. The entity is serialized once, and
     /// only when some schema exists.
@@ -189,22 +190,19 @@ impl SchemaValidator {
         Ok(ValidationOutcome::new(checks).carrying(check.into_carried()))
     }
 
-    /// Resolves the schemas of every distinct entity type and data models in a batch, once per pair.
+    /// Resolves the schemas of every distinct set of typings in a batch, once per set.
     ///
-    /// A pair whose resolution errors is omitted: [`ValidatorError`] is not `Clone`, so the failure
+    /// A set whose resolution errors is omitted: [`ValidatorError`] is not `Clone`, so the failure
     /// cannot be fanned out from the table and those entities fall back to the per-entity path, which
     /// produces the same error for each of them.
-    fn schemas_for_batch<'a>(&self, entities: &'a [NgsiLdEntity]) -> Vec<(&'a EntityTypes, &'a DataModels, ResolvedSchemas)> {
-        let mut resolved: Vec<(&EntityTypes, &DataModels, ResolvedSchemas)> = Vec::new();
+    fn schemas_for_batch<'a>(&self, entities: &'a [NgsiLdEntity]) -> Vec<(&'a Typings, ResolvedSchemas)> {
+        let mut resolved: Vec<(&Typings, ResolvedSchemas)> = Vec::new();
         for entity in entities {
-            if resolved
-                .iter()
-                .any(|(types, models, _)| **types == entity.entity_type && **models == entity.data_models)
-            {
+            if resolved.iter().any(|(typings, _)| **typings == entity.typings) {
                 continue;
             }
             if let Ok(schemas) = self.resolve(entity) {
-                resolved.push((&entity.entity_type, &entity.data_models, schemas));
+                resolved.push((&entity.typings, schemas));
             }
         }
         resolved
@@ -221,12 +219,9 @@ impl Validator for SchemaValidator {
         entities
             .par_iter()
             .map(|entity| {
-                match resolved
-                    .iter()
-                    .find(|(types, models, _)| **types == entity.entity_type && **models == entity.data_models)
-                {
-                    Some((_, _, schemas)) => self.check_against(entity, schemas, diagnostics, required),
-                    // A pair absent from the table failed to resolve; the per-entity path reports that
+                match resolved.iter().find(|(typings, _)| **typings == entity.typings) {
+                    Some((_, schemas)) => self.check_against(entity, schemas, diagnostics, required),
+                    // A set absent from the table failed to resolve; the per-entity path reports that
                     // failure for each of its entities unchanged.
                     None => self.check(entity, diagnostics, required),
                 }
@@ -257,11 +252,13 @@ mod tests {
             ngsi_ld_uri::NgsiLdUri,
         },
         qualified_data_model::QualifiedDataModel,
+        typing::Typing,
+        typings::Typings,
         value::types::Value,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{collections::HashMap, fs, path::PathBuf, str::FromStr};
+    use std::{collections::HashMap, fs, path::PathBuf, str::FromStr, sync::Arc};
     use tempfile::TempDir;
     use vec1::Vec1;
 
@@ -299,7 +296,10 @@ mod tests {
     /// An entity of `entity_type` following `models`, holding the Properties `members`.
     fn following(entity_type: &str, id: &str, models: &[&str], members: &[&str]) -> NgsiLdEntity {
         let mut followed = entity(entity_type, id);
-        followed.data_models = DataModels::from(Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect()).unwrap());
+        followed.typings = Typings::of(Arc::new(Typing::new(
+            followed.entity_type.clone(),
+            DataModels::from(Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect()).unwrap()),
+        )));
         for member in members {
             followed.attributes.insert(
                 NameBuf::new(*member).unwrap(),

@@ -1,8 +1,11 @@
 //! Mapping format v5 run end to end: the documented example in every representation, a v5 mapping
 //! beside a v4 one, and the identifiers and instances v5 writes.
 
-use crate::end_to_end::harness::{RunBinding, RunInput, RunOutcome, STORES, attempt_inputs_end_to_end, entity_ids, run_end_to_end};
-use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode, extractor_code::ExtractorCode};
+use crate::end_to_end::{
+    harness::{RunBinding, RunInput, RunOutcome, STORES, attempt_inputs_end_to_end, entity_ids, run_end_to_end},
+    sensorthings::SERIES_OUTPUT,
+};
+use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode, extractor_code::ExtractorCode, resolver_code::ResolverCode};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::fs;
@@ -268,6 +271,61 @@ fn a_member_that_resolves_to_empty_text_is_a_value_and_a_json_payload_keeps_ever
         assert_eq!(place["address"]["value"], json!({ "street": "", "note": "", "tags": [""] }), "{place}");
         assert_eq!(place["payload"]["json"], json!({ "a": {}, "b": "", "c": {} }), "{place}");
         assert_eq!(outcome.warnings, 0, "{:?}", outcome.diagnostics);
+    }
+}
+
+/// A place two templates describe under one id: as a building with a height, and as a venue with a
+/// capacity it observes.
+const VENUE: &str = r#"{
+    version: "v5",
+    entities: {
+        building: { id: "urn:ngsi-ld:Place:{{ id }}", type: "Building", height: { value: "{{ height }}", as: "number" } },
+        venue: { id: "urn:ngsi-ld:Place:{{ id }}", type: "Venue", capacity: { value: "{{ capacity }}", as: "integer", observedAt: "{{ time }}" } },
+    },
+}"#;
+
+#[test]
+fn an_id_templates_of_different_types_give_is_one_entity_of_every_type_written_to_the_file_of_both_with_a_warning() {
+    let records = json!([{ "id": "1", "height": "12.5", "capacity": "300", "time": "2026-03-01T12:00:00Z" }]);
+    for outcome in run(VENUE, &records, &["Building", "Venue"], "") {
+        let place = entity(&outcome, "urn:ngsi-ld:Place:1");
+
+        assert_eq!(place["type"], json!(["Building", "Venue"]), "{place}");
+        assert_eq!((&place["height"]["value"], &place["capacity"]["value"]), (&json!(12.5), &json!(300)), "{place}");
+        assert!(
+            outcome.files.keys().any(|name| name.ends_with("Building+Venue.json")),
+            "{:?}",
+            outcome.files.keys()
+        );
+        let joined = outcome.coded(DiagnosticCode::Resolver(ResolverCode::TypesJoined));
+        assert_eq!(joined.len(), 1, "{:?}", outcome.diagnostics);
+        assert_eq!(
+            joined[0].headline,
+            "Entity templates of `Building` and `Venue` gave the same id `urn:ngsi-ld:Place:1`, so one entity is written with the types and data models of each"
+        );
+        assert_eq!(outcome.warnings, 1, "{:?}", outcome.diagnostics);
+    }
+}
+
+#[test]
+fn a_series_run_folds_the_records_templates_of_different_types_give_one_id_into_one_entity_of_every_type() {
+    let records = json!([
+        { "id": "1", "height": "12.5", "capacity": "300", "time": "2026-03-01T12:00:00Z" },
+        { "id": "1", "height": "12.5", "capacity": "280", "time": "2026-03-01T11:00:00Z" },
+    ]);
+    for outcome in run(VENUE, &records, &["Building", "Venue"], SERIES_OUTPUT) {
+        let place = entity(&outcome, "urn:ngsi-ld:Place:1");
+        let mut types: Vec<&str> = place["type"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        types.sort_unstable();
+
+        assert_eq!(types, ["Building", "Venue"], "{place}");
+        assert_eq!(outcome.entities.len(), 1, "{:?}", outcome.entities);
+        assert_eq!(
+            outcome.coded(DiagnosticCode::Resolver(ResolverCode::TypesJoined)).len(),
+            1,
+            "{:?}",
+            outcome.diagnostics
+        );
     }
 }
 

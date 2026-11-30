@@ -14,8 +14,9 @@ use cassiopeia_ir::{
     entity::{Entity, EntityParts},
     mapped::Mapped,
 };
-use cassiopeia_ngsi_ld::entity::NgsiLdEntity;
+use cassiopeia_ngsi_ld::{entity::NgsiLdEntity, typings::Typings};
 use rayon::prelude::*;
+use std::sync::Arc;
 
 /// The standard [`Transformer`]: assembles an [`NgsiLdEntity`] from an extracted entity.
 #[derive(Debug, Clone, Default)]
@@ -66,10 +67,15 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
     // entity with no instance list relationships pays no allocation here.
     let mut instance_relationships = instance_relationships.unwrap_or_default();
 
-    // Every carried template targets the same id; the first to contribute names the entity's type
-    // and the data models it follows, which every entity of the template shares.
-    let entity_type = templates[0].entity_type().clone();
-    let data_models = templates[0].data_models().clone();
+    // Every carried template gives the same id, and entities of one id are one entity, so it is of
+    // every type the templates declare, in the order they contributed, each once (ETSI GS CIM 009
+    // v1.9.1 clause 4.16), and keeps the typing of each, which selects its schemas and `@context`.
+    // The entity owns its types, apart from the templates declaring them.
+    let mut entity_type = templates[0].entity_type().clone();
+    for template in &templates[1..] {
+        entity_type.join(template.entity_type());
+    }
+    let typings: Typings = templates.iter().map(|template| Arc::clone(template.typing())).collect();
 
     // One instant memo per entity: a mapping repeats the same `observedAt` and `expiresAt`
     // templates across its attributes, so each distinct text is parsed once per entity instead of
@@ -119,7 +125,7 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
         .scope(scope)
         .expires_at(expires_at)
         .attributes(attributes)
-        .data_models(data_models)
+        .typings(typings)
         .build()
 }
 
@@ -302,9 +308,57 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            result.data_models.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            result
+                .typings
+                .iter()
+                .flat_map(|typing| typing.models().iter().map(ToString::to_string))
+                .collect::<Vec<_>>(),
             ["dataModel.Weather/WeatherObserved"]
         );
+    }
+
+    /// What an entity with no attributes is written as when the templates of the v4 data models
+    /// `models` each give its id, in order.
+    fn joined_from(models: &[&str]) -> NgsiLdEntity {
+        let templates = models
+            .iter()
+            .map(|model| {
+                mapping(&format!(
+                    r#"{{ version: "v4", dataModel: "{model}", identity: {{ entityName: "E-{{{{ id }}}}" }}, attributes: {{}} }}"#
+                ))
+            })
+            .collect::<EntityTemplates>();
+        let entity = Entity::new(urn("urn:ngsi-ld:Place:1"), json!({}), None, None, IndexMap::default(), None);
+        NgsiLdTransformer::new()
+            .transform(Mapped::with_templates(entity, templates), &QualifierLosses::new())
+            .unwrap()
+    }
+
+    #[test]
+    fn an_entity_templates_of_different_types_give_is_of_every_type_in_order_and_keeps_each_typing() {
+        let result = joined_from(&[
+            "dataModel.Building/Building",
+            "dataModel.PointOfInterest/PointOfInterest",
+            "dataModel.Building/Building",
+        ]);
+
+        assert_eq!(serde_json::to_value(&result.entity_type).unwrap(), json!(["Building", "PointOfInterest"]));
+        assert_eq!(
+            result
+                .typings
+                .iter()
+                .map(|typing| typing.models().iter().map(ToString::to_string).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            [["dataModel.Building/Building"], ["dataModel.PointOfInterest/PointOfInterest"]]
+        );
+    }
+
+    #[test]
+    fn an_entity_templates_of_one_typing_give_keeps_that_one_typing() {
+        let result = joined_from(&["dataModel.Weather/WeatherObserved", "dataModel.Weather/WeatherObserved"]);
+
+        assert_eq!(serde_json::to_value(&result.entity_type).unwrap(), json!("WeatherObserved"));
+        assert!(!result.typings.are_joined());
     }
 
     #[test]

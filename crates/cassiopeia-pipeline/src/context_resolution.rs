@@ -9,11 +9,9 @@ use cassiopeia_expander::router::MappingRouter;
 use cassiopeia_mapping::compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping};
 use cassiopeia_ngsi_ld::{
     data_models::DataModels,
-    entity::{
-        context::{ContextSource, NgsiLdContext, NgsiLdContextEntry},
-        entity_types::EntityTypes,
-    },
+    entity::context::{ContextSource, NgsiLdContext, NgsiLdContextEntry},
     qualified_data_model::QualifiedDataModel,
+    typing::Typing,
 };
 use cassiopeia_reporter::reporter::DiagnosticSink;
 use cassiopeia_smart_data_models::{
@@ -31,8 +29,8 @@ use url::Url;
 /// `default` mode, the context the Smart Data Models catalog publishes for each data model the
 /// template follows. When every template resolves to the same context, the run attaches it to every
 /// entity as a [`ContextSource::Static`], or attaches none, either of which still lets a broker be
-/// sent it as a `Link` header; otherwise each template's context is looked up by its type and data
-/// models in a [`ContextSource::PerTypeAndModels`]. A catalog lookup that fails is reported and
+/// sent it as a `Link` header; otherwise each template's context is looked up by its typing, its type
+/// and data models, in a [`ContextSource::PerTyping`]. A catalog lookup that fails is reported and
 /// skipped: the catalog may simply not publish a context for the model.
 ///
 /// # Errors
@@ -76,7 +74,7 @@ fn resolve_templates<'a>(
 }
 
 /// The source attaching the context each template resolved to: one context for every entity when
-/// every template resolved to the same one, and otherwise one per type and data models.
+/// every template resolved to the same one, and otherwise one per typing.
 fn context_source(resolved: Vec<(&CompiledEntityTemplate, Option<NgsiLdContext>)>) -> ContextSource {
     let shared = resolved
         .split_first()
@@ -88,17 +86,12 @@ fn context_source(resolved: Vec<(&CompiledEntityTemplate, Option<NgsiLdContext>)
         };
     }
 
-    let mut map: HashMap<EntityTypes, HashMap<DataModels, NgsiLdContext>> = HashMap::new();
-    for (template, context) in resolved {
-        if let Some(context) = context {
-            // The map owns its keys, held apart from the mappings; the models are shared, so theirs
-            // is a reference count bump.
-            map.entry(template.entity_type().clone())
-                .or_default()
-                .insert(template.data_models().clone(), context);
-        }
-    }
-    ContextSource::PerTypeAndModels(map)
+    let map: HashMap<Arc<Typing>, NgsiLdContext> = resolved
+        .into_iter()
+        // The map shares each template's typing, which only bumps its reference count.
+        .filter_map(|(template, context)| Some((Arc::clone(template.typing()), context?)))
+        .collect();
+    ContextSource::PerTyping(map)
 }
 
 /// Resolves one entity template's `@context` according to its input's mode.
@@ -233,14 +226,14 @@ mod tests {
     use cassiopeia_common::context::mode::AtContextMode;
     use cassiopeia_mapping::{compiled::compiled_mapping::CompiledMapping, template::runner::TemplateRunner};
     use cassiopeia_mapping_v5::read::compile;
-    use cassiopeia_ngsi_ld::entity::{
-        NgsiLdEntity,
-        context::{ContextSource, NgsiLdContext, NgsiLdContextEntry},
+    use cassiopeia_ngsi_ld::{
+        entity::context::{ContextSource, NgsiLdContext, NgsiLdContextEntry},
+        typings::Typings,
     };
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{fs, path::Path};
+    use std::{borrow::Cow, fs, path::Path, sync::Arc};
     use temp_dir::TempDir;
     use url::Url;
 
@@ -292,12 +285,17 @@ mod tests {
         resolve_templates(mapping.own_entities().map(|template| (mode, template.as_ref())), folder.path(), &NOOP).unwrap()
     }
 
+    /// The typings of the templates labelled `labels` of `mapping`, in order.
+    fn typings_of(mapping: &CompiledMapping, labels: &[&str]) -> Typings {
+        labels
+            .iter()
+            .map(|label| Arc::clone(mapping.entities().iter().find(|template| template.label().as_str() == *label).unwrap().typing()))
+            .collect()
+    }
+
     /// The context `source` attaches to an entity of the template labelled `label` of `mapping`.
-    fn context_for<'a>(source: &'a ContextSource, mapping: &CompiledMapping, label: &str) -> Option<&'a NgsiLdContext> {
-        let template = mapping.entities().iter().find(|template| template.label().as_str() == label).unwrap();
-        let mut entity = NgsiLdEntity::new("urn:ngsi-ld:T:1".parse().unwrap(), template.entity_type().clone());
-        entity.data_models = template.data_models().clone();
-        source.resolve(&entity.entity_type, &entity.data_models)
+    fn context_for(source: &ContextSource, mapping: &CompiledMapping, label: &str) -> Option<NgsiLdContext> {
+        source.resolve_all(&typings_of(mapping, &[label])).map(Cow::into_owned)
     }
 
     #[test]
@@ -319,9 +317,27 @@ mod tests {
 
         let source = resolved(&mapping, &AtContextMode::Default);
 
-        assert!(matches!(source, ContextSource::PerTypeAndModels(_)));
-        assert_eq!(context_for(&source, &mapping, "fiware"), Some(&NgsiLdContext::remote(context_url("Building"))));
-        assert_eq!(context_for(&source, &mapping, "saref"), Some(&NgsiLdContext::remote(context_url("S4BLDG"))));
+        assert!(matches!(source, ContextSource::PerTyping(_)));
+        assert_eq!(context_for(&source, &mapping, "fiware"), Some(NgsiLdContext::remote(context_url("Building"))));
+        assert_eq!(context_for(&source, &mapping, "saref"), Some(NgsiLdContext::remote(context_url("S4BLDG"))));
+    }
+
+    #[test]
+    fn an_entity_two_templates_give_is_written_with_the_context_of_each_in_order() {
+        let mapping = mapping(&[
+            ("building", r#"dataModel: "dataModel.Building/Building""#),
+            ("place", r#"dataModel: "dataModel.PointOfInterest/PointOfInterest""#),
+        ]);
+
+        let source = resolved(&mapping, &AtContextMode::Default);
+
+        assert_eq!(
+            source.resolve_all(&typings_of(&mapping, &["building", "place"])).map(Cow::into_owned),
+            Some(NgsiLdContext::List(vec![
+                NgsiLdContextEntry::Remote(context_url("Building")),
+                NgsiLdContextEntry::Remote(context_url("PointOfInterest")),
+            ]))
+        );
     }
 
     #[test]

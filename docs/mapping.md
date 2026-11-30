@@ -126,7 +126,7 @@ A URI template takes one of four forms, literal text, one whole expression, lite
 
 A literal `id` that is no absolute URI, or literal text around expressions that holds a character a URI cannot, such as a space, stops the mapping from loading.
 
-Entities whose identifiers are equal are one entity, whether they come from one record, several records, or several mappings.
+Entities whose identifiers are equal are one entity, whether they come from one record, several records, or several mappings. An entity that entity templates of different `type` or `dataModel` give is of every type they declare, each once, in the order the templates first contribute to it (ETSI GS CIM 009 v1.9.1 clause 4.16), and follows every model they name (see [Name the entity type](#name-the-entity-type)). The run reports `resolver-types-joined` once for each such set of templates, naming one id they gave and counting the others, so an id that two kinds of entity share by mistake does not go unnoticed.
 
 ## Name the entity type
 
@@ -140,7 +140,7 @@ type: ["Building", "Shop"],
 
 A name follows the NGSI-LD name grammar, and an IRI is absolute. An entity of one type is written with a string `type`, and an entity of several with an array. A template, an empty array, or text that is neither a name nor an IRI stops the mapping from loading.
 
-An entity of several types is written to files under one file per type set, named after its types joined with `+`. An entity that follows no Smart Data Model is validated against the schema of its first type.
+An entity of several types, whether one template declares them or several templates give its id, is written to files under one file per type set, named after its types joined with `+`. An entity that follows no Smart Data Model is validated against the schema of its first type.
 
 ### Bind a Smart Data Model
 
@@ -163,7 +163,7 @@ A template that declares `dataModel` and no `type` is of the types its models de
 
 A template that declares both keeps its `type` as declared, and that `type` names the type of every model: either the model's name or the IRI the model is published at, `https://smartdatamodels.org/<Repository>/<Type>`. So `type: "WeatherObserved"`, `type: "https://smartdatamodels.org/dataModel.Weather/WeatherObserved"`, and `type: ["Station", "WeatherObserved"]` each load beside `dataModel.Weather/WeatherObserved`, while `type: "Station"` stops the mapping from loading at `type`. The model's `@context` maps its name to that IRI, so an entity of any other type would not mean what the model describes (ETSI GS CIM 009 v1.9.1 clause 4.5.1). A template that declares neither key stops the mapping from loading, since every entity has a type.
 
-Each entity template's models are its own, so two templates that write the same `type` under different models, such as a `Building` of `dataModel.Building/Building` and one of `dataModel.S4BLDG/Building`, are each checked against their own model's schema (see [Where schemas come from](validation.md#where-schemas-come-from)) and, in the `default` context mode, each written with their own model's `@context` (see [Deliver `@context`](output.md#deliver-context)). `dataModel` is never written to an entity: what a template writes is the same with or without it, except for its `@context`.
+Each entity template's models are its own, so two templates that write the same `type` under different models, such as a `Building` of `dataModel.Building/Building` and one of `dataModel.S4BLDG/Building`, are each checked against their own model's schema (see [Where schemas come from](validation.md#where-schemas-come-from)) and, in the `default` context mode, each written with their own model's `@context` (see [Deliver `@context`](output.md#deliver-context)). An entity both templates give is checked against both schemas and written with both contexts, in the order the templates contribute to it. `dataModel` is never written to an entity: what a template writes is the same with or without it, except for its `@context`.
 
 `dataModel` is a directive of the entity template, so no attribute takes its name, and an attribute declaration in its place stops the mapping from loading. An empty array, a model named twice, and a value that is no text stop it from loading too.
 

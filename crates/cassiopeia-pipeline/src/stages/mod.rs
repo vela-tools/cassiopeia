@@ -21,6 +21,7 @@ pub(crate) mod extractor;
 pub(crate) mod forwarded;
 pub(crate) mod ingestor;
 pub(crate) mod ingestor_factories;
+pub(crate) mod joined_types_report;
 pub(crate) mod limits_reached_report;
 pub(crate) mod lost_object_report;
 pub(crate) mod merged_records_report;

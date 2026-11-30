@@ -80,7 +80,7 @@ fn check_template(template: &CompiledEntityTemplate, expander: &ValueTypeExpande
     // The identifier's namespaces say which format the template was written in, and so how a value
     // is made to be read as a time: by a transformation in mapping format v4, by the spelling of the
     // `valueType` in mapping format v5.
-    let context = contexts.resolve(template.entity_type(), template.data_models());
+    let context = contexts.resolve(template.typing());
     check_declarations(&declarations, template.id().namespaces(), expander, context)
 }
 

@@ -14,6 +14,7 @@ cassiopeia-common.workspace = true
 cassiopeia-diagnostic.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-reporter.workspace = true
+chrono = { version = "0.4.45", features = ["serde"] }
 crossbeam-channel = "0.5.17"
 getset = "0.1.7"
 http = "1.5.0"
@@ -33,7 +34,6 @@ url = "2.5.9"
 
 [dev-dependencies]
 cassiopeia-geometry.workspace = true
-chrono = "0.4.45"
 compact_str = "0.10.0"
 execution-time = "0.3.1"
 mockito = { version = "1.7.2", default-features = false }

@@ -27,6 +27,8 @@ use crate::{
         value_type::ValueType,
     },
     qualified_data_model::QualifiedDataModel,
+    typing::Typing,
+    typings::Typings,
     value::{
         json_payload::JsonPayload,
         null_in_json::NullInJson,
@@ -40,7 +42,7 @@ use compact_str::CompactString;
 use indexmap::IndexMap;
 use pretty_assertions::assert_eq;
 use serde_json::{Number, Value as JsonValue, json};
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 use url::Url;
 use vec1::{Vec1, vec1};
 
@@ -60,7 +62,7 @@ fn create_test_entity(id: &str, entity_type: &str, key: &str, attr: NgsiLdAttrib
         scope: None,
         expires_at: None,
         attributes,
-        data_models: DataModels::default(),
+        typings: Typings::default(),
     }
 }
 
@@ -938,7 +940,7 @@ mod multi_attribute_tests {
             scope: None,
             expires_at: None,
             attributes: multi_attrs,
-            data_models: DataModels::default(),
+            typings: Typings::default(),
         };
 
         let normalized = serialize_entity(&multi_entity, NgsiLdRepresentation::Normalized);
@@ -991,7 +993,7 @@ mod multi_attribute_tests {
             scope: None,
             expires_at: None,
             attributes: multi_attrs,
-            data_models: DataModels::default(),
+            typings: Typings::default(),
         };
 
         let normalized = serialize_entity(&multi_entity, NgsiLdRepresentation::Normalized);
@@ -1038,7 +1040,7 @@ mod multi_attribute_tests {
             scope: None,
             expires_at: None,
             attributes: multi_attrs,
-            data_models: DataModels::default(),
+            typings: Typings::default(),
         };
 
         let normalized = serialize_entity(&entity, NgsiLdRepresentation::Normalized);
@@ -1091,7 +1093,7 @@ mod multi_attribute_tests {
             scope: None,
             expires_at: None,
             attributes: multi_attrs,
-            data_models: DataModels::default(),
+            typings: Typings::default(),
         };
 
         // Each instance is a full ListRelationship carrying its own objectList and datasetId (ETSI
@@ -1231,7 +1233,7 @@ mod edge_case_tests {
             scope: None,
             expires_at: None,
             attributes: IndexMap::default(),
-            data_models: DataModels::default(),
+            typings: Typings::default(),
         };
 
         let normalized = serialize_entity(&entity, NgsiLdRepresentation::Normalized);
@@ -1308,7 +1310,7 @@ mod edge_case_tests {
             scope: None,
             expires_at: None,
             attributes,
-            data_models: DataModels::default(),
+            typings: Typings::default(),
         };
 
         let normalized = serialize_entity(&entity, NgsiLdRepresentation::Normalized);
@@ -1566,7 +1568,7 @@ mod edge_case_tests {
             scope: None,
             expires_at: None,
             attributes: attrs,
-            data_models: DataModels::default(),
+            typings: Typings::default(),
         };
 
         let normalized = serialize_entity(&entity, NgsiLdRepresentation::Normalized);
@@ -1609,7 +1611,7 @@ mod edge_case_tests {
                 scope: None,
                 expires_at: None,
                 attributes: IndexMap::default(),
-                data_models: DataModels::default(),
+                typings: Typings::default(),
             };
 
             let entity_with_list = NgsiLdEntity {
@@ -1619,7 +1621,7 @@ mod edge_case_tests {
                 scope: None,
                 expires_at: None,
                 attributes: IndexMap::default(),
-                data_models: DataModels::default(),
+                typings: Typings::default(),
             };
 
             let entity_with_map = NgsiLdEntity {
@@ -1629,7 +1631,7 @@ mod edge_case_tests {
                 scope: None,
                 expires_at: None,
                 attributes: IndexMap::default(),
-                data_models: DataModels::default(),
+                typings: Typings::default(),
             };
 
             let entity_no_context = NgsiLdEntity {
@@ -1639,7 +1641,7 @@ mod edge_case_tests {
                 scope: None,
                 expires_at: None,
                 attributes: IndexMap::default(),
-                data_models: DataModels::default(),
+                typings: Typings::default(),
             };
 
             let result1 = serialize_entity(&entity_with_string, NgsiLdRepresentation::Normalized);
@@ -1757,7 +1759,7 @@ mod edge_case_tests {
                 scope: None,
                 expires_at: None,
                 attributes,
-                data_models: DataModels::default(),
+                typings: Typings::default(),
             };
 
             let representations = vec![
@@ -1959,7 +1961,7 @@ fn an_entity_round_trips_through_serde_keeping_its_attributes_in_declaration_ord
         scope: None,
         expires_at: None,
         attributes,
-        data_models: DataModels::default(),
+        typings: Typings::default(),
     };
 
     let encoded = serde_json::to_string(&entity).unwrap();
@@ -2030,7 +2032,7 @@ fn scoped_expiring_entity() -> NgsiLdEntity {
         scope: NgsiLdScope::from_scopes(vec![ScopeBuf::new("/Ljubljana").unwrap()]),
         expires_at: Some(Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap()),
         attributes,
-        data_models: DataModels::default(),
+        typings: Typings::default(),
     }
 }
 
@@ -2077,12 +2079,15 @@ fn an_entity_without_a_scope_or_an_expiry_emits_neither_member() {
 }
 
 #[test]
-fn the_data_models_an_entity_follows_are_written_in_no_representation() {
+fn the_typings_of_an_entity_are_written_in_no_representation() {
     let mut entity = NgsiLdEntity::new("urn:ngsi-ld:Building:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Building").unwrap().into());
-    entity.data_models = DataModels::from(vec1![
-        QualifiedDataModel::from_str("dataModel.Building/Building").unwrap(),
-        QualifiedDataModel::from_str("dataModel.S4BLDG/Building").unwrap(),
-    ]);
+    entity.typings = Typings::of(Arc::new(Typing::new(
+        entity.entity_type.clone(),
+        DataModels::from(vec1![
+            QualifiedDataModel::from_str("dataModel.Building/Building").unwrap(),
+            QualifiedDataModel::from_str("dataModel.S4BLDG/Building").unwrap(),
+        ]),
+    )));
 
     for representation in [NgsiLdRepresentation::Normalized, NgsiLdRepresentation::Simplified] {
         let serialized = serialize_entity(&entity, representation);

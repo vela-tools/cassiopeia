@@ -1,6 +1,7 @@
 use cassiopeia_ngsi_ld::{
     entity::{NgsiLdEntity, entity_types::EntityTypes},
     qualified_data_model::QualifiedDataModel,
+    typing::Typing,
 };
 use derive_more::Display;
 use serde_with::SerializeDisplay;
@@ -64,19 +65,32 @@ pub enum SchemaPhrase<'a> {
     At(&'a Path),
 }
 
-/// The schemas `entity` is checked against, in order of precedence: the custom schema `custom` holds
-/// for its type, which overrides every other; else one per data model it follows, in declaration
-/// order, below `folder`; else the one at the root of `folder` named after its first type.
+/// The schemas `entity` is checked against: those of each typing its entity templates declare, in
+/// order, a schema two of them name checked once.
 pub(crate) fn locations(entity: &NgsiLdEntity, folder: &Path, custom: &HashMap<EntityTypes, PathBuf>) -> SmallVec<[SchemaLocation; 1]> {
-    if let Some(path) = custom.get(&entity.entity_type) {
+    let mut found = SmallVec::new();
+    for location in entity.typings.iter().flat_map(|typing| typing_locations(typing, folder, custom)) {
+        if !found.contains(&location) {
+            found.push(location);
+        }
+    }
+    found
+}
+
+/// The schemas the entities of a template declaring `typing` are checked against, in order of
+/// precedence: the custom schema `custom` holds for its types, which overrides every other; else one
+/// per data model it follows, in declaration order, below `folder`; else the one at the root of
+/// `folder` named after its first type.
+fn typing_locations(typing: &Typing, folder: &Path, custom: &HashMap<EntityTypes, PathBuf>) -> SmallVec<[SchemaLocation; 1]> {
+    if let Some(path) = custom.get(typing.types()) {
         // The location owns its path, held apart from the run's configuration.
         return smallvec![SchemaLocation::Custom(path.clone())];
     }
-    if entity.data_models.is_empty() {
-        return smallvec![SchemaLocation::Folder(folder.join(format!("{}.json", entity.entity_type.first())))];
+    if typing.models().is_empty() {
+        return smallvec![SchemaLocation::Folder(folder.join(format!("{}.json", typing.types().first())))];
     }
-    entity
-        .data_models
+    typing
+        .models()
         .iter()
         .map(|model| SchemaLocation::Model {
             path: folder.join(model.repository().as_str()).join(format!("{}.json", model.name())),
@@ -93,21 +107,35 @@ mod tests {
         data_models::DataModels,
         entity::{NgsiLdEntity, entity_types::EntityTypes, name::NameBuf, ngsi_ld_uri::NgsiLdUri},
         qualified_data_model::QualifiedDataModel,
+        typing::Typing,
+        typings::Typings,
     };
     use pretty_assertions::assert_eq;
     use std::{
         collections::HashMap,
         path::{Path, PathBuf},
         str::FromStr,
+        sync::Arc,
     };
     use vec1::Vec1;
 
-    fn building(models: &[&str]) -> NgsiLdEntity {
+    /// The typing of a template of `entity_type` following `models`.
+    fn typing(entity_type: &str, models: &[&str]) -> Arc<Typing> {
+        let models = Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect())
+            .map(DataModels::from)
+            .unwrap_or_default();
+        Arc::new(Typing::new(NameBuf::new(entity_type).unwrap().into(), models))
+    }
+
+    /// One entity that templates declaring `typings` gave.
+    fn given_by(typings: &[Arc<Typing>]) -> NgsiLdEntity {
         let mut entity = NgsiLdEntity::new("urn:ngsi-ld:Building:1".parse::<NgsiLdUri>().unwrap(), NameBuf::new("Building").unwrap().into());
-        if let Ok(models) = Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect()) {
-            entity.data_models = DataModels::from(models);
-        }
+        entity.typings = typings.iter().map(Arc::clone).collect::<Typings>();
         entity
+    }
+
+    fn building(models: &[&str]) -> NgsiLdEntity {
+        given_by(&[typing("Building", models)])
     }
 
     fn paths(locations: &[SchemaLocation]) -> Vec<&Path> {
@@ -147,6 +175,37 @@ mod tests {
         let found = locations(&building(&["dataModel.Building/Building"]), Path::new("/schemas"), &custom);
 
         assert_eq!(found.as_slice(), [SchemaLocation::Custom(PathBuf::from("/own/building.json"))]);
+    }
+
+    #[test]
+    fn an_entity_several_templates_gave_is_checked_against_the_schemas_of_each_in_order_each_once() {
+        let custom = HashMap::from([(EntityTypes::from(NameBuf::new("Shop").unwrap()), PathBuf::from("/own/shop.json"))]);
+        let entity = given_by(&[
+            typing("Building", &["dataModel.Building/Building"]),
+            typing("Shop", &["dataModel.Shop/Shop"]),
+            typing("Venue", &[]),
+            typing("Building", &["dataModel.Building/Building", "dataModel.S4BLDG/Building"]),
+        ]);
+
+        let found = locations(&entity, Path::new("/schemas"), &custom);
+
+        assert_eq!(
+            paths(&found),
+            [
+                Path::new("/schemas/dataModel.Building/Building.json"),
+                Path::new("/own/shop.json"),
+                Path::new("/schemas/Venue.json"),
+                Path::new("/schemas/dataModel.S4BLDG/Building.json"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_entity_of_no_typing_is_checked_against_no_schema() {
+        let mut entity = building(&[]);
+        entity.typings = Typings::default();
+
+        assert!(locations(&entity, Path::new("/schemas"), &HashMap::new()).is_empty());
     }
 
     #[test]
