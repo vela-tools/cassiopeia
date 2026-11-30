@@ -114,6 +114,14 @@ mod tests {
         format!(r#"{{ version: "v4", dataModel: "Sensor", identity: {{ entityName: "{{{{ id }}}}" }}, attributes: {attributes} }}"#)
     }
 
+    /// A `dataModel.Weather/WeatherObserved` document whose `refDevice` declares a synthetic entity
+    /// of the data model `data_model`.
+    fn weather_with_synthetic(data_model: &str) -> String {
+        format!(
+            r#"{{ version: "v4", dataModel: "dataModel.Weather/WeatherObserved", identity: {{ entityName: "{{{{ id }}}}" }}, attributes: {{ refDevice: {{ type: "Relationship", syntheticEntity: {{ dataModel: "{data_model}", identity: {{ entityName: "{{{{ d }}}}" }}, attributes: {{}} }} }} }} }}"#
+        )
+    }
+
     /// Asserts that the text of `migrated` holds `expected`.
     fn assert_holds(migrated: &MigratedMapping, expected: &str) {
         assert!(migrated.text().contains(expected), "{expected}\nnot in\n{}", migrated.text());
@@ -570,6 +578,18 @@ mod tests {
             }"#,
         ));
         assert_eq!(findings(&ranked), [found("changed", "`owner`")]);
+    }
+
+    #[test]
+    fn a_peer_following_other_data_models_than_the_document_s_own_entity_is_changed_and_one_of_the_same_is_exact() {
+        for data_model in ["dataModel.Device/Device", "Device"] {
+            let migrated = migrated(&weather_with_synthetic(data_model));
+            assert_eq!(findings(&migrated), [found("changed", "`refDevice`")], "{data_model}");
+            assert!(migrated.findings()[0].cause().contains("`@context`"), "{}", migrated.findings()[0].cause());
+        }
+
+        let same = migrated(&weather_with_synthetic("dataModel.Weather/WeatherObserved"));
+        assert_eq!(findings(&same), []);
     }
 
     #[test]

@@ -35,11 +35,14 @@ use cassiopeia_mapping::{
     },
 };
 use cassiopeia_mapping_v5::entity_keys::{ENTITY_MEMBERS, GEO_PROPERTIES};
-use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
+use cassiopeia_ngsi_ld::{data_models::DataModels, entity::attribute::NgsiLdAttributeKind};
 use indexmap::IndexMap;
 
 /// Why a synthetic entity reading `observedAt` changes.
 const RANKED_CAUSE: &str = "v4 never ranks the records of a synthetic entity by `observedAt`, while v5 ranks those of every entity template";
+
+/// Why a synthetic entity following other data models than its mapping's own entity changes.
+const CONTEXT_CAUSE: &str = "v4 writes a synthetic entity with the `@context` of its mapping's own entity, while v5 writes this entity template with the `@context` of its own data models, so under the `default` context mode its `@context` can differ, and with it the extension of the file it is written to";
 
 /// Why a token's entity reading the record changes.
 const TOKEN_RECORD_CAUSE: &str =
@@ -66,6 +69,11 @@ const INERT_CAUSE: &str = "a relationship of a synthetic entity links nothing, s
 /// Returns the [`MigrationError`] of an identifier the migration cannot write.
 pub(crate) fn migrate_document(mapping: &Mapping, lowered: &MappingDocument, log: &mut MigrationLog) -> Result<MappingDocument, MigrationError> {
     let labels = lowered.entities().keys().collect::<Vec<&EntityLabel>>();
+    let own_models = lowered
+        .entities()
+        .values()
+        .find(|template| template.declarer().is_none())
+        .map(EntityTemplate::data_models);
     let mut entities = IndexMap::with_capacity(lowered.entities().len());
     for (label, template) in lowered.entities() {
         let path = DeclarationPath::document().label(label);
@@ -77,7 +85,7 @@ pub(crate) fn migrate_document(mapping: &Mapping, lowered: &MappingDocument, log
                 .map(SyntheticEntity::attributes),
             None => Some(mapping.attributes()),
         };
-        let migrated = migrate_entity(&path, template, attributes, &labels, log)?;
+        let migrated = migrate_entity(&path, template, attributes, &labels, own_models, log)?;
         // The migrated document owns its labels, apart from the lowered one.
         entities.insert(label.clone(), migrated);
     }
@@ -85,12 +93,13 @@ pub(crate) fn migrate_document(mapping: &Mapping, lowered: &MappingDocument, log
 }
 
 /// The v5 form of the entity template at `path`, lowered from the v4 `attributes`; `labels` are the
-/// labels of the document's entity templates.
+/// labels of the document's entity templates, and `own_models` the data models of its own entity.
 fn migrate_entity(
     path: &DeclarationPath,
     template: &EntityTemplate,
     attributes: Option<&Attributes>,
     labels: &[&EntityLabel],
+    own_models: Option<&DataModels>,
     log: &mut MigrationLog,
 ) -> Result<EntityTemplate, MigrationError> {
     let per_token = template.each().as_ref().is_some_and(|each| each.binding() == ItemBinding::PositionalRecord);
@@ -119,6 +128,11 @@ fn migrate_entity(
     let expires_at = template.expires_at().as_ref().map(|expires_at| migration.templates.template(expires_at));
     if template.declarer().is_some() && template.attributes().values().any(observes) {
         migration.log.changed(path, RANKED_CAUSE.to_owned());
+    }
+    // v4 resolves no `@context` for a synthetic entity, which takes the one its mapping's own entity
+    // is written with, so under the `default` mode only a peer of other data models resolves another.
+    if template.declarer().is_some() && own_models.is_some_and(|models| models != template.data_models()) {
+        migration.log.changed(path, CONTEXT_CAUSE.to_owned());
     }
     let mut exact = !migration.log.listed_since(start);
 
