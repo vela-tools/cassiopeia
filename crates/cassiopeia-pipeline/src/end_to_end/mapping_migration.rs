@@ -1,7 +1,9 @@
 //! A v4 mapping and its migration to mapping format v5 run end to end: both write the same entities
-//! in every representation.
+//! in every representation, and the migration reports what the migration guide says it reports
+//! differently.
 
 use crate::end_to_end::harness::{RunOutcome, RunSchemas, STORES, attempt_file_end_to_end};
+use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode};
 use cassiopeia_mapping_v4::migration::{migrate::migrate, migrated_mapping::Migration, migration_style::MigrationStyle};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -45,6 +47,25 @@ const PLACES: &str = r#"{
     identity: { entityName: "{{ id }}" },
     attributes: { address: { source: ["{{ street }}", " ", "{{ number }}"] } },
 }"#;
+
+/// A v4 asset mapping whose owner is a synthetic entity, written only for a record whose `owner_id`
+/// names one.
+const ASSETS: &str = r#"{
+    version: "v4",
+    dataModel: "Asset",
+    identity: { entityName: "{{ code }}" },
+    attributes: {
+        owner: {
+            type: "Relationship",
+            source: "{{ owner_id }}",
+            target: { entity: "Organization" },
+            syntheticEntity: { dataModel: "Organization", identity: { entityName: "{{ owner_id }}" }, attributes: {} },
+        },
+    },
+}"#;
+
+/// The code an entity whose `id` renders nothing is reported under.
+const ID_ABSENT: DiagnosticCode = DiagnosticCode::Expander(ExpanderCode::IdAbsent);
 
 /// The representations every entity is compared in, as the members they splice into the output.
 const REPRESENTATIONS: [&str; 3] = ["", r#", representation: "concise""#, r#", representation: "simplified""#];
@@ -116,4 +137,22 @@ fn a_joined_address_leaves_out_each_absent_part_and_is_absent_when_every_field_i
         .map(|entity| entity.get("address").map(|address| &address["value"]))
         .collect::<Vec<Option<&Value>>>();
     assert_eq!(addresses, [Some(&json!("Main 12")), Some(&json!(" 12")), Some(&json!(" 0")), None]);
+}
+
+#[test]
+fn a_gated_peer_writes_what_v4_writes_and_warns_id_absent_for_each_record_its_guard_refuses() {
+    let records = json!([{ "code": "A1", "owner_id": "O1" }, { "code": "A2" }, { "code": "A3" }]).to_string();
+
+    let v4 = written(ASSETS, "assets.json", &records, &["Asset", "Organization"], "");
+    let v5 = written(&migrated(ASSETS), "assets.json", &records, &["Asset", "Organization"], "");
+
+    for (v4, v5) in v4.iter().zip(&v5) {
+        assert_eq!(v4.entities, v5.entities);
+        assert!(v4.coded(ID_ABSENT).is_empty(), "{:?}", v4.diagnostics);
+        let absent = v5.coded(ID_ABSENT);
+        let [absent] = absent.as_slice() else {
+            panic!("the peer's absent `id`s warn once: {:?}", v5.diagnostics);
+        };
+        assert_eq!(absent.occurrences, 2);
+    }
 }

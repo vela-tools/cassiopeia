@@ -98,7 +98,7 @@ An entity's `entityName` and a relationship's object convert by what the templat
 | v4 | v5 |
 | --- | --- |
 | `syntheticEntity` on a `Relationship` | A peer entity template labelled after the attribute, placed before the document's own, and `object: "{{ ids.<label> }}"`. |
-| A gating `source` and `target` on that `Relationship` | The gate folded into the peer's `id` as a guard, `{% if <every field present and the gate and the name not cleaning to nothing> %}urn:ngsi-ld:T:{{ (<name>) \| ascii_id }}{% endif %}`, `rewritten`. The idiomatic form leaves out the guard, so the peer is written for every record, and is otherwise the idiomatic form of the `id`, such as `urn:ngsi-ld:T:{{ owner_id }}` without the `ascii_id` filter. A gate or name that is not literal text and plain references cannot be guarded: `changed`. |
+| A gating `source` and `target` on that `Relationship` | The gate folded into the peer's `id` as a guard, `{% if <every field present and the gate and the name not cleaning to nothing> %}urn:ngsi-ld:T:{{ (<name>) \| ascii_id }}{% endif %}`, `rewritten`. The idiomatic form leaves out the guard, so the peer is written for every record, and is otherwise the idiomatic form of the `id`, such as `urn:ngsi-ld:T:{{ owner_id }}` without the `ascii_id` filter. A record the guard refuses warns `expander-id-absent`, where v4 was silent (see [Differences in what a run reports](#differences-in-what-a-run-reports)). A gate or name that is not literal text and plain references cannot be guarded: `changed`. |
 | `syntheticEntity` on a `ListRelationship` with a `target` | A peer with `each: "{{ <source> \| tokens }}"`, its `{{ this[0] }}` written as `{{ item }}`, and `objectList: "{{ ids.<label> }}"`. Any other read of the record in that peer is `changed`, since v4 replaced the record by the token. |
 | A peer that declares `observedAt` | `changed`, since v4 never ranks a synthetic entity's records, and v5 ranks every entity template's. |
 | A peer whose data models are not those of the document's own entity, a qualified `dataModel` such as `dataModel.Device/Device` naming one and an unqualified one none | `changed`, since v4 writes a synthetic entity with the `@context` of the document's own entity, and v5 writes the peer with that of its own data models, which under the `default` context mode can differ, and with it the extension of the file the entity is written to. |
@@ -163,7 +163,13 @@ A conversion listed as exact writes what v4 writes for every value a mapping is 
 - `{{ context }}` over a headerless record gives the record as an object of its columns in v4, while `{{ this }}` gives it as an array of its values in v5.
 - A guarded join writes a part that is a number as Tera writes it, which matches the JSON text v4 writes for integers and the usual decimals, and differs for a part that is an array or an object. A part reading a nested field beneath a value that is no object fails the template, where v4 read nothing.
 - A nested read of a field named after a v5 namespace, such as `{{ this['ids'].x }}` for v4's `{{ ids.x }}`, fails the template for a record without that field, where v4 read nothing.
-- A migrated mapping reports some diagnostics differently: a synthetic entity's failures are its own in v5, where v4 attributed them to the declaring relationship, and v5 reports records that merge into it.
+
+## Differences in what a run reports
+
+A migrated mapping writes what v4 writes, but reports some diagnostics differently:
+
+- A synthetic entity's failures are its own in v5, where v4 attributed them to the declaring relationship, and v5 reports records that merge into it.
+- A peer whose `id` renders nothing for a record warns `expander-id-absent`, once per entity template with a count of the records, where v4 left a synthetic entity out without a warning. A guarded `id` renders nothing for each record whose relationship names no entity, so a gated peer warns for every such record.
 
 ## Differences under run options
 

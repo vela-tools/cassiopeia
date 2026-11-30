@@ -429,6 +429,8 @@ mod tests {
         assert_holds(&migrated, r#"id: "{% if owner_id is defined"#);
         assert_holds(&migrated, r#"%}urn:ngsi-ld:Organization:{{ ((owner_id)) | ascii_id }}{% endif %}""#);
         assert_eq!(findings(&migrated), [found("rewritten", "`owner.id`")]);
+        let cause = migrated.findings()[0].cause();
+        assert!(cause.contains("`expander-id-absent` for each record the guard refuses"), "{cause}");
     }
 
     #[test]
