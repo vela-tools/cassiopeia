@@ -163,14 +163,14 @@ Cassiopeia adds these filters to the built-in set.
 
 | Filter | Effect |
 | --- | --- |
-| `cefact_unit` | Translate a unit notation into the UN/CEFACT code that `unitCode` holds. `unitCode: { source: "{{ unit \| cefact_unit }}" }`. A text such as `µg/m³`, `ug/m3`, `https://qudt.org/vocab/unit/MicroGM-PER-M3`, or `microgram per cubic metre` becomes `GQ`. A SensorThings `unitOfMeasurement` object is read through its `definition`, then its `symbol`, then its `name`, and the first that resolves gives the code. A text that resolves to no code is written unchanged, and so is an object's `symbol`, else its `name`, else its `definition`, when none of them resolves. Null yields nothing. A number, boolean, or array fails the template. See [Unit codes](#unit-codes). |
+| `cefact_unit` | Translate a unit notation into the UN/CEFACT code that `unitCode` holds. `temperature: { value: "{{ t }}", as: "number", unitCode: "{{ unit \| cefact_unit }}" }`. A text such as `µg/m³`, `ug/m3`, `https://qudt.org/vocab/unit/MicroGM-PER-M3`, or `microgram per cubic metre` becomes `GQ`. A SensorThings `unitOfMeasurement` object is read through its `definition`, then its `symbol`, then its `name`, and the first that resolves gives the code. A text that resolves to no code is written unchanged, and so is an object's `symbol`, else its `name`, else its `definition`, when none of them resolves. Null yields nothing. A number, boolean, or array fails the template. See [Unit codes](#unit-codes). |
 | `ascii_id` | Clean a value into an identifier segment exactly as a format v4 `identity.entityName` is cleaned, so an identifier keeps the segment a format v4 mapping minted from the same value. `{{ name \| ascii_id }}`. See [Identifier segments](#identifier-segments). |
 | `as_string`, `as_number`, `as_integer`, `as_boolean`, `as_json`, `as_array`, `as_object`, `as_iri`, `as_urn`, `as_geometry` | Read a value the way the matching transformation reads it, with the same result and the same warning: `as_number` as `float` does, `as_integer` as `integer` does, and so on. `{{ t \| as_number }} °C`. See [Reading filters](#reading-filters). |
 | `clean` | Fold every run of whitespace to a single space and trim the ends. `{{ name \| clean }}`. |
 | `get(key=..., default=...)` | Read `key` from a map value. It returns the entry, `default` if given, or nothing when the key is absent. Unlike Tera's built-in `get`, a missing key does not cause an error. |
 | `json_decode` | A format v4 filter: a format v5 template that calls it, after a `\|` or as a `{% filter json_decode %}` block, does not load, and the error names `as_json`. Parse a JSON string into a structured value the template can index and iterate, the decode counterpart of `json_encode`. `{{ cast \| json_decode \| first \| get(key='id') }}`. As the whole expression, it gives the decoded value itself, which `transformation: "object"` or `"array"` keeps, as do a `ListProperty` and a `JsonProperty` with no transformation. To read a whole field that holds JSON text, name the `json`, `object`, or `array` transformation instead, or declare a `JsonProperty`, which reads it with none. A non-string passes through unchanged, and empty text yields nothing. A non-empty, malformed string fails the template, so the attribute is dropped with a warning. `as_json` decodes the same way, but counts malformed text under `extractor-json-text-unreadable`, as the `json` transformation does. |
 | `date_subtract_seconds(seconds=..., format=...)` | Shift a timestamp backwards by `seconds` and format it. `seconds` defaults to 0, and `format` defaults to `%Y-%m-%dT%H:%M:%SZ`. The input may be an epoch number or a textual date-time. |
-| `tokens` | Split a value into a list of identifiers exactly as a `ListRelationship` splits its `source`. `{{ codes \| tokens }}`. See [Tokens](#tokens). |
+| `tokens` | Split a value into a list of identifiers exactly as a format v4 `ListRelationship` splits its `source`. `{{ codes \| tokens }}`. See [Tokens](#tokens). |
 
 ### Identifier segments
 
@@ -193,7 +193,7 @@ Cassiopeia adds these filters to the built-in set.
 
 ### Tokens
 
-`tokens` applies the splitting a `ListRelationship` `source` gets, so a `ListProperty` or any other template reads a list the same way.
+`tokens` applies the splitting a format v4 `ListRelationship` gives its `source`, so an `objectList`, a `ListProperty`'s `valueList`, an `each`, or any other template reads a list the same way.
 
 - Text is split on runs of whitespace and commas, and blank tokens are dropped.
 - An array contributes its items: a text item is split the same way, a number gives its text, a nested array its own items, and a null, boolean, or object item nothing.
@@ -208,7 +208,7 @@ Cassiopeia adds these filters to the built-in set.
 | `["744", 320, null, true]` | `["744", "320"]` |
 | `" , "` | `[]` |
 
-A `ListProperty` with `source: "{{ codes | tokens }}"` over `744 777, 320` writes `["744", "777", "320"]`.
+A `ListProperty` declaring `valueList: "{{ codes | tokens }}"` over `744 777, 320` writes `["744", "777", "320"]`.
 
 As a plain reference, `{{ code | ascii_id }}` and `{{ codes | tokens }}` resolve to nothing, with no warning, when the field is missing, null, or empty, as a plain reference does. Inside a template Tera evaluates, such as `{{ code | ascii_id | lower }}`, Tera's rules apply: a missing field fails the template, and null gives empty text or an empty list.
 
