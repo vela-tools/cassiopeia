@@ -1,11 +1,17 @@
 //! The golden corpus run with every v4 mapping migrated to mapping format v5: each case whose
 //! migration lists no `changed` finding writes the entities its snapshots record, but for the
 //! inputs the migration guide lists as read differently by v5, where the case differs only there.
+//! Under the `default` context mode, over a catalog of the case's models and types, it also writes
+//! each entity to the file, and with the `@context`, the v4 mapping writes it with, and checks it
+//! against the same schemas. A custom validation schema is not compared, since the migration guide
+//! lists it among the differences under run options.
 
 use crate::end_to_end::golden::{
     CORPUS,
     case::GoldenCase,
     mismatch::entities_mismatch,
+    resolution::run_resolution,
+    resolution_catalog::ResolutionCatalog,
     run::run_view,
     stored_snapshot::stored_value,
     view::{REPRESENTATIONS, View},
@@ -40,6 +46,17 @@ const EDGE_INPUTS: [EdgeInput; 1] = [EdgeInput {
     member: "description",
     reason: "a whitespace-only `languageMap` entry, which v5 leaves out",
 }];
+
+/// A v4 mapping following `dataModel.Weather/WeatherObserved` whose relationship declares a synthetic
+/// entity of a type that follows no model.
+const SYNTHETIC_OF_NO_MODEL: &str = r#"{
+    version: "v4",
+    dataModel: "dataModel.Weather/WeatherObserved",
+    identity: { entityName: "{{ id }}" },
+    attributes: {
+        observer: { type: "Relationship", syntheticEntity: { dataModel: "Person", identity: { entityName: "{{ person }}" }, attributes: {} } },
+    },
+}"#;
 
 /// `entities` without the member `member` of the entity whose `id` is `entity`.
 fn without_member(entities: &Value, entity: &str, member: &str) -> Value {
@@ -121,7 +138,33 @@ fn migrated_case(case: &GoldenCase, directory: &Path) -> CaseMigration {
 }
 
 #[test]
-fn every_golden_case_migrated_to_v5_writes_the_entities_its_snapshots_record() {
+fn a_synthetic_peer_of_another_data_model_is_changed_and_resolved_to_another_file_than_v4_resolves_it_to() {
+    let folder = TempDir::new().unwrap();
+    let root = folder.path();
+    fs::write(
+        root.join("manifest.json5"),
+        r#"{ version: "v1", inputs: [{ source: "records.json", mapping: "mapping.json5" }] }"#,
+    )
+    .unwrap();
+    fs::write(root.join("mapping.json5"), SYNTHETIC_OF_NO_MODEL).unwrap();
+    fs::write(root.join("records.json"), r#"[{ "id": "1", "person": "ana" }]"#).unwrap();
+    let case = GoldenCase::read(root, &root.join("manifest.json5"));
+    let Ok(Migration::Migrated(migrated)) = migrate(SYNTHETIC_OF_NO_MODEL, &root.join("mapping.json5"), MigrationStyle::Exact) else {
+        panic!("the mapping migrates");
+    };
+    fs::write(root.join("migrated.json5"), migrated.text()).unwrap();
+    let migrated_case = case.with_mappings(&BTreeMap::from([("mapping.json5".to_owned(), root.join("migrated.json5"))]));
+
+    let catalog = ResolutionCatalog::for_case(&case);
+    let difference = run_resolution(&case, catalog.schemas()).first_difference(&run_resolution(&migrated_case, catalog.schemas()));
+
+    assert!(migrated.changes_output());
+    let difference = difference.unwrap();
+    assert!(difference.contains("Person.jsonld"), "{difference}");
+}
+
+#[test]
+fn every_golden_case_migrated_to_v5_writes_the_entities_its_snapshots_record_resolved_as_v4_resolves_them() {
     let corpus = Path::new(CORPUS).canonicalize().unwrap();
     let mut skipped = Vec::new();
     let mut failures = Vec::new();
@@ -149,10 +192,18 @@ fn every_golden_case_migrated_to_v5_writes_the_entities_its_snapshots_record() {
                 }
             }
         }
+        let catalog = ResolutionCatalog::for_case(&case);
+        let resolved = run_resolution(&case, catalog.schemas());
+        if let Some(difference) = resolved.first_difference(&run_resolution(&migrated, catalog.schemas())) {
+            failures.push(format!(
+                "golden case `{}`, under the `default` context mode: {difference}",
+                case.name().display()
+            ));
+        }
     }
     assert!(
         failures.is_empty(),
-        "migrated cases write other entities than their snapshots record:\n{}\nskipped for a `changed` finding: {skipped:?}\nedge inputs: {:?}",
+        "migrated cases write other entities than their snapshots record, or resolve them otherwise than v4:\n{}\nskipped for a `changed` finding: {skipped:?}\nedge inputs: {:?}",
         failures.join("\n"),
         EDGE_INPUTS.iter().map(|edge| edge.case).collect::<Vec<&str>>()
     );
