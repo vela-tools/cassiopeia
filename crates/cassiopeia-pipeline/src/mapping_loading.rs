@@ -8,10 +8,16 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_mapping_v4::read as v4;
 use cassiopeia_mapping_v5::read as v5;
-use std::{fs::read_to_string, path::Path, sync::Arc};
+use std::{
+    fs::read_to_string,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// A mapping file compiled for the run, with the format it is written in and what reading it found.
 pub(crate) struct LoadedMapping {
+    /// The path the document was loaded from, as the run names it.
+    pub(crate) path: PathBuf,
     /// Every entity template the document declares, compiled.
     pub(crate) mapping: Arc<CompiledMapping>,
     /// The mapping format the document declares by its `version`.
@@ -44,6 +50,7 @@ pub(crate) fn load_mapping(path: &Path, runner: &mut TemplateRunner) -> Result<L
         MappingVersion::V5 => v5::compile(&content, path, runner),
     }?;
     Ok(LoadedMapping {
+        path: path.to_path_buf(),
         mapping: Arc::new(mapping),
         format,
         findings,
