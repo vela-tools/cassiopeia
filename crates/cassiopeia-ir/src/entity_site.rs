@@ -28,6 +28,13 @@ impl EntitySite {
         })
     }
 
+    /// Every entity `template` produces, named by its label alone, for a loss tallied across all of
+    /// them, or `None` for a template of a mapping format v4 document.
+    #[must_use]
+    pub fn of_template(template: &CompiledEntityTemplate) -> Option<EntitySite> {
+        EntitySite::of(template, &RecordBindings::none())
+    }
+
     /// The entity of the entity template `label`, produced for the item at `item`, if any.
     #[must_use]
     pub const fn new(label: EntityLabel, item: Option<ItemPosition>) -> EntitySite {
@@ -55,8 +62,13 @@ impl Display for EntitySite {
 #[cfg(test)]
 mod tests {
     use crate::entity_site::EntitySite;
-    use cassiopeia_mapping::{document::entity_label::EntityLabel, template::item_position::ItemPosition};
+    use cassiopeia_mapping::{
+        document::entity_label::EntityLabel,
+        template::{item_position::ItemPosition, runner::TemplateRunner},
+    };
+    use cassiopeia_mapping_v4::read::compile;
     use pretty_assertions::assert_eq;
+    use std::path::Path;
 
     #[test]
     fn an_entity_is_named_by_its_label_and_the_position_of_its_item() {
@@ -64,6 +76,14 @@ mod tests {
 
         assert_eq!(EntitySite::new(label.clone(), Some(ItemPosition::of_index(1))).to_string(), "models[2]");
         assert_eq!(EntitySite::new(label, None).to_string(), "models");
+    }
+
+    #[test]
+    fn the_entities_of_a_v4_template_are_named_by_no_label() {
+        let document = r#"{ version: "v4", dataModel: "Sensor", identity: { entityName: "{{ id }}" }, attributes: {} }"#;
+        let (mapping, _) = compile(document, Path::new("sensor.json5"), &mut TemplateRunner::new()).unwrap();
+
+        assert_eq!(EntitySite::of_template(&mapping.entities()[0]), None);
     }
 
     #[test]

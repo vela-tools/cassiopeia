@@ -26,6 +26,9 @@ type NamingDeclarations = SmallVec<[DatasetKeyedIndex; 1]>;
 /// ranked on its own, by the instant the `observedAt` of the declaration naming it names in that
 /// record, and an instance once named stays among the entity's instances. Empty for a mapping
 /// declaring no such declaration.
+///
+/// The slots are kept in the order of their instances, so a record finds the slot of each instance
+/// it names by a binary search rather than by a scan of every instance the entity's records named.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InstanceSlots(Vec<InstanceSlot>);
 
@@ -117,12 +120,13 @@ impl InstanceSlots {
     /// The instances the mapping's first record for an id, `record`, standing at `position`, names in
     /// `observations`, each held by it.
     pub(crate) fn opened(observations: Vec<InstanceObservation>, position: SourcePosition, record: RecordOrdinal) -> InstanceSlots {
-        InstanceSlots(
-            named_instances(observations)
-                .into_iter()
-                .map(|named| InstanceSlot::opened(named, position, record))
-                .collect(),
-        )
+        let mut slots: Vec<InstanceSlot> = named_instances(observations)
+            .into_iter()
+            .map(|named| InstanceSlot::opened(named, position, record))
+            .collect();
+        // A record names each instance once, so no two slots share a subject.
+        slots.sort_unstable_by(|a, b| a.subject.cmp(&b.subject));
+        InstanceSlots(slots)
     }
 
     /// Ranks the instances a further record, `record`, standing at `position`, names in
@@ -131,16 +135,20 @@ impl InstanceSlots {
     pub(crate) fn rank(&mut self, observations: Vec<InstanceObservation>, position: SourcePosition, record: RecordOrdinal) -> Supersession {
         let mut supersession = Supersession::Stale;
         for named in named_instances(observations) {
-            let taken = if let Some(slot) = self.0.iter_mut().find(|slot| slot.subject == named.subject) {
-                slot.first_named_at = slot.first_named_at.min(position);
-                let taken = slot.ranking.rank(named.instant, position, record);
-                if taken == Supersession::Supersedes {
-                    slot.named_by = named.named_by;
+            let taken = match self.0.binary_search_by(|slot| slot.subject.cmp(&named.subject)) {
+                Ok(found) => {
+                    let slot = &mut self.0[found];
+                    slot.first_named_at = slot.first_named_at.min(position);
+                    let taken = slot.ranking.rank(named.instant, position, record);
+                    if taken == Supersession::Supersedes {
+                        slot.named_by = named.named_by;
+                    }
+                    taken
                 }
-                taken
-            } else {
-                self.0.push(InstanceSlot::opened(named, position, record));
-                Supersession::Supersedes
+                Err(place) => {
+                    self.0.insert(place, InstanceSlot::opened(named, position, record));
+                    Supersession::Supersedes
+                }
             };
             if taken == Supersession::Supersedes {
                 supersession = Supersession::Supersedes;
@@ -348,6 +356,25 @@ mod tests {
                 "{order:?}"
             );
         }
+    }
+
+    #[test]
+    fn each_record_finds_the_instance_it_names_among_instances_first_named_in_any_order() {
+        let records = [
+            (dataset("d"), "2026-03-01T10:00:00Z"),
+            (dataset("b"), "2026-03-01T10:00:00Z"),
+            (dataset("a"), "2026-03-01T10:00:00Z"),
+            (dataset("c"), "2026-03-01T10:00:00Z"),
+            (dataset("a"), "2026-03-01T11:00:00Z"),
+            (dataset("d"), "2026-03-01T11:00:00Z"),
+            (dataset("c"), "2026-03-01T09:00:00Z"),
+            (dataset("b"), "2026-03-01T12:00:00Z"),
+        ];
+
+        assert_eq!(
+            folded(&records, &[0, 1, 2, 3, 4, 5, 6, 7]),
+            [5, 7, 4, 3].map(|index| InstanceChoice::new(FORECAST, RecordChoice::Observed(index)))
+        );
     }
 
     #[test]

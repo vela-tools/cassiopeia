@@ -1,28 +1,31 @@
 use crate::attribute::{conversion::value_conversion::ValueConversion, resolution_context::ResolutionContext, resolution_error::Result};
-use cassiopeia_mapping::{
-    document::{coordinate_reading::CoordinateReading, template_form::Compiled, value_declaration::ValueDeclaration},
-    template::CompiledTemplate,
+use cassiopeia_mapping::document::{
+    coordinate_reading::CoordinateReading,
+    member_name::MemberName,
+    structured_value::StructuredValue,
+    template_form::Compiled,
 };
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+use indexmap::IndexMap;
 use serde_json::{Map, Value as JsonValue};
 
 /// How the type of the declaration holding a structured value takes a member or item that resolves
 /// to nothing, or to something empty.
 ///
-/// Every type leaves out a member or item that resolves to nothing, a missing or null field; the
+/// Every type leaves out a member or item that resolves to nothing, a field the record lacks; the
 /// types differ on what else gives nothing, and on what nothing costs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StructureRule {
     /// A value, as a `Property` or a `ListProperty` holds: empty text is a value, as it is when the
-    /// value is read whole, while an empty object or array is nothing, as a whole value that is one
-    /// carries none.
+    /// value is read whole, while a `null` and an empty object or array are nothing, as a whole
+    /// value that is one carries none.
     Value,
-    /// A JSON payload, which NGSI-LD never interprets (ETSI GS CIM 009 v1.9.1 clause 4.5.24.2): empty
-    /// text and an empty object or array are kept as built.
+    /// A JSON payload, which NGSI-LD never interprets (ETSI GS CIM 009 v1.9.1 clause 4.5.24.2): a
+    /// `null`, empty text and an empty object or array are kept as built.
     Payload,
-    /// Text read into something else, such as a `languageMap` entry or a qualifier: empty text is
-    /// nothing, as blank text read as anything but text carries none, and so is an empty object or
-    /// array.
+    /// Text read into something else, such as a `languageMap` entry or a qualifier: a `null` and
+    /// empty text are nothing, as blank text read as anything but text carries none, and so is an
+    /// empty object or array.
     Text,
     /// A `GeoJSON` geometry template, whose positions are never partial (RFC 7946 clause 3.1.1): what
     /// gives nothing under [`StructureRule::Text`] gives no geometry at all, so a missing coordinate is
@@ -44,15 +47,15 @@ impl StructureRule {
         }
     }
 
-    /// What a template or a literal that gave `value` contributes to the structure: `value` itself,
-    /// or `None` when it gives nothing.
+    /// What a member or item that gave `value` contributes to the structure: `value` itself, or
+    /// `None` when it gives nothing.
     fn admit(self, value: JsonValue) -> Option<JsonValue> {
         let gives = match &value {
-            JsonValue::Null => false,
+            JsonValue::Null => self.keeps_payload(),
             JsonValue::Bool(_) | JsonValue::Number(_) => true,
             JsonValue::String(text) => !text.is_empty() || self.keeps_empty_text(),
-            JsonValue::Array(items) => !items.is_empty() || self.keeps_empty_containers(),
-            JsonValue::Object(members) => !members.is_empty() || self.keeps_empty_containers(),
+            JsonValue::Array(items) => !items.is_empty() || self.keeps_payload(),
+            JsonValue::Object(members) => !members.is_empty() || self.keeps_payload(),
         };
         gives.then_some(value)
     }
@@ -65,8 +68,9 @@ impl StructureRule {
         }
     }
 
-    /// Whether an empty object or array is a value under the rule.
-    const fn keeps_empty_containers(self) -> bool {
+    /// Whether a `null` and an empty object or array are kept as built, as only a payload no reader
+    /// interprets keeps them.
+    const fn keeps_payload(self) -> bool {
         match self {
             StructureRule::Payload => true,
             StructureRule::Value | StructureRule::Text | StructureRule::Geometry => false,
@@ -82,66 +86,81 @@ impl StructureRule {
     }
 }
 
-/// The raw JSON a structured value declaration builds for the record, or `None` when it builds
-/// nothing.
+/// The raw JSON object a structured value declaration's `members` build for the record, or `None`
+/// when they build nothing.
 ///
-/// A template gives the value it resolves to and a literal itself, an empty object or array among
-/// them, each taken as `rule` takes it; an object gives its members and an array its items, each
-/// built the same way. A member or an item that gives nothing is left out, or under
-/// [`StructureRule::Geometry`] leaves the whole structure nothing, and an object or array left with
-/// no member or item is nothing. A null nested in what a template
-/// gives is kept, for the type of the declaration holding the structure to admit as its clause says.
+/// Each member is built as [`built_part`] builds it. A member that gives nothing is left out, or
+/// under [`StructureRule::Geometry`] leaves the whole structure nothing, and an object left with no
+/// member is nothing; an object declared with no member is the literal empty object it is written
+/// as, taken as `rule` takes it.
 ///
 /// # Errors
 /// Returns [`ResolutionError::Template`](crate::attribute::resolution_error::ResolutionError::Template)
 /// when a template fails to render.
-pub(crate) fn structured(
+pub(crate) fn built_object(
     ctx: &ResolutionContext,
-    value: &ValueDeclaration<Compiled>,
+    members: &IndexMap<MemberName, StructuredValue<Compiled>>,
     omitted: &mut OmittedNulls,
     rule: StructureRule,
 ) -> Result<Option<JsonValue>> {
-    match value {
-        ValueDeclaration::Template(template) => Ok(rule.admit(resolved(ctx, template, omitted)?)),
-        // The structure owns its literal, which every record of the mapping reads.
-        ValueDeclaration::Literal(literal) => Ok(rule.admit(literal.clone())),
-        // An object or array declared with nothing in it is the literal empty object or array it is
-        // written as, which no record changes.
-        ValueDeclaration::Object(members) if members.is_empty() => Ok(rule.admit(JsonValue::Object(Map::new()))),
-        ValueDeclaration::Array(items) if items.is_empty() => Ok(rule.admit(JsonValue::Array(Vec::new()))),
-        ValueDeclaration::Object(members) => {
-            let mut object = Map::new();
-            for (member, value) in members {
-                match structured(ctx, value, omitted, rule)? {
-                    Some(built) => {
-                        object.insert(member.as_str().to_owned(), built);
-                    }
-                    None if rule.needs_every_part() => return Ok(None),
-                    None => {}
-                }
-            }
-            Ok((!object.is_empty()).then_some(JsonValue::Object(object)))
-        }
-        ValueDeclaration::Array(items) => {
-            let mut built_items = Vec::with_capacity(items.len());
-            for item in items {
-                match structured(ctx, item, omitted, rule)? {
-                    Some(built) => built_items.push(built),
-                    None if rule.needs_every_part() => return Ok(None),
-                    None => {}
-                }
-            }
-            Ok((!built_items.is_empty()).then_some(JsonValue::Array(built_items)))
-        }
-        // Parts and members are how a mapping format v4 document declares a value, never nested in
-        // a structure.
-        ValueDeclaration::Parts(_) | ValueDeclaration::Members(_) => Ok(None),
+    if members.is_empty() {
+        return Ok(rule.admit(JsonValue::Object(Map::new())));
     }
+    let mut object = Map::new();
+    for (member, value) in members {
+        match built_part(ctx, value, omitted, rule)? {
+            Some(built) => {
+                object.insert(member.as_str().to_owned(), built);
+            }
+            None if rule.needs_every_part() => return Ok(None),
+            None => {}
+        }
+    }
+    Ok((!object.is_empty()).then_some(JsonValue::Object(object)))
 }
 
-/// What `template` resolves to for the record.
-fn resolved(ctx: &ResolutionContext, template: &CompiledTemplate, omitted: &mut OmittedNulls) -> Result<JsonValue> {
-    Ok(ctx.resolver.resolve(template, ctx.input, omitted)?)
+/// The raw JSON array a structured value declaration's `items` build for the record, or `None` when
+/// they build nothing, by the rules [`built_object`] builds an object by.
+///
+/// # Errors
+/// Returns [`ResolutionError::Template`](crate::attribute::resolution_error::ResolutionError::Template)
+/// when a template fails to render.
+pub(crate) fn built_array(
+    ctx: &ResolutionContext,
+    items: &[StructuredValue<Compiled>],
+    omitted: &mut OmittedNulls,
+    rule: StructureRule,
+) -> Result<Option<JsonValue>> {
+    if items.is_empty() {
+        return Ok(rule.admit(JsonValue::Array(Vec::new())));
+    }
+    let mut built_items = Vec::with_capacity(items.len());
+    for item in items {
+        match built_part(ctx, item, omitted, rule)? {
+            Some(built) => built_items.push(built),
+            None if rule.needs_every_part() => return Ok(None),
+            None => {}
+        }
+    }
+    Ok((!built_items.is_empty()).then_some(JsonValue::Array(built_items)))
+}
+
+/// What one member or item builds: a template the value it resolves to, nothing for a plain
+/// reference to a field the record lacks, a literal itself, each taken as `rule` takes it, and an
+/// object or array what its own members or items build. A null nested in what a template gives is
+/// kept, for the type of the declaration holding the structure to admit as its clause says.
+///
+/// # Errors
+/// Returns [`ResolutionError::Template`](crate::attribute::resolution_error::ResolutionError::Template)
+/// when a template fails to render.
+fn built_part(ctx: &ResolutionContext, value: &StructuredValue<Compiled>, omitted: &mut OmittedNulls, rule: StructureRule) -> Result<Option<JsonValue>> {
+    match value {
+        StructuredValue::Template(template) => Ok(ctx.resolver.resolve_held(template, ctx.input, omitted)?.and_then(|held| rule.admit(held))),
+        // The structure owns its literal, which every record of the mapping reads.
+        StructuredValue::Literal(literal) => Ok(rule.admit(literal.clone())),
+        StructuredValue::Object(members) => built_object(ctx, members, omitted, rule),
+        StructuredValue::Array(items) => built_array(ctx, items, omitted, rule),
+    }
 }
 
 #[cfg(test)]
@@ -149,8 +168,9 @@ mod tests {
     use crate::attribute::{
         declared_value::DeclaredValue,
         resolution_fixture::Resolution,
-        structured_value::{StructureRule, structured},
+        structured_value::{StructureRule, built_array, built_object},
     };
+    use cassiopeia_mapping::document::value_declaration::ValueDeclaration;
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
@@ -159,15 +179,17 @@ mod tests {
     /// `rule`, or under the rule of the attribute's own type when `rule` is `None`.
     fn built_under(attribute: &str, record: JsonValue, rule: Option<StructureRule>) -> Option<JsonValue> {
         let resolution = Resolution::v5(attribute, record);
-        match resolution.declared() {
-            DeclaredValue::Read { value, conversion } => structured(
-                &resolution.context(),
-                value,
-                &mut OmittedNulls::default(),
-                rule.unwrap_or(StructureRule::of(conversion)),
-            )
-            .unwrap(),
-            other @ (DeclaredValue::LanguageMap(..) | DeclaredValue::Vocab { .. }) => panic!("expected a value read whole, got {other:?}"),
+        let DeclaredValue::Read { value, conversion } = resolution.declared() else {
+            panic!("expected a value read whole");
+        };
+        let rule = rule.unwrap_or(StructureRule::of(conversion));
+        let mut omitted = OmittedNulls::default();
+        match value {
+            ValueDeclaration::Object(members) => built_object(&resolution.context(), members, &mut omitted, rule).unwrap(),
+            ValueDeclaration::Array(items) => built_array(&resolution.context(), items, &mut omitted, rule).unwrap(),
+            other @ (ValueDeclaration::Template(_) | ValueDeclaration::Literal(_) | ValueDeclaration::Parts(_) | ValueDeclaration::Members(_)) => {
+                panic!("expected a structure, got {other:?}")
+            }
         }
     }
 
@@ -235,6 +257,25 @@ mod tests {
                 json!({ "x": "", "o": {} })
             ),
             Some(json!({ "a": {}, "b": [], "c": "", "d": "", "e": {} }))
+        );
+    }
+
+    #[test]
+    fn a_json_payload_keeps_a_null_a_member_or_item_reads_and_leaves_out_one_whose_field_is_missing() {
+        assert_eq!(
+            built(
+                r#"{ type: "JsonProperty", json: { a: "{{ x }}", b: "{{ missing }}", c: ["{{ x }}", "{{ missing }}", 1] } }"#,
+                json!({ "x": null })
+            ),
+            Some(json!({ "a": null, "c": [null, 1] }))
+        );
+    }
+
+    #[test]
+    fn a_value_leaves_out_a_null_a_member_reads_as_it_leaves_out_a_missing_one() {
+        assert_eq!(
+            built(r#"{ value: { a: "{{ x }}", b: "{{ missing }}", c: 1 } }"#, json!({ "x": null })),
+            Some(json!({ "c": 1 }))
         );
     }
 

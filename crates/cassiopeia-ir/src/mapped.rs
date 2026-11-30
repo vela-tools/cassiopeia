@@ -1,6 +1,6 @@
 use cassiopeia_mapping::compiled::compiled_entity_template::CompiledEntityTemplate;
-use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
+use vec1::smallvec_v1::SmallVec1;
 
 /// The entity templates that govern one payload.
 ///
@@ -8,8 +8,8 @@ use std::sync::Arc;
 /// exactly one; an extracted [`Entity`](crate::entity::Entity) may carry several, one per entity
 /// template that contributed to the same entity id (the current-state join of, say, a static
 /// geometry mapping and a temporal state mapping). The inline capacity of one keeps the common
-/// single-template case off the heap.
-pub type EntityTemplates = SmallVec<[Arc<CompiledEntityTemplate>; 1]>;
+/// single-template case off the heap, and the list holds at least one by its type.
+pub type EntityTemplates = SmallVec1<[Arc<CompiledEntityTemplate>; 1]>;
 
 /// A wrapper that pairs a data payload with the entity template(s) that produced or will consume
 /// it. A [`Mapped`] always carries at least one entity template.
@@ -26,12 +26,12 @@ impl<T> Mapped<T> {
     pub fn new(inner: T, template: Arc<CompiledEntityTemplate>) -> Mapped<T> {
         Mapped {
             inner,
-            templates: smallvec![template],
+            templates: EntityTemplates::new(template),
         }
     }
 
     /// Pairs a data payload with several entity templates, for an entity assembled from more than
-    /// one template under a shared id. The caller guarantees `templates` is non-empty.
+    /// one template under a shared id.
     pub const fn with_templates(inner: T, templates: EntityTemplates) -> Mapped<T> {
         Mapped { inner, templates }
     }
@@ -43,7 +43,7 @@ impl<T> Mapped<T> {
 
     /// The first entity template governing the payload, for single-template consumers.
     pub fn template(&self) -> &Arc<CompiledEntityTemplate> {
-        &self.templates[0]
+        self.templates.first()
     }
 
     /// Every entity template governing the payload, in first-seen order.
@@ -59,8 +59,7 @@ impl<T> Mapped<T> {
     /// Consumes the wrapper and returns the data with its first entity template, for
     /// single-template consumers such as fragment resolution.
     pub fn into_parts(self) -> (T, Arc<CompiledEntityTemplate>) {
-        let mut templates = self.templates;
-        let template = templates.swap_remove(0);
+        let (template, _) = self.templates.split_off_first();
         (self.inner, template)
     }
 
@@ -125,8 +124,20 @@ mod tests {
     }
 
     #[test]
+    fn into_parts_hands_back_the_first_of_several_templates() {
+        let (first, second) = (template(), template());
+        let mut templates = EntityTemplates::new(Arc::clone(&first));
+        templates.extend([second]);
+
+        let ((), carried) = Mapped::with_templates((), templates).into_parts();
+
+        assert!(Arc::ptr_eq(&carried, &first));
+    }
+
+    #[test]
     fn with_templates_carries_every_template_and_names_the_first() {
-        let templates = EntityTemplates::from_iter([template(), template()]);
+        let mut templates = EntityTemplates::new(template());
+        templates.extend([template()]);
         let mapped = Mapped::with_templates(0_u32, templates);
         assert_eq!(mapped.templates().len(), 2);
         let (inner, carried) = mapped.into_templates();

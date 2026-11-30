@@ -7,7 +7,8 @@ use crate::{
 };
 use cassiopeia_geometry::error::GeometryError;
 use cassiopeia_ngsi_ld::{
-    entity::{attribute::NgsiLdAttributeKind, error::NgsiLdError, reserved_member::ReservedName},
+    data_model::DataModelRepository,
+    entity::{attribute::NgsiLdAttributeKind, error::NgsiLdError, reserved_member::ReservedName, type_name::TypeName},
     qualified_data_model::QualifiedDataModel,
     value::types::TemporalValueType,
 };
@@ -67,11 +68,33 @@ pub enum RefusalReason {
     #[error("is an empty array, which declares no type")]
     EmptyTypes,
 
+    /// A literal empty object or array where a value is read gives no value for any record, as an
+    /// empty object or array read from a record gives none.
+    #[error("holds nothing, so it never gives a value; leave it out")]
+    EmptyLiteral,
+
+    /// An array of types names each type once, as an entity is of each of its types once (ETSI GS
+    /// CIM 009 v1.9.1 clause 4.16).
+    #[error("names `{type_name}` again, which the array already names")]
+    RepeatedType {
+        /// The type named twice.
+        type_name: TypeName,
+    },
+
     /// A `dataModel` names a model together with the repository that publishes it.
     #[error(
         "names no repository, so it names no Smart Data Model: write it as `dataModel.<Repository>/<Type>`, such as `dataModel.Weather/WeatherObserved`; a custom type needs only `type`"
     )]
     UnqualifiedDataModel,
+
+    /// Smart Data Models publishes every model from a repository named `dataModel.<Subject>`.
+    #[error(
+        "names the repository `{repository}`, which no Smart Data Model is published from: write it as `dataModel.<Repository>/<Type>`, such as `dataModel.Weather/WeatherObserved`"
+    )]
+    UnpublishedRepository {
+        /// The repository as written.
+        repository: DataModelRepository,
+    },
 
     /// The text is no qualified Smart Data Model identifier.
     #[error("is no Smart Data Model")]

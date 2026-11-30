@@ -71,8 +71,8 @@ fn transform_entity(mapped: Mapped<Entity>, unit_codes: &mut UnitCodeCache, loss
     // every type the templates declare, in the order they contributed, each once (ETSI GS CIM 009
     // v1.9.1 clause 4.16), and keeps the typing of each, which selects its schemas and `@context`.
     // The entity owns its types, apart from the templates declaring them.
-    let mut entity_type = templates[0].entity_type().clone();
-    for template in &templates[1..] {
+    let mut entity_type = templates.first().entity_type().clone();
+    for template in templates.iter().skip(1) {
         entity_type.join(template.entity_type());
     }
     let typings: Typings = templates.iter().map(|template| Arc::clone(template.typing())).collect();
@@ -328,7 +328,8 @@ mod tests {
                     r#"{{ version: "v4", dataModel: "{model}", identity: {{ entityName: "E-{{{{ id }}}}" }}, attributes: {{}} }}"#
                 ))
             })
-            .collect::<EntityTemplates>();
+            .collect::<Vec<_>>();
+        let templates = EntityTemplates::try_from_vec(templates).unwrap();
         let entity = Entity::new(urn("urn:ngsi-ld:Place:1"), json!({}), None, None, IndexMap::default(), None);
         NgsiLdTransformer::new()
             .transform(Mapped::with_templates(entity, templates), &QualifierLosses::new())
@@ -587,7 +588,7 @@ mod tests {
 
         let result = transform_joined(
             entity,
-            EntityTemplates::from_iter([first, second]),
+            EntityTemplates::try_from_vec(vec![first, second]).unwrap(),
             CarriedDeclaration { template: 1, declaration: 0 },
         );
 
@@ -614,7 +615,7 @@ mod tests {
 
         let result = transform_joined(
             entity,
-            EntityTemplates::from_iter([first, second]),
+            EntityTemplates::try_from_vec(vec![first, second]).unwrap(),
             CarriedDeclaration { template: 0, declaration: 0 },
         );
 

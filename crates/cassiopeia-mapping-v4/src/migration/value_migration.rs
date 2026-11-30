@@ -5,7 +5,13 @@ use crate::migration::{concatenation_guard::guarded_join, entity_migration::Enti
 use cassiopeia_geometry::target::GeometryTarget;
 use cassiopeia_mapping::{
     conversion::{json_conversion::JsonConversion, property_conversion::PropertyConversion, value_reading::ValueReading},
-    document::{member_name::MemberName, template_form::Written, value_declaration::ValueDeclaration, value_part::ValuePart},
+    document::{
+        member_name::MemberName,
+        structured_value::StructuredValue,
+        template_form::Written,
+        value_declaration::ValueDeclaration,
+        value_part::ValuePart,
+    },
     refusal::declaration_path::DeclarationPath,
     template::{TemplateSource, template_namespaces::TemplateNamespaces, template_shape::TemplateShape},
 };
@@ -98,8 +104,8 @@ fn plain_join(templates: &[TemplateSource]) -> TemplateSource {
 }
 
 /// The array of `templates`, one item each.
-fn gathered(templates: Vec<TemplateSource>) -> ValueDeclaration<Written> {
-    ValueDeclaration::Array(templates.into_iter().map(ValueDeclaration::Template).collect())
+fn gathered(templates: Vec<TemplateSource>) -> StructuredValue<Written> {
+    StructuredValue::Array(templates.into_iter().map(StructuredValue::Template).collect())
 }
 
 /// Whether `template` is literal text, reading no field.
@@ -110,34 +116,71 @@ fn is_literal(template: &TemplateSource) -> bool {
 impl EntityMigration<'_> {
     /// The v5 value declaration at `path` the lowered `value` converts to, its parts merged as
     /// `merge` says, or `None` when v4 writes no value for it, which is listed as dropped.
-    pub(crate) fn value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, merge: PartsMerge) -> Option<ValueDeclaration<Written>> {
+    ///
+    /// A v5 value is never the parts of a list or a value built member by member, so what it
+    /// converts to is always a structured value.
+    pub(crate) fn value(&mut self, path: &DeclarationPath, value: &ValueDeclaration<Written>, merge: PartsMerge) -> Option<StructuredValue<Written>> {
         match value {
-            ValueDeclaration::Template(template) => Some(ValueDeclaration::Template(self.templates.value(template))),
-            ValueDeclaration::Literal(JsonValue::Null) => {
-                self.log.dropped(path, NULL_SOURCE_CAUSE.to_owned());
-                None
-            }
-            ValueDeclaration::Literal(literal) => self.literal(path, literal),
+            ValueDeclaration::Template(template) => Some(StructuredValue::Template(self.templates.value(template))),
+            ValueDeclaration::Literal(literal) => self.literal_value(path, literal),
             ValueDeclaration::Parts(parts) => self.parts(path, parts, merge),
             ValueDeclaration::Members(members) => Some(self.members(path, members)),
-            ValueDeclaration::Object(members) => Some(ValueDeclaration::Object(
-                members
-                    .iter()
-                    .filter_map(|(member, value)| {
-                        let declaration = self.value(&path.key(member.as_str()), value, merge)?;
-                        // The migrated document owns its member names, apart from the lowered one.
-                        Some((member.clone(), declaration))
-                    })
-                    .collect(),
-            )),
-            ValueDeclaration::Array(items) => Some(ValueDeclaration::Array(
-                items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, item)| self.value(&path.element(index), item, merge))
-                    .collect(),
-            )),
+            ValueDeclaration::Object(members) => Some(self.structured_members(path, members, merge)),
+            ValueDeclaration::Array(items) => Some(self.structured_items(path, items, merge)),
         }
+    }
+
+    /// The v5 member or item at `path` the lowered `value` of a structure converts to, as
+    /// [`value`](Self::value) converts a value.
+    fn structured(&mut self, path: &DeclarationPath, value: &StructuredValue<Written>, merge: PartsMerge) -> Option<StructuredValue<Written>> {
+        match value {
+            StructuredValue::Template(template) => Some(StructuredValue::Template(self.templates.value(template))),
+            StructuredValue::Literal(literal) => self.literal_value(path, literal),
+            StructuredValue::Object(members) => Some(self.structured_members(path, members, merge)),
+            StructuredValue::Array(items) => Some(self.structured_items(path, items, merge)),
+        }
+    }
+
+    /// The object the lowered `members` of a structure at `path` convert to, leaving out a member
+    /// v4 writes no value for.
+    fn structured_members(
+        &mut self,
+        path: &DeclarationPath,
+        members: &IndexMap<MemberName, StructuredValue<Written>>,
+        merge: PartsMerge,
+    ) -> StructuredValue<Written> {
+        StructuredValue::Object(
+            members
+                .iter()
+                .filter_map(|(member, value)| {
+                    let declaration = self.structured(&path.key(member.as_str()), value, merge)?;
+                    // The migrated document owns its member names, apart from the lowered one.
+                    Some((member.clone(), declaration))
+                })
+                .collect(),
+        )
+    }
+
+    /// The array the lowered `items` of a structure at `path` convert to, leaving out an item v4
+    /// writes no value for.
+    fn structured_items(&mut self, path: &DeclarationPath, items: &[StructuredValue<Written>], merge: PartsMerge) -> StructuredValue<Written> {
+        StructuredValue::Array(
+            items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| self.structured(&path.element(index), item, merge))
+                .collect(),
+        )
+    }
+
+    /// The v5 value a lowered literal at `path` converts to, or `None`, listed as dropped, for a
+    /// `null` source, which v4 writes no value for.
+    fn literal_value(&mut self, path: &DeclarationPath, literal: &JsonValue) -> Option<StructuredValue<Written>> {
+        if literal.is_null() {
+            self.log.dropped(path, NULL_SOURCE_CAUSE.to_owned());
+            return None;
+        }
+        self.literal(path, literal)
     }
 
     /// The template of one part of a v4 list: a template converted, and a literal as its JSON text,
@@ -150,17 +193,17 @@ impl EntityMigration<'_> {
     }
 
     /// The value the parts of a v4 list at `path` merge into as `merge` says.
-    pub(crate) fn parts(&mut self, path: &DeclarationPath, parts: &[ValuePart], merge: PartsMerge) -> Option<ValueDeclaration<Written>> {
+    pub(crate) fn parts(&mut self, path: &DeclarationPath, parts: &[ValuePart], merge: PartsMerge) -> Option<StructuredValue<Written>> {
         if parts.is_empty() {
             self.log.dropped(path, NO_SOURCE_CAUSE.to_owned());
             return None;
         }
         let templates = parts.iter().map(|part| self.part_template(part)).collect::<Vec<TemplateSource>>();
         match merge {
-            PartsMerge::Joined => Some(ValueDeclaration::Template(self.joined_text(path, &templates))),
+            PartsMerge::Joined => Some(StructuredValue::Template(self.joined_text(path, &templates))),
             PartsMerge::FirstPresent => {
                 self.log.changed(path, FIRST_PRESENT_CAUSE.to_owned());
-                Some(ValueDeclaration::Template(guarded_join(&templates).unwrap_or_else(|| plain_join(&templates))))
+                Some(StructuredValue::Template(guarded_join(&templates).unwrap_or_else(|| plain_join(&templates))))
             }
             PartsMerge::Gathered => {
                 let literals = templates.iter().filter(|template| is_literal(template)).count();
@@ -174,8 +217,8 @@ impl EntityMigration<'_> {
                 Some(gathered(templates))
             }
             PartsMerge::Coordinates => Some(gathered(templates)),
-            PartsMerge::Point => Some(ValueDeclaration::Object(IndexMap::from([
-                (MemberName::from("type".to_owned()), ValueDeclaration::Template(TemplateSource::new("Point"))),
+            PartsMerge::Point => Some(StructuredValue::Object(IndexMap::from([
+                (MemberName::from("type".to_owned()), StructuredValue::Template(TemplateSource::new("Point"))),
                 (MemberName::from("coordinates".to_owned()), gathered(templates)),
             ]))),
             PartsMerge::Unwritten => {
@@ -213,28 +256,28 @@ impl EntityMigration<'_> {
 
     /// The value declaration a v4 literal at `path` converts to: a number or boolean as itself, and
     /// a structure member by member, leaving out a `null` in it and listing what changes.
-    fn literal(&mut self, path: &DeclarationPath, literal: &JsonValue) -> Option<ValueDeclaration<Written>> {
+    fn literal(&mut self, path: &DeclarationPath, literal: &JsonValue) -> Option<StructuredValue<Written>> {
         match literal {
             JsonValue::Null => {
                 self.log.changed(path, LITERAL_CAUSE.to_owned());
                 None
             }
             // The migrated document owns its literals, apart from the lowered one.
-            JsonValue::Bool(_) | JsonValue::Number(_) => Some(ValueDeclaration::Literal(literal.clone())),
+            JsonValue::Bool(_) | JsonValue::Number(_) => Some(StructuredValue::Literal(literal.clone())),
             JsonValue::String(text) => {
                 if ["{{", "{%", "{#"].iter().any(|opener| text.contains(opener)) {
                     self.log.changed(path, LITERAL_CAUSE.to_owned());
                 }
-                Some(ValueDeclaration::Template(TemplateSource::new(text.as_str())))
+                Some(StructuredValue::Template(TemplateSource::new(text.as_str())))
             }
-            JsonValue::Array(items) => Some(ValueDeclaration::Array(
+            JsonValue::Array(items) => Some(StructuredValue::Array(
                 items
                     .iter()
                     .enumerate()
                     .filter_map(|(index, item)| self.literal(&path.element(index), item))
                     .collect(),
             )),
-            JsonValue::Object(members) => Some(ValueDeclaration::Object(
+            JsonValue::Object(members) => Some(StructuredValue::Object(
                 members
                     .iter()
                     .filter_map(|(member, value)| Some((MemberName::from(member.to_owned()), self.literal(&path.key(member), value)?)))

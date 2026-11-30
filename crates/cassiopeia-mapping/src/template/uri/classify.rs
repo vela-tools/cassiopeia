@@ -45,8 +45,9 @@ impl UriTemplate {
     /// by the engine, as is text the engine will report as malformed when it is compiled.
     ///
     /// # Errors
-    /// Returns [`UriTemplateError::LiteralNotUri`] for a literal that is no URI, and
-    /// [`UriTemplateError::LiteralText`] for the literal text of a composite that is no URI text.
+    /// Returns [`UriTemplateError::LiteralNotUri`] for a literal that is no URI,
+    /// [`UriTemplateError::LiteralText`] for the literal text of a composite that is no URI text, and
+    /// [`UriTemplateError::SectionGivesNoText`] for a section whose filter never gives text.
     pub fn classify(source: &TemplateSource, namespaces: TemplateNamespaces) -> Result<UriTemplate, UriTemplateError> {
         Ok(UriTemplate::new(UriForm::classify(source)?, namespaces))
     }
@@ -84,6 +85,10 @@ impl UriForm {
 }
 
 /// The part of a composite a segment of `template` is.
+///
+/// # Errors
+/// Returns [`UriTemplateError::LiteralText`] for literal text that is no URI text, and
+/// [`UriTemplateError::SectionGivesNoText`] for a section whose filter never gives text.
 fn part(template: &str, segment: Segment<'_>) -> Result<UriPart, UriTemplateError> {
     match segment {
         Segment::Literal(literal) => UriText::new(literal).map(UriPart::Literal).map_err(|source| UriTemplateError::LiteralText {
@@ -93,6 +98,10 @@ fn part(template: &str, segment: Segment<'_>) -> Result<UriPart, UriTemplateErro
         Segment::Expression { template, insertion } => Ok(UriPart::Expression {
             template: TemplateSource::new(template),
             insertion,
+        }),
+        Segment::Section { filter, .. } if !filter.gives_uri_text() => Err(UriTemplateError::SectionGivesNoText {
+            template: Box::from(template),
+            filter,
         }),
         Segment::Section { filter, body } => Ok(UriPart::Section(FilterSection::new(filter, vec1![TemplateSource::new(body)]))),
     }
@@ -290,6 +299,26 @@ mod tests {
                 UriPart::Section(FilterSection::new(DirectFilter::AsciiId, vec1![TemplateSource::new("Station-{{ x }}")])),
             ]))
         );
+    }
+
+    #[test]
+    fn a_section_whose_filter_never_gives_text_is_refused_and_one_that_reads_a_number_is_kept() {
+        for filter in ["tokens", "as_array", "as_object", "as_geometry", "as_boolean"] {
+            let template = format!("urn:ngsi-ld:T:{{% filter {filter} %}}{{{{ x | safe }}}}{{% endfilter %}}");
+
+            assert_eq!(
+                classify(&template),
+                Err(UriTemplateError::SectionGivesNoText {
+                    template: Box::from(template.as_str()),
+                    filter: filter.parse().unwrap(),
+                }),
+                "{filter}"
+            );
+        }
+        assert!(matches!(
+            classify("urn:ngsi-ld:T:{% filter as_integer %}{{ x | safe }}{% endfilter %}"),
+            Ok(UriForm::Composite(_))
+        ));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::{
         member_declaration::MemberDeclaration,
         member_name::MemberName,
         property_declaration::PropertyValue,
+        structured_value::StructuredValue,
         template_form::{Compiled, Written},
         value_declaration::ValueDeclaration,
         value_part::ValuePart,
@@ -37,19 +38,8 @@ impl DeclarationCompiler<'_> {
             ValueDeclaration::Template(template) => ValueDeclaration::Template(self.template(template, site())?),
             // The compiled model owns its literal, held apart from the document it was compiled from.
             ValueDeclaration::Literal(literal) => ValueDeclaration::Literal(literal.clone()),
-            ValueDeclaration::Object(members) => ValueDeclaration::Object(
-                members
-                    .iter()
-                    // The compiled model owns its member names, held apart from the document it was compiled from.
-                    .map(|(member, value)| Ok((member.clone(), self.value(owners, name, value)?)))
-                    .collect::<Result<IndexMap<MemberName, ValueDeclaration<Compiled>>>>()?,
-            ),
-            ValueDeclaration::Array(items) => ValueDeclaration::Array(
-                items
-                    .iter()
-                    .map(|item| self.value(owners, name, item))
-                    .collect::<Result<Vec<ValueDeclaration<Compiled>>>>()?,
-            ),
+            ValueDeclaration::Object(members) => ValueDeclaration::Object(self.members(owners, name, members)?),
+            ValueDeclaration::Array(items) => ValueDeclaration::Array(self.items(owners, name, items)?),
             ValueDeclaration::Parts(parts) => ValueDeclaration::Parts(
                 parts
                     .iter()
@@ -70,6 +60,38 @@ impl DeclarationCompiler<'_> {
                         .collect::<Result<IndexMap<NameBuf, MemberDeclaration<Compiled>>>>()?,
                 )
             }
+        })
+    }
+
+    /// Compiles the members of a structure the declaration `name` reads, each at the declaration.
+    fn members(
+        &mut self,
+        owners: Option<&DeclarationTrail<'_>>,
+        name: &NameBuf,
+        members: &IndexMap<MemberName, StructuredValue<Written>>,
+    ) -> Result<IndexMap<MemberName, StructuredValue<Compiled>>> {
+        members
+            .iter()
+            // The compiled model owns its member names, held apart from the document it was compiled from.
+            .map(|(member, value)| Ok((member.clone(), self.structured(owners, name, value)?)))
+            .collect()
+    }
+
+    /// Compiles the items of a structure the declaration `name` reads, each at the declaration.
+    fn items(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, items: &[StructuredValue<Written>]) -> Result<Vec<StructuredValue<Compiled>>> {
+        items.iter().map(|item| self.structured(owners, name, item)).collect()
+    }
+
+    /// Compiles one member or item of a structure the declaration `name` reads.
+    fn structured(&mut self, owners: Option<&DeclarationTrail<'_>>, name: &NameBuf, value: &StructuredValue<Written>) -> Result<StructuredValue<Compiled>> {
+        Ok(match value {
+            StructuredValue::Template(template) => {
+                StructuredValue::Template(self.template(template, TemplateSite::Attribute(DeclarationTrail::path_of(owners, name)))?)
+            }
+            // The compiled model owns its literal, held apart from the document it was compiled from.
+            StructuredValue::Literal(literal) => StructuredValue::Literal(literal.clone()),
+            StructuredValue::Object(members) => StructuredValue::Object(self.members(owners, name, members)?),
+            StructuredValue::Array(items) => StructuredValue::Array(self.items(owners, name, items)?),
         })
     }
 

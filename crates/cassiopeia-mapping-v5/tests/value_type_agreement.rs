@@ -41,7 +41,7 @@ mod tests {
             context,
         )]));
         let expander = ValueTypeExpander::new(&UserAgent::from("test".to_owned())).unwrap();
-        check_value_types(&mapping(attributes), &expander, &contexts)
+        check_value_types(&mapping(attributes), Path::new("station.json5"), &expander, &contexts)
     }
 
     #[test]
@@ -59,8 +59,14 @@ mod tests {
         let error = checked_with_due(r#"due: { value: "{{ d }}", valueType: "Due" }"#).unwrap_err();
 
         assert!(
-            matches!(&error, MappingError::TimeValueTypeSpelling { attribute, named: TemporalValueType::DateTime, .. } if attribute.to_string() == "due"),
+            matches!(&error, MappingError::TimeValueTypeSpelling { attribute, named: TemporalValueType::DateTime, .. } if attribute.attribute.to_string() == "due"),
             "{error:?}"
+        );
+        assert!(
+            error
+                .to_string()
+                .starts_with("Attribute `alert.due` in the mapping document at 'station.json5' declares `valueType: \"Due\"`"),
+            "{error}"
         );
         assert!(error.to_string().contains("`ngsi-ld:DateTime`"), "{error}");
         assert!(!error.to_string().contains("transformation"), "{error}");

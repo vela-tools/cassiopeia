@@ -5,6 +5,7 @@ use crate::{
 use cassiopeia_mapping::{
     document::{
         language_property_declaration::{LanguageMapDeclaration, LanguageValue},
+        structured_value::StructuredValue,
         template_form::Written,
         value_declaration::ValueDeclaration,
     },
@@ -20,7 +21,8 @@ use serde_json::Value as JsonValue;
 ///
 /// # Errors
 /// Returns [`MappingError::Refused`](cassiopeia_mapping::error::MappingError::Refused) for a key
-/// that is no language tag and not `@none`, and for an entry of another shape.
+/// that is no language tag and not `@none`, for an entry of another shape, and for an empty map or an
+/// empty array of templates, which never give a text.
 pub(crate) fn read_language_map(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue) -> Result<LanguageValue<Written>> {
     match value {
         JsonValue::String(text) => Ok(LanguageValue::Whole(ValueDeclaration::Template(template(
@@ -29,6 +31,7 @@ pub(crate) fn read_language_map(reader: &Reader<'_>, path: &DeclarationPath, val
             text,
             TemplateRole::Member,
         )?))),
+        JsonValue::Object(entries) if entries.is_empty() => Err(reader.refuse(path, RefusalReason::EmptyLiteral)),
         JsonValue::Object(entries) => {
             let mut map = LanguageMapDeclaration::new();
             for (key, entry) in entries {
@@ -51,6 +54,7 @@ pub(crate) fn read_language_map(reader: &Reader<'_>, path: &DeclarationPath, val
 fn entry_value(reader: &Reader<'_>, path: &DeclarationPath, entry: JsonValue) -> Result<ValueDeclaration<Written>> {
     match entry {
         JsonValue::String(text) => Ok(ValueDeclaration::Template(template(reader, path, text, TemplateRole::Member)?)),
+        JsonValue::Array(items) if items.is_empty() => Err(reader.refuse(path, RefusalReason::EmptyLiteral)),
         JsonValue::Array(items) => Ok(ValueDeclaration::Array(
             items
                 .into_iter()
@@ -58,7 +62,7 @@ fn entry_value(reader: &Reader<'_>, path: &DeclarationPath, entry: JsonValue) ->
                 .map(|(index, item)| {
                     let item_path = path.element(index);
                     match item {
-                        JsonValue::String(text) => Ok(ValueDeclaration::Template(template(reader, &item_path, text, TemplateRole::Member)?)),
+                        JsonValue::String(text) => Ok(StructuredValue::Template(template(reader, &item_path, text, TemplateRole::Member)?)),
                         other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_)) => Err(reader
                             .refuse(
                                 &item_path,
@@ -68,7 +72,7 @@ fn entry_value(reader: &Reader<'_>, path: &DeclarationPath, entry: JsonValue) ->
                             )),
                     }
                 })
-                .collect::<Result<Vec<ValueDeclaration<Written>>>>()?,
+                .collect::<Result<Vec<StructuredValue<Written>>>>()?,
         )),
         other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_)) => Err(reader.refuse(
             path,

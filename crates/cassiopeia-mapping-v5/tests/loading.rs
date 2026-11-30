@@ -279,6 +279,62 @@ mod tests {
     }
 
     #[test]
+    fn a_data_model_from_a_repository_not_named_as_smart_data_models_names_one_is_refused() {
+        for written in ["datamodel.Weather/WeatherObserved", "Weather/WeatherObserved", "dataModel/WeatherObserved"] {
+            let (path, reason) = refusal(&modelled(&format!(r#"dataModel: "{written}""#)));
+
+            assert_eq!(path, "`s.dataModel`", "{written}");
+            assert!(matches!(&reason, RefusalReason::UnpublishedRepository { .. }), "{written}: {reason:?}");
+            assert!(reason.to_string().contains("`dataModel.<Repository>/<Type>`"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_literal_empty_object_or_array_where_a_value_is_read_is_refused_and_a_json_payload_keeps_one() {
+        for (attributes, refused) in [
+            (r"t: { value: {} }", "`s.t.value`"),
+            (r"t: { value: [] }", "`s.t.value`"),
+            (r"t: { value: { a: 1, b: { c: [] } } }", "`s.t.value.b.c`"),
+            (r#"t: { type: "ListProperty", valueList: [] }"#, "`s.t.valueList`"),
+            (r#"t: { type: "GeoProperty", value: {} }"#, "`s.t.value`"),
+            (r#"t: { type: "LanguageProperty", languageMap: {} }"#, "`s.t.languageMap`"),
+            (r#"t: { type: "LanguageProperty", languageMap: { en: [] } }"#, "`s.t.languageMap.en`"),
+        ] {
+            let (path, reason) = refusal(&entity(attributes));
+
+            assert_eq!(path, refused, "{attributes}");
+            assert!(matches!(reason, RefusalReason::EmptyLiteral), "{attributes}: {reason:?}");
+        }
+        for attributes in [
+            r#"t: { type: "JsonProperty", json: {} }"#,
+            r#"t: { type: "JsonProperty", json: [] }"#,
+            r#"t: { type: "JsonProperty", json: { a: {} } }"#,
+        ] {
+            assert!(loaded(&entity(attributes)).is_ok(), "{attributes}");
+        }
+    }
+
+    #[test]
+    fn a_type_an_array_names_twice_is_refused_as_a_data_model_named_twice_is() {
+        for (members, repeated) in [
+            (r#"type: ["T", "T"]"#, "`s.type[2]`"),
+            (
+                r#"type: ["T", "U"], owner: { type: "Relationship", object: "urn:ngsi-ld:O:1", objectType: ["O", "P", "O"] }"#,
+                "`s.owner.objectType[3]`",
+            ),
+        ] {
+            let (path, reason) = refusal(&modelled(members));
+
+            assert_eq!(path, repeated);
+            assert!(matches!(&reason, RefusalReason::RepeatedType { .. }), "{reason:?}");
+        }
+        assert_eq!(
+            refusal(&modelled(r#"type: ["T", "T"]"#)).1.to_string(),
+            "names `T` again, which the array already names"
+        );
+    }
+
+    #[test]
     fn a_misspelled_member_is_a_sub_attribute_that_is_no_declaration() {
         for (attributes, key) in [
             (r#"t: { value: "{{ t }}", obsevedAt: "{{ time }}" }"#, "obsevedAt"),

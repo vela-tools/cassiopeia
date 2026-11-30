@@ -55,6 +55,8 @@ impl TemplateRunner {
             UriPart::Section(section) => Ok(CompiledUriPart::Section {
                 filter: section.filter(),
                 body: section.body().try_mapped_ref(|template| self.compile(template, location, namespaces))?,
+                // The compiled section owns where it is declared, held apart from the document.
+                origin: TemplateOrigin::new(TemplateSource::new(section.to_string()), location.clone()),
             }),
         }
     }
@@ -249,6 +251,7 @@ mod tests {
                             compiled_template("Station-{{ x }}", TemplateNamespaces::Entities),
                             compiled_template("{{ y }}", TemplateNamespaces::Entities),
                         ],
+                        origin: TemplateOrigin::new(source("{% filter ascii_id %}Station-{{ x | safe }}{{ y | safe }}{% endfilter %}"), location()),
                     },
                 ]),
                 TemplateNamespaces::Entities

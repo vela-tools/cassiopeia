@@ -225,7 +225,7 @@ mod tests {
     /// `fragments`, in their order, with the relationship objects `relationships`.
     fn extract(fragments: Vec<(&str, JsonValue)>, relationships: EntityRelationships, dropped: &DroppedAttributes) -> Entity {
         let mut runner = TemplateRunner::new();
-        let fragments: AssembledFragments = fragments
+        let fragments: Vec<AssembledFragment> = fragments
             .into_iter()
             .map(|(document, record)| {
                 let (mapping, _) = compile(document, Path::new("test.json5"), &mut runner).unwrap();
@@ -238,6 +238,7 @@ mod tests {
                 )
             })
             .collect();
+        let fragments = AssembledFragments::try_from_vec(fragments).unwrap();
         let assembled = AssembledEntity::new(urn("urn:ngsi-ld:Station:S1"), None, None, relationships, fragments);
         EntityExtractor::new(runner.resolver()).extract(assembled, dropped).unwrap().into_parts().0
     }

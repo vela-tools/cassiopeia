@@ -1,4 +1,4 @@
-use crate::document::{member_declaration::MemberDeclaration, member_name::MemberName, template_form::TemplateForm};
+use crate::document::{member_declaration::MemberDeclaration, member_name::MemberName, structured_value::StructuredValue, template_form::TemplateForm};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use derive_where::derive_where;
 use indexmap::IndexMap;
@@ -12,12 +12,12 @@ pub enum ValueDeclaration<F: TemplateForm> {
     Template(F::Template),
     /// A literal that is not text, taken as it is.
     Literal(JsonValue),
-    /// A JSON object whose members are value declarations, in declaration order. A member that
+    /// A JSON object whose members are structured values, in declaration order. A member that
     /// resolves to nothing is left out, and an object left with no member is nothing.
-    Object(IndexMap<MemberName, ValueDeclaration<F>>),
-    /// A JSON array whose items are value declarations, in order. An item that resolves to nothing
+    Object(IndexMap<MemberName, StructuredValue<F>>),
+    /// A JSON array whose items are structured values, in order. An item that resolves to nothing
     /// is left out, and an array left with no item is nothing.
-    Array(Vec<ValueDeclaration<F>>),
+    Array(Vec<StructuredValue<F>>),
     /// The parts of a list, each resolved and joined into the value as its reading joins them, or
     /// nothing at all when the list is empty, which reads no value.
     ///

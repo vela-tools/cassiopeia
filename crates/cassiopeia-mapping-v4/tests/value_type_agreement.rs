@@ -35,7 +35,7 @@ mod tests {
     fn checked(attributes: &str, contexts: &ContextSource) -> Result<(), MappingError> {
         let expander = ValueTypeExpander::new(&UserAgent::from("test".to_owned())).unwrap();
 
-        check_value_types(&mapping(attributes), &expander, contexts)
+        check_value_types(&mapping(attributes), Path::new("sensor.json5"), &expander, contexts)
     }
 
     fn checked_under_core(attributes: &str) -> Result<(), MappingError> {
@@ -62,7 +62,7 @@ mod tests {
 
         assert!(matches!(
             &error,
-            MappingError::ValueTypeContradictsTransformation { attribute, .. } if attribute.to_string() == "due"
+            MappingError::ValueTypeContradictsTransformation { attribute, .. } if attribute.attribute.to_string() == "due"
         ));
     }
 
@@ -84,11 +84,11 @@ mod tests {
 
         assert!(matches!(
             &error,
-            MappingError::ValueTypeContradictsTransformation { attribute, implied: TemporalValueType::DateTime, .. } if attribute.to_string() == "due"
+            MappingError::ValueTypeContradictsTransformation { attribute, implied: TemporalValueType::DateTime, .. } if attribute.attribute.to_string() == "due"
         ));
         assert_eq!(
             error.to_string(),
-            r#"Attribute `due` declares `valueType: "Date"`, but `transformation: "datetime"` produces a `DateTime`; declare `DateTime` or remove the `valueType`"#
+            r#"Attribute `due` in the mapping document at 'sensor.json5' declares `valueType: "Date"`, but `transformation: "datetime"` produces a `DateTime`; declare `DateTime` or remove the `valueType`"#
         );
     }
 
@@ -139,7 +139,7 @@ mod tests {
     fn a_language_property_value_type_other_than_lang_string_is_refused() {
         let error = checked_under_core(r#"{ name: { type: "LanguageProperty", source: "{{ name }}", valueType: "String" } }"#).expect_err("only langString");
 
-        assert!(matches!(&error, MappingError::LanguagePropertyValueType { attribute, .. } if attribute.to_string() == "name"));
+        assert!(matches!(&error, MappingError::LanguagePropertyValueType { attribute, .. } if attribute.attribute.to_string() == "name"));
         assert!(error.to_string().contains("table 5.2.32-1"));
     }
 
@@ -166,7 +166,7 @@ mod tests {
         let error = checked_under_core(r#"{ reading: { source: "{{ r }}", properties: { takenAt: { source: "{{ t }}", valueType: "Date" } } } }"#)
             .expect_err("the sub-attribute's text is not read as a date");
 
-        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.to_string() == "reading.takenAt"));
+        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.attribute.to_string() == "reading.takenAt"));
     }
 
     #[test]
@@ -180,7 +180,7 @@ mod tests {
         )
         .expect_err("the instance's sub-attribute text is not read as a time");
 
-        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.to_string() == "reading.takenAt"));
+        assert!(matches!(&error, MappingError::TimeValueTypeWithoutTransformation { attribute, .. } if attribute.attribute.to_string() == "reading.takenAt"));
     }
 
     #[test]
@@ -243,7 +243,7 @@ mod tests {
             checked(r#"{ shape: { source: "{{ s }}", valueType: "Anonymous" } }"#, &ContextSource::Static(context)).expect_err("a blank node is no datatype");
 
         assert!(
-            matches!(&error, MappingError::UnexpandableValueType { attribute, source, .. } if attribute.to_string() == "shape" && matches!(**source, ExpansionError::NotAnIri { .. }))
+            matches!(&error, MappingError::UnexpandableValueType { attribute, source, .. } if attribute.attribute.to_string() == "shape" && matches!(**source, ExpansionError::NotAnIri { .. }))
         );
     }
 
@@ -265,7 +265,7 @@ mod tests {
         )
         .expect_err("date writes a Date");
 
-        assert!(matches!(&error, MappingError::ValueTypeContradictsTransformation { attribute, .. } if attribute.to_string() == "openedOn"));
+        assert!(matches!(&error, MappingError::ValueTypeContradictsTransformation { attribute, .. } if attribute.attribute.to_string() == "openedOn"));
     }
 
     #[test]
@@ -282,7 +282,7 @@ mod tests {
         let error = checked(r#"{ address: { source: "{{ a }}", valueType: "PostalAddress" } }"#, &contexts).expect_err("the context cannot be loaded");
 
         assert!(
-            matches!(&error, MappingError::UnexpandableValueType { attribute, source, .. } if attribute.to_string() == "address" && matches!(**source, ExpansionError::Expansion(_)))
+            matches!(&error, MappingError::UnexpandableValueType { attribute, source, .. } if attribute.attribute.to_string() == "address" && matches!(**source, ExpansionError::Expansion(_)))
         );
     }
 }

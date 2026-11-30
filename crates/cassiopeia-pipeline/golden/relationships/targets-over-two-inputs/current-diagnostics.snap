@@ -8,7 +8,7 @@ input_file: crates/cassiopeia-pipeline/golden/relationships/targets-over-two-inp
       "code": "resolver-records-merged",
       "occurrences": 1,
       "message": [
-        "! 4 records resolved to `urn:ngsi-ld:Stop:S1` and disagreed on `lines`; one value of each disagreeing field was kept and the others were discarded",
+        "! 4 records resolved to `urn:ngsi-ld:Stop:S1` and disagreed on `operator`; one value of each disagreeing field was kept and the others were discarded",
         "  ├─ entity type Stop",
         "  ╰─ entities    urn:ngsi-ld:Stop:S1"
       ]

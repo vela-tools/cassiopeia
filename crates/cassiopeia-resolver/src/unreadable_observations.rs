@@ -28,6 +28,12 @@ pub struct UnreadableObservation {
 }
 
 impl UnreadableObservation {
+    /// The mapping whose records were released.
+    #[must_use]
+    pub fn mapping(&self) -> &CompiledEntityTemplate {
+        &self.mapping
+    }
+
     /// The top-level attribute each `observedAt` sub-attribute that read the text qualifies, one
     /// entry per sub-attribute, each of which the discarded records would have cost its `observedAt`
     /// had they been kept.
@@ -103,7 +109,7 @@ mod tests {
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
-    use std::{num::NonZeroU64, path::Path, sync::Arc};
+    use std::{num::NonZeroU64, path::Path, ptr, sync::Arc};
 
     fn mapping(time: &str) -> Arc<CompiledEntityTemplate> {
         let document = format!(
@@ -143,6 +149,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!((entries[0].example.as_str(), entries[0].records.get()), ("soon", 5));
         assert_eq!(entries[0].attributes(), [NameBuf::new("reading").unwrap()]);
+        assert!(ptr::eq(entries[0].mapping(), sensor.as_ref()));
     }
 
     #[test]

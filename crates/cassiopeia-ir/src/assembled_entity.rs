@@ -18,6 +18,7 @@ use getset::Getters;
 use serde_json::Value as JsonValue;
 use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
+use vec1::smallvec_v1::SmallVec1;
 
 /// One source record paired with the entity template that renders it into attributes, and with the
 /// run variables of the input it came from.
@@ -141,8 +142,8 @@ impl AssembledFragment {
 
 /// The fragments contributing to one emit-unit. One in the common case; several when more than one
 /// entity template targets a single entity id (the current-state join). The inline capacity of one keeps the
-/// single-fragment case off the heap.
-pub type AssembledFragments = SmallVec<[AssembledFragment; 1]>;
+/// single-fragment case off the heap, and the list holds at least one fragment by its type.
+pub type AssembledFragments = SmallVec1<[AssembledFragment; 1]>;
 
 /// The owned constituent parts of an [`AssembledEntity`], produced by [`AssembledEntity::into_parts`].
 ///
@@ -157,7 +158,7 @@ pub struct AssembledEntityParts {
     pub expires_at: Option<DateTime<Utc>>,
     /// Every relationship object minted for the entity: top-level, nested, and per instance.
     pub relationships: EntityRelationships,
-    /// One record, with its entity template and run variables, per fragment. Never empty.
+    /// One record, with its entity template and run variables, per fragment.
     pub fragments: AssembledFragments,
 }
 
@@ -180,7 +181,7 @@ pub struct AssembledEntity {
     /// Every relationship object minted for the entity: top-level, nested, and per instance.
     relationships: EntityRelationships,
     /// One record, with its entity template and run variables, per fragment, each rendered through
-    /// its own template against its own record. Never empty.
+    /// its own template against its own record.
     fragments: AssembledFragments,
 }
 
@@ -226,13 +227,13 @@ impl AssembledEntity {
             scope,
             expires_at,
             relationships: EntityRelationships::new(relationships, nested_relationships, instance_relationships),
-            fragments: smallvec![AssembledFragment::new(
+            fragments: AssembledFragments::new(AssembledFragment::new(
                 SharedRecord::new(data),
                 RecordBindings::none(),
                 None,
                 template,
-                RunVariables::none()
-            )],
+                RunVariables::none(),
+            )),
         }
     }
 

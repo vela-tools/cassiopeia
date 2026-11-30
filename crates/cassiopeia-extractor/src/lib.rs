@@ -48,3 +48,4 @@ pub mod refused_json_payload;
 pub mod refused_json_payloads;
 pub mod unusable_value;
 pub mod unusable_values;
+pub mod value_loss;

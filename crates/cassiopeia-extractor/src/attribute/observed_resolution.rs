@@ -214,7 +214,7 @@ impl ObservedFragment<'_> {
 mod tests {
     use crate::{dropped_attributes::DroppedAttributes, entity_extractor::EntityExtractor, extractor::Extractor, metadata_entries::entries};
     use cassiopeia_ir::{
-        assembled_entity::{AssembledEntity, AssembledFragment},
+        assembled_entity::{AssembledEntity, AssembledFragment, AssembledFragments},
         attribute_content::AttributeContent,
         entity::Entity,
         entity_relationships::EntityRelationships,
@@ -235,7 +235,6 @@ mod tests {
     use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
-    use smallvec::smallvec;
     use std::{path::Path, sync::Arc};
 
     /// Two attributes, each observed at a time of its own.
@@ -316,7 +315,13 @@ mod tests {
             Arc::clone(mapping.entities().last().unwrap()),
             RunVariables::none(),
         );
-        let assembled = AssembledEntity::new("urn:ngsi-ld:Sensor:S1".parse().unwrap(), None, None, relationships, smallvec![fragment]);
+        let assembled = AssembledEntity::new(
+            "urn:ngsi-ld:Sensor:S1".parse().unwrap(),
+            None,
+            None,
+            relationships,
+            AssembledFragments::new(fragment),
+        );
         EntityExtractor::new(runner.resolver()).extract(assembled, dropped).unwrap().into_parts().0
     }
 

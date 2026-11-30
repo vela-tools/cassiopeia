@@ -29,6 +29,7 @@ pub mod qualifiers;
 pub mod relationship_declaration;
 pub mod relationship_objects;
 pub mod scope_declaration;
+pub mod structured_value;
 pub mod template_form;
 pub mod v4_declarer;
 pub mod value_declaration;

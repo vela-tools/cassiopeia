@@ -80,11 +80,25 @@ impl<'r> DeclarationCompiler<'r> {
 
     /// What `compile` compiles, as templates rendered while a record is expanded, whose reads of
     /// `ids` and `item` never travel with the record: an entity's `id`, `scope`, `expiresAt` and
-    /// `each`, and the objects of a relationship.
+    /// `each`.
     pub(crate) fn rendered_on_expansion<T>(&mut self, compile: impl FnOnce(&mut DeclarationCompiler<'r>) -> Result<T>) -> Result<T> {
         let kept = mem::replace(&mut self.bindings, BindingReads::nothing());
         let compiled = compile(self);
         self.bindings = kept;
+        compiled
+    }
+
+    /// What `compile` compiles, as the objects of a relationship that the records of one entity join
+    /// rather than choose between: a `Relationship` of several objects and a `ListRelationship`.
+    ///
+    /// They are rendered while a record is expanded, from the whole record, so what they read never
+    /// travels with it, and since every record's objects are kept, no field they read loses a value
+    /// when records merge, so none counts toward a disagreement between them. A field another
+    /// template reads still does.
+    pub(crate) fn joined_on_expansion<T>(&mut self, compile: impl FnOnce(&mut DeclarationCompiler<'r>) -> Result<T>) -> Result<T> {
+        let kept = mem::replace(&mut self.reads, SourceReads::nothing());
+        let compiled = self.rendered_on_expansion(compile);
+        self.reads = kept;
         compiled
     }
 
@@ -252,14 +266,16 @@ impl<'r> DeclarationCompiler<'r> {
             ),
             AttributeDeclaration::Relationship(declared) => AttributeDeclaration::Relationship(
                 RelationshipDeclaration::builder()
-                    .object(self.rendered_on_expansion(|compiler| {
-                        Ok(match declared.object() {
-                            RelationshipObjects::One(template) => RelationshipObjects::One(compiler.uri(template, site())?),
-                            RelationshipObjects::List(templates) => {
-                                RelationshipObjects::List(templates.try_mapped_ref(|template| compiler.uri(template, site()))?)
-                            }
-                        })
-                    })?)
+                    .object(match declared.object() {
+                        // Records that give one entity keep the object of the first that names one,
+                        // so what the object reads, of the record and through `ids` and `item`, counts
+                        // toward a disagreement between them, and what it reads of `ids` and `item`
+                        // travels with each record for that.
+                        RelationshipObjects::One(template) => RelationshipObjects::One(self.uri(template, site())?),
+                        RelationshipObjects::List(templates) => {
+                            RelationshipObjects::List(self.joined_on_expansion(|compiler| templates.try_mapped_ref(|template| compiler.uri(template, site())))?)
+                        }
+                    })
                     // The compiled model owns its names and datatypes, held apart from the document it is compiled from.
                     .object_type(declared.object_type().clone())
                     .qualifiers(self.qualifiers(owners, name, declared.qualifiers())?)
@@ -268,7 +284,7 @@ impl<'r> DeclarationCompiler<'r> {
             ),
             AttributeDeclaration::ListRelationship(declared) => AttributeDeclaration::ListRelationship(
                 ListRelationshipDeclaration::builder()
-                    .object_list(self.rendered_on_expansion(|compiler| {
+                    .object_list(self.joined_on_expansion(|compiler| {
                         Ok(match declared.object_list() {
                             ObjectListDeclaration::Template(template) => ObjectListDeclaration::Template(compiler.uri(template, site())?),
                             ObjectListDeclaration::Elements(templates) => {
@@ -308,7 +324,22 @@ impl<'r> DeclarationCompiler<'r> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        compilation_fixture::{BROKEN, NAMESPACES, broken_uri, compiled, compiled_uri, document, keys, name, single, source, text, uri_template, written},
+        compilation_fixture::{
+            BROKEN,
+            NAMESPACES,
+            broken_uri,
+            compiled,
+            compiled_uri,
+            document,
+            keys,
+            label,
+            name,
+            single,
+            source,
+            text,
+            uri_template,
+            written,
+        },
         compiled::declaration_compilation::DeclarationCompiler,
         conversion::{
             json_conversion::JsonConversion,
@@ -945,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn the_source_keys_read_are_the_union_of_what_every_template_of_the_declarations_reads() {
+    fn the_source_keys_read_are_the_union_of_what_every_template_but_a_joined_object_reads() {
         let declared = attributes(vec![
             (
                 "temperature",
@@ -996,7 +1027,61 @@ mod tests {
         let (compiled, reads) = compile_all(&declared);
 
         assert!(compiled.is_ok());
-        assert_eq!(reads, keys(&["a", "b", "c", "d", "e", "f", "g", "h", "i"]));
+        assert_eq!(reads, keys(&["a", "b", "c", "d", "e", "f", "g", "i"]));
+    }
+
+    /// A `Relationship` of the one object `object`.
+    fn relationship_to(object: &str) -> AttributeDeclaration<Written> {
+        AttributeDeclaration::Relationship(
+            RelationshipDeclaration::builder()
+                .object(RelationshipObjects::One(uri_template(object)))
+                .build(),
+        )
+    }
+
+    /// A `ListRelationship` whose objects are the list `objects` resolves to.
+    fn list_relationship_to(objects: &str) -> AttributeDeclaration<Written> {
+        AttributeDeclaration::ListRelationship(
+            ListRelationshipDeclaration::builder()
+                .object_list(ObjectListDeclaration::Template(uri_template(objects)))
+                .build(),
+        )
+    }
+
+    #[test]
+    fn a_field_only_an_object_the_records_join_reads_counts_toward_no_disagreement() {
+        let several = AttributeDeclaration::Relationship(
+            RelationshipDeclaration::builder()
+                .object(RelationshipObjects::List(vec1![
+                    uri_template("urn:ngsi-ld:L:{{ a }}"),
+                    uri_template("urn:ngsi-ld:L:{{ b }}")
+                ]))
+                .build(),
+        );
+        let declared = attributes(vec![
+            ("owner", single(relationship_to("urn:ngsi-ld:O:{{ g }}"))),
+            ("servedBy", single(several)),
+            ("lines", single(list_relationship_to("{{ lines }}"))),
+            ("label", single(property("{{ lines }}"))),
+        ]);
+
+        assert_eq!(compile_all(&declared).1, keys(&["g", "lines"]));
+    }
+
+    #[test]
+    fn what_a_relationship_of_one_object_reads_of_ids_travels_with_the_record_and_a_joined_one_s_does_not() {
+        let declared = attributes(vec![
+            ("operator", single(relationship_to("{{ ids.operator }}"))),
+            ("members", single(list_relationship_to("{{ ids.members }}"))),
+        ]);
+        let mut runner = TemplateRunner::new();
+        let mut compiler = DeclarationCompiler::new(&mut runner, document(), None, NAMESPACES);
+
+        compiler.attributes(&declared).unwrap();
+
+        let (_, bindings) = compiler.into_reads();
+        assert!(bindings.ids().reads(&label("operator")));
+        assert!(!bindings.ids().reads(&label("members")));
     }
 
     #[test]

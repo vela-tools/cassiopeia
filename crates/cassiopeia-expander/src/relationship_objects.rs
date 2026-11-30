@@ -281,7 +281,8 @@ impl ObjectRendering<'_> {
     ///
     /// A mapping format v5 object that is no URI, or into which a value that is no text is inserted,
     /// costs only itself. A mapping format v4 target's identity is minted, so its failure costs the
-    /// entity, as every template's failure and every refused section does.
+    /// entity. A template's failure, and a section whose reading filter refuses its text, which is
+    /// the failure of the section's template, cost the relationship (see [`keep`](Self::keep)).
     ///
     /// # Errors
     /// Returns the [`IdError`] `failure` is under `namespaces` when it costs more than the object
@@ -1005,6 +1006,42 @@ mod tests {
             expander.lost_links(),
             [("sensor.reading.measuredBy".to_string(), "urn:ngsi-ld:Sensor:1".to_string(), 1)]
         );
+    }
+
+    /// A mapping format v5 sensor whose `measuredBy` object reads its device through a section that
+    /// reads it as an integer.
+    const SECTIONS: &str = r#"{
+        version: "v5",
+        entities: {
+            sensor: {
+                id: "urn:ngsi-ld:Sensor:{{ id }}",
+                type: "Sensor",
+                measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{% filter as_integer %}{{ device | safe }}{% endfilter %}" },
+            },
+        },
+    }"#;
+
+    #[test]
+    fn an_object_whose_section_refuses_its_text_loses_the_relationship_and_keeps_the_entity() {
+        let expander = v5_expander(SECTIONS);
+
+        let fragments = expander.expand(record(json!({"id": 1, "device": "abc"}))).unwrap();
+
+        assert_eq!(fragments.len(), 1);
+        assert_eq!(edges(&fragments[0]), Vec::<(String, String)>::new());
+        assert_eq!(
+            expander.lost_links(),
+            [("sensor.measuredBy".to_string(), "urn:ngsi-ld:Sensor:1".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    fn an_object_whose_section_reads_its_text_inserts_what_the_section_read() {
+        let expander = v5_expander(SECTIONS);
+
+        let fragments = expander.expand(record(json!({"id": 1, "device": " 42 "}))).unwrap();
+
+        assert_eq!(edges(&fragments[0]), [("measuredBy".to_string(), "urn:ngsi-ld:Device:42".to_string())]);
     }
 
     #[test]

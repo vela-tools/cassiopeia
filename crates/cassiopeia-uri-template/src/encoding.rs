@@ -1,4 +1,4 @@
-use crate::{non_text_shape::NonTextShape, not_text::NotText};
+use crate::{non_text_shape::NonTextShape, not_text::NotText, number_text::number_text};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value as JsonValue;
 use std::borrow::Cow;
@@ -35,7 +35,7 @@ const OUTSIDE_PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 /// The text a value inserted into a URI template stands for, before it is encoded, or `None` when
 /// it names nothing.
 ///
-/// Text is used as it is and a number as its JSON text (`7`, `2.5`). Null and empty text name
+/// Text is used as it is and a number as its text (`7`, `2.5`, see [`number_text`]). Null and empty text name
 /// nothing, which makes the URI they are inserted into absent.
 ///
 /// # Errors
@@ -45,7 +45,7 @@ pub fn inserted_text(value: &JsonValue) -> Result<Option<Cow<'_, str>>, NotText>
         JsonValue::Null => Ok(None),
         JsonValue::String(text) if text.is_empty() => Ok(None),
         JsonValue::String(text) => Ok(Some(Cow::Borrowed(text))),
-        JsonValue::Number(number) => Ok(Some(Cow::Owned(number.to_string()))),
+        JsonValue::Number(number) => Ok(Some(Cow::Owned(number_text(number)))),
         JsonValue::Bool(_) => Err(NotText(NonTextShape::Boolean)),
         JsonValue::Array(_) => Err(NotText(NonTextShape::Array)),
         JsonValue::Object(_) => Err(NotText(NonTextShape::Object)),
@@ -63,8 +63,8 @@ pub fn inserted_text(value: &JsonValue) -> Result<Option<Cow<'_, str>>, NotText>
 pub fn encode_inserted(value: &JsonValue) -> Result<Option<Cow<'_, str>>, NotText> {
     Ok(inserted_text(value)?.map(|text| match text {
         Cow::Borrowed(text) => encode_text(text),
-        // A number's JSON text is written in digits, `-`, `.`, `+` and `e`, every one of them a
-        // `pchar`, so it needs no encoding.
+        // A number's text is written in digits, `-`, `.` and `e`, every one of them a `pchar`, so it
+        // needs no encoding.
         owned @ Cow::Owned(_) => owned,
     }))
 }
@@ -114,6 +114,8 @@ mod tests {
         every_sub_delimiter_is_kept: json!("!$&'()*+,;=") => "!$&'()*+,;=";
         an_integer_is_its_json_text: json!(7) => "7";
         a_decimal_is_its_json_text: json!(2.5) => "2.5";
+        a_large_float_is_written_as_the_engine_writes_it: json!(1e16) => "1e16";
+        an_integral_float_keeps_its_fraction: json!(3.0) => "3.0";
     }
 
     #[test]

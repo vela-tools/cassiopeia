@@ -1,7 +1,8 @@
 use crate::{
+    attribute_location::AttributeLocation,
     conversion::{admitted_transformations::AdmittedTransformations, declaration_shape::DeclarationShape},
     declaration_site::DeclaringEntity,
-    refusal::document_refusal::DocumentRefusal,
+    refusal::{document_refusal::DocumentRefusal, json_shape::JsonShape},
     template::compile_error::TemplateCompileError,
     template_location::TemplateLocation,
     transformation::Transformation,
@@ -29,6 +30,15 @@ pub enum MappingError {
     /// The mapping file could not be read from disk.
     #[error(transparent)]
     Io(#[from] IoError),
+
+    /// The mapping document is no object, so it declares no `version` and no entity.
+    #[error("The mapping document at '{}' is {found}, but a mapping document is an object that declares its `version`", path.display())]
+    DocumentNotAnObject {
+        /// The document.
+        path: PathBuf,
+        /// What the document is instead.
+        found: JsonShape,
+    },
 
     /// The mapping document declares a format version Cassiopeia does not read, or none.
     #[error("The mapping document at '{}' declares {}, but Cassiopeia reads `version: \"v4\"` and `version: \"v5\"`", path.display(), declared_version(version.as_deref()))]
@@ -248,10 +258,11 @@ pub enum MappingError {
 
     /// A declared `valueType` cannot be expanded to a datatype IRI under the `@context` its entity is
     /// written with.
-    #[error("Attribute `{attribute}` declares `valueType: \"{value_type}\"`, which cannot be checked")]
+    #[error("Attribute {attribute} declares `valueType: \"{value_type}\"`, which cannot be checked")]
     UnexpandableValueType {
-        /// Where the attribute that declares it sits, from its top-level attribute down.
-        attribute: AttributePath,
+        /// Where the attribute is declared, boxed so this variant, which also carries a value type,
+        /// does not enlarge every `Result` carrying the error past the large-error threshold.
+        attribute: Box<AttributeLocation>,
         /// The value type as declared, boxed so this variant, which also carries a path, does not
         /// enlarge every `Result` carrying the error past the large-error threshold.
         value_type: Box<ValueType>,
@@ -267,11 +278,12 @@ pub enum MappingError {
     /// (ETSI GS CIM 009 v1.9.1 clause 4.5.2, table 5.2.36-1), and a time value already has its data
     /// type, which a Property writes on its own (Annex C.6).
     #[error(
-        "Attribute `{attribute}` declares `valueType: \"{value_type}\"`, but `transformation: \"{transformation}\"` produces a `{implied}`; declare `{implied}` or remove the `valueType`"
+        "Attribute {attribute} declares `valueType: \"{value_type}\"`, but `transformation: \"{transformation}\"` produces a `{implied}`; declare `{implied}` or remove the `valueType`"
     )]
     ValueTypeContradictsTransformation {
-        /// Where the attribute whose declarations disagree sits, from its top-level attribute down.
-        attribute: AttributePath,
+        /// Where the attribute is declared, boxed so this variant, which also carries a value type,
+        /// does not enlarge every `Result` carrying the error past the large-error threshold.
+        attribute: Box<AttributeLocation>,
         /// The value type as declared, boxed so this variant, which also carries a path, does not
         /// enlarge every `Result` carrying the error past the large-error threshold.
         value_type: Box<ValueType>,
@@ -289,12 +301,12 @@ pub enum MappingError {
     ///
     /// Exists for mapping format v4 only, and is removed with it.
     #[error(
-        "Attribute `{attribute}` declares `valueType: \"{value_type}\"`, which names a `{named}`, but its value is not read as one; add `transformation: \"{needed}\"`"
+        "Attribute {attribute} declares `valueType: \"{value_type}\"`, which names a `{named}`, but its value is not read as one; add `transformation: \"{needed}\"`"
     )]
     TimeValueTypeWithoutTransformation {
-        /// Where the attribute whose value is not read as a time sits, from its top-level attribute
-        /// down.
-        attribute: AttributePath,
+        /// Where the attribute is declared, boxed so this variant, which also carries a value type,
+        /// does not enlarge every `Result` carrying the error past the large-error threshold.
+        attribute: Box<AttributeLocation>,
         /// The value type as declared, boxed so this variant, which also carries a path, does not
         /// enlarge every `Result` carrying the error past the large-error threshold.
         value_type: Box<ValueType>,
@@ -311,11 +323,12 @@ pub enum MappingError {
     /// the `ngsi-ld:` compact IRI, or the core IRI, which the mapping knows when it loads; another
     /// spelling that the `@context` expands to the same IRI is found only when the run starts.
     #[error(
-        "Attribute `{attribute}` declares `valueType: \"{value_type}\"`, which names a `{named}`, but its value is read as a `{named}` only when the valueType is written `{named}`, `ngsi-ld:{named}` or `https://uri.etsi.org/ngsi-ld/{named}`"
+        "Attribute {attribute} declares `valueType: \"{value_type}\"`, which names a `{named}`, but its value is read as a `{named}` only when the valueType is written `{named}`, `ngsi-ld:{named}` or `https://uri.etsi.org/ngsi-ld/{named}`"
     )]
     TimeValueTypeSpelling {
-        /// Where the attribute sits, from its top-level attribute down.
-        attribute: AttributePath,
+        /// Where the attribute is declared, boxed so this variant, which also carries a value type,
+        /// does not enlarge every `Result` carrying the error past the large-error threshold.
+        attribute: Box<AttributeLocation>,
         /// The value type as declared, boxed as in the other value type refusals.
         value_type: Box<ValueType>,
         /// The time value data type it names.
@@ -325,11 +338,12 @@ pub enum MappingError {
     /// A mapping format v5 `valueType` names a time value data type on an attribute whose type holds
     /// no such value.
     #[error(
-        "Attribute `{attribute}` declares `valueType: \"{value_type}\"`, which names a `{named}`, but a `{kind}` does not hold one; only a `Property` or a `ListProperty` reads its value as one"
+        "Attribute {attribute} declares `valueType: \"{value_type}\"`, which names a `{named}`, but a `{kind}` does not hold one; only a `Property` or a `ListProperty` reads its value as one"
     )]
     TimeValueTypeNotHeld {
-        /// Where the attribute sits, from its top-level attribute down.
-        attribute: AttributePath,
+        /// Where the attribute is declared, boxed so this variant, which also carries a value type,
+        /// does not enlarge every `Result` carrying the error past the large-error threshold.
+        attribute: Box<AttributeLocation>,
         /// The value type as declared, boxed as in the other value type refusals.
         value_type: Box<ValueType>,
         /// The time value data type it names.
@@ -340,11 +354,12 @@ pub enum MappingError {
 
     /// A `LanguageProperty` declares a `valueType` other than `langString`.
     #[error(
-        "Attribute `{attribute}` is a `LanguageProperty`, whose `valueType` can only be `langString` (ETSI GS CIM 009 v1.9.1 table 5.2.32-1), not `{value_type}`"
+        "Attribute {attribute} is a `LanguageProperty`, whose `valueType` can only be `langString` (ETSI GS CIM 009 v1.9.1 table 5.2.32-1), not `{value_type}`"
     )]
     LanguagePropertyValueType {
-        /// Where the `LanguageProperty` that declares it sits, from its top-level attribute down.
-        attribute: AttributePath,
+        /// Where the attribute is declared, boxed so this variant, which also carries a value type,
+        /// does not enlarge every `Result` carrying the error past the large-error threshold.
+        attribute: Box<AttributeLocation>,
         /// The value type as declared, boxed so this variant, which also carries a path, does not
         /// enlarge every `Result` carrying the error past the large-error threshold.
         value_type: Box<ValueType>,

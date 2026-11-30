@@ -48,6 +48,69 @@ const CONSTANT_GOLD_PRICE: &str = r#"{
     },
 }"#;
 
+/// A stop linked to the operator its record names through `ids`, and to the lines its record lists.
+const STOP_WITH_OPERATOR: &str = r#"{
+    version: "v5",
+    entities: {
+        stop: {
+            id: "urn:ngsi-ld:Stop:{{ code }}",
+            type: "Stop",
+            operator: { type: "Relationship", object: "{{ ids.operator }}" },
+            lines: { type: "ListRelationship", objectList: { each: "{{ lines | tokens }}", object: "urn:ngsi-ld:Line:{{ item }}" } },
+        },
+        operator: {
+            id: "urn:ngsi-ld:Organization:{{ op }}",
+            type: "Organization",
+        },
+    },
+}"#;
+
+#[test]
+fn records_whose_lines_a_list_relationship_joins_merge_without_a_warning() {
+    for store in STORES {
+        let outcome = run_end_to_end(
+            store,
+            &[RunInput {
+                binding: RunBinding::Mapping(STOP_WITH_OPERATOR),
+                records: json!([
+                    { "code": "S1", "op": "O1", "lines": "U1" },
+                    { "code": "S1", "op": "O1", "lines": "U2" },
+                ]),
+            }],
+            &["Stop", "Organization"],
+            "",
+        );
+
+        assert!(outcome.coded(RECORDS_MERGED).is_empty(), "{store:?}");
+    }
+}
+
+#[test]
+fn records_whose_one_object_relationship_reads_different_ids_warn_naming_what_it_reads() {
+    for store in STORES {
+        let outcome = run_end_to_end(
+            store,
+            &[RunInput {
+                binding: RunBinding::Mapping(STOP_WITH_OPERATOR),
+                records: json!([
+                    { "code": "S1", "op": "O1", "lines": "U1" },
+                    { "code": "S1", "op": "O2", "lines": "U1" },
+                ]),
+            }],
+            &["Stop", "Organization"],
+            "",
+        );
+
+        assert_eq!(
+            outcome.coded(RECORDS_MERGED).iter().map(|merged| merged.headline.as_str()).collect::<Vec<_>>(),
+            [
+                "2 records resolved to `urn:ngsi-ld:Stop:S1` and disagreed on `ids.operator`; one value of each disagreeing field was kept and the others were discarded"
+            ],
+            "{store:?}"
+        );
+    }
+}
+
 #[test]
 fn two_differing_readings_under_one_constant_identity_become_one_entity_and_exactly_one_merge_warning() {
     for store in STORES {

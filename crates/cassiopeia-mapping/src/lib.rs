@@ -1,3 +1,4 @@
+pub mod attribute_location;
 #[cfg(test)]
 mod compilation_fixture;
 pub mod compiled;

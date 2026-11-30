@@ -26,7 +26,7 @@ smart-default = "0.7.1"
 thiserror = "2.0.21"
 typed-builder = "0.23.2"
 url = "2.5.9"
-vec1 = { version = "1.12.1", features = ["serde"] }
+vec1 = { version = "1.12.1", features = ["serde", "smallvec-v1"] }
 
 [dev-dependencies]
 cassiopeia-geometry.workspace = true

@@ -31,6 +31,7 @@ pub mod assembly_losses;
 pub mod coalesced_batch;
 pub mod concurrent_batch;
 pub mod discarded_observations;
+pub(crate) mod edge_repeats;
 pub mod entity_assembly;
 pub mod entity_source;
 pub mod entity_store;

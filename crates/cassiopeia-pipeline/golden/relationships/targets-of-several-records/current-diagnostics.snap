@@ -8,7 +8,7 @@ input_file: crates/cassiopeia-pipeline/golden/relationships/targets-of-several-r
       "code": "resolver-records-merged",
       "occurrences": 1,
       "message": [
-        "! 3 records resolved to `urn:ngsi-ld:Route:R1` and disagreed on `backup`; one value of each disagreeing field was kept and the others were discarded",
+        "! 3 records resolved to `urn:ngsi-ld:Route:R1` and disagreed on `operator`; one value of each disagreeing field was kept and the others were discarded",
         "  ├─ entity type Route",
         "  ╰─ entities    urn:ngsi-ld:Route:R1"
       ]

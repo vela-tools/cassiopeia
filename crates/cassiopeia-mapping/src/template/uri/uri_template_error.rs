@@ -1,3 +1,4 @@
+use crate::template::filter::direct_filter::DirectFilter;
 use cassiopeia_ngsi_ld::entity::invalid_uri::InvalidUri;
 use cassiopeia_uri_template::literal_error::LiteralError;
 use thiserror::Error;
@@ -23,5 +24,15 @@ pub enum UriTemplateError {
         /// What in it is no URI text.
         #[source]
         source: LiteralError,
+    },
+
+    /// A section's filter gives a value no URI is made of, an array, an object or a boolean, for
+    /// every text it is given.
+    #[error("The `{filter}` section of the URI template `{template}` gives no text to insert into a URI")]
+    SectionGivesNoText {
+        /// The template as written.
+        template: Box<str>,
+        /// The section's filter.
+        filter: DirectFilter,
     },
 }

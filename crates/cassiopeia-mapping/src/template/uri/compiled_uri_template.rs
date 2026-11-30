@@ -3,6 +3,7 @@ use crate::template::{
     filter::direct_filter::DirectFilter,
     registered_template::RegisteredTemplate,
     template_namespaces::TemplateNamespaces,
+    template_origin::TemplateOrigin,
     uri::insertion::Insertion,
 };
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
@@ -65,5 +66,8 @@ pub enum CompiledUriPart {
         filter: DirectFilter,
         /// The templates joined into the section's text, compiled.
         body: Vec1<CompiledTemplate>,
+        /// The section as the mapping document wrote it, and where it is declared, which a value the
+        /// filter refuses, or gives that is no text, is reported against.
+        origin: TemplateOrigin,
     },
 }

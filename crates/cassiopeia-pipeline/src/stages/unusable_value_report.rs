@@ -7,7 +7,7 @@ use cassiopeia_diagnostic::{
     diagnostic_builder::DiagnosticBuilder,
     severity::Severity,
 };
-use cassiopeia_extractor::unusable_value::UnusableValue;
+use cassiopeia_extractor::{unusable_value::UnusableValue, value_loss::ValueLoss};
 use cassiopeia_mapping::reading::required_value::RequiredValue;
 
 /// The code a value its kind cannot hold, or its transformation cannot read, is published under.
@@ -37,14 +37,21 @@ pub(crate) const fn code(required: RequiredValue) -> DiagnosticCode {
 /// The diagnostic naming one declaration whose values its kind could not hold or its transformation
 /// could not read.
 ///
-/// One diagnostic per declaration and requirement, however many records lost their value and
+/// One diagnostic per declaration, loss and requirement, however many records lost their value and
 /// however many distinct values they carried. The headline names the declaration by its path, beneath
-/// the entity of a mapping format v5 document it belongs to, the first value, and what the value had
-/// to be, because the concise form shows nothing else; the
+/// the entity of a mapping format v5 document it belongs to, what the declaration lost, the first
+/// value, and what the value had to be, because the concise form shows nothing else; the
 /// example rides on the headline, which stays outside the diagnostic's identity so it cannot split
 /// one group into a line per batch.
-pub(crate) fn unusable_value_diagnostic(UnusableValue { attribute, required }: UnusableValue, record: &CountedExample) -> Diagnostic {
-    let headline = format!("Attribute `{attribute}` dropped: `{}` is not {required}", record.example);
+pub(crate) fn unusable_value_diagnostic(UnusableValue { attribute, loss, required }: UnusableValue, record: &CountedExample) -> Diagnostic {
+    let example = &record.example;
+    let headline = match loss {
+        ValueLoss::Declaration => format!("Attribute `{attribute}` dropped: `{example}` is not {required}"),
+        ValueLoss::LanguageEntry(language) => {
+            format!("Attribute `{attribute}` written without its `{language}` entry: `{example}` is not {required}")
+        }
+        ValueLoss::DatasetId => format!("Attribute `{attribute}` dropped where its `datasetId` gave `{example}`, which is not {required}"),
+    };
 
     DiagnosticBuilder::new(Severity::Warning, code(required), headline)
         .with_optional_context(entity_template_field(&attribute))
@@ -64,10 +71,10 @@ mod tests {
         context_field::ContextField,
         entity_template_name::EntityTemplateName,
     };
-    use cassiopeia_extractor::unusable_values::UnusableValues;
+    use cassiopeia_extractor::{unusable_values::UnusableValues, value_loss::ValueLoss};
     use cassiopeia_ir::{entity_site::EntitySite, sited::Sited};
     use cassiopeia_mapping::{document::entity_label::EntityLabel, reading::required_value::RequiredValue, template::item_position::ItemPosition};
-    use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{attribute::language_key::LanguageKey, attribute_path::AttributePath, name::NameBuf};
     use pretty_assertions::assert_eq;
 
     fn name(value: &str) -> NameBuf {
@@ -85,11 +92,13 @@ mod tests {
         let unusable = UnusableValues::new();
         unusable.record(
             Sited::new(Some(models(1)), AttributePath::top_level(name("code"))),
+            ValueLoss::Declaration,
             RequiredValue::Iri,
             "not an iri",
         );
         unusable.record(
             Sited::new(Some(models(2)), AttributePath::top_level(name("code"))),
+            ValueLoss::Declaration,
             RequiredValue::Iri,
             "also not one",
         );
@@ -111,10 +120,44 @@ mod tests {
     }
 
     #[test]
+    fn a_language_entry_and_a_dataset_id_name_what_they_cost_rather_than_the_whole_attribute() {
+        let sink = RecordingReporter::new();
+        let unusable = UnusableValues::new();
+        unusable.record(
+            Sited::new(None, AttributePath::top_level(name("label"))),
+            ValueLoss::LanguageEntry(LanguageKey::new("en").unwrap()),
+            RequiredValue::LanguageMap,
+            "7",
+        );
+        unusable.record(
+            Sited::new(None, AttributePath::new(name("reading"), vec![name("accuracy")], Vec::new())),
+            ValueLoss::DatasetId,
+            RequiredValue::UriText,
+            "an array",
+        );
+
+        report_sink(&sink, unusable, unusable_value_diagnostic);
+
+        let headlines: Vec<String> = sink.diagnostics().into_iter().map(|reported| reported.headline).collect();
+        assert_eq!(
+            headlines,
+            [
+                "Attribute `label` written without its `en` entry: `7` is not a language map of text keyed by language tag",
+                "Attribute `reading.accuracy` dropped where its `datasetId` gave `an array`, which is not text to insert into a URI",
+            ]
+        );
+    }
+
+    #[test]
     fn an_attribute_of_no_entity_is_named_alone_in_the_headline() {
         let sink = RecordingReporter::new();
         let unusable = UnusableValues::new();
-        unusable.record(Sited::new(None, AttributePath::top_level(name("code"))), RequiredValue::Iri, "not an iri");
+        unusable.record(
+            Sited::new(None, AttributePath::top_level(name("code"))),
+            ValueLoss::Declaration,
+            RequiredValue::Iri,
+            "not an iri",
+        );
 
         report_sink(&sink, unusable, unusable_value_diagnostic);
 
@@ -130,11 +173,13 @@ mod tests {
         let unusable = UnusableValues::new();
         unusable.record(
             Sited::new(None, AttributePath::new(name("category"), Vec::new(), Vec::new())),
+            ValueLoss::Declaration,
             RequiredValue::Iri,
             "not an iri",
         );
         unusable.record(
             Sited::new(None, AttributePath::new(name("category"), Vec::new(), Vec::new())),
+            ValueLoss::Declaration,
             RequiredValue::Iri,
             "also not one",
         );
@@ -156,6 +201,7 @@ mod tests {
         let unusable = UnusableValues::new();
         unusable.record(
             Sited::new(None, AttributePath::new(name("temperature"), vec![name("label")], Vec::new())),
+            ValueLoss::Declaration,
             RequiredValue::LanguageMap,
             "plain text",
         );
@@ -184,11 +230,13 @@ mod tests {
         let unusable = UnusableValues::new();
         unusable.record(
             Sited::new(None, AttributePath::new(name("payload"), Vec::new(), Vec::new())),
+            ValueLoss::Declaration,
             RequiredValue::Json,
             "{not json",
         );
         unusable.record(
             Sited::new(None, AttributePath::new(name("settings"), Vec::new(), Vec::new())),
+            ValueLoss::Declaration,
             RequiredValue::JsonObject,
             "[1,2]",
         );
@@ -222,6 +270,7 @@ mod tests {
         let unusable = UnusableValues::new();
         unusable.record(
             Sited::new(None, AttributePath::new(name("location"), Vec::new(), Vec::new())),
+            ValueLoss::Declaration,
             RequiredValue::Geometry,
             r#"{"street":"Ring"}"#,
         );
@@ -254,7 +303,12 @@ mod tests {
         ] {
             let unusable = UnusableValues::new();
             let sink = RecordingReporter::new();
-            unusable.record(Sited::new(None, AttributePath::new(name("count"), Vec::new(), Vec::new())), required, value);
+            unusable.record(
+                Sited::new(None, AttributePath::new(name("count"), Vec::new(), Vec::new())),
+                ValueLoss::Declaration,
+                required,
+                value,
+            );
 
             report_sink(&sink, unusable, unusable_value_diagnostic);
 

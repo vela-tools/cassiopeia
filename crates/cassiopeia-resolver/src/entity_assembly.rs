@@ -227,7 +227,7 @@ impl FragmentResolver {
         let unit_count = units.len();
         let mut entities = Vec::with_capacity(unit_count);
         for (index, unit) in units.into_iter().enumerate() {
-            let mut fragments: AssembledFragments = SmallVec::with_capacity(unit.len());
+            let mut fragments: SmallVec<[AssembledFragment; 1]> = SmallVec::with_capacity(unit.len());
             let mut kept = Vec::new();
             for stored in unit {
                 let (_, bound, _) = resolved
@@ -268,7 +268,10 @@ impl FragmentResolver {
             };
             let unit_relationships = Self::unit_relationships(joined, kept);
 
-            entities.push(AssembledEntity::new(base_id.clone(), unit_scope, expires_at, unit_relationships, fragments));
+            // A store keeps no unit without a fragment; one would name no entity to write.
+            if let Ok(fragments) = AssembledFragments::try_from_smallvec(fragments) {
+                entities.push(AssembledEntity::new(base_id.clone(), unit_scope, expires_at, unit_relationships, fragments));
+            }
         }
 
         Ok(IdAssembly {
