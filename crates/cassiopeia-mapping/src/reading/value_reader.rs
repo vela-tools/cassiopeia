@@ -18,9 +18,10 @@ use serde_json::Value as JsonValue;
 ///
 /// A null value carries nothing, and so does blank text under every reading but text and the value
 /// as it is, which keep it as it is; the `json` reading reads text spelling `null` as the null it spells. The object and
-/// JSON readings keep raw JSON with every null in it. Every other reading builds a value, which
-/// holds no null (ETSI GS CIM 009 v1.9.1 clause 4.5.0): a null nested in what it reads is left out
-/// and counted in the context.
+/// JSON readings, and the reading of an array or object as it is, keep raw JSON with every null in
+/// it, for the type holding it to admit. Every other reading builds a value, which holds no null
+/// (ETSI GS CIM 009 v1.9.1 clause 4.5.0): a null nested in what it reads is left out and counted in
+/// the context.
 ///
 /// A temporal reading refuses text that reads as no supported spelling of a date-time; a boolean,
 /// integer, or float reading refuses a value that spells no such scalar; the object and JSON
@@ -54,14 +55,14 @@ pub fn read_value(value: JsonValue, reading: ValueReading, ctx: &mut ReadContext
         }),
         ValueReading::Text => built(value, ctx.omitted, |value| Ok(Value::String(value.into_text()))),
         // Read as it is, an empty array or object carries nothing, as a field the record does not
-        // carry, so the attribute is left out without a warning; one holding only nulls is still
-        // built, and refused as holding nothing but null.
-        ValueReading::AsRead => match &value {
+        // carry, so the attribute is left out without a warning. Any other array or object is kept
+        // with its nulls, as the object reading keeps one, so that the type admitting it can tell
+        // one holding only nulls, which a Property refuses, from one it writes without them.
+        ValueReading::AsRead => match value {
             JsonValue::Array(items) if items.is_empty() => Ok(ValueRead::Absent(Absence::Null)),
             JsonValue::Object(members) if members.is_empty() => Ok(ValueRead::Absent(Absence::Null)),
-            JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) | JsonValue::Object(_) => {
-                built(value, ctx.omitted, Ok)
-            }
+            container @ (JsonValue::Array(_) | JsonValue::Object(_)) => Ok(ValueRead::Read(ReadValue::Json(container))),
+            scalar @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_)) => built(scalar, ctx.omitted, Ok),
         },
         ValueReading::Boolean => built(value, ctx.omitted, |value| found(value.to_boolean().map(Value::from), reading, &value)),
         ValueReading::Integer => built(value, ctx.omitted, |value| found(value.to_integer().map(Value::from), reading, &value)),
@@ -162,6 +163,17 @@ mod tests {
         assert_eq!(read_one(json!(" "), ValueReading::AsRead), Ok(built(Value::String(" ".into()))));
         assert_eq!(read_one(json!(21.5), ValueReading::AsRead), Ok(built(Value::try_from(21.5).unwrap())));
         assert_eq!(read_one(json!(true), ValueReading::AsRead), Ok(built(Value::Boolean(true))));
+    }
+
+    #[test]
+    fn read_as_it_is_an_array_or_object_holding_something_is_kept_with_every_null_and_counts_none() {
+        for value in [json!({"m": null}), json!([null]), json!([1, {"a": null}])] {
+            // The value is consumed by the reading and still needed to state what it reads as.
+            let (read, omitted) = read_counting(value.clone(), ValueReading::AsRead);
+
+            assert_eq!(read, Ok(ValueRead::Read(ReadValue::Json(value))));
+            assert!(omitted.is_empty());
+        }
     }
 
     #[test]

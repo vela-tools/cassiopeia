@@ -4,7 +4,8 @@ use serde_json::Value as JsonValue;
 /// What one reading of a declaration's source produced, before the declaration's type admits it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReadValue {
-    /// Raw JSON the `object` or `json` reading kept as the source held it, every null included.
+    /// Raw JSON the `object` or `json` reading, or the reading of an array or object as it is, kept
+    /// as the source held it, every null included.
     Json(JsonValue),
     /// A value a scalar, text, temporal, identifier, or geometry reading built.
     Value(Value),

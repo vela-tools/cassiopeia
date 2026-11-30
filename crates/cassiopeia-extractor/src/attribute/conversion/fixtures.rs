@@ -4,7 +4,12 @@ use crate::attribute::{
 };
 use cassiopeia_geometry::policy::GeometryPolicy;
 use cassiopeia_ir::attribute_content::AttributeContent;
-use cassiopeia_mapping::{reading::value_refusal::ValueRefusal, template::runner::TemplateRunner, transformation::Transformation};
+use cassiopeia_mapping::{
+    conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
+    reading::value_refusal::ValueRefusal,
+    template::runner::TemplateRunner,
+    transformation::Transformation,
+};
 use cassiopeia_mapping_v4::read::compile;
 use cassiopeia_ngsi_ld::{
     entity::attribute::NgsiLdAttributeKind,
@@ -46,6 +51,12 @@ pub(crate) fn declared(kind: NgsiLdAttributeKind, transformation: Transformation
 /// The conversion a `Property` read from a source under `transformation` loads with.
 pub(crate) fn property(transformation: Transformation) -> ValueConversion {
     declared(NgsiLdAttributeKind::Property, transformation)
+}
+
+/// The conversion a mapping format v5 `Property` naming no reading loads with: its value read as the
+/// record holds it.
+pub(crate) fn read_as_it_is() -> ValueConversion {
+    ValueConversion::Property(PropertyConversion::One(ValueReading::AsRead), GeometryPolicy::default())
 }
 
 /// The conversion a declaration of `kind` assembled from nested `mappings` under `transformation`,
