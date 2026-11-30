@@ -1,6 +1,7 @@
+use cassiopeia_mapping::source_reads::SourceReads;
 use derive_more::{Deref, From};
 use serde::{Deserialize, Serialize};
-use serde_json::Value as JsonValue;
+use serde_json::{Map, Value as JsonValue};
 use std::sync::Arc;
 
 /// A source record as the fragments expanded from it hold it, from the expander to the entity
@@ -10,7 +11,8 @@ use std::sync::Arc;
 /// once however many entities its items give, while a template reads it whole as `this` beside its
 /// item. A clone only bumps a reference count, and a record changed in place is copied first only
 /// while another holder still shares it. It is encoded as the record itself, so a store that keeps
-/// it on disk keeps one copy per holder.
+/// it on disk keeps one copy per holder, which is why the entities of an `each` share the record
+/// [`kept_for`](SharedRecord::kept_for) what their template reads rather than all of it.
 #[derive(Debug, Clone, PartialEq, Deref, From, Serialize, Deserialize)]
 #[deref(forward)]
 #[from(forward)]
@@ -22,6 +24,29 @@ impl SharedRecord {
     #[must_use]
     pub fn new(record: JsonValue) -> SharedRecord {
         SharedRecord(Arc::new(record))
+    }
+
+    /// The record as an entity whose templates read the top-level keys `reads` keeps it: this
+    /// record, shared, when `reads` names every key it holds, and otherwise a record of its own
+    /// holding only the keys `reads` names. A record that is no object has no keys to leave out, and
+    /// is kept whole.
+    #[must_use]
+    pub fn kept_for(&self, reads: &SourceReads) -> SharedRecord {
+        let JsonValue::Object(fields) = &*self.0 else {
+            // The record is shared, so the clone only bumps its reference count.
+            return self.clone();
+        };
+        if fields.keys().all(|key| reads.reads(key)) {
+            // The record is shared, so the clone only bumps its reference count.
+            return self.clone();
+        }
+        let kept = fields
+            .iter()
+            .filter(|(key, _)| reads.reads(key))
+            // The record kept owns the fields read, apart from the record the others share.
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<Map<String, JsonValue>>();
+        SharedRecord::new(JsonValue::Object(kept))
     }
 
     /// The record, to change in place: copied first when another holder still shares it, so the
@@ -42,6 +67,7 @@ impl SharedRecord {
 #[cfg(test)]
 mod tests {
     use crate::shared_record::SharedRecord;
+    use cassiopeia_mapping::source_reads::{SourceKey, SourceReads};
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::json;
 
@@ -82,6 +108,36 @@ mod tests {
 
         assert_eq!(record.address(), address);
         assert_eq!(*record, json!({"a": 2}));
+    }
+
+    #[test]
+    fn a_record_kept_for_some_of_its_keys_holds_only_those_in_a_record_of_its_own() {
+        let record = SharedRecord::new(json!({"system_id": "probe", "stations": [1, 2], "ttl": 60}));
+
+        let kept = record.kept_for(&SourceReads::Keys([SourceKey::new("system_id"), SourceKey::new("ttl")].into_iter().collect()));
+
+        assert_eq!(*kept, json!({"system_id": "probe", "ttl": 60}));
+        assert_ne!(kept.address(), record.address());
+        assert_eq!(*record.kept_for(&SourceReads::nothing()), json!({}));
+    }
+
+    #[test]
+    fn a_record_kept_for_every_key_it_holds_or_for_everything_is_the_record_itself() {
+        let record = SharedRecord::new(json!({"a": 1, "b": 2}));
+
+        let every_key = record.kept_for(&SourceReads::Keys(
+            [SourceKey::new("a"), SourceKey::new("b"), SourceKey::new("c")].into_iter().collect(),
+        ));
+
+        assert_eq!(every_key.address(), record.address());
+        assert_eq!(record.kept_for(&SourceReads::Everything).address(), record.address());
+    }
+
+    #[test]
+    fn a_record_that_is_no_object_is_kept_whole() {
+        let record = SharedRecord::new(json!(["a", "b"]));
+
+        assert_eq!(record.kept_for(&SourceReads::nothing()).address(), record.address());
     }
 
     #[test]

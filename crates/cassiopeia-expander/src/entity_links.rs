@@ -8,6 +8,7 @@ use crate::{
     scope_error::ScopeError,
 };
 use cassiopeia_batch_sink::batch_sink::BatchSink;
+use cassiopeia_ir::mapped::Mapped;
 use cassiopeia_mapping::template::item_position::ItemPosition;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -150,27 +151,70 @@ fn each_item_binds_its_value_and_its_position_for_the_templates_resolved_after_t
     let second = entities.entity("urn:ngsi-ld:AircraftModel:DH4").inner();
     assert_eq!(second.bindings().item(), Some(&json!("DH4")));
     assert_eq!(second.bindings().item_position(), Some(ItemPosition::of_index(1)));
-    // The record stays the whole record, which every template reads as `this`.
-    assert_eq!(**second.source_data(), flight(json!("E95 DH4")));
+    // The models' templates read nothing of the record beside the item, so their entities keep none
+    // of it.
+    assert_eq!(**second.source_data(), json!({}));
     // The flight's templates read no `ids` and no `item` once its records are merged.
     assert_eq!(entities.entity("urn:ngsi-ld:Flight:ZZ1").inner().bindings().namespaces(), &Value::Null);
 }
 
 #[test]
-fn every_entity_a_record_gives_holds_the_one_record_however_many_items_each_gives() {
+fn the_entities_of_an_each_share_one_record_cut_to_what_their_template_reads_and_another_entity_keeps_it_whole() {
     let expander = models("{{ equipment | tokens }}", "urn:ngsi-ld:AircraftModel:{{ item }}");
 
     let entities = expander.expand_entities(record(flight(json!("E95 DH4 A320"))));
 
-    let addresses: Vec<usize> = entities.written.iter().map(|entity| entity.inner().source_data().address()).collect();
-    assert_eq!(addresses.len(), 4);
-    assert!(addresses.iter().all(|address| *address == addresses[0]), "{addresses:?}");
+    let flight_entity = entities.entity("urn:ngsi-ld:Flight:ZZ1").inner();
+    assert_eq!(**flight_entity.source_data(), flight(json!("E95 DH4 A320")));
+    let models = entities
+        .written
+        .iter()
+        .map(Mapped::inner)
+        .filter(|entity| entity.target_id().as_str().contains("AircraftModel"))
+        .collect::<Vec<_>>();
+    assert_eq!(models.len(), 3);
+    assert!(models.iter().all(|model| model.source_data().address() == models[0].source_data().address()));
+    assert!(models.iter().all(|model| **model.source_data() == json!({})));
+}
+
+/// A `models` template producing one entity per token of `equipment`, whose `flight` attribute reads
+/// `flight`.
+fn models_reading(flight: &str) -> ExpanderUnderTest {
+    v5_expander(&format!(
+        r#"{{
+            version: "v5",
+            entities: {{
+                models: {{
+                    each: "{{{{ equipment | tokens }}}}",
+                    id: "urn:ngsi-ld:AircraftModel:{{{{ item }}}}",
+                    type: "AircraftModel",
+                    flight: {{ value: "{flight}" }},
+                }},
+            }},
+        }}"#
+    ))
+}
+
+#[test]
+fn the_entities_of_an_each_keep_the_keys_of_the_record_their_template_reads() {
+    let entities = models_reading("{{ flight_no }}").expand_entities(record(flight(json!("E95 DH4"))));
+
+    assert_eq!(entities.written.len(), 2);
     assert!(
         entities
             .written
             .iter()
-            .all(|entity| **entity.inner().source_data() == flight(json!("E95 DH4 A320")))
+            .all(|entity| **entity.inner().source_data() == json!({"flight_no": "ZZ1"}))
     );
+}
+
+#[test]
+fn the_entities_of_an_each_whose_template_reads_this_keep_the_whole_record() {
+    // A template reading through `this` counts as reading every key of the record.
+    let entities = models_reading("{{ this.flight_no }}").expand_entities(record(flight(json!("E95 DH4"))));
+
+    assert_eq!(entities.written.len(), 2);
+    assert!(entities.written.iter().all(|entity| **entity.inner().source_data() == flight(json!("E95 DH4"))));
 }
 
 #[test]
