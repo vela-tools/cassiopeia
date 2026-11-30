@@ -138,3 +138,54 @@ fn each_entity_of_a_record_is_written_on_its_own_when_another_entity_of_the_reco
         assert_eq!(outcome.warnings, 2 + V4_DEPRECATION, "{store:?}: {:?}", outcome.diagnostics);
     }
 }
+
+/// A bus line whose route lists the stops it passes, in order.
+const LINE: &str = r#"{
+    version: "v5",
+    entities: {
+        line: {
+            id: "urn:ngsi-ld:Line:{{ line }}",
+            type: "Line",
+            route: { type: "ListRelationship", objectList: { each: "{{ stops | tokens }}", object: "urn:ngsi-ld:Stop:{{ item }}" } },
+        },
+    },
+}"#;
+
+#[test]
+fn a_list_relationship_keeps_one_record_s_repeated_object_and_leaves_out_another_record_s_in_every_store() {
+    for store in STORES {
+        let outcome = run_end_to_end(
+            store,
+            &[RunInput {
+                binding: RunBinding::Mapping(LINE),
+                // A loop route passes its first stop again; a second record repeats the route and a
+                // third extends it.
+                records: json!([
+                    { "line": "L1", "stops": "A B A" },
+                    { "line": "L1", "stops": "A B A" },
+                    { "line": "L1", "stops": "B C C" },
+                ]),
+            }],
+            &["Line"],
+            "",
+        );
+
+        assert_eq!(entity_ids(&outcome), ["urn:ngsi-ld:Line:L1"], "{store:?}");
+        let stops: Vec<&str> = outcome.entities[0]["route"]["objectList"]
+            .as_array()
+            .map(|objects| objects.iter().filter_map(|object| object["object"].as_str()).collect())
+            .unwrap_or_default();
+        assert_eq!(
+            stops,
+            [
+                "urn:ngsi-ld:Stop:A",
+                "urn:ngsi-ld:Stop:B",
+                "urn:ngsi-ld:Stop:A",
+                "urn:ngsi-ld:Stop:C",
+                "urn:ngsi-ld:Stop:C"
+            ],
+            "{store:?}: {:?}",
+            outcome.entities
+        );
+    }
+}

@@ -4,7 +4,7 @@ use crate::{
 };
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use foldhash::fast::RandomState;
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use std::fmt::Debug;
 
 /// One parent's relationships, grouped by the relationship key they were stored under.
@@ -19,25 +19,11 @@ use std::fmt::Debug;
 /// [`IndexMap`] so the keys come back in the order the source first names them, the same from either
 /// store.
 ///
-/// Each key's targets are a set in the order of the source: when several records resolve to one
-/// entity, each repeats the edges it shares with the others, and the entity links each target once,
-/// at the place of the earliest record that names it. The targets are URIs read from source data, so
-/// the set keeps the standard library's seeded hasher.
-pub type StoredRelationships = IndexMap<String, IndexSet<NgsiLdUri>, RandomState>;
-
-/// Adds `target`, stored under the relationship key `key`, to `relationships` after every target
-/// before it in the order of the source: a target already there keeps its earlier place.
-pub(crate) fn join(relationships: &mut StoredRelationships, key: &str, target: NgsiLdUri) {
-    // A key already met takes the target without allocating its text again.
-    match relationships.get_mut(key) {
-        Some(known) => {
-            known.insert(target);
-        }
-        None => {
-            relationships.insert(key.to_owned(), IndexSet::from([target]));
-        }
-    }
-}
+/// Each key's targets are in the order of the source: when several records resolve to one entity,
+/// each repeats the edges it shares with the others, so a target an earlier record gave is left out
+/// and the entity links it at the place of the earliest record that names it, while one record's own
+/// repeats are kept (see the crate-private `SourceOrderJoin`).
+pub type StoredRelationships = IndexMap<String, Vec<NgsiLdUri>, RandomState>;
 
 /// Stores parent-child relationships discovered during resolution.
 ///
@@ -82,10 +68,10 @@ pub trait RelationshipStore: Debug + Send + Sync + 'static {
 
     /// Assembles the relationships stored for the parent `parent_id`.
     ///
-    /// Returns a [`StoredRelationships`] map from relationship key to the distinct child URIs in the
-    /// order of the source: by the positions their edges were recorded at, the edges of one fragment
-    /// in the order it gave them, each child once at its earliest place. The map is empty when the
-    /// parent has none.
+    /// Returns a [`StoredRelationships`] map from relationship key to the child URIs in the order of
+    /// the source: by the positions their edges were recorded at, the edges of one fragment in the
+    /// order it gave them, each child at the place of the earliest fragment that gave it, and as
+    /// often as that fragment gave it. The map is empty when the parent has none.
     ///
     /// **Assembly consumes the parent's relationships.** Entity assembly visits each parent once and
     /// calls [`destroy`](Self::destroy) right after, so a store is free to release them as they are
@@ -124,7 +110,7 @@ impl Clone for Box<dyn RelationshipStore> {
 pub(crate) mod tests {
     use crate::relationship_store::{
         relationship_edge::{FragmentEdges, RelationshipEdge},
-        store::{RelationshipStore, StoredRelationships, join},
+        store::{RelationshipStore, StoredRelationships},
     };
     use cassiopeia_ir::source_position::SourcePosition;
     use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
@@ -133,8 +119,7 @@ pub(crate) mod tests {
     /// The parent every contract edge is recorded on.
     const PARENT: &str = "urn:ngsi-ld:Stop:S1";
 
-    /// The children stored under `property`, in the order the set holds them: an `IndexSet`
-    /// compares equal to any set of the same members, so order is asserted on the sequence.
+    /// The children stored under `property`, in order.
     pub(crate) fn in_order<'a>(relationships: &'a StoredRelationships, property: &str) -> Vec<&'a str> {
         relationships.get(property).into_iter().flatten().map(NgsiLdUri::as_str).collect()
     }
@@ -235,6 +220,38 @@ pub(crate) mod tests {
         );
     }
 
+    /// Cross-backend contract: one fragment's repeats of a target stay, since a `ListRelationship`
+    /// is an ordered list (ETSI GS CIM 009 v1.9.1 clause 4.5.22), while a target an earlier fragment
+    /// gave is left out of a later one's, whichever was written first.
+    fn assert_keeps_a_fragment_s_own_repeats_and_leaves_out_a_later_fragment_s(store: &dyn RelationshipStore) {
+        // A loop route `A B A`, after a record naming `B` and before one naming `A C C`.
+        add(
+            store,
+            record(2),
+            &[("route", &["urn:ngsi-ld:Stop:A", "urn:ngsi-ld:Stop:C", "urn:ngsi-ld:Stop:C"])],
+        );
+        add(
+            store,
+            record(1),
+            &[("route", &["urn:ngsi-ld:Stop:A", "urn:ngsi-ld:Stop:B", "urn:ngsi-ld:Stop:A"])],
+        );
+        add(store, record(0), &[("route", &["urn:ngsi-ld:Stop:B"])]);
+
+        assert_reads_back(
+            store,
+            &[(
+                "route",
+                &[
+                    "urn:ngsi-ld:Stop:B",
+                    "urn:ngsi-ld:Stop:A",
+                    "urn:ngsi-ld:Stop:A",
+                    "urn:ngsi-ld:Stop:C",
+                    "urn:ngsi-ld:Stop:C",
+                ],
+            )],
+        );
+    }
+
     /// Cross-backend contract: the keys come back in the order the source first names them, each
     /// with its own targets, a nested path and each instance of a multi-attribute relationship apart.
     fn assert_keeps_each_key_apart_in_source_order(store: &dyn RelationshipStore) {
@@ -312,24 +329,8 @@ pub(crate) mod tests {
         assert_reads_targets_back_in_source_order(store().as_ref());
         assert_keeps_a_fragment_s_targets_in_the_order_it_gave_them(store().as_ref());
         assert_keeps_a_repeated_target_at_its_earliest_place(store().as_ref());
+        assert_keeps_a_fragment_s_own_repeats_and_leaves_out_a_later_fragment_s(store().as_ref());
         assert_keeps_each_key_apart_in_source_order(store().as_ref());
         assert_reads_a_batch_back_in_source_order(store().as_ref());
-    }
-
-    #[test]
-    fn joining_keeps_each_key_s_first_place_and_each_target_s_first_place() {
-        let mut joined = StoredRelationships::default();
-        for (key, target) in [
-            ("servedBy", "urn:ngsi-ld:Line:U2"),
-            ("zone", "urn:ngsi-ld:Zone:Z1"),
-            ("servedBy", "urn:ngsi-ld:Line:U1"),
-            ("servedBy", "urn:ngsi-ld:Line:U2"),
-        ] {
-            join(&mut joined, key, target.parse().unwrap());
-        }
-
-        assert_eq!(joined.keys().collect::<Vec<&String>>(), ["servedBy", "zone"]);
-        assert_eq!(in_order(&joined, "servedBy"), ["urn:ngsi-ld:Line:U2", "urn:ngsi-ld:Line:U1"]);
-        assert_eq!(in_order(&joined, "zone"), ["urn:ngsi-ld:Zone:Z1"]);
     }
 }
