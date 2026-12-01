@@ -55,7 +55,7 @@ url = "2.5.9"
 cassiopeia-terminal-style.workspace = true
 insta = { version = "1.49.0", features = ["glob", "json"] }
 jsonptr = { version = "0.8.2", default-features = false }
-jsonschema = "0.63.1"
+jsonschema = "0.64.0"
 mockito = { version = "1.7.2", default-features = false }
 pretty_assertions = "1.4.1"
 serde = { version = "1.0.229", features = ["derive"] }

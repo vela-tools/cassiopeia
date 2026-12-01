@@ -9,8 +9,8 @@ repository.workspace = true
 
 [dependencies]
 derive_more = { version = "2.1.1", features = ["display", "into"] }
-geo = "0.33.1"
-geo-types = "0.7.20"
+geo = "0.34.0"
+geo-types = "0.7.21"
 geojson = "1.0.0"
 getset = "0.1.7"
 serde = { version = "1.0.229", features = ["derive"] }
