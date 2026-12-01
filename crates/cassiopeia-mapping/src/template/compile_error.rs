@@ -1,10 +1,12 @@
 use crate::template::{
     TemplateSource,
     block_structure::BlockTag,
+    date_shift_call::RefusedShift,
     engine_report::EngineReport,
     identifier_lint::WrittenReference,
     lexer::Opener,
     source_position::SourcePosition,
+    v4_filter::V4Filter,
     vocabulary::CallableKind,
 };
 use thiserror::Error;
@@ -78,12 +80,21 @@ pub enum TemplateCompileError {
 
     /// The template calls a filter its namespaces do not hold, such as `json_decode`, which only a
     /// mapping format v4 template may call.
-    #[error("`{filter}` in `{template}` is a mapping format v4 filter: read JSON text with `as_json` instead")]
+    #[error("`{}` in `{template}` is a mapping format v4 filter: {}", .filter.name(), .filter.replacement())]
     V4OnlyFilter {
         /// The expression exactly as the mapping document wrote it.
         template: TemplateSource,
         /// The filter it calls.
-        filter: &'static str,
+        filter: V4Filter,
+    },
+
+    /// The template applies `date_shift` with arguments no record can shift a time by.
+    #[error("`date_shift` in `{template}` {shift}")]
+    DateShiftArguments {
+        /// The expression exactly as the mapping document wrote it.
+        template: TemplateSource,
+        /// What is wrong with the arguments.
+        shift: RefusedShift,
     },
 
     /// The template names a filter, function, or test that is not registered, and nothing registered
@@ -139,6 +150,7 @@ impl TemplateCompileError {
             | TemplateCompileError::UnclosedDelimiter { template, .. }
             | TemplateCompileError::UnclosedBlock { template, .. }
             | TemplateCompileError::V4OnlyFilter { template, .. }
+            | TemplateCompileError::DateShiftArguments { template, .. }
             | TemplateCompileError::UnknownCallable { template, .. }
             | TemplateCompileError::MisspelledCallable { template, .. }
             | TemplateCompileError::Syntax { template, .. } => template,

@@ -76,6 +76,17 @@ mod tests {
     }
 
     #[test]
+    fn a_v4_template_still_shifts_a_time_with_date_subtract_seconds_and_with_date_shift() {
+        let mapping = compiled(&document(
+            "{{ id }}",
+            "",
+            r#"{ start: { source: "{{ end | date_subtract_seconds(seconds=20) }}" }, later: { source: "{{ end | date_shift(by='PT1H') }}" } }"#,
+        ));
+
+        assert!(mapping.is_ok(), "{mapping:?}");
+    }
+
+    #[test]
     fn a_mapping_whose_templates_all_parse_compiles_every_one() {
         let mapping = compiled(&document(
             "S-{{ id }}",

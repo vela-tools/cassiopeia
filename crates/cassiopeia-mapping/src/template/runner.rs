@@ -7,6 +7,7 @@ use crate::{
         compile_diagnosis::diagnose,
         compile_error::TemplateCompileError,
         contrib,
+        date_shift_call::refused_shift,
         direct_form,
         filter,
         function,
@@ -135,11 +136,13 @@ impl TemplateRunner {
         }
     }
 
-    /// Refuses a template the engine would render that joins two names with an unspaced hyphen, or
-    /// calls a filter `namespaces` does not hold, before the engine sees it.
+    /// Refuses a template the engine would render that joins two names with an unspaced hyphen,
+    /// calls a filter `namespaces` does not hold, or applies `date_shift` with arguments no record can
+    /// shift a time by, before the engine sees it.
     ///
     /// # Errors
-    /// Returns [`TemplateCompileError::AmbiguousHyphen`] or [`TemplateCompileError::V4OnlyFilter`].
+    /// Returns [`TemplateCompileError::AmbiguousHyphen`], [`TemplateCompileError::V4OnlyFilter`], or
+    /// [`TemplateCompileError::DateShiftArguments`].
     pub(crate) fn check_engine_template(source: &TemplateSource, namespaces: TemplateNamespaces) -> Result<(), Box<TemplateCompileError>> {
         let text = source.as_str();
         if let Some(reference) = ambiguous_hyphen(text) {
@@ -154,6 +157,13 @@ impl TemplateRunner {
                 // The error outlives the mapping the expression is borrowed from.
                 template: source.clone(),
                 filter,
+            }));
+        }
+        if let Some(shift) = refused_shift(text) {
+            return Err(Box::new(TemplateCompileError::DateShiftArguments {
+                // The error outlives the mapping the expression is borrowed from.
+                template: source.clone(),
+                shift,
             }));
         }
         Ok(())

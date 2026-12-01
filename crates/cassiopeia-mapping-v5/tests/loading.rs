@@ -21,7 +21,7 @@ mod tests {
         error::MappingError,
         reading::required_value::RequiredValue,
         refusal::{json_shape::JsonShape, refusal_reason::RefusalReason, specification_table::SpecificationTable},
-        template::{TemplateSource, compile_error::TemplateCompileError, runner::TemplateRunner},
+        template::{TemplateSource, compile_error::TemplateCompileError, runner::TemplateRunner, v4_filter::V4Filter},
     };
     use cassiopeia_mapping_v5::read::{compile, read};
     use cassiopeia_ngsi_ld::{
@@ -776,13 +776,72 @@ mod tests {
         assert!(compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()).is_ok());
     }
 
+    /// The compile error of the document of one `Property` `p` whose value is `template`.
+    fn compile_refusal(template: &str) -> TemplateCompileError {
+        let document = entity(&format!(r#"p: {{ value: "{template}" }}"#));
+        let Err(MappingError::UncompilableTemplate { source, .. }) = compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()) else {
+            panic!("expected `{template}` to be refused when the templates compile");
+        };
+        *source
+    }
+
+    #[test]
+    fn a_date_shift_with_neither_shift_both_or_a_literal_no_record_can_shift_by_is_refused_at_load() {
+        for (template, reason) in [
+            ("{{ t | date_shift() }}", "gives neither `by` nor `seconds`"),
+            ("{{ t | date_shift(by='PT1H', seconds=5) }}", "gives both `by` and `seconds`"),
+            ("{{ t | date_shift(by='1h') }}", "gives `by` as `1h`, which is no ISO 8601 duration"),
+            ("{{ t | date_shift(seconds=1.5) }}", "gives `seconds` as `1.5`, which is no whole number"),
+        ] {
+            let refusal = compile_refusal(template);
+            assert!(matches!(refusal, TemplateCompileError::DateShiftArguments { .. }), "{template}: {refusal:?}");
+            assert!(refusal.to_string().contains(reason), "{refusal}");
+        }
+        assert!(
+            compile(
+                &entity(r#"p: { value: "{{ t | date_shift(by=d) }}" }, q: { value: "{{ now() | date_shift(by='PT1H') }}" }"#),
+                Path::new("m.json5"),
+                &mut TemplateRunner::new()
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn date_subtract_seconds_is_refused_as_a_v4_filter_naming_date_shift() {
+        let refusal = compile_refusal("{{ t | date_subtract_seconds(seconds=20) }}");
+
+        assert!(
+            matches!(
+                refusal,
+                TemplateCompileError::V4OnlyFilter {
+                    filter: V4Filter::DateSubtractSeconds,
+                    ..
+                }
+            ),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal
+                .to_string()
+                .contains("shift a time with `date_shift` instead, writing `seconds=N` as `seconds=-N`"),
+            "{refusal}"
+        );
+    }
+
     #[test]
     fn a_json_decode_filter_is_refused_when_the_templates_compile_naming_as_json() {
         let document = entity(r#"p: { value: "{{ raw | json_decode }}" }"#);
         let Err(MappingError::UncompilableTemplate { source, .. }) = compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()) else {
             panic!("expected `json_decode` to be refused");
         };
-        assert!(matches!(*source, TemplateCompileError::V4OnlyFilter { filter: "json_decode", .. }));
+        assert!(matches!(
+            *source,
+            TemplateCompileError::V4OnlyFilter {
+                filter: V4Filter::JsonDecode,
+                ..
+            }
+        ));
         assert!(source.to_string().contains("`as_json`"), "{source}");
         assert!(
             compile(

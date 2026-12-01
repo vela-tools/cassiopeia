@@ -1,5 +1,6 @@
 //! Rewrites of a template's text that keep what it means: a filter appended to its one expression,
-//! a raw insertion marked on every expression, and the names and filters it reads renamed.
+//! a raw insertion marked on every expression, the names and filters it reads renamed, and one
+//! argument of a renamed filter negated.
 //!
 //! Each rewrite reads the template through the crate's lexer, so text inside string literals,
 //! comments and raw blocks is never taken for a name, a filter or an expression. A template that does
@@ -8,6 +9,8 @@
 use crate::template::{
     TemplateSource,
     filter::direct_filter::DirectFilter,
+    filter_application::applied_filters,
+    filter_call::{ArgumentValue, filter_calls, unquoted},
     lexer::{Lexeme, LexemeKind, Lexer, Opener},
     resolver::RECORD_VARIABLE,
     top_level_names::{bound_names, reads_name},
@@ -16,9 +19,6 @@ use std::ops::Range;
 
 /// The engine's filter that inserts a value as it is.
 const SAFE: &str = "safe";
-
-/// The statement that applies a filter to a section of a template.
-const FILTER: &str = "filter";
 
 /// The words of Tera's own syntax that join, negate or test operands, all of which bind looser than
 /// a filter.
@@ -194,18 +194,68 @@ pub fn renamed_reads(source: &TemplateSource, rename: impl Fn(&str) -> Option<St
 pub fn renamed_filter(source: &TemplateSource, from: &str, to: DirectFilter) -> TemplateSource {
     let text = source.as_str();
     let lexemes = lexed(text);
-    let splices = lexemes
-        .windows(2)
-        .filter(|pair| {
-            let names_filter = pair[0].is_symbol("|") || (pair[0].kind == LexemeKind::Identifier && pair[0].text == FILTER);
-            names_filter && pair[1].kind == LexemeKind::Identifier && pair[1].text == from
-        })
-        .map(|pair| Splice {
-            span: pair[1].offset..pair[1].end(),
+    let splices = applied_filters(&lexemes)
+        .map(|index| &lexemes[index])
+        .filter(|name| name.text == from)
+        .map(|name| Splice {
+            span: name.offset..name.end(),
             replacement: to.to_string(),
         })
         .collect::<Vec<Splice>>();
     TemplateSource::new(spliced(text, &splices))
+}
+
+/// `source` with every application of the filter `from` applying `to` instead, the value of its
+/// argument `argument` negated, and `argument` given as `-absent` where the call does not give it.
+///
+/// A number literal, or text holding a whole number, is negated as a literal, so `seconds=20`
+/// becomes `seconds=-20` and `seconds=-20` becomes `seconds=20`. Any other value `v` is written
+/// `-(v)`, which negates it when the template renders. The call's other arguments are kept as
+/// written.
+#[must_use]
+pub fn renamed_filter_negating(source: &TemplateSource, from: &str, to: &str, argument: &str, absent: i64) -> TemplateSource {
+    let text = source.as_str();
+    let lexemes = lexed(text);
+    let mut splices = Vec::new();
+    for call in filter_calls(&lexemes, from) {
+        splices.push(Splice {
+            span: call.name.offset..call.name.end(),
+            replacement: to.to_owned(),
+        });
+        match (call.argument(argument), call.open) {
+            (Some(given), _) => {
+                let (start, end) = (given.span.start, given.span.end);
+                splices.push(Splice {
+                    span: start..end,
+                    replacement: negated(given.value, &text[start..end]),
+                });
+            }
+            (None, Some(open)) => splices.push(Splice {
+                span: open.end()..open.end(),
+                replacement: format!("{argument}={}{}", absent.saturating_neg(), if call.arguments.is_empty() { "" } else { ", " }),
+            }),
+            (None, None) => splices.push(Splice {
+                span: call.name.end()..call.name.end(),
+                replacement: format!("({argument}={})", absent.saturating_neg()),
+            }),
+        }
+    }
+    TemplateSource::new(spliced(text, &splices))
+}
+
+/// The negation of an argument value `value`, written as `written`.
+fn negated(value: ArgumentValue<'_>, written: &str) -> String {
+    match value {
+        ArgumentValue::Number { negative: false, digits } => format!("-{digits}"),
+        ArgumentValue::Number { negative: true, digits } => digits.to_owned(),
+        ArgumentValue::Text(quoted) => unquoted(quoted)
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .and_then(i64::checked_neg)
+            .map_or_else(|| format!("-({written})"), |whole| whole.to_string()),
+        ArgumentValue::Expression => format!("-({written})"),
+    }
 }
 
 /// `source` with every read of the record's column `column` through the record, `this[<column>]`
@@ -252,7 +302,15 @@ mod tests {
     use crate::template::{
         TemplateSource,
         filter::direct_filter::DirectFilter,
-        source_rewrite::{is_one_expression, renamed_filter, renamed_reads, renamed_record_column, with_safe_expressions, with_trailing_filter},
+        source_rewrite::{
+            is_one_expression,
+            renamed_filter,
+            renamed_filter_negating,
+            renamed_reads,
+            renamed_record_column,
+            with_safe_expressions,
+            with_trailing_filter,
+        },
     };
     use pretty_assertions::assert_eq;
 
@@ -274,6 +332,14 @@ mod tests {
 
     fn json_decode_renamed(text: &str) -> String {
         renamed_filter(&TemplateSource::new(text), "json_decode", DirectFilter::AsJson)
+            .as_str()
+            .to_owned()
+    }
+
+    /// `text` with `subtract` applying `shift` instead, its `seconds` negated, and `seconds=0`
+    /// given where a call gives none.
+    fn negated(text: &str) -> String {
+        renamed_filter_negating(&TemplateSource::new(text), "subtract", "shift", "seconds", 0)
             .as_str()
             .to_owned()
     }
@@ -339,6 +405,40 @@ mod tests {
             "{% filter as_json %}{{ c }}{% endfilter %}"
         );
         assert_eq!(json_decode_renamed("{{ json_decode }}"), "{{ json_decode }}");
+    }
+
+    #[test]
+    fn a_renamed_filter_s_literal_argument_is_negated_as_a_literal() {
+        assert_eq!(negated("{{ t | subtract(seconds=20) }}"), "{{ t | shift(seconds=-20) }}");
+        assert_eq!(negated("{{ t | subtract(seconds=-3600) }}"), "{{ t | shift(seconds=3600) }}");
+        assert_eq!(negated("{{ t | subtract(seconds='20') }}"), "{{ t | shift(seconds=-20) }}");
+        assert_eq!(negated("{{ t | subtract(seconds=1.5) }}"), "{{ t | shift(seconds=-1.5) }}");
+    }
+
+    #[test]
+    fn a_renamed_filter_s_argument_read_when_the_template_renders_is_negated_then() {
+        assert_eq!(negated("{{ t | subtract(seconds=s) }}"), "{{ t | shift(seconds=-(s)) }}");
+        assert_eq!(negated("{{ t | subtract(seconds=s | int) }}"), "{{ t | shift(seconds=-(s | int)) }}");
+        assert_eq!(negated("{{ t | subtract(seconds='soon') }}"), "{{ t | shift(seconds=-('soon')) }}");
+    }
+
+    #[test]
+    fn a_renamed_filter_given_no_such_argument_gains_it_and_keeps_its_others() {
+        assert_eq!(negated("{{ t | subtract }}"), "{{ t | shift(seconds=0) }}");
+        assert_eq!(negated("{{ t | subtract() }}"), "{{ t | shift(seconds=0) }}");
+        assert_eq!(negated("{{ t | subtract(format='%H') }}"), "{{ t | shift(seconds=0, format='%H') }}");
+        assert_eq!(
+            negated("{{ t | subtract(seconds=20, format='%H') | upper }}"),
+            "{{ t | shift(seconds=-20, format='%H') | upper }}"
+        );
+    }
+
+    #[test]
+    fn every_application_of_the_filter_is_renamed_and_a_field_of_its_name_is_kept() {
+        assert_eq!(
+            negated("{{ a | subtract(seconds=1) }}-{{ subtract }}-{% filter subtract(seconds=2) %}{{ b }}{% endfilter %}"),
+            "{{ a | shift(seconds=-1) }}-{{ subtract }}-{% filter shift(seconds=-2) %}{{ b }}{% endfilter %}"
+        );
     }
 
     #[test]

@@ -638,6 +638,33 @@ mod tests {
     }
 
     #[test]
+    fn a_date_subtract_seconds_becomes_date_shift_with_seconds_negated_and_its_entity_is_changed() {
+        let shifted = migrated(&sensor(
+            r#"{
+                start: { source: "{{ end | date_subtract_seconds(seconds=900) }}" },
+                stamp: { source: "{{ end | date_subtract_seconds }}" },
+                back: { source: "{{ end | date_subtract_seconds(seconds=gap) }}" },
+            }"#,
+        ));
+
+        assert_holds(&shifted, "{{ end | date_shift(seconds=-900) }}");
+        assert_holds(&shifted, "{{ end | date_shift(seconds=0) }}");
+        assert_holds(&shifted, "{{ end | date_shift(seconds=-(gap)) }}");
+        assert!(!shifted.text().contains("date_subtract_seconds"), "{}", shifted.text());
+        assert_eq!(
+            findings(&shifted),
+            [
+                found("rewritten", "`sensor.start`"),
+                found("rewritten", "`sensor.stamp`"),
+                found("rewritten", "`sensor.back`"),
+                found("changed", "`sensor`"),
+            ]
+        );
+        assert!(shifted.findings()[3].cause().contains("append a `Z`"), "{}", shifted.findings()[3].cause());
+        assert!(read(shifted.text(), Path::new("m.json5")).is_ok());
+    }
+
+    #[test]
     fn a_peer_per_token_reading_the_record_or_any_peer_ranking_by_observed_at_is_changed() {
         let reading = migrated(&sensor(
             r#"{

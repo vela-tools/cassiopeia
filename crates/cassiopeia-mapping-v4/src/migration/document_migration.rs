@@ -9,7 +9,7 @@ use crate::{
         entity_migration::EntityMigration,
         migration_error::MigrationError,
         migration_log::MigrationLog,
-        template_migration::TemplateScope,
+        template_migration::{DATE_SHIFT_CAUSE, TemplateScope},
     },
     synthetic_entity::SyntheticEntity,
 };
@@ -165,6 +165,10 @@ fn migrate_entity(
     }
     if per_token && migration.templates.reads_record() {
         migration.log.changed(path, TOKEN_RECORD_CAUSE.to_owned());
+        exact = false;
+    }
+    if migration.templates.shifts_dates() {
+        migration.log.changed(path, DATE_SHIFT_CAUSE.to_owned());
         exact = false;
     }
     if exact {

@@ -392,7 +392,7 @@ address: {
 
 ### More filters and functions
 
-[Templates](templates.md) describes the template language, the filters and functions Cassiopeia adds to it, the names a template reads besides the record's fields, and how a template in a URI position is rendered.
+[Templates](templates.md) describes the template language, the filters and functions Cassiopeia adds to it, the names a template reads besides the record's fields, and how a template in a URI position is rendered. Among those filters, `date_shift` moves a time by an ISO 8601 duration or a number of seconds, so `{{ now() | date_shift(by='PT1H') }}` is an hour after the fetch.
 
 ## Convert values
 
