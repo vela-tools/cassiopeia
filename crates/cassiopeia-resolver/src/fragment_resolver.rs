@@ -23,9 +23,9 @@ use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
     observation_plan::ObservationPlan,
     rendered_observations::RenderedObservations,
-    template::{resolver::TemplateResolver, run_variables::RunVariables},
+    template::{input_reading::InputReading, resolver::TemplateResolver},
 };
-use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+use cassiopeia_ngsi_ld::{entity::ngsi_ld_uri::NgsiLdUri, value::time_reading::TimeReading};
 use dashmap::{DashMap, mapref::entry::Entry};
 use std::{sync::Arc, time::Duration};
 
@@ -101,13 +101,18 @@ impl FragmentResolver {
     /// mapping's other records, given what its `observedAt` templates rendered and the instances it
     /// names, or `None` when it is not ranked.
     ///
+    /// A rendered time is read in the zone the record's input states for a time written without one.
     /// A failed template ranks the record as carrying no instant under it, and its failure is kept
     /// for the report that names the records a current-state store releases because of it.
     pub(crate) fn record_ranking(&self, mapping_id: MappingId, plan: &ObservationPlan, observed: Option<RenderedObservations>) -> RecordRanking {
         observed.map_or(RecordRanking::Unranked, |rendered| {
-            let (times, instances) = rendered.into_parts();
+            let (times, instances, zone) = rendered.into_parts();
+            let reading = TimeReading {
+                format: None,
+                zone: zone.as_ref(),
+            };
             let timestamps = times.into_iter().map(|rendered| match rendered {
-                Ok(value) => RecordTimestamp::read(value),
+                Ok(value) => RecordTimestamp::read(value, reading),
                 Err(error) => {
                     self.observed_at_failures.record(mapping_id, error);
                     RecordTimestamp::Unresolvable
@@ -117,14 +122,14 @@ impl FragmentResolver {
         })
     }
 
-    /// Registers `mapping` read with `variables` before any of its fragments arrive.
+    /// Registers `mapping` read with `reading` before any of its fragments arrive.
     ///
     /// A mapping's id is handed out when it is first met, and the mappings joined onto one entity
     /// are ordered by id. The inputs of a run stream their fragments in concurrently, so the run
     /// registers every input's mappings up front, in the order of the manifest, to give them ids, and
     /// the joined entities their order, in that order on every run.
-    pub fn register(&self, mapping: &Arc<CompiledEntityTemplate>, variables: &RunVariables) {
-        self.mapping_registry.intern(mapping, variables);
+    pub fn register(&self, mapping: &Arc<CompiledEntityTemplate>, reading: &InputReading) {
+        self.mapping_registry.intern(mapping, reading);
     }
 
     /// Sets whether batch preparation runs across threads.
@@ -272,48 +277,48 @@ impl FragmentResolver {
         )
     }
 
-    /// Interns every distinct pair of mapping and run variables in `readings`, keyed by the
+    /// Interns every distinct pair of mapping and input reading in `readings`, keyed by the
     /// addresses of both, and returns the resulting table.
     ///
-    /// A run wires one `Arc<CompiledEntityTemplate>` per mapping file and one set of variables per input, and clones
+    /// A run wires one `Arc<CompiledEntityTemplate>` per mapping file and one reading per input, and clones
     /// both onto every fragment an input produces, so the table holds a single entry in practice and
     /// a linear scan beats any map. Interning once per batch instead of once per fragment is what
     /// keeps every worker off the registry's one matching shard.
     pub(crate) fn intern_distinct<'a>(
         &self,
-        readings: impl Iterator<Item = (&'a Arc<CompiledEntityTemplate>, &'a RunVariables)>,
+        readings: impl Iterator<Item = (&'a Arc<CompiledEntityTemplate>, &'a InputReading)>,
     ) -> Vec<((usize, usize), MappingId)> {
         let mut interned: Vec<((usize, usize), MappingId)> = Vec::new();
-        for (mapping, variables) in readings {
-            let key = Self::reading_key(mapping, variables);
+        for (mapping, reading) in readings {
+            let key = Self::reading_key(mapping, reading);
             if interned.iter().any(|(known, _)| *known == key) {
                 continue;
             }
-            interned.push((key, self.mapping_registry.intern(mapping, variables)));
+            interned.push((key, self.mapping_registry.intern(mapping, reading)));
         }
         interned
     }
 
-    /// Reads the id of a mapping read with `variables` out of a table built by
+    /// Reads the id of a mapping read with `reading` out of a table built by
     /// [`intern_distinct`](FragmentResolver::intern_distinct), interning through the registry for a
     /// pair the table does not cover.
-    pub(crate) fn interned_id(&self, interned: &[((usize, usize), MappingId)], mapping: &Arc<CompiledEntityTemplate>, variables: &RunVariables) -> MappingId {
-        let key = Self::reading_key(mapping, variables);
+    pub(crate) fn interned_id(&self, interned: &[((usize, usize), MappingId)], mapping: &Arc<CompiledEntityTemplate>, reading: &InputReading) -> MappingId {
+        let key = Self::reading_key(mapping, reading);
         interned
             .iter()
             .find(|(known, _)| *known == key)
-            .map_or_else(|| self.mapping_registry.intern(mapping, variables), |(_, id)| *id)
+            .map_or_else(|| self.mapping_registry.intern(mapping, reading), |(_, id)| *id)
     }
 
-    /// The addresses a mapping and the run variables it reads a fragment with are told apart by.
-    fn reading_key(mapping: &Arc<CompiledEntityTemplate>, variables: &RunVariables) -> (usize, usize) {
-        (Arc::as_ptr(mapping) as usize, variables.address())
+    /// The addresses a mapping and the reading it reads a fragment with are told apart by.
+    fn reading_key(mapping: &Arc<CompiledEntityTemplate>, reading: &InputReading) -> (usize, usize) {
+        (Arc::as_ptr(mapping) as usize, reading.address())
     }
 }
 
 impl FragmentSink for FragmentResolver {
     fn resolve(&self, fragment: Mapped<Fragment>) -> Result<()> {
-        let mapping_id = self.mapping_registry.intern(fragment.template(), fragment.inner().variables());
+        let mapping_id = self.mapping_registry.intern(fragment.template(), fragment.inner().reading());
         self.write_prepared(self.prepare(fragment, mapping_id), self.write_batches.next())
     }
 
@@ -355,7 +360,7 @@ mod tests {
         compiled::compiled_entity_template::CompiledEntityTemplate,
         observed_at::ObservedAt,
         rendered_observations::RenderedObservations,
-        template::{run_variables::RunVariables, runner::TemplateRunner},
+        template::{input_reading::InputReading, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
@@ -677,7 +682,11 @@ mod tests {
 
         assert_eq!(resolver.record_ranking(mapping_id, plan, None), RecordRanking::Unranked);
         assert_eq!(
-            resolver.record_ranking(mapping_id, plan, Some(RenderedObservations::new(smallvec![Ok(json!("soon"))], Vec::new()))),
+            resolver.record_ranking(
+                mapping_id,
+                plan,
+                Some(RenderedObservations::new(smallvec![Ok(json!("soon"))], Vec::new(), None))
+            ),
             RecordRanking::Ranked(Observations::of([RecordTimestamp::Unreadable(ObservedAt::new("soon"))], &[], Vec::new()))
         );
         assert!(resolver.observed_at_failures.take(mapping_id).is_none());
@@ -685,7 +694,7 @@ mod tests {
             resolver.record_ranking(
                 mapping_id,
                 plan,
-                Some(RenderedObservations::new(smallvec![Err(failure("{{ ts | trim }}"))], Vec::new()))
+                Some(RenderedObservations::new(smallvec![Err(failure("{{ ts | trim }}"))], Vec::new(), None))
             ),
             RecordRanking::Ranked(Observations::of([RecordTimestamp::Unresolvable], &[], Vec::new()))
         );
@@ -740,7 +749,7 @@ mod tests {
         assert!(results.iter().all(Result::is_ok));
         assert_eq!(resolver.mapping_registry.len(), 1);
         // Interning the same `Arc` again must return the id the batch already assigned it.
-        let id = resolver.mapping_registry.intern(&mappings[0], &RunVariables::none());
+        let id = resolver.mapping_registry.intern(&mappings[0], &InputReading::none());
         assert_eq!(resolver.mapping_registry.len(), 1);
         assert!(Arc::ptr_eq(resolver.mapping_registry.resolve(id).unwrap().template(), &mappings[0]));
     }
@@ -781,8 +790,8 @@ mod tests {
 
         assert!(results.iter().all(Result::is_ok));
         assert_eq!(resolver.mapping_registry.len(), 2);
-        let first = resolver.mapping_registry.intern(&mappings[0], &RunVariables::none());
-        let second = resolver.mapping_registry.intern(&mappings[1], &RunVariables::none());
+        let first = resolver.mapping_registry.intern(&mappings[0], &InputReading::none());
+        let second = resolver.mapping_registry.intern(&mappings[1], &InputReading::none());
         assert_ne!(first, second);
         // Each id reads back through the mapping its own fragments were resolved under.
         assert!(Arc::ptr_eq(resolver.assemble(&air).unwrap().units[0].fragments()[0].template(), &mappings[0]));
@@ -793,20 +802,20 @@ mod tests {
     }
 
     /// Run variables setting `network` to `value`.
-    fn network(value: &str) -> RunVariables {
+    fn network(value: &str) -> InputReading {
         let mut variables = Map::new();
         variables.insert("network".to_string(), json!(value));
-        RunVariables::new(variables)
+        InputReading::new(variables, None)
     }
 
-    /// One fragment of the station `id`, read with `variables`, under `mapping`.
-    fn station_fragment(id: &NgsiLdUri, record: serde_json::Value, variables: RunVariables, mapping: &Arc<CompiledEntityTemplate>) -> Mapped<Fragment> {
+    /// One fragment of the station `id`, read with `reading`, under `mapping`.
+    fn station_fragment(id: &NgsiLdUri, record: serde_json::Value, reading: InputReading, mapping: &Arc<CompiledEntityTemplate>) -> Mapped<Fragment> {
         let fragment = Fragment::builder()
             .source_data(record)
             // Every fragment owns its target id, while the test keeps it to assemble the entity.
             .target_id(id.clone())
             .position(next_position())
-            .variables(variables)
+            .reading(reading)
             .build();
         Mapped::new(fragment, Arc::clone(mapping))
     }
@@ -827,7 +836,7 @@ mod tests {
         let mut variables: Vec<_> = assembled.units[0]
             .fragments()
             .iter()
-            .map(|fragment| (serde_json::Value::clone(fragment.record()), fragment.variables().as_value().clone()))
+            .map(|fragment| (serde_json::Value::clone(fragment.record()), fragment.reading().variables().clone()))
             .collect();
         variables.sort_by_key(|(record, _)| record.to_string());
         assert_eq!(
@@ -873,9 +882,9 @@ mod tests {
         };
 
         resolver.resolve_batch(batch(0));
-        let first = resolver.mapping_registry.intern(&mappings[0], &RunVariables::none());
+        let first = resolver.mapping_registry.intern(&mappings[0], &InputReading::none());
         resolver.resolve_batch(batch(4));
-        let second = resolver.mapping_registry.intern(&mappings[0], &RunVariables::none());
+        let second = resolver.mapping_registry.intern(&mappings[0], &InputReading::none());
 
         assert_eq!(first, second);
         assert_eq!(resolver.mapping_registry.len(), 1);

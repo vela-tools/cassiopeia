@@ -23,9 +23,9 @@ impl FragmentResolver {
     pub(crate) fn resolve_batch_concurrent(&self, fragments: Vec<Mapped<Fragment>>) -> (Vec<Result<()>>, ResolveBatchTiming) {
         let started = Instant::now();
         let batch = self.write_batches.next();
-        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.template(), fragment.inner().variables())));
+        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.template(), fragment.inner().reading())));
         let resolve = |fragment: Mapped<Fragment>| {
-            let mapping_id = self.interned_id(&interned, fragment.template(), fragment.inner().variables());
+            let mapping_id = self.interned_id(&interned, fragment.template(), fragment.inner().reading());
             self.write_prepared(self.prepare(fragment, mapping_id), batch)
         };
         let results = match self.parallelism {

@@ -250,7 +250,7 @@ A template that cannot be compiled, such as one with an unclosed `{{` or an unkn
 
 ### More filters and functions
 
-Templates support more than plain text. Cassiopeia's `get` reads a map entry, `date_subtract_seconds` shifts a timestamp backwards, and `date_shift` moves a time in either direction. Mathematical functions such as `sqrt`, `hypot`, `bearing`, and `wind_speed` derive quantities from source numbers. `dms_point` and `geohash` build geospatial values. A computation with no finite answer, such as the square root of a negative or an inverse sine out of range, resolves to nothing, and the attribute is left out without a warning. The [template guide](templates.md) is the full reference for these functions, the surrounding Tera syntax, and the contributed filters and tests Cassiopeia enables.
+Templates support more than plain text. Cassiopeia's `get` reads a map entry, `date_subtract_seconds` shifts a timestamp backwards, `date_shift` moves a time in either direction, and `as_datetime`, `as_date`, and `as_time` read a time in a format and zone the template states, as in `properties.observedAt.source`. Mathematical functions such as `sqrt`, `hypot`, `bearing`, and `wind_speed` derive quantities from source numbers. `dms_point` and `geohash` build geospatial values. A computation with no finite answer, such as the square root of a negative or an inverse sine out of range, resolves to nothing, and the attribute is left out without a warning. The [template guide](templates.md) is the full reference for these functions, the surrounding Tera syntax, and the contributed filters and tests Cassiopeia enables.
 
 ## Convert values
 

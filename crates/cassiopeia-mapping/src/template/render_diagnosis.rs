@@ -70,9 +70,9 @@ mod tests {
         template::{
             TemplateSource,
             error::ResolutionFailure,
+            input_reading::InputReading,
             registered_template::RegisteredTemplate,
             render_diagnosis::diagnose,
-            run_variables::RunVariables,
             template_input::TemplateInput,
             template_name::TemplateName,
             template_namespaces::TemplateNamespaces,
@@ -102,12 +102,12 @@ mod tests {
         for (key, value) in data.as_object().unwrap() {
             context.insert(key.clone(), value);
         }
-        let variables = RunVariables::none();
-        context.insert("vars", variables.as_value());
+        let reading = InputReading::none();
+        context.insert("vars", reading.variables());
         context.insert("this", data);
         let engine = tera.render(template.name.as_str(), &context).unwrap_err();
 
-        diagnose(&tera, &template, TemplateInput::new(data, &variables), engine)
+        diagnose(&tera, &template, TemplateInput::new(data, &reading), engine)
     }
 
     #[test]

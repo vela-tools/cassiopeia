@@ -14,14 +14,15 @@ use crate::{
     quote::Quote,
     value_notation::ValueNotation,
 };
+use cassiopeia_time_zone::iana_time_zone::IanaTimeZone;
 use serde::{Deserialize, Serialize};
 
 /// What a manifest states about a CSV source's dialect: its `dialect` object.
 ///
 /// Every structural member is optional. A stated member wins, and detection still settles the ones
 /// left out; a statement of every structural member is a whole [`Dialect`], so detection does not
-/// run at all. The value notation, the decimal separator and the null tokens, is never detected, so
-/// it is whatever is stated.
+/// run at all. The value notation, the decimal separator, the null tokens and the time zone, is
+/// never detected, so it is whatever is stated.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "DialectStatementRaw", into = "DialectStatementRaw")]
 pub struct DialectStatement {
@@ -171,6 +172,8 @@ struct DialectStatementRaw {
     decimal_separator: Option<DecimalSeparator>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     null_values: Vec<NullToken>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timezone: Option<IanaTimeZone>,
 }
 
 impl TryFrom<DialectStatementRaw> for DialectStatement {
@@ -207,6 +210,7 @@ impl TryFrom<DialectStatementRaw> for DialectStatement {
             notation: ValueNotation {
                 decimal_separator: raw.decimal_separator.unwrap_or_default(),
                 null_values: raw.null_values,
+                time_zone: raw.timezone,
             },
         })
     }
@@ -228,6 +232,7 @@ impl From<DialectStatement> for DialectStatementRaw {
             encoding: statement.encoding,
             decimal_separator: (decimal_separator != DecimalSeparator::default()).then_some(decimal_separator),
             null_values: statement.notation.null_values,
+            timezone: statement.notation.time_zone,
         }
     }
 }
@@ -250,6 +255,7 @@ mod tests {
         statement::DialectStatement,
         value_notation::ValueNotation,
     };
+    use cassiopeia_time_zone::iana_time_zone::IanaTimeZone;
     use encoding_rs::WINDOWS_1252;
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -290,6 +296,25 @@ mod tests {
     #[test]
     fn an_unknown_member_is_rejected() {
         assert!(parse(json!({"separator": ";"})).is_err());
+    }
+
+    #[test]
+    fn a_stated_time_zone_is_the_notation_s_and_is_written_back() {
+        let statement = parse(json!({"timezone": "Europe/Vienna"})).unwrap();
+
+        assert_eq!(statement.notation().time_zone, Some(IanaTimeZone::named("Europe/Vienna").unwrap()));
+        assert_eq!(serde_json::to_value(&statement).unwrap(), json!({"timezone": "Europe/Vienna"}));
+        assert_eq!(DialectStatement::NOTHING.notation().time_zone, None);
+    }
+
+    #[test]
+    fn a_time_zone_the_database_lacks_is_rejected() {
+        let refused = parse(json!({"timezone": "Europe/Wien"})).unwrap_err();
+
+        assert!(
+            refused.to_string().contains("`Europe/Wien` is no time zone of the IANA Time Zone Database"),
+            "{refused}"
+        );
     }
 
     #[test]

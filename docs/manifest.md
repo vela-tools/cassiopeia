@@ -137,6 +137,7 @@ The [source-format guide](source-formats.md) describes the records each format p
         headerRows: 3,
         decimalSeparator: ",",
         nullValues: ["NE", "---"],
+        timezone: "Europe/Vienna",
     },
 },
 ~~~
@@ -155,11 +156,12 @@ Every member is optional. A member you state wins, and Cassiopeia still detects 
 | `encoding` | A label from the WHATWG Encoding Standard, such as `"utf-8"`, `"windows-1252"`, or `"iso-8859-2"`. The standard reads `"latin1"` as `windows-1252`. A label the standard maps to its `replacement` encoding, such as `"iso-2022-kr"` or `"hz-gb-2312"`, is rejected, since that encoding decodes any file to a single replacement character. A byte order mark at the start of the file wins over it. |
 | `decimalSeparator` | `"."`, the default, or `","`, which reads `12,45` as the number 12.45. Under `","`, a value with a full stop, such as the date `25.10.2026`, stays a string. |
 | `nullValues` | Values read as missing, such as `["NE", "---"]`, besides an empty field and `\N`. |
+| `timezone` | The IANA time zone, such as `"Europe/Vienna"`, that every time the file writes without an offset or zone of its own is in. Every reader of a time reads it there: a `valueType` of `DateTime` or `Time`, an `observedAt` or `expiresAt`, and a [time filter](templates.md#time-filters) that states no `timezone` of its own. A local time is resolved through the zone's rules, summer time included, and a date and time with a `T` and no zone, such as `2026-11-06T22:30`, which is unreadable without a zone, reads in it. A time with its own offset or zone keeps it, and a `Date` is the day the time is written on. A name the IANA Time Zone Database lacks is rejected. |
 
 > [!NOTE]
 > A stated `encoding` wins over a `charset` the server declares, over the source's domain, and over detection, with one exception: a byte order mark. A file that starts with a UTF-8, UTF-16LE, or UTF-16BE byte order mark is always read in the encoding the mark names, and the run reports that encoding, even when `encoding` states another. Every decoder of the WHATWG encodings reads a marked file this way, so a stated encoding cannot change how its bytes are decoded. Cassiopeia does not warn when the two disagree.
 
-Cassiopeia rejects `header: false` together with a `headerRows` above 0, and `header: true` together with `headerRows: 0`. It also rejects a `delimiter` equal to the `quote` or to the `escape`, since the character could not both split fields and quote or escape them. A stated `delimiter` is never paired with a detected quote or escape of the same character either. It rejects an `escape` together with `quote: "none"`, since no field is quoted, and an `escape` character equal to the quote, since a quote escaped by itself is a doubled quote, stated as `"double"`. Detection never sets `decimalSeparator` or `nullValues`, because nothing in a file tells a decimal comma or a missing-value token apart from text.
+Cassiopeia rejects `header: false` together with a `headerRows` above 0, and `header: true` together with `headerRows: 0`. It also rejects a `delimiter` equal to the `quote` or to the `escape`, since the character could not both split fields and quote or escape them. A stated `delimiter` is never paired with a detected quote or escape of the same character either. It rejects an `escape` together with `quote: "none"`, since no field is quoted, and an `escape` character equal to the quote, since a quote escaped by itself is a doubled quote, stated as `"double"`. Detection never sets `decimalSeparator`, `nullValues`, or `timezone`, because nothing in a file tells a decimal comma, a missing-value token, or the zone of a local time apart from text.
 
 `cassiopeia profile` prints the detected dialect in these member names and in manifest syntax, so a member it got wrong can be copied into `dialect` and corrected there. The [source-format guide](source-formats.md#csv) describes how each member is detected.
 

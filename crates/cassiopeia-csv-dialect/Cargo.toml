@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cassiopeia-time-zone.workspace = true
 csv = "1.4.0"
 csv-core = "0.1.13"
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "into"] }

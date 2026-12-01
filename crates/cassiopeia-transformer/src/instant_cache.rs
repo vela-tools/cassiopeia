@@ -1,4 +1,4 @@
-use cassiopeia_ngsi_ld::value::types::Value;
+use cassiopeia_ngsi_ld::value::{time_reading::TimeReading, types::Value};
 use chrono::{DateTime, Utc};
 
 /// A memo of the instant parses that repeat across one entity's attributes.
@@ -30,14 +30,17 @@ impl InstantCache {
     /// Only text goes through the cache. An instant the extraction stage already read is taken as it
     /// is, a number, read as a Unix epoch, is cheap to read directly, and any other shape carries no
     /// instant, so none of them is ever copied into it.
+    ///
+    /// Text is read without a zone: the extraction stage reads the text of an input that states the
+    /// zone its times are written in, and leaves only text that names no instant even there.
     pub fn instant(&mut self, value: &Value) -> Option<DateTime<Utc>> {
         let Some(text) = value.as_str() else {
-            return value.try_parse_datetime();
+            return value.to_instant(TimeReading::default());
         };
         if let Some((_, parsed)) = self.parsed.iter().find(|(known, _)| known.as_ref() == text) {
             return *parsed;
         }
-        let parsed = value.try_parse_datetime();
+        let parsed = value.to_instant(TimeReading::default());
         self.parsed.push((Box::from(text), parsed));
         parsed
     }

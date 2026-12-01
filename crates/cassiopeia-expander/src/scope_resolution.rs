@@ -156,7 +156,7 @@ fn parse_scope(text: String) -> Result<ScopeBuf, ScopeError> {
 #[cfg(test)]
 mod tests {
     use crate::{expander_fixture::compiled_with_resolver, scope_error::ScopeError, scope_resolution::resolve_scope};
-    use cassiopeia_mapping::template::{run_variables::RunVariables, template_input::TemplateInput};
+    use cassiopeia_mapping::template::{input_reading::InputReading, template_input::TemplateInput};
     use cassiopeia_ngsi_ld::entity::error::NgsiLdError;
     use cassiopeia_uri_template::non_text_shape::NonTextShape;
     use pretty_assertions::assert_eq;
@@ -170,7 +170,7 @@ mod tests {
         resolve_scope(
             &resolver,
             mapping.entities()[0].scope().as_ref(),
-            TemplateInput::new(data, &RunVariables::none()),
+            TemplateInput::new(data, &InputReading::none()),
         )
         .map(|scope| scope.map(|scope| serde_json::to_value(scope).unwrap()))
     }

@@ -23,7 +23,7 @@ use serde_json::Value as JsonValue;
 /// (ETSI GS CIM 009 v1.9.1 clause 4.5.0): a null nested in what it reads is left out and counted in
 /// the context.
 ///
-/// A temporal reading refuses text that reads as no supported spelling of a date-time; a boolean,
+/// A temporal reading refuses text that reads as no date-time under the context's time reading; a boolean,
 /// integer, or float reading refuses a value that spells no such scalar; the object and JSON
 /// readings refuse text that does not read as the JSON they ask for, and the object reading any
 /// other value that is no object; an identifier reading refuses a value that is not the identifier;
@@ -69,7 +69,12 @@ pub fn read_value(value: JsonValue, reading: ValueReading, ctx: &mut ReadContext
         ValueReading::Float => built(value, ctx.omitted, |value| {
             found(value.to_float().and_then(|float| Value::try_from(float).ok()), reading, &value)
         }),
-        ValueReading::Temporal(kind) => built(value, ctx.omitted, |value| found(value.to_temporal(kind).map(Value::Temporal), reading, &value)),
+        ValueReading::Temporal(kind) => {
+            let time = ctx.time;
+            built(value, ctx.omitted, |value| {
+                found(value.to_temporal(kind, time).map(Value::Temporal), reading, &value)
+            })
+        }
         ValueReading::Identifier(identifier) => built(value, ctx.omitted, |value| identifier::read_identifier(&value, identifier).map(Value::from)),
         ValueReading::Geometry(target) => {
             let policy = ctx.policy;
@@ -127,6 +132,7 @@ mod tests {
     use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
     use cassiopeia_ngsi_ld::value::{
         omitted_nulls::OmittedNulls,
+        time_reading::TimeReading,
         types::{Number, Value},
     };
     use pretty_assertions::assert_eq;
@@ -140,6 +146,7 @@ mod tests {
             reading,
             &mut ReadContext {
                 policy: GeometryPolicy::default(),
+                time: TimeReading::default(),
                 omitted: &mut omitted,
             },
         );

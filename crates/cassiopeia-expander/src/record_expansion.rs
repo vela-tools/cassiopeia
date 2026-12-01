@@ -23,11 +23,11 @@ use cassiopeia_mapping::{
     template::{
         entity_ids::EntityIds,
         error::TemplateError,
+        input_reading::InputReading,
         item_position::ItemPosition,
         produced_identifiers::ProducedIdentifiers,
         record_bindings::RecordBindings,
         resolver::TemplateResolver,
-        run_variables::RunVariables,
         template_input::TemplateInput,
     },
 };
@@ -102,8 +102,8 @@ struct Written<'m> {
 pub(crate) struct RecordExpansion<'a> {
     /// The resolver every template is rendered with.
     pub(crate) resolver: &'a TemplateResolver,
-    /// The run variables the record is read with.
-    pub(crate) variables: &'a RunVariables,
+    /// What the record is read with: its input's run variables and the zone its times are in.
+    pub(crate) reading: &'a InputReading,
     /// The record's place in the source.
     pub(crate) position: SourcePosition,
     /// Where what the record's entities lose is recorded.
@@ -131,7 +131,7 @@ impl RecordExpansion<'_> {
     /// template reads, shared by all of them.
     pub(crate) fn expand(&self, mapping: &CompiledMapping, data: JsonValue) -> Vec<Result<Mapped<Fragment>, ExpanderError>> {
         let data = SharedRecord::new(data);
-        let input = TemplateInput::new(&data, self.variables);
+        let input = TemplateInput::new(&data, self.reading);
         let identified: Vec<Outcome<'_, Option<Head>>> = mapping
             .entities()
             .iter()
@@ -187,8 +187,9 @@ impl RecordExpansion<'_> {
                     .scope(written.head.scope)
                     .expires_at(written.head.expiry.instant())
                     .objects(written.objects)
-                    // Every fragment of the lane shares one map, so the clone only bumps its reference count.
-                    .variables(self.variables.clone())
+                    // Every fragment of the lane shares one reading, so the clone only bumps its reference
+                    // count.
+                    .reading(self.reading.clone())
                     .bindings(written.bindings)
                     .build();
                 Ok(Mapped::new(fragment, Arc::clone(written.template)))

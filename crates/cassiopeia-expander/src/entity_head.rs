@@ -42,7 +42,7 @@ mod tests {
         expander_fixture::compiled_with_resolver,
         expiry_resolution::ResolvedExpiry,
     };
-    use cassiopeia_mapping::template::{run_variables::RunVariables, template_input::TemplateInput};
+    use cassiopeia_mapping::template::{input_reading::InputReading, template_input::TemplateInput};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -65,7 +65,7 @@ mod tests {
     fn head_of(document: &str, data: &Value) -> Result<EntityHead, ExpanderError> {
         let (mapping, resolver) = compiled_with_resolver(document);
 
-        entity_head(&resolver, &mapping.entities()[0], TemplateInput::new(data, &RunVariables::none()))
+        entity_head(&resolver, &mapping.entities()[0], TemplateInput::new(data, &InputReading::none()))
     }
 
     #[test]

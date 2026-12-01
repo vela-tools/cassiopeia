@@ -371,7 +371,7 @@ mod tests {
         template::{
             TemplateSource,
             error::{ResolutionFailure, TemplateError},
-            run_variables::RunVariables,
+            input_reading::InputReading,
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
@@ -1224,7 +1224,7 @@ mod tests {
     fn keep(rendered: Result<u8, IdError>) -> Kept {
         let resolver = TemplateRunner::new().resolver();
         let record = json!({});
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let losses = ExpansionLosses::new();
         let holder: NgsiLdUri = "urn:ngsi-ld:Building:A".parse().unwrap();
         let rendering = ObjectRendering {

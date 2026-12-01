@@ -92,7 +92,8 @@ impl CompiledEntityTemplate {
     }
 
     /// Renders what one record of the template is ranked by, read as `input`: every distinct
-    /// `observedAt` template once, and the instance each declaration keyed by `datasetId` names.
+    /// `observedAt` template once, and the instance each declaration keyed by `datasetId` names, with
+    /// the zone the input states its times are written in.
     #[must_use]
     pub fn observe(&self, resolver: &TemplateResolver, input: TemplateInput<'_>) -> RenderedObservations {
         let instances = self
@@ -105,7 +106,7 @@ impl CompiledEntityTemplate {
                 Some(RenderedInstance::new(DatasetKeyedIndex::new(index), *keyed, key))
             })
             .collect();
-        RenderedObservations::new(self.observation_plan.observe(resolver, input), instances)
+        RenderedObservations::new(self.observation_plan.observe(resolver, input), instances, input.reading().zone().cloned())
     }
 
     /// The declaration `keyed` names, which the plan keys by the `datasetId` each record renders.

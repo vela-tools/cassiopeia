@@ -230,7 +230,7 @@ mod tests {
     use cassiopeia_mapping::{
         compiled::compiled_mapping::CompiledMapping,
         dataset_keyed_declaration::DatasetKeyedIndex,
-        template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner},
+        template::{input_reading::InputReading, record_bindings::RecordBindings, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_mapping_v5::read;
@@ -315,7 +315,7 @@ mod tests {
             RecordBindings::none(),
             Some(Box::new(observed)),
             Arc::clone(mapping.entities().last().unwrap()),
-            RunVariables::none(),
+            InputReading::none(),
         );
         let assembled = AssembledEntity::new(
             "urn:ngsi-ld:Sensor:S1".parse().unwrap(),

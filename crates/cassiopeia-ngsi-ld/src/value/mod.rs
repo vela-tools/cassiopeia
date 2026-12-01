@@ -1,4 +1,6 @@
 pub mod convert;
+pub(crate) mod end_of_day;
+pub(crate) mod epoch;
 pub mod finite_float;
 pub mod geo;
 pub mod json_payload;
@@ -8,7 +10,11 @@ pub mod null_in_json;
 pub mod number_text;
 pub mod omitted_nulls;
 pub mod parsing;
+pub(crate) mod read_time;
 pub mod reported_text;
 pub mod temporal;
 pub mod temporal_text;
+pub mod time_format;
+pub mod time_reading;
+pub(crate) mod time_spelling;
 pub mod types;

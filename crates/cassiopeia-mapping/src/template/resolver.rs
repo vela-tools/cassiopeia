@@ -6,11 +6,12 @@ use crate::{
         error::{ResolutionFailure, Result},
         field_path::{IDS, ITEM},
         filter::tokens::collect_tokens,
+        input_reading::VARIABLES,
         printed_text::printed_text,
         reading_log,
         registered_template::RegisteredTemplate,
         render_diagnosis::diagnose,
-        run_variables::VARIABLES,
+        render_zone,
         template_input::TemplateInput,
     },
 };
@@ -289,7 +290,9 @@ impl TemplateResolver {
             context.insert(RECORD_VARIABLE, record);
         }
 
-        let (rendered, log) = reading_log::during(|| self.tera.render(template.name.as_str(), &context));
+        let (rendered, log) = render_zone::rendering_in(input.reading().zone(), || {
+            reading_log::during(|| self.tera.render(template.name.as_str(), &context))
+        });
         match (rendered, log.refusal) {
             (Ok(text), _) => {
                 *omitted += log.omitted;
@@ -305,7 +308,7 @@ impl TemplateResolver {
     /// under namespaces that read them. A record with no identifiers bound reads an empty `ids`, and
     /// `item` is bound only when there is one.
     fn bind_namespaces(context: &mut Context, template: &RegisteredTemplate, input: TemplateInput<'_>) {
-        context.insert(VARIABLES, input.variables().as_value());
+        context.insert(VARIABLES, input.reading().variables());
         if template.namespaces.reads_entities() {
             match input.ids() {
                 Some(ids) => context.insert(IDS, ids),
@@ -406,8 +409,8 @@ mod tests {
             error::{ResolutionFailure, TemplateError},
             field_path::FieldPath,
             field_reference::FieldReference,
+            input_reading::InputReading,
             registered_template::RegisteredTemplate,
-            run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_name::TemplateName,
@@ -452,7 +455,7 @@ mod tests {
     }
 
     /// The empty run variables every record is read with unless a test sets some.
-    static NO_VARIABLES: LazyLock<RunVariables> = LazyLock::new(RunVariables::none);
+    static NO_VARIABLES: LazyLock<InputReading> = LazyLock::new(InputReading::none);
 
     /// Reads `record` with no run variables.
     fn input(record: &JsonValue) -> TemplateInput<'_> {
@@ -460,15 +463,15 @@ mod tests {
     }
 
     /// The run variables `network`, set to `bikes`, and `districts`, a list.
-    fn network_variables() -> RunVariables {
+    fn network_variables() -> InputReading {
         let mut variables = Map::new();
         variables.insert("network".to_string(), json!("bikes"));
         variables.insert("districts".to_string(), json!(["Center", "Bežigrad"]));
-        RunVariables::new(variables)
+        InputReading::new(variables, None)
     }
 
     /// Compiles `source` and resolves it against `record` read with `variables`.
-    fn resolve_with(source: &str, record: &JsonValue, variables: &RunVariables) -> JsonValue {
+    fn resolve_with(source: &str, record: &JsonValue, variables: &InputReading) -> JsonValue {
         let mut runner = TemplateRunner::new();
         let compiled = runner.compile(&TemplateSource::new(source), &location(), TemplateNamespaces::V4).unwrap();
         runner
@@ -837,7 +840,7 @@ mod tests {
             )
             .unwrap();
         let resolver = runner.resolver();
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let held = |template: &CompiledTemplate, record: &JsonValue| {
             resolver
                 .resolve_held(template, TemplateInput::new(record, &variables), &mut OmittedNulls::default())

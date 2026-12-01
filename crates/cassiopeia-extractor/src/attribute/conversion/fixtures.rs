@@ -13,7 +13,7 @@ use cassiopeia_mapping::{
 use cassiopeia_mapping_v4::read::compile;
 use cassiopeia_ngsi_ld::{
     entity::attribute::NgsiLdAttributeKind,
-    value::{omitted_nulls::OmittedNulls, types::Value},
+    value::{omitted_nulls::OmittedNulls, time_reading::TimeReading, types::Value},
 };
 use serde_json::{Value as JsonValue, json};
 use smallvec::smallvec;
@@ -104,7 +104,7 @@ fn converting<O: ConversionOutput>(
 ) -> (Result<Option<O>, ValueRefusal>, OmittedNulls) {
     let mut omitted = OmittedNulls::default();
     let conversion = policy.map_or(conversion, |policy| under(conversion, *policy));
-    let output = conversion.convert(parts, &mut omitted);
+    let output = conversion.convert(parts, TimeReading::default(), &mut omitted);
     (output, omitted)
 }
 

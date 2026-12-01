@@ -1,7 +1,7 @@
 use crate::{error::ExpanderError, expander::Expander, expansion_losses::ExpansionLosses, record_expansion::RecordExpansion, router::MappingRouter};
 use cassiopeia_common::parallelism::Parallelism;
 use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, record::Record, source_position::SourcePosition};
-use cassiopeia_mapping::template::{resolver::TemplateResolver, run_variables::RunVariables};
+use cassiopeia_mapping::template::{input_reading::InputReading, resolver::TemplateResolver};
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -15,24 +15,25 @@ pub struct GenericExpander {
     router: MappingRouter,
     resolver: TemplateResolver,
     parallelism: Parallelism,
-    /// The run variables this lane's records are read with, which a mapping reads as
-    /// `{{ vars.<name> }}`. They travel beside each record on its fragments rather than inside it, so
-    /// the record stays what the source gave.
-    variables: RunVariables,
+    /// What this lane's records are read with: the run variables a mapping reads as
+    /// `{{ vars.<name> }}`, and the zone the input writes its times in. They travel beside each
+    /// record on its fragments rather than inside it, so the record stays what the source gave.
+    reading: InputReading,
 }
 
 impl GenericExpander {
     /// Creates an expander for an already-compiled set of mappings and the resolver that backs them.
     ///
-    /// `variables` is this lane's effective run variables (the manifest's global `vars` overlaid by
-    /// CLI `--var` and this input's own `vars`), carried on every fragment the lane produces.
+    /// `reading` is what this lane reads its records with: its effective run variables (the
+    /// manifest's global `vars` overlaid by CLI `--var` and this input's own `vars`), and the zone
+    /// its input states, carried on every fragment the lane produces.
     #[must_use]
-    pub const fn new(router: MappingRouter, resolver: TemplateResolver, variables: RunVariables) -> GenericExpander {
+    pub const fn new(router: MappingRouter, resolver: TemplateResolver, reading: InputReading) -> GenericExpander {
         GenericExpander {
             router,
             resolver,
             parallelism: Parallelism::Parallel,
-            variables,
+            reading,
         }
     }
 
@@ -49,7 +50,7 @@ impl Expander for GenericExpander {
         match self.router.select(record.collection().as_ref()) {
             Ok(mapping) => RecordExpansion {
                 resolver: &self.resolver,
-                variables: &self.variables,
+                reading: &self.reading,
                 position,
                 losses,
             }
@@ -80,7 +81,7 @@ mod tests {
     };
     use cassiopeia_common::{collection::CollectionName, parallelism::Parallelism};
     use cassiopeia_ir::source_position::SourcePosition;
-    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping::template::{input_reading::InputReading, runner::TemplateRunner};
     use pretty_assertions::assert_eq;
     use serde_json::{Map, json};
     use std::error::Error;
@@ -162,7 +163,7 @@ mod tests {
         let fragments = expander.expand(record(source.clone())).unwrap();
 
         assert_eq!(**fragments[0].inner().source_data(), source);
-        assert_eq!(fragments[0].inner().variables().as_value(), &json!({"region": "Ljubljana"}));
+        assert_eq!(fragments[0].inner().reading().variables(), &json!({"region": "Ljubljana"}));
     }
 
     #[test]
@@ -344,7 +345,7 @@ mod tests {
         mappings.insert(CollectionName::from("Camera"), camera);
         mappings.insert(CollectionName::from("Flowcount"), sensor);
         ExpanderUnderTest {
-            expander: GenericExpander::new(MappingRouter::Collections(mappings), resolver, RunVariables::none()),
+            expander: GenericExpander::new(MappingRouter::Collections(mappings), resolver, InputReading::none()),
             losses: ExpansionLosses::new(),
         }
     }

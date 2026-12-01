@@ -199,7 +199,10 @@ mod tests {
         observed_template::ObservedTemplateIndex,
         rendered_observations::RenderedInstance,
     };
-    use cassiopeia_ngsi_ld::entity::{dataset_id::DatasetId, dataset_reference::DatasetReference};
+    use cassiopeia_ngsi_ld::{
+        entity::{dataset_id::DatasetId, dataset_reference::DatasetReference},
+        value::time_reading::TimeReading,
+    };
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::num::NonZeroU64;
@@ -225,7 +228,12 @@ mod tests {
                 )
             })
             .collect();
-        let (_, _, instances, _) = Observations::of(times.iter().map(|time| RecordTimestamp::read(json!(time))), &[], instances).into_parts();
+        let (_, _, instances, _) = Observations::of(
+            times.iter().map(|time| RecordTimestamp::read(json!(time), TimeReading::default())),
+            &[],
+            instances,
+        )
+        .into_parts();
         instances
     }
 

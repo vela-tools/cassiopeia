@@ -18,6 +18,7 @@ use crate::{
         template_name::TemplateName,
         template_namespaces::TemplateNamespaces,
         template_origin::TemplateOrigin,
+        time_filter_call::refused_time_reading,
         uri::uri_escape,
         value_expression,
         vocabulary::Vocabulary,
@@ -141,8 +142,8 @@ impl TemplateRunner {
     /// shift a time by, before the engine sees it.
     ///
     /// # Errors
-    /// Returns [`TemplateCompileError::AmbiguousHyphen`], [`TemplateCompileError::V4OnlyFilter`], or
-    /// [`TemplateCompileError::DateShiftArguments`].
+    /// Returns [`TemplateCompileError::AmbiguousHyphen`], [`TemplateCompileError::V4OnlyFilter`],
+    /// [`TemplateCompileError::DateShiftArguments`], or [`TemplateCompileError::TimeFilterArguments`].
     pub(crate) fn check_engine_template(source: &TemplateSource, namespaces: TemplateNamespaces) -> Result<(), Box<TemplateCompileError>> {
         let text = source.as_str();
         if let Some(reference) = ambiguous_hyphen(text) {
@@ -164,6 +165,14 @@ impl TemplateRunner {
                 // The error outlives the mapping the expression is borrowed from.
                 template: source.clone(),
                 shift,
+            }));
+        }
+        if let Some((filter, refusal)) = refused_time_reading(text) {
+            return Err(Box::new(TemplateCompileError::TimeFilterArguments {
+                // The error outlives the mapping the expression is borrowed from.
+                template: source.clone(),
+                filter,
+                refusal,
             }));
         }
         Ok(())
@@ -214,7 +223,7 @@ mod tests {
             TemplatePart,
             TemplateSource,
             compile_error::TemplateCompileError,
-            run_variables::RunVariables,
+            input_reading::InputReading,
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
@@ -250,10 +259,10 @@ mod tests {
     }
 
     fn resolve(source: &str, data: &JsonValue) -> JsonValue {
-        resolve_with(source, data, &RunVariables::none())
+        resolve_with(source, data, &InputReading::none())
     }
 
-    fn resolve_with(source: &str, data: &JsonValue, variables: &RunVariables) -> JsonValue {
+    fn resolve_with(source: &str, data: &JsonValue, variables: &InputReading) -> JsonValue {
         let (runner, compiled) = compile(source);
 
         runner
@@ -263,10 +272,10 @@ mod tests {
     }
 
     /// Run variables holding the single variable `name`.
-    fn one_variable(name: &str, value: JsonValue) -> RunVariables {
+    fn one_variable(name: &str, value: JsonValue) -> InputReading {
         let mut variables = Map::new();
         variables.insert(name.to_string(), value);
-        RunVariables::new(variables)
+        InputReading::new(variables, None)
     }
 
     #[test]
@@ -491,7 +500,7 @@ mod tests {
             resolver
                 .resolve(
                     &compiled,
-                    TemplateInput::new(&json!({"value": "x"}), &RunVariables::none()),
+                    TemplateInput::new(&json!({"value": "x"}), &InputReading::none()),
                     &mut OmittedNulls::default()
                 )
                 .unwrap(),
@@ -506,7 +515,7 @@ mod tests {
         assert!(
             runner
                 .resolver()
-                .resolve(&compiled, TemplateInput::new(&json!({}), &RunVariables::none()), &mut OmittedNulls::default())
+                .resolve(&compiled, TemplateInput::new(&json!({}), &InputReading::none()), &mut OmittedNulls::default())
                 .is_err()
         );
     }
@@ -557,7 +566,7 @@ mod tests {
                 .resolver()
                 .resolve(
                     &compiled,
-                    TemplateInput::new(&json!({"a": "x"}), &RunVariables::none()),
+                    TemplateInput::new(&json!({"a": "x"}), &InputReading::none()),
                     &mut OmittedNulls::default()
                 )
                 .unwrap(),
@@ -826,7 +835,7 @@ mod tests {
                 .resolver()
                 .resolve(
                     &compiled,
-                    TemplateInput::new(&json!({"value": "x"}), &RunVariables::none()),
+                    TemplateInput::new(&json!({"value": "x"}), &InputReading::none()),
                     &mut OmittedNulls::default()
                 )
                 .unwrap(),

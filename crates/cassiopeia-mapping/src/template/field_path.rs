@@ -1,4 +1,4 @@
-use crate::template::{resolver::RECORD_VARIABLE, run_variables::VARIABLES, template_input::TemplateInput, template_namespaces::TemplateNamespaces};
+use crate::template::{input_reading::VARIABLES, resolver::RECORD_VARIABLE, template_input::TemplateInput, template_namespaces::TemplateNamespaces};
 use serde_json::Value as JsonValue;
 use std::fmt;
 
@@ -153,7 +153,7 @@ impl FieldPath {
     fn origin<'a>(&self, input: TemplateInput<'a>) -> Option<(&'a JsonValue, usize)> {
         match self.root {
             PathRoot::Record => Some((input.record(), 0)),
-            PathRoot::Variables => Some((input.variables().as_value(), 1)),
+            PathRoot::Variables => Some((input.reading().variables(), 1)),
             PathRoot::Ids => input.ids().map(|ids| (ids, 1)),
             PathRoot::Item => input.item().map(|item| (item, 1)),
         }
@@ -193,8 +193,8 @@ mod tests {
         template::{
             entity_ids::EntityIds,
             field_path::FieldPath,
+            input_reading::InputReading,
             produced_identifiers::ProducedIdentifiers,
-            run_variables::RunVariables,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
         },
@@ -203,17 +203,17 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value as JsonValue, json};
 
-    /// The variables `network` and `districts` that the run-variable tests read.
-    fn variables() -> RunVariables {
+    /// The reading whose variables `network` and `districts` the run-variable tests read.
+    fn variables() -> InputReading {
         let mut variables = Map::new();
         variables.insert("network".to_string(), json!("bikes"));
         variables.insert("districts".to_string(), json!({"first": "Center"}));
-        RunVariables::new(variables)
+        InputReading::new(variables, None)
     }
 
     #[test]
     fn reads_a_top_level_key() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
 
         assert_eq!(
             FieldPath::new("id", TemplateNamespaces::V4).read(TemplateInput::new(&json!({"id": 7}), &variables)),
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn walks_a_nested_path() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"properties": {"tipo": "sensor"}});
 
         assert_eq!(
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_missing_key_reads_as_null() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
 
         assert_eq!(
             FieldPath::new("name", TemplateNamespaces::V4).read(TemplateInput::new(&json!({"id": 7}), &variables)),
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn a_path_through_a_non_object_reads_as_null() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
 
         assert_eq!(
             FieldPath::new("id.nested", TemplateNamespaces::V4).read(TemplateInput::new(&json!({"id": 7}), &variables)),
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_nested_object_is_read_whole() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"address": {"city": "Ljubljana"}});
 
         assert_eq!(
@@ -271,7 +271,7 @@ mod tests {
 
         assert_eq!(FieldPath::new("vars.network", TemplateNamespaces::V4).read(input), json!("bikes"));
         assert_eq!(FieldPath::new("vars.districts.first", TemplateNamespaces::V4).read(input), json!("Center"));
-        assert_eq!(&FieldPath::new("vars", TemplateNamespaces::V4).read(input), variables.as_value());
+        assert_eq!(&FieldPath::new("vars", TemplateNamespaces::V4).read(input), variables.variables());
     }
 
     #[test]
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn a_variable_no_level_sets_reads_as_null() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
 
         assert_eq!(
             FieldPath::new("vars.network", TemplateNamespaces::V4).read(TemplateInput::new(&json!({}), &variables)),
@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn a_present_value_is_looked_up_and_a_missing_one_is_none() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"address": {"city": null}, "id": 7});
         let input = TemplateInput::new(&data, &variables);
 
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn the_missing_prefix_ends_at_the_first_segment_the_record_lacks() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"address": {"city": {}}, "id": 7, "gone": null});
         let input = TemplateInput::new(&data, &variables);
 
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_segment_beneath_a_non_object_is_missing() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"id": 7, "gone": null});
         let input = TemplateInput::new(&data, &variables);
 
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn a_path_the_record_has_has_no_missing_prefix_even_when_its_value_is_null() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"address": {"city": null}});
         let input = TemplateInput::new(&data, &variables);
 
@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn under_the_entities_namespaces_ids_and_item_read_their_namespace() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"ids": "a field", "item": "another field"});
         let owner = EntityLabel::new("owner").unwrap();
         let id: NgsiLdUri = "urn:ngsi-ld:Organization:O1".parse().unwrap();
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn under_the_v4_namespaces_ids_and_item_read_record_fields() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({"ids": "a field", "item": "another field"});
         let input = TemplateInput::new(&data, &variables);
 
@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn a_namespace_the_input_does_not_bind_reads_nothing() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let data = json!({});
         let input = TemplateInput::new(&data, &variables);
 

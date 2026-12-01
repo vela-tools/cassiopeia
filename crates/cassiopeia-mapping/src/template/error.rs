@@ -89,6 +89,28 @@ pub enum ResolutionFailure {
     },
 }
 
+impl TemplateError {
+    /// The text a time filter of the template, such as `as_datetime`, could not read as a time, when
+    /// that is what failed the template.
+    ///
+    /// A template whose value is a qualifier's time fails over such text the way the qualifier's
+    /// text does when it is no time: the place the template sits loses the time, not more.
+    #[must_use]
+    pub fn unreadable_time(&self) -> Option<&str> {
+        match self.failure.as_ref() {
+            ResolutionFailure::Unreadable {
+                refusal: ValueRefusal::UnreadableTimestamp { text },
+                ..
+            } => Some(text),
+            ResolutionFailure::Unreadable { .. }
+            | ResolutionFailure::MissingField { .. }
+            | ResolutionFailure::NullField { .. }
+            | ResolutionFailure::Render { .. }
+            | ResolutionFailure::Decode { .. } => None,
+        }
+    }
+}
+
 /// The result type used throughout template evaluation.
 pub type Result<T, E = TemplateError> = result::Result<T, E>;
 
@@ -192,5 +214,22 @@ mod tests {
 
         assert_eq!(failure.to_string(), "`{{ t | as_integer }}` could not read the value it was given");
         assert_eq!(failure.source().unwrap().to_string(), "`abc` is not an integer");
+    }
+
+    #[test]
+    fn only_a_time_a_filter_could_not_read_is_an_unreadable_time() {
+        let failed = |refusal| TemplateError {
+            location: TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::EntityName),
+            failure: Box::new(ResolutionFailure::Unreadable {
+                template: TemplateSource::new("{{ t | as_datetime }}"),
+                refusal,
+            }),
+        };
+
+        assert_eq!(
+            failed(ValueRefusal::UnreadableTimestamp { text: Box::from("soon") }).unreadable_time(),
+            Some("soon")
+        );
+        assert_eq!(failed(ValueRefusal::unusable(RequiredValue::Integer, "abc")).unreadable_time(), None);
     }
 }

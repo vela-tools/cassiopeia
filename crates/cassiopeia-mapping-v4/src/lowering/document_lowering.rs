@@ -296,7 +296,7 @@ mod tests {
         template::{
             TemplateSource,
             filter::direct_filter::DirectFilter,
-            run_variables::RunVariables,
+            input_reading::InputReading,
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
@@ -427,7 +427,7 @@ mod tests {
             let record = json!({ "station_id": station });
             runner
                 .resolver()
-                .resolve_uri(&compiled, TemplateInput::new(&record, &RunVariables::none()))
+                .resolve_uri(&compiled, TemplateInput::new(&record, &InputReading::none()))
                 .unwrap()
         };
         assert_eq!(render("E 7/W"), Some(NgsiLdUri::parse("urn:ngsi-ld:WeatherObserved:E7W".to_owned()).unwrap()));

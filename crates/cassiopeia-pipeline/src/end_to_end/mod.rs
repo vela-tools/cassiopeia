@@ -17,6 +17,7 @@ mod input_failures;
 mod inputs_sharing_a_mapping;
 mod json_collections;
 mod local_contexts;
+mod local_times;
 mod locations;
 mod mapping_format_deprecation;
 mod mapping_keys;

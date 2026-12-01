@@ -53,6 +53,7 @@ url = "2.5.9"
 
 [dev-dependencies]
 cassiopeia-terminal-style.workspace = true
+cassiopeia-time-zone.workspace = true
 insta = { version = "1.49.0", features = ["glob", "json"] }
 jsonptr = { version = "0.8.2", default-features = false }
 jsonschema = "0.64.0"

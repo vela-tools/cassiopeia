@@ -3,9 +3,11 @@ use crate::template::{
     block_structure::BlockTag,
     date_shift_call::RefusedShift,
     engine_report::EngineReport,
+    filter::time_filter::TimeFilter,
     identifier_lint::WrittenReference,
     lexer::Opener,
     source_position::SourcePosition,
+    time_filter_call::RefusedTimeReading,
     v4_filter::V4Filter,
     vocabulary::CallableKind,
 };
@@ -97,6 +99,18 @@ pub enum TemplateCompileError {
         shift: RefusedShift,
     },
 
+    /// The template applies a time filter with arguments no time can be read with.
+    #[error("`{filter}` in `{template}` {refusal}")]
+    TimeFilterArguments {
+        /// The expression exactly as the mapping document wrote it.
+        template: TemplateSource,
+        /// The time filter the arguments are given to.
+        filter: TimeFilter,
+        /// What is wrong with the arguments.
+        #[source]
+        refusal: RefusedTimeReading,
+    },
+
     /// The template names a filter, function, or test that is not registered, and nothing registered
     /// is close to the name.
     #[error("Unknown {kind} `{name}` in `{template}`")]
@@ -151,6 +165,7 @@ impl TemplateCompileError {
             | TemplateCompileError::UnclosedBlock { template, .. }
             | TemplateCompileError::V4OnlyFilter { template, .. }
             | TemplateCompileError::DateShiftArguments { template, .. }
+            | TemplateCompileError::TimeFilterArguments { template, .. }
             | TemplateCompileError::UnknownCallable { template, .. }
             | TemplateCompileError::MisspelledCallable { template, .. }
             | TemplateCompileError::Syntax { template, .. } => template,

@@ -144,7 +144,7 @@ mod tests {
             TemplateSource,
             direct_form::{self, field_reference},
             filter::direct_filter::DirectFilter,
-            run_variables::RunVariables,
+            input_reading::InputReading,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
         },
@@ -358,7 +358,7 @@ mod tests {
         };
 
         assert_eq!(path.path().as_str(), "ulica.številka");
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let record = serde_json::json!({"ulica": {"številka": 12}});
         assert_eq!(
             path.read(TemplateInput::new(&record, &variables), &mut OmittedNulls::default()),

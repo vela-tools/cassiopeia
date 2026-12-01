@@ -58,7 +58,7 @@ fn encoded_items(text: String) -> Vec<JsonValue> {
 #[cfg(test)]
 mod tests {
     use crate::{expander_fixture::compiled_with_resolver, item_tokens::item_tokens};
-    use cassiopeia_mapping::template::{error::TemplateError, run_variables::RunVariables, template_input::TemplateInput};
+    use cassiopeia_mapping::template::{error::TemplateError, input_reading::InputReading, template_input::TemplateInput};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 
@@ -87,7 +87,7 @@ mod tests {
         let (mapping, resolver) = compiled_with_resolver(&document);
         let each = mapping.entities()[0].each().as_ref().unwrap();
 
-        item_tokens(&resolver, each.items(), TemplateInput::new(data, &RunVariables::none())).map(|items| items.into_iter().map(|(_, item)| item).collect())
+        item_tokens(&resolver, each.items(), TemplateInput::new(data, &InputReading::none())).map(|items| items.into_iter().map(|(_, item)| item).collect())
     }
 
     #[test]

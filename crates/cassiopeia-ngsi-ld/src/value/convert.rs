@@ -3,39 +3,13 @@ use crate::value::{
     non_finite_float::NonFiniteFloat,
     null_in_json::NullInJson,
     omitted_nulls::OmittedNulls,
-    types::{Number, TemporalValue, TemporalValueType, Value, ValueObject},
+    types::{Number, Value, ValueObject},
 };
-use chrono::{DateTime, Utc};
 use compact_str::CompactString;
 use geojson::GeometryValue;
 use serde_json::Value as JsonValue;
 
 impl Value {
-    /// Parses the value into an instant, returning `None` when it carries no parseable one.
-    ///
-    /// Text is read in any supported spelling and a number as a Unix epoch (see
-    /// [`TemporalValue::from_number`]); no other shape holds an instant.
-    #[must_use]
-    pub fn try_parse_datetime(&self) -> Option<DateTime<Utc>> {
-        let parsed = match self {
-            Value::Temporal(TemporalValue::DateTime(dt) | TemporalValue::Date(dt) | TemporalValue::Time(dt)) => return Some(*dt),
-            Value::String(s) => TemporalValue::try_parse(s),
-            Value::Number(number) => TemporalValue::from_number(number),
-            Value::Boolean(_) | Value::Geospatial(_) | Value::Array(_) | Value::Object(_) => None,
-        };
-        parsed.map(|t| match t {
-            TemporalValue::DateTime(dt) | TemporalValue::Date(dt) | TemporalValue::Time(dt) => dt,
-        })
-    }
-
-    /// Reads the value as a time value of the data type `kind` names (ETSI GS CIM 009 v1.9.1 clause
-    /// 4.6.3): the instant it parses to (see [`Value::try_parse_datetime`]), or `None` when it
-    /// carries none.
-    #[must_use]
-    pub fn to_temporal(&self, kind: TemporalValueType) -> Option<TemporalValue> {
-        self.try_parse_datetime().map(|instant| TemporalValue::new(kind, instant))
-    }
-
     /// Writes the value as text: text as it is, a float in its shortest decimal form, without `.0` or
     /// an exponent, such as `3` or `10000000000000000`, and any other value as its compact JSON text.
     #[must_use]
@@ -179,7 +153,7 @@ mod tests {
         non_finite_float::NonFiniteFloat,
         null_in_json::NullInJson,
         omitted_nulls::OmittedNulls,
-        types::{Number, TemporalValue, TemporalValueType, Value},
+        types::{Number, TemporalValue, Value},
     };
     use cassiopeia_geometry::geometry::NgsiLdGeometry;
     use chrono::{TimeZone, Utc};
@@ -194,35 +168,6 @@ mod tests {
     }
 
     #[test]
-    fn an_rfc_3339_string_value_parses_to_an_instant() {
-        assert!(Value::try_from(json!("2026-04-03T22:00:20Z")).unwrap().try_parse_datetime().is_some());
-        assert!(Value::try_from(json!("2026-04-03")).unwrap().try_parse_datetime().is_some());
-        assert!(Value::try_from(json!("not a timestamp")).unwrap().try_parse_datetime().is_none());
-    }
-
-    #[test]
-    fn an_epoch_number_value_parses_to_the_same_instant_as_its_text() {
-        assert_eq!(
-            Value::try_from(json!(1_775_253_620)).unwrap().try_parse_datetime(),
-            Value::try_from(json!("1775253620")).unwrap().try_parse_datetime()
-        );
-        assert_eq!(
-            Value::try_from(json!(1_775_253_620.5)).unwrap().try_parse_datetime(),
-            Value::try_from(json!("1775253620.5")).unwrap().try_parse_datetime()
-        );
-    }
-
-    #[test]
-    fn a_value_reads_as_a_time_value_of_the_named_data_type() {
-        let instant = Utc.with_ymd_and_hms(2026, 4, 3, 22, 0, 20).unwrap();
-        let text = Value::try_from(json!("2026-04-03T22:00:20Z")).unwrap();
-
-        assert_eq!(text.to_temporal(TemporalValueType::Date), Some(TemporalValue::Date(instant)));
-        assert_eq!(text.to_temporal(TemporalValueType::Time), Some(TemporalValue::Time(instant)));
-        assert_eq!(Value::Boolean(true).to_temporal(TemporalValueType::DateTime), None);
-    }
-
-    #[test]
     fn a_value_is_written_as_its_text_or_its_compact_json_text() {
         assert_eq!(Value::String(CompactString::from(" a ")).into_text(), " a ");
         assert_eq!(Value::Boolean(true).into_text(), "true");
@@ -230,20 +175,6 @@ mod tests {
         assert_eq!(Value::try_from(json!(3.0)).unwrap().into_text(), "3");
         assert_eq!(Value::try_from(json!(1e16)).unwrap().into_text(), "10000000000000000");
         assert_eq!(Value::try_from(json!({"a": [1, 2]})).unwrap().into_text(), r#"{"a":[1,2]}"#);
-    }
-
-    #[test]
-    fn a_value_shaped_as_no_instant_parses_to_none() {
-        for value in [json!(true), json!(["2026-04-03T22:00:20Z"]), json!({"at": "2026-04-03T22:00:20Z"})] {
-            assert!(Value::try_from(value.clone()).unwrap().try_parse_datetime().is_none(), "{value}");
-        }
-    }
-
-    #[test]
-    fn an_epoch_number_value_parses_to_an_instant() {
-        assert!(Value::from(1_775_253_620_i64).try_parse_datetime().is_some());
-        assert!(Value::try_from(1_775_253_620.5).unwrap().try_parse_datetime().is_some());
-        assert_eq!(Value::from(2026_i64).try_parse_datetime(), None);
     }
 
     #[test]

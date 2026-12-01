@@ -4,7 +4,7 @@ use cassiopeia_common::collection::CollectionName;
 use cassiopeia_ir::{fragment::Fragment, mapped::Mapped, record::Record, source_position::SourcePosition};
 use cassiopeia_mapping::{
     compiled::compiled_mapping::CompiledMapping,
-    template::{resolver::TemplateResolver, run_variables::RunVariables, runner::TemplateRunner},
+    template::{input_reading::InputReading, resolver::TemplateResolver, runner::TemplateRunner},
 };
 use cassiopeia_mapping_v4::read::compile;
 use cassiopeia_mapping_v5::read::compile as compile_v5;
@@ -101,7 +101,7 @@ pub(crate) fn expander_with_vars(document: &str, vars: Map<String, Value>) -> Ex
     let (mapping, resolver) = compiled_with_resolver(document);
 
     ExpanderUnderTest {
-        expander: GenericExpander::new(MappingRouter::Single(mapping), resolver, RunVariables::new(vars)),
+        expander: GenericExpander::new(MappingRouter::Single(mapping), resolver, InputReading::new(vars, None)),
         losses: ExpansionLosses::new(),
     }
 }
@@ -111,7 +111,7 @@ pub(crate) fn v5_expander(document: &str) -> ExpanderUnderTest {
     let mut runner = TemplateRunner::new();
     let (mapping, _) = compile_v5(document, Path::new(ORIGIN), &mut runner).unwrap();
     ExpanderUnderTest {
-        expander: GenericExpander::new(MappingRouter::Single(Arc::new(mapping)), runner.resolver(), RunVariables::none()),
+        expander: GenericExpander::new(MappingRouter::Single(Arc::new(mapping)), runner.resolver(), InputReading::none()),
         losses: ExpansionLosses::new(),
     }
 }

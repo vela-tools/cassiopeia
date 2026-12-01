@@ -16,7 +16,7 @@ pub(crate) fn render_uri(resolver: &TemplateResolver, template: &CompiledUriTemp
 #[cfg(test)]
 mod tests {
     use crate::{expander_fixture::compiled_with_resolver, identifier::render_uri};
-    use cassiopeia_mapping::template::{run_variables::RunVariables, template_input::TemplateInput};
+    use cassiopeia_mapping::template::{input_reading::InputReading, template_input::TemplateInput};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ mod tests {
             .replace("IDENTITY", identity),
         );
 
-        render_uri(&resolver, mapping.entities()[0].id(), TemplateInput::new(data, &RunVariables::none()))
+        render_uri(&resolver, mapping.entities()[0].id(), TemplateInput::new(data, &InputReading::none()))
             .unwrap()
             .map(|urn| urn.to_string())
     }

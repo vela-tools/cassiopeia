@@ -222,10 +222,10 @@ mod tests {
             binding_reads::BindingReads,
             entity_ids::EntityIds,
             error::{ResolutionFailure, TemplateError},
+            input_reading::InputReading,
             item_position::ItemPosition,
             record_bindings::RecordBindings,
             resolver::TemplateResolver,
-            run_variables::RunVariables,
             runner::TemplateRunner,
         },
         template_site::TemplateSite,
@@ -378,7 +378,7 @@ mod tests {
             .expect("the document has the template");
         let item = item.map(|(item, index)| (ItemPosition::of_index(index), JsonValue::from(item)));
         let bindings = RecordBindings::new(&BindingReads::of_source("{{ item }}"), &EntityIds::none(), item);
-        let fragment = AssembledFragment::new(json!({"code": "two words"}).into(), bindings, None, template, RunVariables::none());
+        let fragment = AssembledFragment::new(json!({"code": "two words"}).into(), bindings, None, template, InputReading::none());
         let assembled = AssembledEntity::new(
             urn("urn:ngsi-ld:AircraftModel:b738"),
             None,
@@ -433,7 +433,7 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let (mapping, _) = compile_v5(document, Path::new("test.json5"), &mut runner).unwrap();
         let template = Arc::clone(&mapping.entities()[0]);
-        let fragment = AssembledFragment::new(record.into(), RecordBindings::none(), None, template, RunVariables::none());
+        let fragment = AssembledFragment::new(record.into(), RecordBindings::none(), None, template, InputReading::none());
         let assembled = AssembledEntity::new(
             urn("urn:ngsi-ld:Sensor:1"),
             None,
@@ -2055,7 +2055,7 @@ mod tests {
                 RecordBindings::none(),
                 None,
                 mapping,
-                RunVariables::new(variables),
+                InputReading::new(variables, None),
             )),
         );
 

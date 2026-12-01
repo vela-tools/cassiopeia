@@ -3,7 +3,7 @@ use cassiopeia_collector::{file_extension::FileExtension, source::CollectorSourc
 use cassiopeia_common::{context::mode::AtContextMode, format::DataFormat, request_header::RequestHeaders, schema_source::SchemaSource};
 use cassiopeia_csv_dialect::statement::DialectStatement;
 use cassiopeia_manifest::{input::ManifestInput, mapping_binding::MappingBinding};
-use cassiopeia_mapping::template::run_variables::RunVariables;
+use cassiopeia_mapping::template::input_reading::InputReading;
 use cassiopeia_sensorthings::{
     service::SensorThingsService,
     settings::{incremental_read::IncrementalRead, read_mode::ReadMode},
@@ -36,10 +36,11 @@ pub(crate) struct InputConfig {
     /// A per-input custom validation schema overriding the manifest-wide global schema for the types
     /// this lane produces. Resolved to an on-disk path once per cycle by schema resolution.
     pub(crate) schema: Option<SchemaSource>,
-    /// This lane's effective run variables: the manifest-global map (already overlaid by CLI
-    /// `--var`) overlaid by this input's own `vars`, carried beside every record the lane expands.
-    /// Empty when the run declares none.
-    pub(crate) variables: RunVariables,
+    /// What this lane's records are read with, carried beside every record the lane expands: the
+    /// effective run variables, the manifest-global map (already overlaid by CLI `--var`) overlaid by
+    /// this input's own `vars`, empty when the run declares none; and the zone a CSV input states
+    /// its times are written in, as `dialect.timezone`.
+    pub(crate) reading: InputReading,
 }
 
 /// Where a lane's records come from, which decides the collector that reads them.
@@ -90,12 +91,15 @@ pub(crate) fn build_input_config(input: &ManifestInput, effective_global: &Map<S
         // The lane owns its headers, while the manifest keeps its own.
         headers: input.headers().clone(),
         format_override,
-        // The lane owns its statement, while the manifest keeps its own.
+        // The lane owns its statement and the zone it states, while the manifest keeps its own.
         dialect: input.dialect().clone().unwrap_or_default(),
         mapping_binding: input.mapping_binding().clone(),
         context_mode: input.context().clone(),
         schema: input.schema().clone(),
-        variables: RunVariables::new(merge_vars(effective_global, input.vars().as_ref())),
+        reading: InputReading::new(
+            merge_vars(effective_global, input.vars().as_ref()),
+            input.dialect().as_ref().and_then(|dialect| dialect.notation().time_zone.clone()),
+        ),
     })
 }
 
@@ -121,6 +125,7 @@ mod tests {
     };
     use cassiopeia_csv_dialect::{dialect_byte::DialectByte, statement::DialectStatement};
     use cassiopeia_manifest::{input::ManifestInput, mapping_binding::MappingBinding};
+    use cassiopeia_time_zone::iana_time_zone::IanaTimeZone;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, json};
     use std::{path::PathBuf, str::FromStr};
@@ -272,7 +277,7 @@ mod tests {
         let config = build_input_config(&input, &global).unwrap();
 
         // The per-input value wins on the shared name; the global-only entry still carries through.
-        assert_eq!(config.variables.as_value(), &json!({"provider": "Local", "run": "7"}));
+        assert_eq!(config.reading.variables(), &json!({"provider": "Local", "run": "7"}));
     }
 
     #[test]
@@ -282,6 +287,24 @@ mod tests {
 
         let config = build_input_config(&manifest_input(DataFormat::Csv), &global).unwrap();
 
-        assert_eq!(config.variables.as_value(), &json!({"valid_from": "2026-08-04T16:00:00Z"}));
+        assert_eq!(config.reading.variables(), &json!({"valid_from": "2026-08-04T16:00:00Z"}));
+    }
+
+    #[test]
+    fn the_zone_a_csv_input_states_is_the_lane_s_and_an_input_stating_none_has_none() {
+        let dialect: DialectStatement = serde_json::from_value(json!({"timezone": "Europe/Vienna"})).unwrap();
+        let input = ManifestInput::builder()
+            .source(Input::from_str("data.csv").unwrap())
+            .mapping_binding(MappingBinding::Single {
+                mapping: PathBuf::from("mapping.json5"),
+            })
+            .format(DataFormat::Csv.to_option())
+            .dialect(Some(dialect))
+            .build();
+
+        let config = build_input_config(&input, &Map::new()).unwrap();
+
+        assert_eq!(config.reading.zone(), Some(IanaTimeZone::named("Europe/Vienna").unwrap().zone()));
+        assert_eq!(build_input_config(&manifest_input(DataFormat::Csv), &Map::new()).unwrap().reading.zone(), None);
     }
 }

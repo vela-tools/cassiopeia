@@ -80,7 +80,7 @@ mod tests {
         reading::{item_reading::read_each, read_context::ReadContext, required_value::RequiredValue, value_refusal::ValueRefusal},
     };
     use cassiopeia_geometry::policy::GeometryPolicy;
-    use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value};
+    use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, time_reading::TimeReading, types::Value};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
 
@@ -92,6 +92,7 @@ mod tests {
             reading,
             &mut ReadContext {
                 policy: GeometryPolicy::default(),
+                time: TimeReading::default(),
                 omitted: &mut omitted,
             },
         );

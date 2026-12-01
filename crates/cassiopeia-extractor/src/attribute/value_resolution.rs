@@ -32,7 +32,7 @@ use cassiopeia_ngsi_ld::{
         attribute::{language_key::LanguageKey, language_property::LanguageMap, localized_text::LocalizedText, vocab_term::VocabTerm},
         name::NameBuf,
     },
-    value::{json_payload::JsonObject, omitted_nulls::OmittedNulls, types::Value},
+    value::{json_payload::JsonObject, omitted_nulls::OmittedNulls, time_reading::TimeReading, types::Value},
 };
 use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
 use indexmap::IndexMap;
@@ -208,8 +208,8 @@ fn localized(ctx: &ResolutionContext, name: &NameBuf, language: &LanguageKey, re
 ///
 /// The nulls the reading filters already left out, and the ones the conversion leaves out, are
 /// recorded only when the declaration keeps a value: a refused or absent value lost the whole
-/// declaration, not some of its members. A date-time that does not read is filed as `timestamps`
-/// says.
+/// declaration, not some of its members. A time written without a zone is read in the zone the
+/// record's input states, and a date-time that does not read is filed as `timestamps` says.
 pub(crate) fn convert<C: ConversionOutput>(
     ctx: &ResolutionContext,
     name: &NameBuf,
@@ -218,7 +218,11 @@ pub(crate) fn convert<C: ConversionOutput>(
     timestamps: TimestampFiling<'_>,
 ) -> Option<C> {
     let ReadValue { parts, mut omitted } = read;
-    let outcome = conversion.convert(parts, &mut omitted);
+    let time = TimeReading {
+        format: None,
+        zone: ctx.input.reading().zone(),
+    };
+    let outcome = conversion.convert(parts, time, &mut omitted);
     let content = bind_refusal(ctx, name, outcome, timestamps)?;
     ctx.dropped.nulls.record(ctx.site, name, omitted);
     Some(content)
@@ -253,6 +257,7 @@ pub(crate) fn bind_refusal<T>(
         Err(ValueRefusal::UnreadableTimestamp { text }) => {
             let (loss, path) = match timestamps {
                 TimestampFiling::ObservedAt(owner) => (TimestampLoss::ObservedAt, owner.path()),
+                TimestampFiling::ExpiresAt(owner) => (TimestampLoss::ExpiresAt, owner.path()),
                 TimestampFiling::Value => (TimestampLoss::AttributeValue, DeclarationTrail::path_of(ctx.owners, name)),
             };
             ctx.dropped.timestamps.record(loss, SitedRef::new(ctx.site, &path), &text);

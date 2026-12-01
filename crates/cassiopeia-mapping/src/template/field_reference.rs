@@ -109,7 +109,7 @@ mod tests {
             field_path::FieldPath,
             field_reference::FieldReference,
             filter::direct_filter::DirectFilter,
-            run_variables::RunVariables,
+            input_reading::InputReading,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
         },
@@ -127,7 +127,7 @@ mod tests {
     /// What `reference` reads from `record`, with the nulls its filters left out.
     fn read_counting(reference: &FieldReference, record: &JsonValue) -> (Result<JsonValue, ValueRefusal>, OmittedNulls) {
         let mut omitted = OmittedNulls::default();
-        let read = reference.read(TemplateInput::new(record, &RunVariables::none()), &mut omitted);
+        let read = reference.read(TemplateInput::new(record, &InputReading::none()), &mut omitted);
         (read, omitted)
     }
 
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn an_unfiltered_reference_borrows_the_value_from_the_input() {
         let record = json!({"code": "E7W"});
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let value = reference("code", &[]).value(TemplateInput::new(&record, &variables), &mut OmittedNulls::default());
 
         assert!(matches!(value, Ok(Some(Cow::Borrowed(found))) if found == "E7W"));
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn a_reading_filter_that_reads_nothing_gives_nothing() {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let record = json!({"t": "  "});
         let value = reference("t", &[DirectFilter::AsInteger]).value(TemplateInput::new(&record, &variables), &mut OmittedNulls::default());
 
