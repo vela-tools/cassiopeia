@@ -1,6 +1,6 @@
 # Templates
 
-A template reads values from a record. Wherever a mapping accepts a template, in a value or URI position of a format v5 mapping or in a `source` of a format v4 one, `{{ field }}` pulls a value, while any surrounding text stays literal. Cassiopeia uses the [Tera](https://keats.github.io/tera/) template language and adds its own filters and functions. This page covers the Tera syntax used by mappings and the complete Cassiopeia vocabulary. For the rest of Tera, follow the links to its documentation.
+A template reads values from a record. Wherever a mapping accepts a template, in a value or URI position of a format v5 mapping or in a `source` of a format v4 one, `{{ field }}` pulls a value, while any surrounding text stays literal. Cassiopeia uses the [Tera](https://keats.github.io/tera/) template language, version 2.4, and adds its own filters and functions. This page covers the Tera syntax used by mappings and the complete Cassiopeia vocabulary. For the rest of Tera, follow the links to its documentation. A template written for Tera 1 may need changes; see [Coming from Tera 1](#coming-from-tera-1).
 
 ## Read the record
 
@@ -169,7 +169,26 @@ A filter transforms a value inside a template and follows a pipe: `{{ value | fi
 | `length` | The length of a string or list. |
 | `truncate(length=...)` | Shorten a string to a maximum length. |
 
-For string, number, date, and collection filters not listed here, see the [Tera filter documentation](https://keats.github.io/tera/#built-in-filters).
+Tera 2.4 has these built-in filters: `safe`, `default`, `upper`, `lower`, `wordcount`, `escape`, `escape_html`, `escape_xml`, `newlines_to_br`, `pluralize`, `trim`, `trim_start`, `trim_end`, `replace`, `capitalize`, `title`, `truncate`, `indent`, `str`, `int`, `float`, `length`, `reverse`, `split`, `abs`, `round`, `first`, `last`, `nth`, `join`, `sort`, `unique`, `get`, `values`, `keys`, `pairs`, and `group_by`. Cassiopeia replaces Tera's `get` with its own, listed under [Cassiopeia filters](#cassiopeia-filters). Tera's [filter reference](https://keats.github.io/tera/#built-in-filters) describes each one. A filter's arguments are named, as `pat` in `{{ codes | split(pat=' ') }}`.
+
+## Built-in tests
+
+A test checks a value, in a condition as `{% if value is <test> %}`, or as the whole expression, which gives a boolean (see [Keep a value's type](#keep-a-values-type)). Tera 2.4 has these built-in tests: `string`, `number`, `map`, `bool`, `array`, `integer`, `float`, `none`, `iterable`, `defined`, `undefined`, `odd`, `even`, `divisible_by`, `starting_with`, `ending_with`, and `containing`. A test's arguments are named too, as in `{% if k is starting_with(pat='Zeit-') %}`. Tera's [test reference](https://keats.github.io/tera/#built-in-tests) describes each one.
+
+## Built-in functions
+
+Tera 2.4 has two built-in functions: `range(end=..., start=..., step_by=...)`, which gives a list of integers, and `throw(message=...)`, which fails the template with `message`. Tera's [function reference](https://keats.github.io/tera/#built-in-functions) describes both.
+
+Beside these built-ins, Cassiopeia adds the [Cassiopeia filters](#cassiopeia-filters) and [Cassiopeia functions](#cassiopeia-functions), and enables the parts of Tera's contributed set listed under [Additional filters, functions, and tests](#additional-filters-functions-and-tests).
+
+## Coming from Tera 1
+
+Tera 2 changed a few things a Tera 1 template relies on:
+
+- There is no `filter`, `map`, or `concat` filter. A [list comprehension](https://keats.github.io/tera/#list-comprehension) replaces `map` and `filter`: `{{ [s.code for s in stations] }}` gives the `code` of every station, and `{{ [x for x in items if x.line == 'U1'] }}` keeps the items on line `U1`. [Spread](https://keats.github.io/tera/#spread) replaces `concat`: `{{ [...a, ...b] }}` gives the items of `a` followed by those of `b`. As the whole expression, each keeps its type (see [Keep a value's type](#keep-a-values-type)).
+- `+` adds numbers only, so `{{ a + b }}` over two lists fails the template. Join lists with spread.
+- `unique` takes no arguments and ignores any it is given, so Tera 1's `attribute` and `case_sensitive` change nothing: it keeps the first of each equal value, and `a` and `A` are different values.
+- A test's arguments are named. `{% if k is starting_with(pat='Zeit-') %}` works, and Tera 1's positional `{% if k is starting_with('Zeit-') %}` stops the mapping from loading with an error that says the template `is not valid template syntax` at a column. Run with `-v` to see Tera's reason, `Found string but expected identifier.`
 
 ## Cassiopeia filters
 
@@ -372,7 +391,7 @@ Without `timezone`, a time with an offset keeps it, so `{{ t | date(format='%Y-%
 
 Any other value fails the template, and the attribute is dropped under `extractor-template-unresolvable` (see [When a template fails](#when-a-template-fails)). That covers the text of an epoch, such as `"1795687200"`, a number of milliseconds, such as `1795687200000`, a fractional number, text in another spelling, such as `yesterday` or `26.11.2026`, a `null`, and a missing field. An unknown `timezone`, a `format` jiff cannot read, a `locale` without a `format`, and a `locale` with a strftime pattern fail it the same way. Run with `-v` to see Tera's reason, which quotes the text `date` could not read. Read the text of an epoch through `as_integer` first: `{{ t | as_integer | date(format='%Y-%m-%dT%H:%M:%SZ', timezone='UTC') }}` gives `2026-11-26T10:00:00Z` for `"1795687200"`. Guard a field that may be absent: `{% if t %}{{ t | date }}{% endif %}` gives no value over a record without `t`, so the attribute is left out without a warning.
 
-`date` writes a time and does not shift it; `date_subtract_seconds` shifts one backwards (see [Cassiopeia filters](#cassiopeia-filters)). It reads fewer spellings than a `valueType` of `DateTime`, which also reads ISO 8601 basic offsets, space-separated stamps, `d/m/Y` dates, and epochs in milliseconds or nanoseconds (see [Read dates and times](mapping.md#read-dates-and-times)).
+`date` writes a time and does not shift it; `date_subtract_seconds` shifts one backwards (see [Cassiopeia filters](#cassiopeia-filters)). It reads fewer spellings than a `valueType` of `DateTime`, which also reads ISO 8601 basic offsets, space-separated stamps, `d/m/Y` dates, and epochs in milliseconds or nanoseconds (see [Read dates and times](mapping.md#read-dates-and-times)). Tera's own filters are listed under [Built-in filters](#built-in-filters).
 
 ### The `before` and `after` tests
 
@@ -384,7 +403,7 @@ Any other value fails the template, and the attribute is dropped under `extracto
 
 With `a` holding `2026-11-26T11:00:00+01:00` and `b` holding `2026-11-26T10:30:00Z`, `a` is before `b`, since the instants are 10:00:00Z and 10:30:00Z. With `b` holding `2026-11-26T10:00:00Z`, the two are the same instant, so neither test holds unless it names `inclusive=true`. A number of POSIX seconds compares with text, and a time without an offset is read in UTC. As the whole expression, `{{ a is before(other=b) }}` gives a boolean.
 
-A side that `date` cannot read fails the template, a missing field included. Guard a field that may be absent: `{% if a and a is before(other=b) %}…{% else %}…{% endif %}` takes the `else` branch over a record without `a`, without a warning.
+A side that `date` cannot read fails the template, a missing field included. Guard a field that may be absent: `{% if a and a is before(other=b) %}…{% else %}…{% endif %}` takes the `else` branch over a record without `a`, without a warning. Tera's own tests are listed under [Built-in tests](#built-in-tests).
 
 ## When a computation has no answer
 

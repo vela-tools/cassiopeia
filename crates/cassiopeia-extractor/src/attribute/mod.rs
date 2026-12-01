@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod coming_from_tera_one;
+#[cfg(test)]
 mod comprehension_variables;
 #[cfg(test)]
 mod contrib_dates;
