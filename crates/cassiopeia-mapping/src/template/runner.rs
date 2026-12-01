@@ -772,6 +772,26 @@ mod tests {
     }
 
     #[test]
+    fn a_test_given_a_positional_argument_is_a_syntax_error_whose_engine_report_expects_a_name() {
+        let error = compile_error("{% if k is starting_with('Zeit-') %}yes{% endif %}");
+
+        assert!(matches!(error, TemplateCompileError::Syntax { .. }), "{error:?}");
+        assert!(error.to_string().contains("is not valid template syntax at column"), "{error}");
+        assert!(
+            error
+                .source()
+                .expect("the engine report is chained")
+                .to_string()
+                .contains("Found string but expected identifier."),
+            "{error:?}"
+        );
+        assert!(matches!(
+            compile("{% if k is starting_with(pat='Zeit-') %}yes{% endif %}").1,
+            CompiledTemplate::Complex(_)
+        ));
+    }
+
+    #[test]
     fn two_unspaced_closing_braces_end_the_expression_so_a_nested_map_literal_closed_by_them_is_a_compile_error() {
         let source = "{{ {'outer': {'inner': x}} }}";
 
