@@ -25,7 +25,6 @@ mod format_deprecation_report;
 mod input_config;
 mod lane_failure;
 pub mod local_context_error;
-mod mapping_file;
 mod mapping_finding_report;
 mod mapping_loading;
 mod memory_sampler;

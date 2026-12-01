@@ -513,35 +513,81 @@ fn an_attribute_reading_the_id_of_an_entity_that_is_not_written_binds_no_identif
     );
 }
 
-#[test]
-fn a_scope_reads_the_id_of_an_entity_whose_own_expires_at_fails_later() {
-    let expander = v5_expander(
-        r#"{
+/// A `station` whose scope gives the length of its operator's identifier, `/L0` without one, and
+/// which declares `station_head` beside it; an `operator` whose `expiresAt` fails to render; and,
+/// beside them, `others`, further entity templates.
+///
+/// A scope level starts with a letter (ETSI GS CIM 009 v1.9.1 clause 4.18), hence the `L`.
+fn station_reading_a_failing_operator(station_head: &str, others: &str) -> ExpanderUnderTest {
+    v5_expander(&format!(
+        r#"{{
             version: "v5",
-            entities: {
-                station: {
-                    id: "urn:ngsi-ld:Station:{{ station_id }}",
+            entities: {{
+                station: {{
+                    id: "urn:ngsi-ld:Station:{{{{ station_id }}}}",
                     type: "Station",
-                    scope: "/L{{ ids.operator | length }}",
-                    operator: { type: "Relationship", object: "{{ ids.operator }}" },
-                },
-                operator: {
-                    id: "urn:ngsi-ld:Organization:{{ operator_id }}",
+                    scope: "/L{{% if ids.operator is defined %}}{{{{ ids.operator | length }}}}{{% else %}}0{{% endif %}}",
+                    {station_head}
+                    operator: {{ type: "Relationship", object: "{{{{ ids.operator }}}}" }},
+                }},
+                operator: {{
+                    id: "urn:ngsi-ld:Organization:{{{{ operator_id }}}}",
                     type: "Organization",
-                    expiresAt: "{{ until + 1 }}",
-                },
-            },
-        }"#,
+                    expiresAt: "{{{{ until + 1 }}}}",
+                }},
+                {others}
+            }},
+        }}"#
+    ))
+}
+
+#[test]
+fn a_scope_reading_the_id_of_an_entity_whose_own_expires_at_fails_is_resolved_again_without_it() {
+    let expander = station_reading_a_failing_operator("", "");
+
+    let entities = expander.expand_entities(record(json!({"station_id": "S1", "operator_id": "O1"})));
+
+    // The first pass read `urn:ngsi-ld:Organization:O1`, 27 characters long, as `/L27`; once the
+    // operator's expiry failed, the scope was resolved again without it.
+    assert_eq!(entities.urns(), ["urn:ngsi-ld:Station:S1"]);
+    let station = entities.entity("urn:ngsi-ld:Station:S1").inner();
+    assert_eq!(serde_json::to_value(station.scope().as_ref().unwrap()).unwrap(), json!("/L0"));
+    assert_eq!(edges(entities.entity("urn:ngsi-ld:Station:S1")), []);
+    assert!(matches!(entities.failed.as_slice(), [ExpanderError::Expiry(_)]), "{:?}", entities.failed);
+}
+
+#[test]
+fn an_entity_whose_scope_fails_only_without_an_entity_left_out_is_left_out_in_the_next_pass() {
+    let expander = station_reading_a_failing_operator(
+        "",
+        r#"depot: {
+            id: "urn:ngsi-ld:Depot:{{ station_id }}",
+            type: "Depot",
+            scope: "{% if ids.operator is defined %}/Linked{% else %}/{{ missing + 1 }}{% endif %}",
+        },"#,
     );
 
     let entities = expander.expand_entities(record(json!({"station_id": "S1", "operator_id": "O1"})));
 
-    // `urn:ngsi-ld:Organization:O1` is 27 characters long, so the scope read it as gathered before
-    // the operator's expiry failed, while the link to the operator that is not written is left out.
-    // A scope level starts with a letter (ETSI GS CIM 009 v1.9.1 clause 4.18), hence the `L`.
     assert_eq!(entities.urns(), ["urn:ngsi-ld:Station:S1"]);
-    let station = entities.entity("urn:ngsi-ld:Station:S1").inner();
-    assert_eq!(serde_json::to_value(station.scope().as_ref().unwrap()).unwrap(), json!("/L27"));
-    assert_eq!(edges(entities.entity("urn:ngsi-ld:Station:S1")), []);
-    assert!(matches!(entities.failed.as_slice(), [ExpanderError::Expiry(_)]), "{:?}", entities.failed);
+    assert!(
+        matches!(entities.failed.as_slice(), [ExpanderError::Expiry(_), ExpanderError::Scope(_)]),
+        "{:?}",
+        entities.failed
+    );
+}
+
+#[test]
+fn an_unreadable_expires_at_of_an_entity_resolved_again_is_recorded_once() {
+    let expander = station_reading_a_failing_operator(r#"expiresAt: "{{ station_until }}","#, "");
+
+    let entities = expander.expand_entities(record(json!({"station_id": "S1", "operator_id": "O1", "station_until": "tonight"})));
+
+    assert_eq!(entities.urns(), ["urn:ngsi-ld:Station:S1"]);
+    assert_eq!(entities.entity("urn:ngsi-ld:Station:S1").inner().expires_at(), &None);
+    let unreadable = BatchSink::from(expander.losses.expiries)
+        .into_entries()
+        .map(|(types, lost)| (types.to_string(), lost.unreadable.example.to_string(), lost.unreadable.occurrences.get()))
+        .collect::<Vec<_>>();
+    assert_eq!(unreadable, [("Station".to_owned(), "tonight".to_owned(), 1)]);
 }

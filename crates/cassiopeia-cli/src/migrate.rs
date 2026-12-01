@@ -3,6 +3,7 @@ use crate::{
     error::{CliError, IoAction, Result},
 };
 use cassiopeia_manifest::{manifest::Manifest, mapping_binding::MappingBinding};
+use cassiopeia_mapping::mapping_file::MappingFile;
 use cassiopeia_mapping_v4::migration::{
     migrate::migrate,
     migrated_mapping::{MigratedMapping, Migration},
@@ -177,20 +178,32 @@ pub fn migrate_mappings(source: &MigrationSource, target: &MigrationTarget, styl
     Ok(MigrationRun { files })
 }
 
-/// Every mapping the manifest at `manifest` references, each once, in the order it names them.
+/// Every mapping file the manifest at `manifest` references, each once however its paths name it,
+/// in the order it names them, by the path it first names it by.
 fn manifest_mappings(manifest: &Path) -> Result<Vec<PathBuf>> {
     let manifest = Manifest::from_file(manifest).map_err(|source| CliError::ReadManifest {
         path: manifest.to_path_buf(),
         source,
     })?;
     let mut paths: Vec<PathBuf> = Vec::new();
+    let mut files: Vec<MappingFile> = Vec::new();
     for input in manifest.inputs().iter() {
         let mappings = match input.mapping_binding() {
             MappingBinding::Single { mapping } => vec![mapping.as_path()],
             MappingBinding::Collections { mappings } => mappings.iter().map(|collection| collection.mapping().as_path()).collect(),
         };
         for mapping in mappings {
-            if !paths.iter().any(|path| path == mapping) {
+            let first = match MappingFile::of(mapping) {
+                Ok(file) if files.contains(&file) => false,
+                Ok(file) => {
+                    files.push(file);
+                    true
+                }
+                // A path naming no file resolves to none, so it is compared as written; migrating it
+                // reports the file missing.
+                Err(_) => !paths.iter().any(|path| path == mapping),
+            };
+            if first {
                 paths.push(mapping.to_path_buf());
             }
         }
@@ -263,7 +276,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::Value;
     use std::{
-        fs::{read_to_string, write},
+        fs::{create_dir, read_to_string, write},
         path::{Path, PathBuf},
     };
     use tempfile::TempDir;
@@ -399,6 +412,40 @@ mod tests {
         assert_eq!(read_to_string(&v5).unwrap(), V5);
         assert_eq!(run.files().len(), 2);
         assert!(matches!(run.files()[1].outcome(), FileOutcome::AlreadyV5));
+    }
+
+    #[test]
+    fn a_manifest_naming_one_mapping_by_two_paths_migrates_it_once_by_the_path_it_first_names() {
+        let directory = TempDir::new().unwrap();
+        let path = file(&directory, "a.json5", EXACT);
+        create_dir(directory.path().join("elsewhere")).unwrap();
+        let manifest = file(
+            &directory,
+            "manifest.json5",
+            r#"{ version: "v1", inputs: [{ source: "a.csv", mapping: "a.json5" }, { source: "b.csv", mapping: "elsewhere/../a.json5" }] }"#,
+        );
+
+        let run = migrate_mappings(&MigrationSource::Manifest(manifest), &MigrationTarget::Check, MigrationStyle::Exact).unwrap();
+
+        assert_eq!(run.files().len(), 1, "{:?}", run.files());
+        let reported = run.files()[0].path();
+        assert_eq!(reported.canonicalize().unwrap(), path.canonicalize().unwrap());
+        assert!(!reported.iter().any(|part| part == "elsewhere"), "{reported:?}");
+    }
+
+    #[test]
+    fn a_manifest_naming_one_missing_mapping_twice_reports_it_once() {
+        let directory = TempDir::new().unwrap();
+        let manifest = file(
+            &directory,
+            "manifest.json5",
+            r#"{ version: "v1", inputs: [{ source: "a.csv", mapping: "gone.json5" }, { source: "b.csv", mapping: "gone.json5" }] }"#,
+        );
+
+        let run = migrate_mappings(&MigrationSource::Manifest(manifest), &MigrationTarget::Check, MigrationStyle::Exact).unwrap();
+
+        assert_eq!(run.files().len(), 1, "{:?}", run.files());
+        assert!(matches!(run.files()[0].outcome(), FileOutcome::Unreadable(CliError::MappingNotFound { .. })));
     }
 
     #[test]

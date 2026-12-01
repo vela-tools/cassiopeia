@@ -16,6 +16,7 @@ cassiopeia-data-profiler.workspace = true
 cassiopeia-diagnostic.workspace = true
 cassiopeia-encoding-detection.workspace = true
 cassiopeia-manifest.workspace = true
+cassiopeia-mapping.workspace = true
 cassiopeia-mapping-v4.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-reporter.workspace = true

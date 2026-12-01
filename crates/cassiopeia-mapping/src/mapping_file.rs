@@ -1,5 +1,5 @@
+use crate::error::Result;
 use cassiopeia_common::error::io::{IoAction, IoError};
-use cassiopeia_mapping::error::Result;
 use std::{
     fs::canonicalize,
     path::{Path, PathBuf},
@@ -9,15 +9,15 @@ use std::{
 /// `./stations.json5`, an absolute path and a symbolic link to the file are one mapping file, whatever
 /// the working directory.
 #[derive(Debug, PartialEq, Eq, Hash)]
-pub(crate) struct MappingFile(PathBuf);
+pub struct MappingFile(PathBuf);
 
 impl MappingFile {
     /// The mapping file `path` names.
     ///
     /// # Errors
-    /// Returns [`MappingError::Io`](cassiopeia_mapping::error::MappingError::Io) when `path` names no
-    /// file that can be opened.
-    pub(crate) fn of(path: &Path) -> Result<MappingFile> {
+    /// Returns [`MappingError::Io`](crate::error::MappingError::Io) when `path` names no file that
+    /// can be opened.
+    pub fn of(path: &Path) -> Result<MappingFile> {
         let file = canonicalize(path).map_err(|source| IoError::FileOperation {
             source,
             path: path.to_path_buf(),
@@ -29,9 +29,8 @@ impl MappingFile {
 
 #[cfg(test)]
 mod tests {
-    use crate::mapping_file::MappingFile;
+    use crate::{error::MappingError, mapping_file::MappingFile};
     use cassiopeia_common::error::io::{IoAction, IoError};
-    use cassiopeia_mapping::error::MappingError;
     use pretty_assertions::{assert_eq, assert_ne};
     use std::fs;
     use temp_dir::TempDir;

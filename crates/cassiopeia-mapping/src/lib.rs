@@ -10,6 +10,7 @@ pub mod declaration_trail;
 pub mod document;
 pub mod error;
 pub mod instance_key;
+pub mod mapping_file;
 pub mod mapping_finding;
 pub mod mapping_version;
 pub mod observation_plan;

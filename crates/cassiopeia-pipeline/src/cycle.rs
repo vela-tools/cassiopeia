@@ -8,7 +8,6 @@ use crate::{
     first_cycle::CycleOrder,
     format_deprecation_report::report_deprecated_formats,
     input_config::InputConfig,
-    mapping_file::MappingFile,
     mapping_finding_report::report_mapping_findings,
     mapping_loading::{LoadedMapping, load_mapping},
     memory_sampler::MemorySampler,
@@ -23,7 +22,12 @@ use cassiopeia_collector::sensorthings::unread_check::UnreadCheck;
 use cassiopeia_common::{telemetry::run::RunTelemetry, user_agent::UserAgent};
 use cassiopeia_expander::router::{CollectionRoutes, MappingRouter};
 use cassiopeia_manifest::mapping_binding::MappingBinding;
-use cassiopeia_mapping::{compiled::compiled_mapping::CompiledMapping, template::runner::TemplateRunner, value_type_agreement::check_value_types};
+use cassiopeia_mapping::{
+    compiled::compiled_mapping::CompiledMapping,
+    mapping_file::MappingFile,
+    template::runner::TemplateRunner,
+    value_type_agreement::check_value_types,
+};
 use cassiopeia_ngsi_ld::entity::context::ContextSource;
 use cassiopeia_value_type_expansion::value_type_expander::ValueTypeExpander;
 use indexmap::IndexMap;
