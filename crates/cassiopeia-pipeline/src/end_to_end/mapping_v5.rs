@@ -36,7 +36,7 @@ fn station_record() -> Value {
 }
 
 /// What `mapping` writes for `records` into files in the representation `output_extra` selects.
-fn run(mapping: &'static str, records: &Value, entity_types: &[&str], output_extra: &str) -> Vec<RunOutcome> {
+pub(crate) fn run(mapping: &'static str, records: &Value, entity_types: &[&str], output_extra: &str) -> Vec<RunOutcome> {
     STORES
         .into_iter()
         .map(|store| {
@@ -55,7 +55,7 @@ fn run(mapping: &'static str, records: &Value, entity_types: &[&str], output_ext
 }
 
 /// The written entity whose `id` is `id`.
-fn entity<'a>(outcome: &'a RunOutcome, id: &str) -> &'a Value {
+pub(crate) fn entity<'a>(outcome: &'a RunOutcome, id: &str) -> &'a Value {
     outcome
         .entities
         .iter()
