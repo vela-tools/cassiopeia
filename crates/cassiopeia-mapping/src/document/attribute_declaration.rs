@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use cassiopeia_ngsi_ld::{
-    entity::{attribute::NgsiLdAttributeKind, name::NameBuf, value_type::ValueType},
+    entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, name::NameBuf, value_type::ValueType},
     value::types::TemporalValueType,
 };
 use derive_where::derive_where;
@@ -150,6 +150,23 @@ impl<F: TemplateForm> AttributeDeclaration<F> {
         }
     }
 
+    /// The types of the entities the objects of a `Relationship` or `ListRelationship` declaration
+    /// are, or `None` for a relationship declaring none and for every other type, whose value is no
+    /// entity reference (ETSI GS CIM 009 v1.9.1 clauses 4.5.3 and 4.5.22).
+    #[must_use]
+    pub fn object_type(&self) -> Option<&EntityTypes> {
+        match self {
+            AttributeDeclaration::Relationship(declaration) => declaration.object_type().as_ref(),
+            AttributeDeclaration::ListRelationship(declaration) => declaration.object_type().as_ref(),
+            AttributeDeclaration::Property(_)
+            | AttributeDeclaration::GeoProperty(_)
+            | AttributeDeclaration::LanguageProperty(_)
+            | AttributeDeclaration::VocabProperty(_)
+            | AttributeDeclaration::ListProperty(_)
+            | AttributeDeclaration::JsonProperty(_) => None,
+        }
+    }
+
     /// Whether this declaration, or any sub-attribute beneath it, is a relationship carried as a
     /// sub-attribute: a nested relationship (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3).
     #[must_use]
@@ -162,36 +179,29 @@ impl<F: TemplateForm> AttributeDeclaration<F> {
 
     /// Whether the instances this top-level declaration gives are told apart by the `datasetId`
     /// each record renders rather than by the declaration (ETSI GS CIM 009 v1.9.1 clause 4.5.5): a
-    /// Property-family declaration with an `observedAt` of its own whose `datasetId` is a URI
-    /// template that is not literal, so a current-state store ranks every instance its records name
-    /// on its own (clause 4.5.5.3).
+    /// declaration with an `observedAt` of its own whose `datasetId` is a URI template that is not
+    /// literal, so a current-state store ranks every instance its records name on its own (clause
+    /// 4.5.5.3).
     ///
-    /// A relationship's objects are joined across records rather than ranked, so it keeps the
-    /// instance it declares, and a mapping format v4 `datasetId` is read as text, never as a
-    /// template, so no v4 declaration is keyed by it.
+    /// Clause 4.5.5 identifies the instances of a Property, a Relationship and every other attribute
+    /// type alike by the entity, the attribute name and the `datasetId`, so a relationship is keyed
+    /// as a Property is: each dataset its records name is one instance, holding the objects of the
+    /// record kept for it. A mapping format v4 `datasetId` is read as text, never as a template, so no
+    /// v4 declaration is keyed by it.
     #[must_use]
     pub fn is_keyed_by_dataset_id(&self) -> bool {
         let rendered = match self.qualifiers().dataset_id() {
             Some(DatasetIdDeclaration::Uri(template)) => !F::is_literal_uri(template),
             Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => false,
         };
-        let ranked = match self {
-            AttributeDeclaration::Property(_)
-            | AttributeDeclaration::GeoProperty(_)
-            | AttributeDeclaration::LanguageProperty(_)
-            | AttributeDeclaration::VocabProperty(_)
-            | AttributeDeclaration::ListProperty(_)
-            | AttributeDeclaration::JsonProperty(_) => true,
-            AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) => false,
-        };
-        rendered && ranked && self.qualifiers().observed_at().is_some()
+        rendered && self.qualifiers().observed_at().is_some()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        compilation_fixture::name,
+        compilation_fixture::{name, uri_template},
         conversion::{
             json_conversion::JsonConversion,
             list_conversion::ListConversion,
@@ -227,7 +237,7 @@ mod tests {
     };
     use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
     use cassiopeia_ngsi_ld::{
-        entity::{attribute::NgsiLdAttributeKind, name::NameBuf, value_type::ValueType},
+        entity::{attribute::NgsiLdAttributeKind, entity_types::EntityTypes, name::NameBuf, value_type::ValueType},
         value::types::TemporalValueType,
     };
     use pretty_assertions::assert_eq;
@@ -556,5 +566,82 @@ mod tests {
         ]);
 
         assert!(of_kind(NgsiLdAttributeKind::Property, Qualifiers::default(), sub_attributes, None).declares_nested_relationship());
+    }
+
+    /// The qualifiers of a declaration observed at `{{ time }}` whose `datasetId` is `dataset`.
+    fn observed_in(dataset: Option<DatasetIdDeclaration<Written>>) -> Qualifiers<Written> {
+        let observed_at = QualifierDeclaration::new(
+            ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new("{{ time }}"))),
+            PropertyConversion::One(ValueReading::Text),
+        );
+        Qualifiers::new(dataset, Some(observed_at), None)
+    }
+
+    fn templated() -> DatasetIdDeclaration<Written> {
+        DatasetIdDeclaration::Uri(uri_template("urn:ngsi-ld:Dataset:{{ model }}"))
+    }
+
+    fn keyed(kind: NgsiLdAttributeKind, qualifiers: Qualifiers<Written>) -> bool {
+        of_kind(kind, qualifiers, SubAttributes::default(), None).is_keyed_by_dataset_id()
+    }
+
+    #[test]
+    fn every_attribute_type_observed_with_a_templated_dataset_id_is_keyed_by_it_a_relationship_and_a_list_relationship_included() {
+        for kind in NgsiLdAttributeKind::iter() {
+            assert!(keyed(kind, observed_in(Some(templated()))), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_declaration_without_an_observed_at_is_not_keyed_by_its_dataset_id() {
+        for kind in NgsiLdAttributeKind::iter() {
+            assert!(!keyed(kind, Qualifiers::new(Some(templated()), None, None)), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_declaration_whose_dataset_id_is_literal_is_not_keyed_by_it() {
+        let literal = Some(DatasetIdDeclaration::Uri(uri_template("urn:ngsi-ld:Dataset:gfs")));
+        for kind in NgsiLdAttributeKind::iter() {
+            assert!(!keyed(kind, observed_in(literal.clone())), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_declaration_naming_the_default_instance_or_no_dataset_is_not_keyed_by_its_dataset_id() {
+        for kind in NgsiLdAttributeKind::iter() {
+            assert!(!keyed(kind, observed_in(Some(DatasetIdDeclaration::DefaultInstance))), "{kind}");
+            assert!(!keyed(kind, observed_in(None)), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_mapping_format_v4_dataset_id_never_keys_a_declaration() {
+        for kind in NgsiLdAttributeKind::iter() {
+            assert!(!keyed(kind, observed_in(Some(DatasetIdDeclaration::V4(unit())))), "{kind}");
+        }
+    }
+
+    #[test]
+    fn only_a_relationship_type_reports_the_object_types_it_declares() {
+        let types = EntityTypes::from(name("Device"));
+        let relationship: AttributeDeclaration<Written> = AttributeDeclaration::Relationship(
+            RelationshipDeclaration::builder()
+                .object(RelationshipObjects::One(object()))
+                .object_type(Some(types.clone()))
+                .build(),
+        );
+        let list: AttributeDeclaration<Written> = AttributeDeclaration::ListRelationship(
+            ListRelationshipDeclaration::builder()
+                .object_list(ObjectListDeclaration::Template(object()))
+                .object_type(Some(types.clone()))
+                .build(),
+        );
+
+        assert_eq!(relationship.object_type(), Some(&types));
+        assert_eq!(list.object_type(), Some(&types));
+        for kind in NgsiLdAttributeKind::iter() {
+            assert_eq!(plain(kind).object_type(), None, "{kind}");
+        }
     }
 }

@@ -42,7 +42,9 @@ pub(crate) struct FragmentLinks {
 /// beneath it, is observed at the instant each record names.
 ///
 /// A current-state store keeps such a relationship with the record its declaration is kept from, as
-/// it keeps any attribute observed several times (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3), and a series
+/// it keeps any attribute observed several times (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3), and one
+/// keyed by the `datasetId` each record renders, whose objects the expander minted under the dataset
+/// the record named, with the record each dataset's instance is kept from (clause 4.5.5), and a series
 /// writes it at each observation's instant (clause 5.2.20), each observation with the objects its own
 /// record gives. Any other relationship holds the objects joined across every record of the entity,
 /// which a series writes once, as the fold keeps an attribute without `observedAt`.

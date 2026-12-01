@@ -40,15 +40,39 @@ mod tests {
     }
 
     #[test]
-    fn a_literal_dataset_id_an_unobserved_declaration_and_a_relationship_are_not_keyed() {
+    fn a_literal_dataset_id_and_an_unobserved_declaration_are_not_keyed_whatever_their_type() {
         let template = template(
             r#"literal: { value: "{{ a }}", datasetId: "urn:ngsi-ld:Dataset:a", observedAt: "{{ time }}" },
             unobserved: { value: "{{ b }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}" },
-            link: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ time }}" }"#,
+            literalLink: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:a", observedAt: "{{ time }}" },
+            unobservedLink: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}" },
+            literalLinks: { type: "ListRelationship", objectList: ["urn:ngsi-ld:T:{{ c }}"], datasetId: "urn:ngsi-ld:Dataset:a", observedAt: "{{ time }}" },
+            unobservedLinks: { type: "ListRelationship", objectList: ["urn:ngsi-ld:T:{{ c }}"], datasetId: "urn:ngsi-ld:Dataset:{{ model }}" }"#,
             &mut TemplateRunner::new(),
         );
 
         assert_eq!(template.observation_plan().keyed(), []);
+    }
+
+    #[test]
+    fn an_observed_relationship_or_list_relationship_whose_dataset_id_is_a_template_is_keyed_as_a_property_is() {
+        let template = template(
+            r#"link: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ time }}" },
+            links: { type: "ListRelationship", objectList: ["urn:ngsi-ld:T:{{ c }}"], datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ time }}" }"#,
+            &mut TemplateRunner::new(),
+        );
+        let plan = template.observation_plan();
+
+        assert_eq!(
+            plan.keyed(),
+            [
+                DatasetKeyedDeclaration::new(0, 0, ObservedTemplateIndex::new(0)),
+                DatasetKeyedDeclaration::new(1, 0, ObservedTemplateIndex::new(0)),
+            ]
+        );
+        assert_eq!(plan.keyed_index(0, 0), Some(DatasetKeyedIndex::new(0)));
+        assert_eq!(plan.keyed_index(1, 0), Some(DatasetKeyedIndex::new(1)));
+        assert_eq!(plan.slot_templates(), []);
     }
 
     #[test]
@@ -145,7 +169,7 @@ mod tests {
         let template = template(
             r#"literal: { value: "{{ a }}", datasetId: "urn:ngsi-ld:Dataset:a", observedAt: "{{ time }}" },
             unobserved: { value: "{{ b }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}" },
-            link: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ time }}" }"#,
+            link: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:a", observedAt: "{{ time }}" }"#,
             &mut runner,
         );
         let record = json!({ "model": "gfs", "time": "2026-03-01T11:00:00Z" });
@@ -153,5 +177,26 @@ mod tests {
         for name in ["literal", "unobserved", "link"] {
             assert_eq!(named_by(&template, &runner, name, &record), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_keyed_relationship_names_the_instance_its_record_renders_as_a_keyed_property_does() {
+        let mut runner = TemplateRunner::new();
+        let template = template(
+            r#"link: { type: "Relationship", object: "urn:ngsi-ld:T:{{ c }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ time }}" },
+            links: { type: "ListRelationship", objectList: ["urn:ngsi-ld:T:{{ c }}"], datasetId: "{{ dataset }}", observedAt: "{{ time }}" }"#,
+            &mut runner,
+        );
+
+        let gfs = InstanceKey::Instance(DatasetReference::Named(DatasetId::new("urn:ngsi-ld:Dataset:gfs").unwrap()));
+        assert_eq!(named_by(&template, &runner, "link", &json!({ "model": "gfs" })), Some(gfs));
+        assert_eq!(
+            named_by(&template, &runner, "links", &json!({ "dataset": "@none" })),
+            Some(InstanceKey::Instance(DatasetReference::Default))
+        );
+        assert_eq!(
+            named_by(&template, &runner, "links", &json!({ "dataset": "gfs model" })),
+            Some(InstanceKey::Unwritable)
+        );
     }
 }

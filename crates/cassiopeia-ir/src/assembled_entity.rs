@@ -108,6 +108,13 @@ impl AssembledFragment {
     /// Whether the entity is written with the objects the record `choice` names gave the relationship
     /// recorded under `key`: the record is one that the declaration holding the relationship, as the
     /// relationship itself or beneath it, was kept from (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3).
+    ///
+    /// A declaration keyed by the `datasetId` each record renders is kept from one record per
+    /// dataset its records named, and a record names one dataset for a declaration, so the objects a
+    /// record gave under a key naming its dataset are taken exactly when it is the record that
+    /// dataset's instance was kept from (clause 4.5.5), whether the relationship is the declaration
+    /// itself, a `Relationship` or a `ListRelationship` (clauses 4.5.3 and 4.5.22), or nested beneath
+    /// it.
     #[must_use]
     pub fn takes_objects(&self, key: &RelationshipKey, choice: RecordChoice) -> bool {
         let (name, instance) = key.top_level();
@@ -267,6 +274,7 @@ mod tests {
         template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_mapping_v5::read::compile as compile_v5;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use chrono::{TimeZone, Utc};
     use indexmap::IndexMap;
@@ -365,6 +373,72 @@ mod tests {
         assert_eq!(taken("servedBy"), [true, false]);
         assert_eq!(taken("unknown"), [false, false]);
         assert_eq!(fragment.declaration_choices(0, 0).as_slice(), [RecordChoice::Observed(0)]);
+    }
+
+    /// A sensor whose relationships are observed, each under the dataset its record names.
+    const DATASET_RELATIONSHIPS: &str = r#"{
+        version: "v5",
+        entities: {
+            sensor: {
+                id: "urn:ngsi-ld:Sensor:{{ id }}",
+                type: "Sensor",
+                measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ d }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ t }}" },
+                servedBy: { type: "ListRelationship", objectList: ["urn:ngsi-ld:Line:{{ l }}"], datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ t }}" },
+                owner: { type: "Relationship", object: "urn:ngsi-ld:Owner:{{ o }}", datasetId: "urn:ngsi-ld:Dataset:fixed", observedAt: "{{ t }}" },
+            },
+        },
+    }"#;
+
+    #[test]
+    fn the_entity_takes_the_objects_of_a_relationship_keyed_by_dataset_id_from_the_records_its_instances_were_kept_from() {
+        let (mapping, _) = compile_v5(DATASET_RELATIONSHIPS, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap();
+        // The earlier record holds the `ecmwf` instance of both keyed relationships and the newest
+        // one the `gfs` instance of the first; no record holds an instance of the second but the
+        // earlier one, and the literal `datasetId` of the third keeps it ranked by its declaration.
+        let observed = ObservedRecords::new(
+            vec![KeptRecord::unbound(json!({"v": 0}).into())],
+            Vec::new(),
+            vec![
+                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
+                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest),
+                InstanceChoice::new(DatasetKeyedIndex::new(1), RecordChoice::Observed(0)),
+            ],
+        );
+        let fragment = AssembledFragment::new(
+            json!({"v": 1}).into(),
+            RecordBindings::none(),
+            Some(Box::new(observed)),
+            Arc::clone(&mapping.entities()[0]),
+            RunVariables::none(),
+        );
+
+        let taken = |key: &str| {
+            let key = key.parse().unwrap();
+            [RecordChoice::Newest, RecordChoice::Observed(0)].map(|choice| fragment.takes_objects(&key, choice))
+        };
+        assert_eq!(taken("measuredBy{urn:ngsi-ld:Dataset:ecmwf}"), [true, true]);
+        assert_eq!(taken("servedBy{urn:ngsi-ld:Dataset:ecmwf}"), [false, true]);
+        assert_eq!(taken("servedBy{@none}"), [false, true]);
+        assert_eq!(taken("owner"), [true, false]);
+        assert_eq!(fragment.declaration_choices(1, 0).as_slice(), [RecordChoice::Observed(0)]);
+        assert_eq!(fragment.declaration_choices(2, 0).as_slice(), [RecordChoice::Newest]);
+    }
+
+    #[test]
+    fn a_fragment_without_observed_records_takes_the_objects_of_a_relationship_keyed_by_dataset_id_from_its_own_record() {
+        let (mapping, _) = compile_v5(DATASET_RELATIONSHIPS, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap();
+        let fragment = AssembledFragment::new(
+            json!({"v": 1}).into(),
+            RecordBindings::none(),
+            None,
+            Arc::clone(&mapping.entities()[0]),
+            RunVariables::none(),
+        );
+
+        let key = "measuredBy{urn:ngsi-ld:Dataset:gfs}".parse().unwrap();
+
+        assert!(fragment.takes_objects(&key, RecordChoice::Newest));
+        assert!(!fragment.takes_objects(&key, RecordChoice::Observed(0)));
     }
 
     #[test]

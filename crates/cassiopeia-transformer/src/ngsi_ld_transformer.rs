@@ -182,6 +182,7 @@ mod tests {
         template::{item_position::ItemPosition, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_mapping_v5::read::compile as compile_v5;
     use cassiopeia_ngsi_ld::{
         entity::{
             NgsiLdEntity,
@@ -1822,5 +1823,221 @@ mod tests {
         assert!(observed[0].is_some());
         assert!(observed[1].is_some());
         assert_ne!(observed[0], observed[1]);
+    }
+
+    /// A forecast whose relationships are observed, each under the dataset its record names.
+    const DATASET_RELATIONSHIPS: &str = r#"{
+        version: "v5",
+        entities: {
+            forecast: {
+                id: "urn:ngsi-ld:WeatherForecast:{{ id }}",
+                type: "WeatherForecast",
+                measuredBy: {
+                    type: "Relationship",
+                    object: "urn:ngsi-ld:Device:{{ device }}",
+                    objectType: "Device",
+                    datasetId: "urn:ngsi-ld:Dataset:{{ model }}",
+                    observedAt: "{{ time }}",
+                },
+                calibratedBy: {
+                    type: "ListRelationship",
+                    objectList: ["urn:ngsi-ld:Device:{{ device }}"],
+                    objectType: "Device",
+                    datasetId: "urn:ngsi-ld:Dataset:{{ model }}",
+                    observedAt: "{{ time }}",
+                },
+            },
+        },
+    }"#;
+
+    /// An extracted forecast of `DATASET_RELATIONSHIPS` holding `resolved` for `attribute`, whose
+    /// entries of metadata are `datasets`, and what the transformer builds of it, recording its losses
+    /// in `losses`.
+    fn dataset_relationship(attribute: &str, resolved: ResolvedAttribute, datasets: MetadataStorage, losses: &QualifierLosses) -> NgsiLdEntity {
+        let (compiled, _) = compile_v5(DATASET_RELATIONSHIPS, Path::new("test.json5"), &mut TemplateRunner::new()).unwrap();
+        let mut metadata = IndexMap::default();
+        metadata.insert(name(attribute), datasets);
+        let mut entity = Entity::new(
+            urn("urn:ngsi-ld:WeatherForecast:S1"),
+            json!({}),
+            None,
+            None,
+            IndexMap::default(),
+            Some(values(vec![(attribute, resolved)])),
+        );
+        entity.set_metadata(Some(metadata));
+
+        NgsiLdTransformer::new()
+            .transform(Mapped::new(entity, Arc::clone(&compiled.entities()[0])), losses)
+            .unwrap()
+    }
+
+    /// The text `device` names as an instance's content.
+    fn device_content(device: &str) -> AttributeContent {
+        AttributeContent::Value(Value::String(format!("urn:ngsi-ld:Device:{device}").into()))
+    }
+
+    #[test]
+    fn a_relationship_keyed_by_dataset_id_becomes_one_relationship_per_dataset_its_records_named() {
+        let resolved = ResolvedAttribute::Instances(vec![
+            ResolvedInstance::new(InstanceIndex::from(0), Some(device_content("E"))),
+            ResolvedInstance::new(InstanceIndex::from(0), Some(device_content("G"))),
+        ]);
+        let datasets = MetadataStorage::per_item(vec![dataset_entry("urn:ngsi-ld:Dataset:ecmwf"), dataset_entry("urn:ngsi-ld:Dataset:gfs")]);
+
+        let result = dataset_relationship("measuredBy", resolved, datasets, &QualifierLosses::new());
+
+        let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name("measuredBy")) else {
+            panic!("expected a multi-instance relationship");
+        };
+        assert_eq!(
+            relationship_dataset_ids(instances),
+            vec![Some("urn:ngsi-ld:Dataset:ecmwf"), Some("urn:ngsi-ld:Dataset:gfs")]
+        );
+        let objects: Vec<_> = instances
+            .iter()
+            .map(|instance| {
+                let NgsiLdAttribute::Relationship(NgsiLdRelationship { object, object_type, .. }) = instance else {
+                    panic!("expected a relationship instance, got {instance:?}");
+                };
+                (object.clone(), object_type.clone())
+            })
+            .collect();
+        let device = Some(EntityTypes::from(name("Device")));
+        assert_eq!(
+            objects,
+            [
+                (vec1![urn("urn:ngsi-ld:Device:E")], device.clone()),
+                (vec1![urn("urn:ngsi-ld:Device:G")], device)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relationship_instance_keyed_by_dataset_id_without_content_leaves_the_others_on_their_own_dataset_ids() {
+        let resolved = ResolvedAttribute::Instances(vec![
+            ResolvedInstance::new(InstanceIndex::from(0), None),
+            ResolvedInstance::new(InstanceIndex::from(0), Some(device_content("G"))),
+        ]);
+        let datasets = MetadataStorage::per_item(vec![dataset_entry("urn:ngsi-ld:Dataset:ecmwf"), dataset_entry("urn:ngsi-ld:Dataset:gfs")]);
+
+        let result = dataset_relationship("measuredBy", resolved, datasets, &QualifierLosses::new());
+
+        let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name("measuredBy")) else {
+            panic!("expected a multi-instance relationship");
+        };
+        assert_eq!(relationship_dataset_ids(instances), vec![Some("urn:ngsi-ld:Dataset:gfs")]);
+    }
+
+    #[test]
+    fn a_relationship_keyed_by_dataset_id_whose_records_named_one_dataset_becomes_one_relationship() {
+        let resolved = ResolvedAttribute::Single(device_content("G"));
+        let datasets = MetadataStorage::shared(dataset_entry("urn:ngsi-ld:Dataset:gfs"));
+
+        let result = dataset_relationship("measuredBy", resolved, datasets, &QualifierLosses::new());
+
+        let Some(NgsiLdAttributeWrapper::Single(instance)) = result.attributes.get(&name("measuredBy")) else {
+            panic!("expected a single relationship");
+        };
+        let NgsiLdAttribute::Relationship(NgsiLdRelationship {
+            object,
+            object_type,
+            dataset_id,
+            ..
+        }) = instance.as_ref()
+        else {
+            panic!("expected a relationship, got {instance:?}");
+        };
+        assert_eq!(*object, vec1![urn("urn:ngsi-ld:Device:G")]);
+        assert_eq!(*object_type, Some(EntityTypes::from(name("Device"))));
+        assert_eq!(dataset_id.as_ref().map(DatasetId::as_str), Some("urn:ngsi-ld:Dataset:gfs"));
+    }
+
+    #[test]
+    fn a_list_relationship_keyed_by_dataset_id_becomes_one_list_relationship_per_dataset_holding_its_objects() {
+        let objects = |devices: [&str; 2]| {
+            Some(AttributeContent::Value(Value::Array(
+                devices.map(|device| Value::String(format!("urn:ngsi-ld:Device:{device}").into())).to_vec(),
+            )))
+        };
+        let resolved = ResolvedAttribute::Instances(vec![
+            ResolvedInstance::new(InstanceIndex::from(0), objects(["E1", "E2"])),
+            ResolvedInstance::new(InstanceIndex::from(0), objects(["G1", "G2"])),
+        ]);
+        let datasets = MetadataStorage::per_item(vec![dataset_entry("urn:ngsi-ld:Dataset:ecmwf"), dataset_entry("urn:ngsi-ld:Dataset:gfs")]);
+
+        let result = dataset_relationship("calibratedBy", resolved, datasets, &QualifierLosses::new());
+
+        let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name("calibratedBy")) else {
+            panic!("expected a multi-instance list relationship");
+        };
+        let lists: Vec<(Vec<NgsiLdUri>, Option<&str>)> = instances
+            .iter()
+            .map(|attr| {
+                let NgsiLdAttribute::ListRelationship(list) = attr else {
+                    panic!("expected a list relationship instance, got {attr:?}");
+                };
+                assert_eq!(list.object_type, Some(EntityTypes::from(name("Device"))));
+                (list.object_list.clone(), list.dataset_id.as_ref().map(DatasetId::as_str))
+            })
+            .collect();
+        assert_eq!(
+            lists,
+            [
+                (
+                    vec![urn("urn:ngsi-ld:Device:E1"), urn("urn:ngsi-ld:Device:E2")],
+                    Some("urn:ngsi-ld:Dataset:ecmwf")
+                ),
+                (
+                    vec![urn("urn:ngsi-ld:Device:G1"), urn("urn:ngsi-ld:Device:G2")],
+                    Some("urn:ngsi-ld:Dataset:gfs")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relationship_keyed_by_dataset_id_whose_instances_name_one_dataset_keeps_the_first() {
+        let resolved = ResolvedAttribute::Instances(vec![
+            ResolvedInstance::new(InstanceIndex::from(0), Some(device_content("E"))),
+            ResolvedInstance::new(InstanceIndex::from(0), Some(device_content("G"))),
+        ]);
+        let datasets = MetadataStorage::per_item(vec![dataset_entry("urn:ngsi-ld:Dataset:gfs"), dataset_entry("urn:ngsi-ld:Dataset:gfs")]);
+
+        let result = dataset_relationship("measuredBy", resolved, datasets, &QualifierLosses::new());
+
+        let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name("measuredBy")) else {
+            panic!("expected a multi-instance relationship");
+        };
+        assert_eq!(relationship_dataset_ids(instances), vec![Some("urn:ngsi-ld:Dataset:gfs")]);
+    }
+
+    #[test]
+    fn a_relationship_instance_keyed_by_dataset_id_whose_dataset_id_is_no_uri_is_dropped_and_recorded_as_a_property_s_is() {
+        let resolved = ResolvedAttribute::Instances(vec![
+            ResolvedInstance::new(InstanceIndex::from(0), Some(device_content("E"))),
+            ResolvedInstance::new(InstanceIndex::from(0), Some(device_content("G"))),
+        ]);
+        let datasets = MetadataStorage::per_item(vec![dataset_entry("urn:ngsi-ld:Dataset:ecmwf"), dataset_entry("gfs model")]);
+        let losses = QualifierLosses::new();
+
+        let result = dataset_relationship("measuredBy", resolved, datasets, &losses);
+
+        let Some(NgsiLdAttributeWrapper::Multi(instances)) = result.attributes.get(&name("measuredBy")) else {
+            panic!("expected a multi-instance relationship");
+        };
+        assert_eq!(relationship_dataset_ids(instances), vec![Some("urn:ngsi-ld:Dataset:ecmwf")]);
+        assert_eq!(unusable_dataset_ids(losses), [dataset_id_loss("measuredBy", "gfs model", 1)]);
+    }
+
+    #[test]
+    fn a_single_relationship_keyed_by_dataset_id_whose_dataset_id_is_no_uri_is_dropped_and_recorded() {
+        let resolved = ResolvedAttribute::Single(device_content("G"));
+        let losses = QualifierLosses::new();
+
+        let result = dataset_relationship("calibratedBy", resolved, MetadataStorage::shared(dataset_entry("gfs model")), &losses);
+
+        assert_eq!(result.attributes.get(&name("calibratedBy")), None);
+        assert_eq!(unusable_dataset_ids(losses), [dataset_id_loss("calibratedBy", "gfs model", 1)]);
     }
 }

@@ -33,6 +33,7 @@ tracing = "0.1.44"
 
 [dev-dependencies]
 cassiopeia-mapping-v4.workspace = true
+cassiopeia-mapping-v5.workspace = true
 pretty_assertions = "1.4.1"
 
 [lints]

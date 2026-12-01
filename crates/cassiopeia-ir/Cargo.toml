@@ -31,6 +31,7 @@ vec1 = { version = "1.12.1", features = ["serde", "smallvec-v1"] }
 [dev-dependencies]
 cassiopeia-geometry.workspace = true
 cassiopeia-mapping-v4.workspace = true
+cassiopeia-mapping-v5.workspace = true
 langtag = "1.1.0"
 mediatype = "0.23.0"
 pretty_assertions = "1.4.1"

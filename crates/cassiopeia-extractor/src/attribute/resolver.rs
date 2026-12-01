@@ -2,11 +2,12 @@ use crate::attribute::{
     declaration_output::DeclarationOutput,
     declared_value::DeclaredValue,
     metadata::MetadataExtractor,
+    relationship_content::relationship_content,
     resolution_context::ResolutionContext,
     resolution_error::{ResolutionError, Result},
     value_resolution::{convert_declared, read_declared},
 };
-use cassiopeia_ir::{attribute_content::AttributeContent, resolved_attribute::ResolvedAttribute};
+use cassiopeia_ir::{attribute_content::AttributeContent, instance_index::InstanceIndex, resolved_attribute::ResolvedAttribute};
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
 
@@ -25,16 +26,20 @@ enum MetadataSite<'d> {
 ///
 /// Only a top-level attribute can declare instances (ETSI GS CIM 009 v1.9.1 clause 4.5.5). A
 /// relationship's objects, of every instance, were minted by the expander and travel on the
-/// entity, so it resolves to its metadata alone.
+/// entity, so it resolves to its metadata alone, unless a declaration of it is keyed by the
+/// `datasetId` each record renders: it gives one instance per dataset its records named, which
+/// resolves as a Property-family instance does, to the objects the record gave that instance.
 pub(crate) fn resolve(ctx: &mut ResolutionContext, attr_name: &NameBuf, instances: &AttributeInstances<Compiled>) -> Result<Option<ResolvedAttribute>> {
     match instances {
         AttributeInstances::Single(declaration) => resolve_declaration(ctx, attr_name, declaration, MetadataSite::TopLevel(instances)),
         AttributeInstances::Multiple(declarations) => match declarations.first() {
-            AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) => {
+            AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) if !instances.is_keyed_by_dataset_id() => {
                 resolve_relationship(ctx, attr_name, MetadataSite::TopLevel(instances))?;
                 Ok(None)
             }
-            AttributeDeclaration::Property(_)
+            AttributeDeclaration::Relationship(_)
+            | AttributeDeclaration::ListRelationship(_)
+            | AttributeDeclaration::Property(_)
             | AttributeDeclaration::GeoProperty(_)
             | AttributeDeclaration::LanguageProperty(_)
             | AttributeDeclaration::VocabProperty(_)
@@ -64,8 +69,7 @@ fn resolve_declaration<O: DeclarationOutput>(
         return Err(ResolutionError::RecursionLimitExceeded { depth: ctx.depth });
     }
     let Some(declared) = DeclaredValue::of_declaration(declaration) else {
-        resolve_relationship(ctx, attr_name, site)?;
-        return Ok(None);
+        return resolve_declared_relationship(ctx, attr_name, declaration, site);
     };
     let read = read_declared(ctx, attr_name, declared)?;
     record_metadata(ctx, attr_name, site)?;
@@ -75,10 +79,12 @@ fn resolve_declaration<O: DeclarationOutput>(
 /// Resolves a top-level attribute declaring instances into one entry per declared instance, or
 /// `None` when no instance resolved.
 ///
-/// Each instance's value is read and converted through its own declaration. An instance that
-/// resolved to nothing keeps its entry, carrying no content, so the entry at index `i` stays aligned
-/// with the per-item metadata recorded for instance `i` (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An
-/// instance the context does not select is not read at all and carries no content either.
+/// Each instance's value is read and converted through its own declaration, and the objects of a
+/// relationship instance are read as its content when a declaration of the attribute is keyed by
+/// the `datasetId` each record renders (see [`relationship_content`]). An instance that resolved to
+/// nothing keeps its entry, carrying no content, so the entry at index `i` stays aligned with the
+/// per-item metadata recorded for instance `i` (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An instance
+/// the context does not select is not read at all and carries no content either.
 fn resolve_instances(
     ctx: &mut ResolutionContext,
     attr_name: &NameBuf,
@@ -92,6 +98,7 @@ fn resolve_instances(
                 let read = read_declared(ctx, attr_name, declared)?;
                 convert_declared::<AttributeContent>(ctx, attr_name, read)
             }
+            None if ctx.instances.selects(index) => relationship_content(ctx, attr_name, Some(InstanceIndex::from(index)), declaration),
             Some(_) | None => None,
         };
         contents.push(content);
@@ -104,6 +111,29 @@ fn resolve_instances(
     }
 
     Ok(Some(ResolvedAttribute::per_declaration(contents)))
+}
+
+/// Resolves a relationship declaration of the attribute `attr_name`, which holds no value to read.
+///
+/// A declaration keyed by the `datasetId` each record renders gives the instance its record names,
+/// whose content is the objects the record gave it (see [`relationship_content`]), and records the
+/// metadata of the instance only when it has some. Any other relationship's objects travel on the
+/// entity, so it resolves to its metadata alone (see [`resolve_relationship`]).
+fn resolve_declared_relationship<O: DeclarationOutput>(
+    ctx: &mut ResolutionContext,
+    attr_name: &NameBuf,
+    declaration: &AttributeDeclaration<Compiled>,
+    site: MetadataSite<'_>,
+) -> Result<Option<O>> {
+    if matches!(site, MetadataSite::TopLevel(_)) && declaration.is_keyed_by_dataset_id() {
+        let Some(content) = relationship_content(ctx, attr_name, None, declaration) else {
+            return Ok(None);
+        };
+        record_metadata(ctx, attr_name, site)?;
+        return Ok(Some(O::single(content.into())));
+    }
+    resolve_relationship(ctx, attr_name, site)?;
+    Ok(None)
 }
 
 /// Resolves a relationship attribute.

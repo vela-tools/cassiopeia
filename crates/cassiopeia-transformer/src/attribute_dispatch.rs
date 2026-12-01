@@ -6,6 +6,7 @@ use crate::{
     property_instances::build_multi_instance_attribute,
     qualifier_cache::QualifierCache,
     relationship_assembly::{
+        build_keyed_relationship,
         build_list_relationship_attribute,
         build_multi_instance_list_relationship,
         build_multi_instance_relationship,
@@ -26,7 +27,9 @@ use vec1::Vec1;
 /// Builds one NGSI-LD attribute from its mapping declaration and the entity's resolved data.
 ///
 /// A property draws its value from the value map, a relationship its objects from the relationship
-/// map; consuming them here (`swap_remove`) leaves any value with no declaration behind. An
+/// map, unless a declaration of it is keyed by the `datasetId` each record renders, when they are
+/// the content of its instances and come from the value map too; consuming them here
+/// (`swap_remove`) leaves any value with no declaration behind. An
 /// attribute whose value or objects are absent, or whose `datasetId` is no URI, yields no attribute.
 pub(crate) fn build_attribute(
     name: &NameBuf,
@@ -45,8 +48,9 @@ pub(crate) fn build_attribute(
     // Multi-attribute instances (ETSI GS CIM 009 v1.9.1 clause 4.5.5) are valid on every reified
     // attribute kind, and every instance shares its type with the first; each family reads its
     // instances from the store populated for it: values for a Property, per-instance objects for a
-    // Relationship or a `ListRelationship`. A Property-family declaration keyed by the `datasetId`
-    // each record renders gives several instances once its records named several datasets.
+    // Relationship or a `ListRelationship`. A declaration keyed by the `datasetId` each record
+    // renders gives several instances once its records named several datasets, a relationship's
+    // objects being the content of each, so it reads them from the values as a Property does.
     let declaration = match instances {
         AttributeInstances::Single(_) if matches!(values.get(name.as_str()), Some(ResolvedAttribute::Instances(_))) => {
             return build_multi_instance_attribute(name, instances, values, metadata, cache, losses);
@@ -54,16 +58,20 @@ pub(crate) fn build_attribute(
         AttributeInstances::Single(declaration) => declaration.as_ref(),
         AttributeInstances::Multiple(declarations) => {
             return match declarations.first() {
-                AttributeDeclaration::Property(_)
+                AttributeDeclaration::Relationship(_) if !instances.is_keyed_by_dataset_id() => {
+                    build_multi_instance_relationship(name, declarations, instance_relationships, metadata, cache, losses)
+                }
+                AttributeDeclaration::ListRelationship(_) if !instances.is_keyed_by_dataset_id() => {
+                    build_multi_instance_list_relationship(name, declarations, instance_relationships, metadata, cache, losses)
+                }
+                AttributeDeclaration::Relationship(_)
+                | AttributeDeclaration::ListRelationship(_)
+                | AttributeDeclaration::Property(_)
                 | AttributeDeclaration::GeoProperty(_)
                 | AttributeDeclaration::LanguageProperty(_)
                 | AttributeDeclaration::VocabProperty(_)
                 | AttributeDeclaration::ListProperty(_)
                 | AttributeDeclaration::JsonProperty(_) => build_multi_instance_attribute(name, instances, values, metadata, cache, losses),
-                AttributeDeclaration::Relationship(_) => build_multi_instance_relationship(name, declarations, instance_relationships, metadata, cache, losses),
-                AttributeDeclaration::ListRelationship(_) => {
-                    build_multi_instance_list_relationship(name, declarations, instance_relationships, metadata, cache, losses)
-                }
             };
         }
     };
@@ -97,6 +105,9 @@ pub(crate) fn build_attribute(
                 language_map,
                 property_metadata(name, declaration, metadata, cache, losses)?,
             ))
+        }
+        AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) if declaration.is_keyed_by_dataset_id() => {
+            build_keyed_relationship(name, declaration, values, metadata, cache, losses)
         }
         AttributeDeclaration::Relationship(relationship) => build_single_relationship(name, relationship, relationships, metadata, cache, losses),
         AttributeDeclaration::ListRelationship(list) => {

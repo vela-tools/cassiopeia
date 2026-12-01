@@ -93,11 +93,11 @@ const MEASURED_FORECAST: &str = r#"{
 }"#;
 
 /// Every order three records can be listed in, each record named by its index.
-const EVERY_ORDER_OF_THREE: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+pub(crate) const EVERY_ORDER_OF_THREE: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
 /// What `mapping` writes on `store` for `records`, listed in `order`, with `output_extra` spliced
 /// into the output.
-fn run(store: StoreKind, mapping: &'static str, records: &[Value], order: &[usize], output_extra: &str) -> RunOutcome {
+pub(crate) fn run(store: StoreKind, mapping: &'static str, records: &[Value], order: &[usize], output_extra: &str) -> RunOutcome {
     let listed = order.iter().map(|index| records[*index].clone()).collect();
     run_end_to_end(
         store,
