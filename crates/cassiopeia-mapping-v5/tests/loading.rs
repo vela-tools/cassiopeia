@@ -641,6 +641,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_name_a_list_comprehension_or_a_loop_binds_is_the_template_s_own_and_reads_no_namespace() {
+        for template in [
+            "{{ [ h.x for h in rows ] }}",
+            "{{ [ item.x for item in rows ] }}",
+            "{% for item in this.rows %}{{ item.x }}{% endfor %}",
+        ] {
+            assert!(loaded(&entity(&format!(r#"p: {{ value: "{template}" }}"#))).is_ok(), "{template}");
+        }
+        assert!(loaded(&linked(r#"each: "{{ [ ids.x for ids in rows ] }}", id: "urn:ngsi-ld:A:{{ item }}""#)).is_ok());
+    }
+
+    #[test]
+    fn item_read_outside_each_is_refused_beside_a_template_that_binds_item_in_a_list_comprehension() {
+        let (path, reason) = refusal(&entity(r#"q: { value: "{{ [ item.x for item in rows ] }}" }, p: { value: "{{ item.x }}" }"#));
+
+        assert_eq!(path, "`s.p.value`");
+        assert_eq!(
+            reason.to_string(),
+            "reads `item`, which only the templates of an entity template with `each` and the `object` of an `objectList` element with `each` read; read a field of that name as `this['item']`"
+        );
+    }
+
     /// A document of two entity templates, `a` declaring `a_members` beside its `id` and `type`,
     /// and `b`, the one `a` may link to.
     fn linked(a_members: &str) -> String {

@@ -119,6 +119,8 @@ mod tests {
         assert_eq!(namespace_reads("{{ this['ids'] }}", Ids), []);
         assert_eq!(namespace_reads("{% for ids in rows %}{{ ids.owner }}{% endfor %}", Ids), []);
         assert_eq!(namespace_reads("{% for item in rows %}{{ item.code }}{% endfor %}", Item), []);
+        assert_eq!(namespace_reads("{{ [ ids.x for ids in rows ] }}", Ids), []);
+        assert_eq!(namespace_reads("{{ [ item.x for item in rows ] }}", Item), []);
         assert_eq!(namespace_reads("urn:ngsi-ld:ids.owner", Ids), []);
         assert_eq!(namespace_reads("{{ code }}", Ids), []);
     }

@@ -327,6 +327,7 @@ mod tests {
         assert_eq!(reads("{{ ids.x }}"), "{{ this['ids'].x }}");
         assert_eq!(reads("{{ this.ids }}"), "{{ this.ids }}");
         assert_eq!(reads("{% for ids in l %}{{ ids }}{% endfor %}"), "{% for ids in l %}{{ ids }}{% endfor %}");
+        assert_eq!(reads("{{ [ item.x for item in l ] }}"), "{{ [ item.x for item in l ] }}");
         assert_eq!(reads("{{ item | upper }}"), "{{ this['item'] | upper }}");
     }
 

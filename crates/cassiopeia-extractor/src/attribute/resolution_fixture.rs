@@ -2,11 +2,15 @@
 //! which the tests of attribute resolution share.
 
 use crate::{
-    attribute::{declared_value::DeclaredValue, resolution_context::ResolutionContext},
+    attribute::{
+        declared_value::DeclaredValue,
+        resolution_context::ResolutionContext,
+        value_resolution::{convert_declared, read_declared},
+    },
     dropped_attributes::DroppedAttributes,
 };
 use cassiopeia_batch_sink::batch_sink::BatchSink;
-use cassiopeia_ir::entity_relationships::EntityRelationships;
+use cassiopeia_ir::{attribute_content::AttributeContent, entity_relationships::EntityRelationships};
 use cassiopeia_mapping::{
     compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping},
     document::{attribute_declaration::AttributeDeclaration, template_form::Compiled, value_declaration::ValueDeclaration},
@@ -22,6 +26,23 @@ use std::{path::Path, sync::Arc};
 /// The attribute or sub-attribute name `value`.
 pub(crate) fn name(value: &str) -> NameBuf {
     NameBuf::new(value).unwrap()
+}
+
+/// The value, as JSON, of the format v5 `Property` declared as `{ value: "<template>" }` over
+/// `record`, or `None` when it holds none, checked to have dropped no null and refused no value.
+pub(crate) fn v5_property_value(template: &str, record: JsonValue) -> Option<JsonValue> {
+    let resolution = Resolution::v5(&format!(r#"{{ value: "{template}" }}"#), record);
+    let read = read_declared(&resolution.context(), &name("value"), resolution.declared()).unwrap();
+    let content = convert_declared::<AttributeContent>(&resolution.context(), &name("value"), read);
+
+    assert!(resolution.dropped.nulls.is_empty(), "{template}");
+    assert!(resolution.dropped.unusable_values.is_empty(), "{template}");
+    content.map(|content| match content {
+        AttributeContent::Value(value) => serde_json::to_value(value).unwrap(),
+        other @ (AttributeContent::Json(_) | AttributeContent::Vocab(_) | AttributeContent::Language(_)) => {
+            panic!("expected the value of a Property, got {other:?}")
+        }
+    })
 }
 
 /// One attribute named `value`, compiled, with the record it is read from and the sinks its losses
