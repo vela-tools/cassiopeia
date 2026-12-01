@@ -46,6 +46,7 @@ vec1 = "1.12.1"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
+temp-dir = "0.2.0"
 
 [lints]
 workspace = true

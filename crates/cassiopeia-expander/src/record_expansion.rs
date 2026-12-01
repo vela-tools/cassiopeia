@@ -70,6 +70,8 @@ enum Outcome<'m, H> {
     Failed(ExpanderError),
     /// A template a mapping format v4 synthetic entity is rendered from failed: a lost link of the
     /// declaring entity when that entity is written, and a failure of its own otherwise.
+    ///
+    /// Exists for mapping format v4 only, and is removed with it.
     Declared {
         /// The declaring relationship.
         relationship: &'m NameBuf,
@@ -116,12 +118,13 @@ impl RecordExpansion<'_> {
     /// produces are known before any other template reads them as `ids`; then each entity's scope and
     /// `expiresAt` are resolved against them, and its relationship objects after that. A mapping
     /// format v4 template reads no `ids` but in its relationship objects, so its scope and
-    /// `expiresAt` are resolved before the identifiers are gathered. The identifiers a mapping format
-    /// v5 scope and `expiresAt` read are gathered before any of them is resolved, so they include an
-    /// entity whose own scope or `expiresAt` later fails. Once every one is resolved, the identifiers
-    /// are gathered again from the entities that can be written, and those are what the relationship
-    /// objects and the record bindings of every entity read, so that no entity links to one that is
-    /// not written, as format v4 never does. A failure costs only the entity it belongs to.
+    /// `expiresAt` are resolved before the identifiers are gathered. The scopes and `expiresAt` of
+    /// mapping format v5 are resolved until they read only the identifiers of entities that can be
+    /// written (see [`resolve_heads`](Self::resolve_heads)), and those identifiers are what the
+    /// relationship objects and the record bindings of every entity read, so that no entity reads
+    /// or links to one that is not written, as format v4 never links to one. A failure costs only
+    /// the entity it belongs to, and an unreadable `expiresAt` is recorded once its entity's head is
+    /// final.
     ///
     /// Every entity read from the record holds one record, however many entities it gives: the
     /// record itself, shared, or, for the entities of an `each`, one record cut to what their
@@ -135,32 +138,19 @@ impl RecordExpansion<'_> {
             .flat_map(|template| self.identify(template, input))
             .map(|outcome| match outcome {
                 Outcome::Entity(entity, None) if !reads_entities(entity.template) => {
-                    let head = entity_head(self.resolver, entity.template, &entity.id, entity.input(input), self.losses);
+                    let head = entity_head(self.resolver, entity.template, entity.input(input));
                     Outcome::Entity(entity, Some(head))
                 }
                 other @ (Outcome::Entity(..) | Outcome::Failed(_) | Outcome::Declared { .. }) => other,
             })
             .collect();
-        let head_ids = produced_ids(identified.iter().filter_map(|outcome| match outcome {
-            Outcome::Entity(entity, None | Some(Ok(_))) => Some(entity),
-            Outcome::Entity(_, Some(Err(_))) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
-        }));
-        let outcomes: Vec<Outcome<'_, Head>> = identified
-            .into_iter()
-            .map(|outcome| match outcome {
-                Outcome::Entity(entity, Some(head)) => Outcome::Entity(entity, head),
-                Outcome::Entity(entity, None) => {
-                    let head = entity_head(self.resolver, entity.template, &entity.id, entity.input(input).with_ids(&head_ids), self.losses);
-                    Outcome::Entity(entity, head)
-                }
-                Outcome::Failed(error) => Outcome::Failed(error),
-                Outcome::Declared { relationship, entity, error } => Outcome::Declared { relationship, entity, error },
-            })
-            .collect();
-        let ids = produced_ids(outcomes.iter().filter_map(|outcome| match outcome {
-            Outcome::Entity(entity, Ok(_)) => Some(entity),
-            Outcome::Entity(_, Err(_)) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
-        }));
+        let outcomes = self.resolve_heads(identified, input);
+        for outcome in &outcomes {
+            if let Outcome::Entity(entity, Ok(head)) = outcome {
+                head.expiry.record(entity.template, &entity.id, &self.losses.expiries);
+            }
+        }
+        let ids = written_ids(&outcomes);
         let holders = declaring_holders(&outcomes);
         // The entities of an `each` keep the record cut to what their template's own templates read,
         // cut once per template and shared by all of them, so a store that keeps the record of every
@@ -195,7 +185,7 @@ impl RecordExpansion<'_> {
                     .target_id(written.id)
                     .position(self.position.nth_fragment(ordinal))
                     .scope(written.head.scope)
-                    .expires_at(written.head.expires_at)
+                    .expires_at(written.head.expiry.instant())
                     .objects(written.objects)
                     // Every fragment of the lane shares one map, so the clone only bumps its reference count.
                     .variables(self.variables.clone())
@@ -204,6 +194,49 @@ impl RecordExpansion<'_> {
                 Ok(Mapped::new(fragment, Arc::clone(written.template)))
             })
             .collect()
+    }
+
+    /// Resolves the head of every entity in `identified` whose template reads `ids`, against the
+    /// identifiers of the entities that can be written.
+    ///
+    /// The first pass reads the identifiers of every entity whose head is not known to have failed.
+    /// A head that fails leaves its entity out, so the heads that resolved are resolved again
+    /// without it, until a pass leaves no further entity out: no scope or `expiresAt` then reads the
+    /// identifier of an entity that is not written. An entity left out stays out, even when a later
+    /// pass would resolve its head, since the heads of that pass read no identifier of it; so each
+    /// further pass leaves out at least one more entity, and the passes end.
+    fn resolve_heads<'m>(&self, identified: Vec<Outcome<'m, Option<Head>>>, input: TemplateInput<'_>) -> Vec<Outcome<'m, Head>> {
+        let ids = produced_ids(identified.iter().filter_map(|outcome| match outcome {
+            Outcome::Entity(entity, None | Some(Ok(_))) => Some(entity),
+            Outcome::Entity(_, Some(Err(_))) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
+        }));
+        let mut left_out = false;
+        let mut outcomes: Vec<Outcome<'m, Head>> = identified
+            .into_iter()
+            .map(|outcome| match outcome {
+                Outcome::Entity(entity, Some(head)) => Outcome::Entity(entity, head),
+                Outcome::Entity(entity, None) => {
+                    let head = entity_head(self.resolver, entity.template, entity.input(input).with_ids(&ids));
+                    left_out |= head.is_err();
+                    Outcome::Entity(entity, head)
+                }
+                Outcome::Failed(error) => Outcome::Failed(error),
+                Outcome::Declared { relationship, entity, error } => Outcome::Declared { relationship, entity, error },
+            })
+            .collect();
+        while left_out {
+            let ids = written_ids(&outcomes);
+            left_out = false;
+            for outcome in &mut outcomes {
+                if let Outcome::Entity(entity, head @ Ok(_)) = outcome
+                    && reads_entities(entity.template)
+                {
+                    *head = entity_head(self.resolver, entity.template, entity.input(input).with_ids(&ids));
+                    left_out |= head.is_err();
+                }
+            }
+        }
+        outcomes
     }
 
     /// The entities `template` identifies for the record `input` reads.
@@ -363,6 +396,14 @@ fn produced_ids<'a, 'm: 'a>(entities: impl Iterator<Item = &'a Identified<'m>>) 
         }
     }
     EntityIds::new(produced)
+}
+
+/// The identifiers of the entities in `outcomes` that can be written, those whose head resolved.
+fn written_ids(outcomes: &[Outcome<'_, Head>]) -> EntityIds {
+    produced_ids(outcomes.iter().filter_map(|outcome| match outcome {
+        Outcome::Entity(entity, Ok(_)) => Some(entity),
+        Outcome::Entity(_, Err(_)) | Outcome::Failed(_) | Outcome::Declared { .. } => None,
+    }))
 }
 
 /// The identifier of each written entity whose template a failed mapping format v4 synthetic

@@ -1,10 +1,13 @@
-use crate::{error::ExpanderError, expansion_losses::ExpansionLosses, expiry_resolution::resolve_expiry, scope_resolution::resolve_scope};
+use crate::{
+    error::ExpanderError,
+    expiry_resolution::{ResolvedExpiry, resolve_expiry},
+    scope_resolution::resolve_scope,
+};
 use cassiopeia_mapping::{
     compiled::compiled_entity_template::CompiledEntityTemplate,
     template::{resolver::TemplateResolver, template_input::TemplateInput},
 };
-use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
-use chrono::{DateTime, Utc};
+use cassiopeia_ngsi_ld::entity::scope::NgsiLdScope;
 
 /// What one entity of a record is written under beside its id: the scope and `expiresAt` the record
 /// resolves for it. An entity whose head fails to resolve is not written.
@@ -12,25 +15,23 @@ use chrono::{DateTime, Utc};
 pub(crate) struct EntityHead {
     /// The entity's scope, or `None` when no scope resolves for the record.
     pub(crate) scope: Option<NgsiLdScope>,
-    /// The entity's `expiresAt`, or `None` when the record declares none or it reads as no instant.
-    pub(crate) expires_at: Option<DateTime<Utc>>,
+    /// The entity's `expiresAt` as the record resolves it, whose loss, when it reads as no instant,
+    /// is recorded once the entity is known to be written.
+    pub(crate) expiry: ResolvedExpiry,
 }
 
-/// What the entity `template` produces as `id` is written under for the record `input` reads, or
-/// why it cannot be written: a scope, then an `expiresAt`, that fails to resolve.
+/// What the entity `template` produces is written under for the record `input` reads, or why it
+/// cannot be written: a scope, then an `expiresAt`, that fails to resolve.
+///
+/// Resolving a head records nothing, so a head resolved again against other identifiers costs no
+/// second report.
 ///
 /// # Errors
 /// Returns [`ExpanderError::Scope`] or [`ExpanderError::Expiry`].
-pub(crate) fn entity_head(
-    resolver: &TemplateResolver,
-    template: &CompiledEntityTemplate,
-    id: &NgsiLdUri,
-    input: TemplateInput<'_>,
-    losses: &ExpansionLosses,
-) -> Result<EntityHead, ExpanderError> {
+pub(crate) fn entity_head(resolver: &TemplateResolver, template: &CompiledEntityTemplate, input: TemplateInput<'_>) -> Result<EntityHead, ExpanderError> {
     let scope = resolve_scope(resolver, template.scope().as_ref(), input)?;
-    let expires_at = resolve_expiry(resolver, template, id, input, &losses.expiries)?;
-    Ok(EntityHead { scope, expires_at })
+    let expiry = resolve_expiry(resolver, template, input)?;
+    Ok(EntityHead { scope, expiry })
 }
 
 #[cfg(test)]
@@ -39,11 +40,9 @@ mod tests {
         entity_head::{EntityHead, entity_head},
         error::ExpanderError,
         expander_fixture::compiled_with_resolver,
-        expansion_losses::ExpansionLosses,
+        expiry_resolution::ResolvedExpiry,
     };
-    use cassiopeia_batch_sink::batch_sink::BatchSink;
     use cassiopeia_mapping::template::{run_variables::RunVariables, template_input::TemplateInput};
-    use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -62,93 +61,68 @@ mod tests {
         )
     }
 
-    /// The id every test entity is written under.
-    fn sensor_id() -> NgsiLdUri {
-        "urn:ngsi-ld:Sensor:S-1".parse().unwrap()
-    }
-
-    /// What the entity of the mapping format v4 `document` is written under for one record, with
-    /// the losses recorded meeting it.
-    fn head_of(document: &str, data: &Value) -> (Result<EntityHead, ExpanderError>, ExpansionLosses) {
+    /// What the entity of the mapping format v4 `document` is written under for one record.
+    fn head_of(document: &str, data: &Value) -> Result<EntityHead, ExpanderError> {
         let (mapping, resolver) = compiled_with_resolver(document);
-        let losses = ExpansionLosses::new();
 
-        let head = entity_head(
-            &resolver,
-            &mapping.entities()[0],
-            &sensor_id(),
-            TemplateInput::new(data, &RunVariables::none()),
-            &losses,
-        );
-        (head, losses)
+        entity_head(&resolver, &mapping.entities()[0], TemplateInput::new(data, &RunVariables::none()))
     }
 
     #[test]
     fn the_head_holds_the_scope_and_expires_at_the_record_resolves() {
-        let (head, losses) = head_of(
+        let head = head_of(
             &sensor(r#"scope: "/{{ country }}", expiresAt: "{{ until }}","#),
             &json!({"id": 1, "country": "Slovenia", "until": "2026-10-25T13:00:00Z"}),
-        );
+        )
+        .unwrap();
 
-        let head = head.unwrap();
         assert_eq!(serde_json::to_value(head.scope.unwrap()).unwrap(), json!("/Slovenia"));
-        assert_eq!(head.expires_at, Some(Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap()));
-        assert!(losses.expiries.is_empty());
+        assert_eq!(head.expiry, ResolvedExpiry::Instant(Utc.with_ymd_and_hms(2026, 10, 25, 13, 0, 0).unwrap()));
     }
 
     #[test]
     fn a_mapping_declaring_neither_gives_a_head_with_neither() {
-        let (head, losses) = head_of(&sensor(""), &json!({"id": 1}));
+        let head = head_of(&sensor(""), &json!({"id": 1})).unwrap();
 
-        let head = head.unwrap();
         assert!(head.scope.is_none());
-        assert_eq!(head.expires_at, None);
-        assert!(losses.expiries.is_empty());
+        assert_eq!(head.expiry, ResolvedExpiry::Absent);
     }
 
     #[test]
     fn a_scope_and_an_expires_at_over_fields_the_record_lacks_give_a_head_with_neither() {
-        let (head, losses) = head_of(&sensor(r#"scope: "/{{ country }}", expiresAt: "{{ until }}","#), &json!({"id": 1}));
+        let head = head_of(&sensor(r#"scope: "/{{ country }}", expiresAt: "{{ until }}","#), &json!({"id": 1})).unwrap();
 
-        let head = head.unwrap();
         assert!(head.scope.is_none());
-        assert_eq!(head.expires_at, None);
-        assert!(losses.expiries.is_empty());
+        assert_eq!(head.expiry, ResolvedExpiry::Absent);
     }
 
     #[test]
     fn a_scope_error_is_returned_before_an_expiry_error() {
-        let (head, losses) = head_of(
+        let head = head_of(
             &sensor(r#"scope: "{{ flag }}", expiresAt: "{{ until + 1 }}","#),
             &json!({"id": 1, "flag": true}),
         );
 
         assert!(matches!(head, Err(ExpanderError::Scope(_))), "{head:?}");
-        assert!(losses.expiries.is_empty());
     }
 
     #[test]
     fn an_expiry_template_that_fails_to_render_is_an_expiry_error_beside_a_scope_that_resolved() {
-        let (head, losses) = head_of(&sensor(r#"scope: "/Slovenia", expiresAt: "{{ until + 1 }}","#), &json!({"id": 1}));
+        let head = head_of(&sensor(r#"scope: "/Slovenia", expiresAt: "{{ until + 1 }}","#), &json!({"id": 1}));
 
         assert!(matches!(head, Err(ExpanderError::Expiry(_))), "{head:?}");
-        assert!(losses.expiries.is_empty());
     }
 
     #[test]
-    fn an_unreadable_expiry_is_recorded_in_the_losses_and_leaves_the_head_without_one() {
-        let (head, losses) = head_of(
+    fn an_unreadable_expiry_leaves_the_head_without_an_instant_and_keeps_its_text_for_the_report() {
+        let head = head_of(
             &sensor(r#"scope: "/Slovenia", expiresAt: "{{ until }}","#),
             &json!({"id": 1, "until": "the day after tomorrow"}),
-        );
+        )
+        .unwrap();
 
-        let head = head.unwrap();
         assert_eq!(serde_json::to_value(head.scope.unwrap()).unwrap(), json!("/Slovenia"));
-        assert_eq!(head.expires_at, None);
-        let entries = BatchSink::from(losses.expiries).into_entries().collect::<Vec<_>>();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.to_string(), "Sensor");
-        assert_eq!(entries[0].1.exemplar, sensor_id());
-        assert_eq!(entries[0].1.unreadable.example.as_ref(), "the day after tomorrow");
+        assert_eq!(head.expiry, ResolvedExpiry::Unreadable("the day after tomorrow".into()));
+        assert_eq!(head.expiry.instant(), None);
     }
 }
