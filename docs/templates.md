@@ -54,7 +54,7 @@ A bare name reads a field of the record, so `{{ name }}` is `{{ this.name }}`. A
 | `let`, `request` | Reserved: a template that reads one does not load. | Fields. |
 | `context` | A field. | The whole record, where it is the whole `source`. |
 
-A field whose name is a namespace is read through `this`, as `{{ this['ids'] }}`, `{{ this['item'] }}`, or `{{ this['vars'] }}`. The error that refuses a reserved name says so. A name the template binds itself, as the loop variable of `{% for item in this.rows %}` or the variable of `{% set ids = code | upper %}`, is the template's own variable wherever the template reads it, so it reads no namespace and is never refused.
+A field whose name is a namespace is read through `this`, as `{{ this['ids'] }}`, `{{ this['item'] }}`, or `{{ this['vars'] }}`. The error that refuses a reserved name says so. A name the template binds itself, as the loop variable of `{% for item in this.rows %}`, the variable of a list comprehension, as `item` in `{{ [ item.x for item in rows ] }}`, or the variable of `{% set ids = code | upper %}`, is the template's own variable wherever the template reads it. It reads no namespace and no field of the record, and is never refused, so `{{ [ item.x for item in rows ] }}` loads outside `each` and gives the `x` of every row, even over a record with a field called `item`.
 
 ## Control flow
 
