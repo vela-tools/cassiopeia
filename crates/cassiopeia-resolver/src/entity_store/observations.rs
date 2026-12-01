@@ -143,7 +143,7 @@ mod tests {
         observed_template::ObservedTemplateIndex,
         rendered_observations::RenderedInstance,
     };
-    use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
+    use cassiopeia_ngsi_ld::{entity::dataset_reference::DatasetReference, value::time_reading::TimeReading};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -153,7 +153,7 @@ mod tests {
     }
 
     fn timestamp(text: &str) -> RecordTimestamp {
-        RecordTimestamp::read(json!(text))
+        RecordTimestamp::read(json!(text), TimeReading::default())
     }
 
     #[test]

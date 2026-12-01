@@ -13,6 +13,7 @@ cassiopeia-diagnostic.workspace = true
 cassiopeia-geometry.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-sensorthings.workspace = true
+cassiopeia-time-zone.workspace = true
 cassiopeia-unit-notation.workspace = true
 cassiopeia-uri-template.workspace = true
 cassiopeia-value-type-expansion.workspace = true

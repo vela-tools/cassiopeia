@@ -1,8 +1,8 @@
 use crate::template::{
     field_path::{IDS, ITEM},
     field_reference::FieldReference,
+    input_reading::VARIABLES,
     resolver::RECORD_VARIABLE,
-    run_variables::VARIABLES,
     template_namespaces::TemplateNamespaces,
 };
 use derive_more::Display;

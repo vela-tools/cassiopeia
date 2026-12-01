@@ -293,11 +293,34 @@ mod tests {
         );
         assert_eq!(findings(&exact), []);
 
-        let timed = migrated(&sensor(
-            r#"{ obj: { transformation: "object", mappings: { b: { source: "{{ y }}", transformation: "datetime" } } } }"#,
+        let listed = migrated(&sensor(
+            r#"{ obj: { transformation: "object", mappings: { b: { type: "ListProperty", source: "{{ y }}" } } } }"#,
         ));
-        assert_holds(&timed, r#"value: { b: "{{ y }}" },"#);
-        assert_eq!(findings(&timed), [found("changed", "`sensor.obj.value.b`")]);
+        assert_holds(&listed, r#"value: { b: "{{ y }}" },"#);
+        assert_eq!(findings(&listed), [found("changed", "`sensor.obj.value.b`")]);
+    }
+
+    #[test]
+    fn a_member_read_as_a_time_is_read_by_the_time_filter_of_its_reading() {
+        let timed = migrated(&sensor(
+            r#"{
+                obj: {
+                    transformation: "object",
+                    mappings: {
+                        at: { source: "{{ a }}", transformation: "datetime" },
+                        day: { source: "{{ d }}", transformation: "date" },
+                        clock: { source: "{{ c | trim }}", transformation: "time" },
+                        stamp: { source: "at {{ a }}", transformation: "datetime" },
+                    },
+                },
+            }"#,
+        ));
+
+        assert_holds(&timed, r#"at: "{{ a | as_datetime }}""#);
+        assert_holds(&timed, r#"day: "{{ d | as_date }}""#);
+        assert_holds(&timed, r#"clock: "{{ c | trim | as_time }}""#);
+        assert_holds(&timed, r#"stamp: "at {{ a }}""#);
+        assert_eq!(findings(&timed), [found("changed", "`sensor.obj.value.stamp`")]);
     }
 
     #[test]

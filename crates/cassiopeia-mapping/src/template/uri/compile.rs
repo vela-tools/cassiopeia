@@ -119,8 +119,8 @@ mod tests {
             CompiledTemplate,
             compile_error::TemplateCompileError,
             filter::direct_filter::DirectFilter,
+            input_reading::InputReading,
             registered_template::RegisteredTemplate,
-            run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_name::TemplateName,
@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(
             runner
                 .resolver()
-                .resolve_uri(&compiled, TemplateInput::new(&record, &RunVariables::none()))
+                .resolve_uri(&compiled, TemplateInput::new(&record, &InputReading::none()))
                 .unwrap(),
             Some(NgsiLdUri::parse("urn:ngsi-ld:T:x1".to_owned()).unwrap())
         );

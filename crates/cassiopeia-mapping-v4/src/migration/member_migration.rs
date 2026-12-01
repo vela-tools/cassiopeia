@@ -1,5 +1,5 @@
 //! The members of a structured value a lowered v4 document builds one by one, in mapping format v5:
-//! each member's template filtered by its reading.
+//! each member's template filtered by its reading, a time by the filter reading that time.
 
 use crate::migration::{
     entity_migration::EntityMigration,
@@ -24,7 +24,7 @@ use cassiopeia_mapping::{
     refusal::declaration_path::DeclarationPath,
     template::{
         TemplateSource,
-        filter::direct_filter::DirectFilter,
+        filter::{direct_filter::DirectFilter, time_filter::TimeFilter},
         source_rewrite::with_trailing_filter,
         template_namespaces::TemplateNamespaces,
         template_shape::TemplateShape,
@@ -46,6 +46,9 @@ const RELATIONSHIPS_ONLY_CAUSE: &str = "the nested `mappings` hold only relation
 enum MemberReading {
     /// By the filter that reads as its v4 reading.
     Filter(DirectFilter),
+    /// By the filter that reads the time its v4 `datetime`, `date`, or `time` reading reads, called
+    /// without arguments, so it reads every spelling the v4 reading reads.
+    Time(TimeFilter),
     /// As it is, as v4 read it.
     AsIs,
     /// By no filter: v5 reads it as it is, where v4 read it otherwise.
@@ -66,7 +69,8 @@ fn property_member_reading(reading: PropertyConversion, policy: GeometryPolicy) 
         PropertyConversion::One(ValueReading::Identifier(IdentifierReading::Urn)) => DirectFilter::AsUrn,
         PropertyConversion::One(ValueReading::Geometry(GeometryTarget::Preserve)) if policy == GeometryPolicy::default() => DirectFilter::AsGeometry,
         PropertyConversion::One(ValueReading::AsRead) => return MemberReading::AsIs,
-        PropertyConversion::One(ValueReading::Geometry(_) | ValueReading::Temporal(_)) => return MemberReading::Unwritable,
+        PropertyConversion::One(ValueReading::Temporal(kind)) => return MemberReading::Time(TimeFilter::reading(kind)),
+        PropertyConversion::One(ValueReading::Geometry(_)) => return MemberReading::Unwritable,
     };
     MemberReading::Filter(filter)
 }
@@ -179,6 +183,10 @@ impl EntityMigration<'_> {
                             template
                         }
                     },
+                    MemberReading::Time(filter) => with_trailing_filter(&template, filter).unwrap_or_else(|| {
+                        self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
+                        template
+                    }),
                     MemberReading::Unwritable => {
                         self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
                         template
@@ -188,7 +196,7 @@ impl EntityMigration<'_> {
             (ValueDeclaration::Members(members), MemberReading::Filter(DirectFilter::AsObject | DirectFilter::AsJson) | MemberReading::AsIs) => {
                 self.members(path, members, empty)
             }
-            (ValueDeclaration::Members(members), MemberReading::Filter(_) | MemberReading::Unwritable) => {
+            (ValueDeclaration::Members(members), MemberReading::Filter(_) | MemberReading::Time(_) | MemberReading::Unwritable) => {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
                 self.members(path, members, empty)
             }
@@ -199,13 +207,13 @@ impl EntityMigration<'_> {
             (ValueDeclaration::Parts(parts), MemberReading::Filter(DirectFilter::AsString) | MemberReading::AsIs) => {
                 self.parts(path, parts, PartsMerge::Joined)
             }
-            (ValueDeclaration::Parts(parts), MemberReading::Filter(_) | MemberReading::Unwritable) => {
+            (ValueDeclaration::Parts(parts), MemberReading::Filter(_) | MemberReading::Time(_) | MemberReading::Unwritable) => {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
                 self.parts(path, parts, PartsMerge::Joined)
             }
             (ValueDeclaration::Structured(StructuredValue::Literal(_)), MemberReading::AsIs)
             | (ValueDeclaration::Structured(StructuredValue::Object(_) | StructuredValue::Array(_)), _) => self.value(path, value, PartsMerge::Joined, empty),
-            (ValueDeclaration::Structured(StructuredValue::Literal(_)), MemberReading::Filter(_) | MemberReading::Unwritable) => {
+            (ValueDeclaration::Structured(StructuredValue::Literal(_)), MemberReading::Filter(_) | MemberReading::Time(_) | MemberReading::Unwritable) => {
                 self.log.changed(path, MEMBER_READING_CAUSE.to_owned());
                 self.value(path, value, PartsMerge::Joined, empty)
             }

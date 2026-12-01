@@ -9,4 +9,7 @@ pub(crate) enum TimestampFiling<'a> {
     /// `observedAt` that does not read costs the attribute or sub-attribute it qualifies the
     /// qualifier whatever reading it declares (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2).
     ObservedAt(&'a DeclarationTrail<'a>),
+    /// The `expiresAt` of the declaration `owner` frames, filed under that declaration's path, which
+    /// is written without it, as one the output finds unreadable is.
+    ExpiresAt(&'a DeclarationTrail<'a>),
 }

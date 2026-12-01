@@ -30,6 +30,7 @@ vec1 = "1.12.1"
 [dev-dependencies]
 cassiopeia-mapping-v4.workspace = true
 cassiopeia-mapping-v5.workspace = true
+cassiopeia-time-zone.workspace = true
 pretty_assertions = "1.4.1"
 
 [lints]

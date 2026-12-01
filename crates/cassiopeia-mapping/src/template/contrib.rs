@@ -41,7 +41,10 @@ pub fn register(registrar: &mut Registrar) {
 #[cfg(test)]
 mod tests {
     use crate::template::{contrib::register, registrar::Registrar};
-    use cassiopeia_ngsi_ld::value::types::TemporalValue;
+    use cassiopeia_ngsi_ld::value::{
+        time_reading::TimeReading,
+        types::{TemporalValue, TemporalValueType},
+    };
     use pretty_assertions::assert_eq;
     use tera::Context;
 
@@ -76,7 +79,10 @@ mod tests {
         for template in ["{{ now(utc=true) }}", "{{ now() }}"] {
             let rendered = render(template);
             assert!(
-                matches!(TemporalValue::try_parse(&rendered), Some(TemporalValue::DateTime(_))),
+                matches!(
+                    TemporalValue::read(&rendered, TemporalValueType::DateTime, TimeReading::default()),
+                    Some(TemporalValue::DateTime(_))
+                ),
                 "expected {rendered:?} from {template:?} to read as a datetime"
             );
         }

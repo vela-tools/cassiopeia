@@ -48,7 +48,7 @@ use std::{
 /// hasher.
 type KeyedObjects = IndexMap<RelationshipKey, Vec<NgsiLdUri>>;
 
-/// Every distinct mapping, with the run variables it reads records with, that one base id's stored
+/// Every distinct mapping, with the reading it reads records with, that one base id's stored
 /// fragments were produced by, paired with its id and with how many records it contributed to the id.
 ///
 /// One entry in the common case, at most one per mapping contributing to the id, so a linear scan
@@ -235,14 +235,14 @@ impl FragmentResolver {
                     .iter()
                     .find(|(known, _, _)| *known == stored.mapping_id)
                     .ok_or_else(|| ResolverError::MissingConfigForEntity { entity: base_id.clone() })?;
-                // Each fragment owns handles on its mapping and variables, which only bumps their
+                // Each fragment owns handles on its mapping and reading, which only bumps their
                 // reference counts.
                 let fragment = AssembledFragment::new(
                     stored.data,
                     stored.bindings,
                     stored.observed,
                     Arc::clone(bound.template()),
-                    bound.variables().clone(),
+                    bound.reading().clone(),
                 );
                 kept.push(
                     stored

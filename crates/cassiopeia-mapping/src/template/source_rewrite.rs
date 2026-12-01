@@ -14,6 +14,7 @@ use crate::template::{
     lexer::{Lexeme, LexemeKind, Lexer, Opener},
     resolver::RECORD_VARIABLE,
     top_level_names::{bound_names, reads_name},
+    trailing_filter::TrailingFilter,
 };
 use std::ops::Range;
 
@@ -108,7 +109,8 @@ pub fn is_one_expression(source: &TemplateSource) -> bool {
 /// value an operator computes is parenthesised first, since a filter binds tighter than an operator:
 /// `{{ (a ~ b) | as_string }}`.
 #[must_use]
-pub fn with_trailing_filter(source: &TemplateSource, filter: DirectFilter) -> Option<TemplateSource> {
+pub fn with_trailing_filter(source: &TemplateSource, filter: impl Into<TrailingFilter>) -> Option<TemplateSource> {
+    let filter = filter.into();
     let text = source.as_str();
     let (open, inner, close) = one_expression(text)?;
     let body = text[open.end()..close.offset].trim();
@@ -301,7 +303,7 @@ pub fn renamed_record_column(source: &TemplateSource, column: usize, replacement
 mod tests {
     use crate::template::{
         TemplateSource,
-        filter::direct_filter::DirectFilter,
+        filter::{direct_filter::DirectFilter, time_filter::TimeFilter},
         source_rewrite::{
             is_one_expression,
             renamed_filter,
@@ -311,10 +313,11 @@ mod tests {
             with_safe_expressions,
             with_trailing_filter,
         },
+        trailing_filter::TrailingFilter,
     };
     use pretty_assertions::assert_eq;
 
-    fn filtered(text: &str, filter: DirectFilter) -> Option<String> {
+    fn filtered(text: &str, filter: impl Into<TrailingFilter>) -> Option<String> {
         with_trailing_filter(&TemplateSource::new(text), filter).map(|source| source.as_str().to_owned())
     }
 
@@ -352,6 +355,7 @@ mod tests {
     fn a_filter_is_appended_to_the_one_expression_of_a_template() {
         assert_eq!(filtered("{{ x }}", DirectFilter::AsInteger).as_deref(), Some("{{ x | as_integer }}"));
         assert_eq!(filtered("{{ x | lower }}", DirectFilter::Tokens).as_deref(), Some("{{ x | lower | tokens }}"));
+        assert_eq!(filtered("{{ t }}", TimeFilter::AsDatetime).as_deref(), Some("{{ t | as_datetime }}"));
     }
 
     #[test]

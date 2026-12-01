@@ -10,7 +10,7 @@ use cassiopeia_mapping::{
     document::{coordinate_reading::CoordinateReading, language_map_reading::LanguageMapReading},
     reading::{read_context::ReadContext, value_refusal::ValueRefusal},
 };
-use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, time_reading::TimeReading};
 
 /// How one declared value converts from the source values collected for it: the reading its type
 /// declares, with the `geometry` policy of a type that reads geometry.
@@ -36,7 +36,7 @@ pub(crate) enum ValueConversion {
 impl ValueConversion {
     /// Converts the source values collected for one declaration into what it produces as `O`: an
     /// attribute's own content, or the raw JSON a member of an object nested `mappings` assemble
-    /// contributes, counting in `omitted` each null left out.
+    /// contributes, reading a time as `time` says and counting in `omitted` each null left out.
     ///
     /// Each type converts in its own module, so each keeps or refuses a value by its own clause: a
     /// `Property` and a `ListProperty` leave out every null, since none can sit in an NGSI-LD Value
@@ -49,9 +49,10 @@ impl ValueConversion {
     ///
     /// # Errors
     /// Returns the [`ValueRefusal`] naming what the declaration could not take.
-    pub(crate) fn convert<O: ConversionOutput>(self, parts: SourceParts, omitted: &mut OmittedNulls) -> Result<Option<O>, ValueRefusal> {
+    pub(crate) fn convert<O: ConversionOutput>(self, parts: SourceParts, time: TimeReading<'_>, omitted: &mut OmittedNulls) -> Result<Option<O>, ValueRefusal> {
         let mut ctx = ReadContext {
             policy: self.policy(),
+            time,
             omitted,
         };
         match self {
@@ -104,6 +105,7 @@ mod tests {
         entity::attribute::vocab_term::VocabTerm,
         value::{
             omitted_nulls::OmittedNulls,
+            time_reading::TimeReading,
             types::{Number, Value},
         },
     };
@@ -113,7 +115,7 @@ mod tests {
 
     /// What converting `parts` through `conversion` produces, as an attribute's own content.
     fn convert(conversion: ValueConversion, parts: SourceParts) -> Result<Option<AttributeContent>, ValueRefusal> {
-        conversion.convert(parts, &mut OmittedNulls::default())
+        conversion.convert(parts, TimeReading::default(), &mut OmittedNulls::default())
     }
 
     /// The policy that folds a multi-geometry into its largest member.

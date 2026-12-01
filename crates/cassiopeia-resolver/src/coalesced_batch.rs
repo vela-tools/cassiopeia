@@ -45,9 +45,9 @@ impl FragmentResolver {
     /// fragments in the order of the batch with the time preparing them took.
     pub(crate) fn prepare_fragments(&self, fragments: Vec<Mapped<Fragment>>) -> (Vec<PreparedFragment>, Duration) {
         let prepare_started = Instant::now();
-        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.template(), fragment.inner().variables())));
+        let interned = self.intern_distinct(fragments.iter().map(|fragment| (fragment.template(), fragment.inner().reading())));
         let prepare = |fragment: Mapped<Fragment>| {
-            let mapping_id = self.interned_id(&interned, fragment.template(), fragment.inner().variables());
+            let mapping_id = self.interned_id(&interned, fragment.template(), fragment.inner().reading());
             self.prepare(fragment, mapping_id)
         };
 

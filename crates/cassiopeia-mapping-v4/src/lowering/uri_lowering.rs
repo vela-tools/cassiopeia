@@ -110,7 +110,7 @@ pub(crate) fn source_templates(source: Option<&JsonValue>) -> Option<Vec1<Templa
 mod tests {
     use crate::lowering::uri_lowering::cleaned_identifier;
     use cassiopeia_mapping::{
-        template::{TemplateSource, run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+        template::{TemplateSource, input_reading::InputReading, runner::TemplateRunner, template_input::TemplateInput},
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
@@ -131,7 +131,7 @@ mod tests {
         let record = json!({ "name": value });
         runner
             .resolver()
-            .resolve_uri(&compiled, TemplateInput::new(&record, &RunVariables::none()))
+            .resolve_uri(&compiled, TemplateInput::new(&record, &InputReading::none()))
             .unwrap()
     }
 
@@ -157,7 +157,7 @@ mod tests {
         assert!(
             runner
                 .resolver()
-                .resolve_uri(&compiled, TemplateInput::new(&record, &RunVariables::none()))
+                .resolve_uri(&compiled, TemplateInput::new(&record, &InputReading::none()))
                 .is_err()
         );
     }

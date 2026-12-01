@@ -25,7 +25,10 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_ngsi_ld::{
     entity::{attribute_qualifier::AttributeQualifier, name::NameBuf},
-    value::types::Value,
+    value::{
+        time_reading::TimeReading,
+        types::{TemporalValue, Value},
+    },
 };
 use compact_str::CompactString;
 
@@ -171,7 +174,11 @@ fn resolve_dataset_id(
 /// it carries nothing.
 ///
 /// An `observedAt` that does not read as a date-time is the loss of that declaration, named by its
-/// path; any other refusal is filed under the qualifier's own path, as a sub-attribute's is.
+/// path; any other refusal is filed under the qualifier's own path, as a sub-attribute's is. A time
+/// filter in an `observedAt` or `expiresAt` template that refuses its value costs the declaration
+/// that qualifier alone, as text the output finds unreadable does (see [`time_filing`]). Text an
+/// `observedAt` or `expiresAt` holds is read in the zone the record's input states, when it states
+/// one (see [`in_input_zone`]).
 fn resolve_qualifier(
     ctx: &ResolutionContext,
     owner: &DeclarationTrail<'_>,
@@ -187,12 +194,63 @@ fn resolve_qualifier(
         AttributeQualifier::ObservedAt => TimestampFiling::ObservedAt(owner),
         AttributeQualifier::DatasetId | AttributeQualifier::ExpiresAt | AttributeQualifier::UnitCode => TimestampFiling::Value,
     };
-    let read = read_value(&child, &name, declared.value(), StructureRule::Text)?;
+    let read = match read_value(&child, &name, declared.value(), StructureRule::Text) {
+        Ok(read) => read,
+        Err(ResolutionError::Template { source }) => {
+            let text = source.unreadable_time().map(Box::<str>::from);
+            return match (time_filing(qualifier, owner), text) {
+                (Some(filing), Some(text)) => {
+                    bind_refusal::<()>(&child, &name, Err(ValueRefusal::UnreadableTimestamp { text }), filing);
+                    Ok(None)
+                }
+                (Some(_) | None, _) => Err(ResolutionError::Template { source }),
+            };
+        }
+        Err(recursion @ ResolutionError::RecursionLimitExceeded { .. }) => return Err(recursion),
+    };
     let conversion = ValueConversion::Property(declared.reading(), GeometryPolicy::default());
     Ok(match convert(&child, &name, conversion, read, timestamps) {
-        Some(AttributeContent::Value(value)) => Some(value),
+        Some(AttributeContent::Value(value)) => Some(in_input_zone(&child, qualifier, value)),
         Some(AttributeContent::Json(_) | AttributeContent::Vocab(_) | AttributeContent::Language(_)) | None => None,
     })
+}
+
+/// How a time a filter of the template of the qualifier `qualifier` of the declaration `owner`
+/// frames refused is filed, or `None` for a qualifier that holds no time.
+///
+/// The time is the qualifier's value, so the declaration is written without the qualifier, and the
+/// loss is the qualifier's own, as when the output finds its text unreadable: an `observedAt` costs
+/// the declaration its anchor in time (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2), and an `expiresAt`
+/// the instant after which it ceases to hold.
+const fn time_filing<'a>(qualifier: AttributeQualifier, owner: &'a DeclarationTrail<'a>) -> Option<TimestampFiling<'a>> {
+    match qualifier {
+        AttributeQualifier::ObservedAt => Some(TimestampFiling::ObservedAt(owner)),
+        AttributeQualifier::ExpiresAt => Some(TimestampFiling::ExpiresAt(owner)),
+        AttributeQualifier::DatasetId | AttributeQualifier::UnitCode => None,
+    }
+}
+
+/// `value`, the value of the qualifier `qualifier`, with text an `observedAt` or `expiresAt` holds
+/// read as the instant it names in the zone the record's input states.
+///
+/// Only the extraction knows the record's input, so only it can read a time written without a zone
+/// in the zone the input states. Text that names no instant even there is left as it is, as is every
+/// value of an input stating no zone, for the output to read in every spelling and report when it
+/// does not: a zone only adds instants to what reads without one, so the output finds such text
+/// unreadable too.
+fn in_input_zone(ctx: &ResolutionContext, qualifier: AttributeQualifier, value: Value) -> Value {
+    let zone = match (qualifier, ctx.input.reading().zone(), &value) {
+        (AttributeQualifier::ObservedAt | AttributeQualifier::ExpiresAt, Some(zone), Value::String(_)) => zone,
+        (AttributeQualifier::DatasetId | AttributeQualifier::ObservedAt | AttributeQualifier::ExpiresAt | AttributeQualifier::UnitCode, _, _) => return value,
+    };
+    let reading = TimeReading {
+        format: None,
+        zone: Some(zone),
+    };
+    match value.to_instant(reading) {
+        Some(instant) => Value::Temporal(TemporalValue::DateTime(instant)),
+        None => value,
+    }
 }
 
 #[cfg(test)]
@@ -345,6 +403,66 @@ mod tests {
             resolution.timestamp_losses(),
             [(TimestampLoss::AttributeValue, "value.expiresAt".to_owned(), "later".to_owned(), 1)]
         );
+    }
+
+    #[test]
+    fn a_time_filter_refusing_an_observed_at_costs_the_attribute_that_qualifier_alone() {
+        let resolution = Resolution::new(
+            r#"{ source: "{{ v }}", properties: { observedAt: { source: "{{ t | as_datetime(format='%d.%m.%Y, %H:%M') }}" }, unitCode: { source: "CEL" } } }"#,
+            json!({"v": 1, "t": "06.11.2026, 24:30"}),
+        );
+
+        let qualifiers = resolved(&resolution);
+
+        assert_eq!(qualifiers.observed_at(), &None);
+        assert_eq!(carried(qualifiers.unit_code().as_ref()), json!("CEL"));
+        assert_eq!(
+            resolution.timestamp_losses(),
+            [(TimestampLoss::ObservedAt, "value".to_owned(), "06.11.2026, 24:30".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_time_filter_refusing_an_expires_at_costs_the_attribute_that_qualifier_alone() {
+        let resolution = Resolution::new(
+            r#"{ source: "{{ v }}", properties: { expiresAt: { source: "{{ e | as_datetime(format='%d.%m.%Y') }}" } } }"#,
+            json!({"v": 1, "e": "2026-11-06"}),
+        );
+
+        assert_eq!(resolved(&resolution).expires_at(), &None);
+        assert_eq!(
+            resolution.timestamp_losses(),
+            [(TimestampLoss::ExpiresAt, "value".to_owned(), "2026-11-06".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_template_failing_otherwise_in_an_observed_at_still_fails_the_resolution() {
+        let resolution = Resolution::new(
+            r#"{ source: "{{ v }}", properties: { observedAt: { source: "{{ t | as_integer }}" } } }"#,
+            json!({"v": 1, "t": "soon"}),
+        );
+
+        assert!(matches!(resolved_beneath_value(&resolution, 0, &[]), Err(ResolutionError::Template { .. })));
+    }
+
+    #[test]
+    fn observed_at_text_is_read_in_the_zone_the_input_states() {
+        let in_vienna = Resolution::v5(
+            r#"{ value: 1, observedAt: "{{ t }}", expiresAt: "{{ e }}" }"#,
+            json!({"t": "2026-11-06T22:30", "e": "soon"}),
+        )
+        .in_zone("Europe/Vienna");
+        let without_zone = Resolution::v5(r#"{ value: 1, observedAt: "{{ t }}" }"#, json!({"t": "2026-11-06 22:30"}));
+
+        let read = resolved(&in_vienna);
+        let unzoned = resolved(&without_zone);
+
+        assert_eq!(carried(read.observed_at().as_ref()), json!("2026-11-06T21:30:00Z"));
+        assert!(matches!(read.observed_at(), Some(Value::Temporal(_))));
+        assert_eq!(carried(read.expires_at().as_ref()), json!("soon"));
+        assert_eq!(carried(unzoned.observed_at().as_ref()), json!("2026-11-06 22:30"));
+        assert!(in_vienna.dropped.timestamps.is_empty());
     }
 
     #[test]

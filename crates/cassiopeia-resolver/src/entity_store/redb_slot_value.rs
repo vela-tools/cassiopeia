@@ -194,6 +194,7 @@ mod tests {
     };
     use cassiopeia_ir::{relationship_object::RelationshipObject, source_position::SourcePosition};
     use cassiopeia_mapping::{observed_template::ObservedTemplateIndex, source_reads::SourceReads};
+    use cassiopeia_ngsi_ld::value::time_reading::TimeReading;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use smallvec::smallvec;
@@ -234,7 +235,10 @@ mod tests {
             position: SourcePosition::first_of(1).advanced(usize::try_from(count).unwrap()),
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
             observations: Observations::of(
-                [RecordTimestamp::read(json!(a)), RecordTimestamp::read(json!(b))],
+                [
+                    RecordTimestamp::read(json!(a), TimeReading::default()),
+                    RecordTimestamp::read(json!(b), TimeReading::default()),
+                ],
                 &[ObservedTemplateIndex::new(0), ObservedTemplateIndex::new(1)],
                 Vec::new(),
             ),

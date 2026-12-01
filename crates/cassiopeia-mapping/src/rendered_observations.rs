@@ -5,6 +5,7 @@ use crate::{
     template::error::TemplateError,
 };
 use getset::{CopyGetters, Getters};
+use jiff::tz::TimeZone;
 use serde_json::Value as JsonValue;
 use smallvec::SmallVec;
 use std::result;
@@ -15,7 +16,8 @@ use std::result;
 pub type RenderedTimes = SmallVec<[result::Result<JsonValue, TemplateError>; 1]>;
 
 /// What one record of a temporal mapping rendered to be ranked by: each distinct `observedAt`
-/// template, and the instance each declaration keyed by `datasetId` names.
+/// template, the instance each declaration keyed by `datasetId` names, and the zone the record's
+/// input writes a time without one in, which the rendered times are read in.
 #[derive(Debug, Getters)]
 #[getset(get = "pub")]
 pub struct RenderedObservations {
@@ -25,19 +27,21 @@ pub struct RenderedObservations {
     /// [`ObservationPlan::keyed`](crate::observation_plan::ObservationPlan::keyed). Empty for a mapping
     /// declaring none, which is the common case and holds nothing on the heap.
     instances: Vec<RenderedInstance>,
+    /// The zone the record's input writes a time without one in, when it states one.
+    zone: Option<TimeZone>,
 }
 
 impl RenderedObservations {
-    /// What a record rendered as `times` and naming `instances` ranks by.
+    /// What a record rendered as `times` and naming `instances` ranks by, its times read in `zone`.
     #[must_use]
-    pub const fn new(times: RenderedTimes, instances: Vec<RenderedInstance>) -> RenderedObservations {
-        RenderedObservations { times, instances }
+    pub const fn new(times: RenderedTimes, instances: Vec<RenderedInstance>, zone: Option<TimeZone>) -> RenderedObservations {
+        RenderedObservations { times, instances, zone }
     }
 
-    /// The times and the instances, taken apart.
+    /// The times, the instances, and the zone the times are read in, taken apart.
     #[must_use]
-    pub fn into_parts(self) -> (RenderedTimes, Vec<RenderedInstance>) {
-        (self.times, self.instances)
+    pub fn into_parts(self) -> (RenderedTimes, Vec<RenderedInstance>, Option<TimeZone>) {
+        (self.times, self.instances, self.zone)
     }
 }
 
@@ -102,10 +106,11 @@ mod tests {
             DatasetKeyedDeclaration::new(2, 1, ObservedTemplateIndex::new(1)),
             InstanceKey::Unwritable,
         );
-        let observations = RenderedObservations::new(smallvec![Ok(json!("2026-03-01T11:00:00Z"))], vec![instance.clone()]);
+        let observations = RenderedObservations::new(smallvec![Ok(json!("2026-03-01T11:00:00Z"))], vec![instance.clone()], None);
 
         assert_eq!(observations.times().len(), 1);
-        let (times, instances) = observations.into_parts();
+        let (times, instances, zone) = observations.into_parts();
+        assert_eq!(zone, None);
         assert_eq!(times[0].as_ref().unwrap(), &json!("2026-03-01T11:00:00Z"));
         assert_eq!(instances, [instance]);
         assert_eq!(instances[0].keyed(), DatasetKeyedIndex::new(0));

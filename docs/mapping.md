@@ -392,7 +392,7 @@ address: {
 
 ### More filters and functions
 
-[Templates](templates.md) describes the template language, the filters and functions Cassiopeia adds to it, the names a template reads besides the record's fields, and how a template in a URI position is rendered. Among those filters, `date_shift` moves a time by an ISO 8601 duration or a number of seconds, so `{{ now() | date_shift(by='PT1H') }}` is an hour after the fetch.
+[Templates](templates.md) describes the template language, the filters and functions Cassiopeia adds to it, the names a template reads besides the record's fields, and how a template in a URI position is rendered. Among those filters, `date_shift` moves a time by an ISO 8601 duration or a number of seconds, so `{{ now() | date_shift(by='PT1H') }}` is an hour after the fetch, and `as_datetime`, `as_date`, and `as_time` read a time in a format and zone the template states, so `{{ t | as_datetime(format='%d.%m.%Y, %H:%M', timezone='Europe/Vienna') }}` reads `06.11.2026, 22:30` as `2026-11-06T21:30:00Z`.
 
 ## Convert values
 
@@ -449,6 +449,8 @@ departureTime: { value: "{{ std }}", valueType: "DateTime" },
 A `valueType` of `DateTime`, `Date`, or `Time`, written as the bare name, as `ngsi-ld:DateTime`, or as the full IRI `https://uri.etsi.org/ngsi-ld/DateTime`, reads the value with the matching reader. The readers accept every spelling the format v4 `datetime`, `date`, and `time` transformations read (see [Convert values](mapping-v4.md#convert-values) there): RFC 3339 text, ISO 8601 basic offsets, space-separated stamps, RFC 9557 bracketed zones, `Y-m-d` and `d/m/Y` dates, bare dates, and Unix epochs in seconds, milliseconds, or nanoseconds. Offsets are applied, the result is UTC, and at most six fractional digits are kept (ETSI GS CIM 009 v1.9.1 clause 4.6.3). A `DateTime` is written as `2026-03-01T11:04:35Z`, a `Date` as `2026-03-01`, and a `Time` as `11:04:35Z`, and `valueType` is written as declared. On a `ListProperty`, every item is read. Text that reads as no date or time drops the attribute under `extractor-timestamp-unreadable`. A time `valueType` beside `as` stops the mapping from loading, since the reader is already implied, and so does a time `valueType` on a `GeoProperty`, `LanguageProperty`, `VocabProperty`, or `JsonProperty`, which hold no time value. Without such a `valueType`, a timestamp is text and is written as text. A `valueType` in another spelling that the run's `@context` expands to a core time IRI, such as a term the context maps to `https://uri.etsi.org/ngsi-ld/DateTime`, is not read as a time: the run stops before any record is read, naming the three spellings that are.
 
 `observedAt` and `expiresAt` are always read as a `DateTime` and declare no `valueType`.
+
+A time written without an offset or zone is read as UTC when it is space-separated, such as `2026-11-06 22:30`, and is unreadable when it is an ISO 8601 date and time with a `T`, such as `2026-11-06T22:30`, which names a local time. A CSV input can state the zone its times are written in as [`dialect.timezone`](manifest.md#csv-dialect), and every reader of a time, `observedAt` and `expiresAt` included, then reads such a time in that zone. A time of `24:00` is the end of its day, the start of the next one. To read a source's own spelling, such as `06.11.2026, 22:30`, or a zone the input does not state, read the value through a [time filter](templates.md#time-filters): `{{ t | as_datetime(format='%d.%m.%Y, %H:%M', timezone='Europe/Vienna') }}`.
 
 ## Use NGSI-LD attribute types
 

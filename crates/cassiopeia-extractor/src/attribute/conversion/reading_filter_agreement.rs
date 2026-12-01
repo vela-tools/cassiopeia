@@ -13,7 +13,7 @@ use cassiopeia_mapping::{
     template::{
         TemplateSource,
         error::ResolutionFailure,
-        run_variables::RunVariables,
+        input_reading::InputReading,
         runner::TemplateRunner,
         template_input::TemplateInput,
         template_namespaces::TemplateNamespaces,
@@ -44,7 +44,7 @@ fn through_filter(filter: &str, value: &JsonValue) -> Reading {
 
     let resolved = runner
         .resolver()
-        .resolve(&compiled, TemplateInput::new(&record, &RunVariables::none()), &mut omitted)
+        .resolve(&compiled, TemplateInput::new(&record, &InputReading::none()), &mut omitted)
         .map_err(|error| match *error.failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
             other @ (ResolutionFailure::MissingField { .. }

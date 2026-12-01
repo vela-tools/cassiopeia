@@ -77,7 +77,7 @@ pub(crate) struct PreparedFragment {
     pub(crate) expires_at: Option<DateTime<Utc>>,
     /// The mapping that produced the fragment, whose read set the entity write borrows.
     pub(crate) mapping: Arc<CompiledEntityTemplate>,
-    /// The interned id of the mapping read with the fragment's run variables.
+    /// The interned id of the mapping read with the fragment's input reading.
     pub(crate) mapping_id: MappingId,
     /// What each of the mapping's `observedAt` templates rendered, and the instance the record names
     /// for each declaration keyed by `datasetId`, `None` when the record is not ranked. It is read as
@@ -100,11 +100,11 @@ impl FragmentResolver {
         let observed = match self.retention {
             Retention::CurrentState if temporal => Some(mapping.observe(
                 &self.resolver,
-                TemplateInput::new(fragment.source_data(), fragment.variables()).with_bindings(fragment.bindings()),
+                TemplateInput::new(fragment.source_data(), fragment.reading()).with_bindings(fragment.bindings()),
             )),
             Retention::CurrentState | Retention::Series => None,
         };
-        // The variables were interned into the mapping id, which is what the store keeps.
+        // The reading was interned into the mapping id, which is what the store keeps.
         let FragmentParts {
             source_data,
             bindings,
@@ -113,7 +113,7 @@ impl FragmentResolver {
             scope,
             expires_at,
             objects,
-            variables: _,
+            reading: _,
         } = fragment.into_parts();
         let (kept, joined) = objects.into_iter().partition(|object| observes(&mapping, object.key()));
         let links = FragmentLinks {

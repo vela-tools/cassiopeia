@@ -11,7 +11,7 @@ use crate::{
     },
 };
 use cassiopeia_geometry::target::GeometryTarget;
-use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, time_reading::TimeReading};
 use serde_json::Value as JsonValue;
 use std::borrow::Cow;
 use strum::{Display, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
@@ -116,7 +116,7 @@ impl DirectFilter {
                 Ok(JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect()))
             }
             // A reading consumes the value it reads, and the record keeps its own.
-            FilterWork::Read(reading) => read_as(reading, value.into_owned(), omitted),
+            FilterWork::Read(reading) => read_as(reading, value.into_owned(), TimeReading::default(), omitted),
         }
     }
 

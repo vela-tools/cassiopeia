@@ -137,7 +137,7 @@ mod tests {
         resolved_attribute::ResolvedAttribute,
         sited::Sited,
     };
-    use cassiopeia_mapping::template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping::template::{input_reading::InputReading, record_bindings::RecordBindings, runner::TemplateRunner};
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
@@ -234,7 +234,7 @@ mod tests {
                     RecordBindings::none(),
                     None,
                     Arc::clone(mapping.entities().last().unwrap()),
-                    RunVariables::none(),
+                    InputReading::none(),
                 )
             })
             .collect();

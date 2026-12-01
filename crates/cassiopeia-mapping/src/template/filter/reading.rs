@@ -1,8 +1,8 @@
-//! How a reading filter, such as `as_number`, reads the value it is given.
+//! How a reading filter, such as `as_number` or `as_datetime`, reads the value it is given.
 //!
 //! Each runs the reader of the `Property` reading it reads like (see [`read_value`]), under the
 //! default geometry policy since a template declares none, so it gives what that reading reads and
-//! refuses what it refuses.
+//! refuses what it refuses. A time is read the way the filter reading it says.
 
 use crate::{
     conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
@@ -16,20 +16,21 @@ use crate::{
     },
 };
 use cassiopeia_geometry::policy::GeometryPolicy;
-use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, time_reading::TimeReading};
 use serde_json::Value as JsonValue;
 
 /// Reads `value` as a `Property` declaring `reading` reads it: one value item by item over an array
 /// for a reading that finds no value in a whole array (see [`reads_each_item`]), and every part
-/// gathered into one list for [`PropertyConversion::Array`].
+/// gathered into one list for [`PropertyConversion::Array`]. A time is read as `time` says.
 ///
 /// # Errors
 /// Returns the [`ValueRefusal`] of the value, or of the first item the reading refuses.
-pub(crate) fn read_as(reading: PropertyConversion, value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+pub(crate) fn read_as(reading: PropertyConversion, value: JsonValue, time: TimeReading<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+    let mut ctx = context(time, omitted);
     match reading {
-        PropertyConversion::One(reading) if reads_each_item(reading) => read_items(value, reading, omitted),
-        PropertyConversion::One(reading) => read_one(value, reading, omitted),
-        PropertyConversion::Array => gather(value, omitted),
+        PropertyConversion::One(reading) if reads_each_item(reading) => read_items(value, reading, &mut ctx),
+        PropertyConversion::One(reading) => read_one(value, reading, &mut ctx),
+        PropertyConversion::Array => gather(value, ctx.omitted),
     }
 }
 
@@ -49,10 +50,8 @@ const fn reads_each_item(reading: ValueReading) -> bool {
 ///
 /// # Errors
 /// Returns the [`ValueRefusal`] of the value under the reading.
-fn read_one(value: JsonValue, reading: ValueReading, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
-    Ok(read_value(value, reading, &mut context(omitted))?
-        .into_read()
-        .map_or(JsonValue::Null, JsonValue::from))
+fn read_one(value: JsonValue, reading: ValueReading, ctx: &mut ReadContext<'_>) -> Result<JsonValue, ValueRefusal> {
+    Ok(read_value(value, reading, ctx)?.into_read().map_or(JsonValue::Null, JsonValue::from))
 }
 
 /// Reads `value` the way `reading` names, reading an array item by item as a `ListProperty`
@@ -63,15 +62,13 @@ fn read_one(value: JsonValue, reading: ValueReading, omitted: &mut OmittedNulls)
 ///
 /// # Errors
 /// Returns the [`ValueRefusal`] of the value, or of the first item the reading refuses.
-fn read_items(value: JsonValue, reading: ValueReading, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+fn read_items(value: JsonValue, reading: ValueReading, ctx: &mut ReadContext<'_>) -> Result<JsonValue, ValueRefusal> {
     match value {
         array @ JsonValue::Array(_) => match aggregate([array]) {
-            Some(items) => Ok(JsonValue::from(read_each(items, reading, &mut context(omitted))?)),
+            Some(items) => Ok(JsonValue::from(read_each(items, reading, ctx)?)),
             None => Ok(JsonValue::Null),
         },
-        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Object(_)) => {
-            read_one(other, reading, omitted)
-        }
+        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Object(_)) => read_one(other, reading, ctx),
     }
 }
 
@@ -90,11 +87,12 @@ fn gather(value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, Val
     Ok(admit(JsonValue::Array(items), omitted).into_value()?.map_or(JsonValue::Null, JsonValue::from))
 }
 
-/// The context a reading filter reads in: the lossless default geometry policy, and the count of
-/// the nulls it leaves out.
-fn context(omitted: &mut OmittedNulls) -> ReadContext<'_> {
+/// The context a reading filter reads in: the lossless default geometry policy, the reading `time`
+/// a time is read with, and the count of the nulls it leaves out.
+fn context<'a>(time: TimeReading<'a>, omitted: &'a mut OmittedNulls) -> ReadContext<'a> {
     ReadContext {
         policy: GeometryPolicy::default(),
+        time,
         omitted,
     }
 }
@@ -102,22 +100,28 @@ fn context(omitted: &mut OmittedNulls) -> ReadContext<'_> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        conversion::value_reading::ValueReading,
+        conversion::{property_conversion::PropertyConversion, value_reading::ValueReading},
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
-        template::filter::reading::{gather, read_items, read_one},
+        template::filter::reading::{gather, read_as},
     };
-    use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+    use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, time_reading::TimeReading, types::TemporalValueType};
+    use jiff::tz;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
+
+    /// What a filter reading like a `Property` declaring `reading` gives for `value`.
+    fn read(reading: ValueReading, value: JsonValue, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+        read_as(PropertyConversion::One(reading), value, TimeReading::default(), omitted)
+    }
 
     #[test]
     fn one_value_is_read_as_its_transformation_reads_it() {
         let mut omitted = OmittedNulls::default();
 
-        assert_eq!(read_one(json!("21,5"), ValueReading::Float, &mut omitted), Ok(json!(21.5)));
-        assert_eq!(read_one(json!(""), ValueReading::Float, &mut omitted), Ok(JsonValue::Null));
-        assert_eq!(read_one(json!(""), ValueReading::Text, &mut omitted), Ok(json!("")));
-        assert_eq!(read_one(json!([1, null]), ValueReading::Text, &mut omitted), Ok(json!("[1]")));
+        assert_eq!(read(ValueReading::Float, json!("21,5"), &mut omitted), Ok(json!(21.5)));
+        assert_eq!(read(ValueReading::Float, json!(""), &mut omitted), Ok(JsonValue::Null));
+        assert_eq!(read(ValueReading::Text, json!(""), &mut omitted), Ok(json!("")));
+        assert_eq!(read(ValueReading::Text, json!([1, null]), &mut omitted), Ok(json!("[1]")));
         assert_eq!(omitted.array_items, 1);
     }
 
@@ -125,13 +129,33 @@ mod tests {
     fn an_array_is_read_item_by_item() {
         let mut omitted = OmittedNulls::default();
 
-        assert_eq!(read_items(json!(["5", "", 12]), ValueReading::Integer, &mut omitted), Ok(json!([5, 12])));
+        assert_eq!(read(ValueReading::Integer, json!(["5", "", 12]), &mut omitted), Ok(json!([5, 12])));
         assert_eq!(
-            read_items(json!(["5", "x"]), ValueReading::Integer, &mut omitted),
+            read(ValueReading::Integer, json!(["5", "x"]), &mut omitted),
             Err(ValueRefusal::unusable(RequiredValue::Integer, "x"))
         );
-        assert_eq!(read_items(json!(["", " "]), ValueReading::Integer, &mut omitted), Ok(JsonValue::Null));
-        assert_eq!(read_items(json!("7"), ValueReading::Integer, &mut omitted), Ok(json!(7)));
+        assert_eq!(read(ValueReading::Integer, json!(["", " "]), &mut omitted), Ok(JsonValue::Null));
+        assert_eq!(read(ValueReading::Integer, json!("7"), &mut omitted), Ok(json!(7)));
+    }
+
+    #[test]
+    fn a_time_is_read_as_the_time_reading_says() {
+        let vienna = tz::db().get("Europe/Vienna").unwrap();
+        let in_vienna = TimeReading {
+            format: None,
+            zone: Some(&vienna),
+        };
+        let date_time = PropertyConversion::One(ValueReading::Temporal(TemporalValueType::DateTime));
+        let mut omitted = OmittedNulls::default();
+
+        assert_eq!(
+            read_as(date_time, json!(["2026-11-06 22:30", ""]), in_vienna, &mut omitted),
+            Ok(json!(["2026-11-06T21:30:00Z"]))
+        );
+        assert_eq!(
+            read_as(date_time, json!("2026-11-06 22:30"), TimeReading::default(), &mut omitted),
+            Ok(json!("2026-11-06T22:30:00Z"))
+        );
     }
 
     #[test]

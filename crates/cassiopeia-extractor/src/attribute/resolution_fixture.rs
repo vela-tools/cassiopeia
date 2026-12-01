@@ -15,13 +15,14 @@ use cassiopeia_ir::{attribute_content::AttributeContent, entity_relationships::E
 use cassiopeia_mapping::{
     compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping},
     document::{attribute_declaration::AttributeDeclaration, template_form::Compiled, value_declaration::ValueDeclaration},
-    template::{resolver::TemplateResolver, run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+    template::{input_reading::InputReading, resolver::TemplateResolver, runner::TemplateRunner, template_input::TemplateInput},
 };
 use cassiopeia_mapping_v4::read as v4;
 use cassiopeia_mapping_v5::read as v5;
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_time_zone::iana_time_zone::IanaTimeZone;
 use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
-use serde_json::Value as JsonValue;
+use serde_json::{Map, Value as JsonValue};
 use std::{path::Path, sync::Arc};
 
 /// The attribute or sub-attribute name `value`.
@@ -64,7 +65,7 @@ pub(crate) struct Resolution {
     resolver: TemplateResolver,
     template: Arc<CompiledEntityTemplate>,
     record: JsonValue,
-    variables: RunVariables,
+    reading: InputReading,
     relationships: EntityRelationships,
     pub(crate) dropped: DroppedAttributes,
 }
@@ -94,7 +95,7 @@ impl Resolution {
             resolver: runner.resolver(),
             template: Arc::clone(mapping.entities().last().unwrap()),
             record,
-            variables: RunVariables::none(),
+            reading: InputReading::none(),
             relationships: EntityRelationships::default(),
             dropped: DroppedAttributes::new(),
         }
@@ -107,7 +108,16 @@ impl Resolution {
         };
 
         Resolution {
-            variables: RunVariables::new(variables),
+            reading: InputReading::new(variables, None),
+            ..self
+        }
+    }
+
+    /// The same resolution, read from an input stating that it writes a time without a zone in the
+    /// IANA zone `zone`.
+    pub(crate) fn in_zone(self, zone: &str) -> Resolution {
+        Resolution {
+            reading: InputReading::new(Map::new(), Some(IanaTimeZone::named(zone).unwrap())),
             ..self
         }
     }
@@ -138,7 +148,7 @@ impl Resolution {
     /// The top-level context the attribute resolves in.
     pub(crate) fn context(&self) -> ResolutionContext<'_> {
         ResolutionContext::new(
-            TemplateInput::new(&self.record, &self.variables),
+            TemplateInput::new(&self.record, &self.reading),
             &self.resolver,
             &self.relationships,
             &self.dropped,

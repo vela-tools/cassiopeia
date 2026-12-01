@@ -9,7 +9,7 @@ mod tests {
         instance_key::InstanceKey,
         observation_slot::SlotIndex,
         observed_template::ObservedTemplateIndex,
-        template::{run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+        template::{input_reading::InputReading, runner::TemplateRunner, template_input::TemplateInput},
     };
     use cassiopeia_mapping_v5::read::compile;
     use cassiopeia_ngsi_ld::entity::{dataset_id::DatasetId, dataset_reference::DatasetReference};
@@ -94,9 +94,9 @@ mod tests {
 
     /// The instance a record of `template` holding `record` names for its one keyed declaration.
     fn named(template: &CompiledEntityTemplate, runner: &TemplateRunner, record: &JsonValue) -> InstanceKey {
-        let variables = RunVariables::none();
-        let observations = template.observe(&runner.resolver(), TemplateInput::new(record, &variables));
-        let (times, instances) = observations.into_parts();
+        let reading = InputReading::none();
+        let observations = template.observe(&runner.resolver(), TemplateInput::new(record, &reading));
+        let (times, instances, _) = observations.into_parts();
         assert_eq!(times.len(), 1);
         let [instance] = <[_; 1]>::try_from(instances).unwrap();
         assert_eq!(
@@ -140,7 +140,7 @@ mod tests {
     /// The instance a record holding `record` names for the declaration of the attribute `name` of
     /// `template`, declared once, read off the declaration itself.
     fn named_by(template: &CompiledEntityTemplate, runner: &TemplateRunner, name: &str, record: &JsonValue) -> Option<InstanceKey> {
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let declaration = template.attributes().get(name).unwrap().declarations().first().unwrap();
         InstanceKey::named_by(declaration, &runner.resolver(), TemplateInput::new(record, &variables))
     }

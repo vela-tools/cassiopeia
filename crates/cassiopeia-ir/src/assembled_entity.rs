@@ -10,7 +10,7 @@ use cassiopeia_mapping::{
     dataset_keyed_declaration::DatasetKeyedIndex,
     document::attribute_instances::AttributeInstances,
     observation_slot::{AttributeSlots, SlotIndex},
-    template::{record_bindings::RecordBindings, run_variables::RunVariables, template_input::TemplateInput},
+    template::{input_reading::InputReading, record_bindings::RecordBindings, template_input::TemplateInput},
 };
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
@@ -20,8 +20,8 @@ use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
 use vec1::smallvec_v1::SmallVec1;
 
-/// One source record paired with the entity template that renders it into attributes, and with the
-/// run variables of the input it came from.
+/// One source record paired with the entity template that renders it into attributes, and with what
+/// the input it came from is read with.
 ///
 /// Each fragment resolves through its own entity template against its own record: a current-state
 /// join of a static geometry mapping and a temporal state mapping keeps each template's record
@@ -40,29 +40,29 @@ pub struct AssembledFragment {
     observed: Option<Box<ObservedRecords>>,
     /// The entity template that renders the record.
     template: Arc<CompiledEntityTemplate>,
-    /// The run variables the template reads the record with.
-    variables: RunVariables,
+    /// What the template reads the record with: its input's run variables and the zone its times are
+    /// in.
+    reading: InputReading,
     /// What `record` binds the template to read beside it.
     bindings: RecordBindings,
 }
 
 impl AssembledFragment {
     /// Pairs a source record, with what it binds, and the records the slots of its entity template
-    /// kept besides it, with the template that renders them and the run variables they are read
-    /// with.
+    /// kept besides it, with the template that renders them and what they are read with.
     #[must_use]
     pub const fn new(
         record: SharedRecord,
         bindings: RecordBindings,
         observed: Option<Box<ObservedRecords>>,
         template: Arc<CompiledEntityTemplate>,
-        variables: RunVariables,
+        reading: InputReading,
     ) -> AssembledFragment {
         AssembledFragment {
             record,
             observed,
             template,
-            variables,
+            reading,
             bindings,
         }
     }
@@ -139,11 +139,11 @@ impl AssembledFragment {
             .unwrap_or(&self.bindings)
     }
 
-    /// What the fragment's templates read for the record `choice` names: the record, the run
-    /// variables, and what the record binds.
+    /// What the fragment's templates read for the record `choice` names: the record, what its input
+    /// is read with, and what the record binds.
     #[must_use]
     pub fn input(&self, choice: RecordChoice) -> TemplateInput<'_> {
-        TemplateInput::new(self.record_of(choice), &self.variables).with_bindings(self.bindings_of(choice))
+        TemplateInput::new(self.record_of(choice), &self.reading).with_bindings(self.bindings_of(choice))
     }
 }
 
@@ -165,7 +165,7 @@ pub struct AssembledEntityParts {
     pub expires_at: Option<DateTime<Utc>>,
     /// Every relationship object minted for the entity: top-level, nested, and per instance.
     pub relationships: EntityRelationships,
-    /// One record, with its entity template and run variables, per fragment.
+    /// One record, with its entity template and reading, per fragment.
     pub fragments: AssembledFragments,
 }
 
@@ -187,7 +187,7 @@ pub struct AssembledEntity {
     expires_at: Option<DateTime<Utc>>,
     /// Every relationship object minted for the entity: top-level, nested, and per instance.
     relationships: EntityRelationships,
-    /// One record, with its entity template and run variables, per fragment, each rendered through
+    /// One record, with its entity template and reading, per fragment, each rendered through
     /// its own template against its own record.
     fragments: AssembledFragments,
 }
@@ -213,7 +213,7 @@ impl AssembledEntity {
     }
 
     /// Assembles a single-fragment entity from an [`Entity`] and the entity template that produced it, its
-    /// record read with no run variables.
+    /// record read with no run variables and no zone.
     ///
     /// The entity's already-resolved values and metadata are discarded: an assembled entity holds only
     /// what extraction needs, namely the source record, its template, and the relationship objects.
@@ -239,7 +239,7 @@ impl AssembledEntity {
                 RecordBindings::none(),
                 None,
                 template,
-                RunVariables::none(),
+                InputReading::none(),
             )),
         }
     }
@@ -271,7 +271,7 @@ mod tests {
         compiled::compiled_entity_template::CompiledEntityTemplate,
         dataset_keyed_declaration::DatasetKeyedIndex,
         observation_slot::SlotIndex,
-        template::{record_bindings::RecordBindings, run_variables::RunVariables, runner::TemplateRunner},
+        template::{input_reading::InputReading, record_bindings::RecordBindings, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_mapping_v5::read::compile as compile_v5;
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_fragment_without_observed_records_resolves_every_slot_against_its_own_record() {
-        let fragment = AssembledFragment::new(json!({"v": 1}).into(), RecordBindings::none(), None, template(), RunVariables::none());
+        let fragment = AssembledFragment::new(json!({"v": 1}).into(), RecordBindings::none(), None, template(), InputReading::none());
 
         assert_eq!(fragment.choice(Some(SlotIndex::new(0))), RecordChoice::Newest);
         assert_eq!(fragment.choice(None), RecordChoice::Newest);
@@ -317,7 +317,7 @@ mod tests {
             RecordBindings::none(),
             Some(Box::new(observed)),
             template(),
-            RunVariables::none(),
+            InputReading::none(),
         );
 
         let first = fragment.choice(Some(SlotIndex::new(0)));
@@ -361,7 +361,7 @@ mod tests {
             RecordBindings::none(),
             Some(Box::new(observed)),
             Arc::clone(&mapping.entities()[0]),
-            RunVariables::none(),
+            InputReading::none(),
         );
 
         let taken = |key: &str| {
@@ -409,7 +409,7 @@ mod tests {
             RecordBindings::none(),
             Some(Box::new(observed)),
             Arc::clone(&mapping.entities()[0]),
-            RunVariables::none(),
+            InputReading::none(),
         );
 
         let taken = |key: &str| {
@@ -432,7 +432,7 @@ mod tests {
             RecordBindings::none(),
             None,
             Arc::clone(&mapping.entities()[0]),
-            RunVariables::none(),
+            InputReading::none(),
         );
 
         let key = "measuredBy{urn:ngsi-ld:Dataset:gfs}".parse().unwrap();
@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(assembled.id(), &urn());
         assert_eq!(assembled.fragments().len(), 1);
         assert_eq!(**assembled.fragments()[0].record(), json!({"v": 1}));
-        assert_eq!(assembled.fragments()[0].variables(), &RunVariables::none());
+        assert_eq!(assembled.fragments()[0].reading(), &InputReading::none());
     }
 
     #[test]

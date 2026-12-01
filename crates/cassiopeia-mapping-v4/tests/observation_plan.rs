@@ -5,7 +5,7 @@ mod tests {
         observation_plan::ObservationPlan,
         observation_slot::{AttributeSlots, SlotIndex},
         observed_template::ObservedTemplateIndex,
-        template::{TemplateSource, run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+        template::{TemplateSource, input_reading::InputReading, runner::TemplateRunner, template_input::TemplateInput},
         template_site::TemplateSite,
     };
     use cassiopeia_mapping_v4::read::compile;
@@ -154,7 +154,7 @@ mod tests {
         );
         let record = json!({"read_time": "2026-03-01T11:00:00Z", "status_time": null});
 
-        let rendered = plan.observe(&runner.resolver(), TemplateInput::new(&record, &RunVariables::none()));
+        let rendered = plan.observe(&runner.resolver(), TemplateInput::new(&record, &InputReading::none()));
 
         assert_eq!(rendered.len(), 2);
         assert_eq!(rendered[0].as_ref().ok(), Some(&json!("2026-03-01T11:00:00Z")));

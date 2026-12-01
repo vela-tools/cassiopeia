@@ -199,6 +199,7 @@ Cassiopeia adds these filters to the built-in set.
 | `cefact_unit` | Translate a unit notation into the UN/CEFACT code that `unitCode` holds. `temperature: { value: "{{ t }}", as: "number", unitCode: "{{ unit \| cefact_unit }}" }`. A text such as `µg/m³`, `ug/m3`, `https://qudt.org/vocab/unit/MicroGM-PER-M3`, or `microgram per cubic metre` becomes `GQ`. A SensorThings `unitOfMeasurement` object is read through its `definition`, then its `symbol`, then its `name`, and the first that resolves gives the code. A text that resolves to no code is written unchanged, and so is an object's `symbol`, else its `name`, else its `definition`, when none of them resolves. Null yields nothing. A number, boolean, or array fails the template. See [Unit codes](#unit-codes). |
 | `ascii_id` | Clean a value into an identifier segment exactly as a format v4 `identity.entityName` is cleaned, so an identifier keeps the segment a format v4 mapping minted from the same value. `{{ name \| ascii_id }}`. See [Identifier segments](#identifier-segments). |
 | `as_string`, `as_number`, `as_integer`, `as_boolean`, `as_json`, `as_array`, `as_object`, `as_iri`, `as_urn`, `as_geometry` | Read a value the way the matching transformation reads it, with the same result and the same warning: `as_number` as `float` does, `as_integer` as `integer` does, and so on. `{{ t \| as_number }} °C`. See [Reading filters](#reading-filters). |
+| `as_datetime(format=..., timezone=...)`, `as_date(format=...)`, `as_time(format=..., timezone=...)` | Read a value as a `DateTime`, `Date`, or `Time`, as a `valueType` of that name reads it, optionally in a stated format and zone, and write it in the form ETSI GS CIM 009 v1.9.1 clause 4.6.3 gives. `{{ t \| as_datetime(format='%d.%m.%Y, %H:%M', timezone='Europe/Vienna') }}`. See [Time filters](#time-filters). |
 | `clean` | Fold every run of whitespace to a single space and trim the ends. `{{ name \| clean }}`. |
 | `get(key=..., default=...)` | Read `key` from a map value. It returns the entry, `default` if given, or nothing when the key is absent. Unlike Tera's built-in `get`, a missing key does not cause an error. |
 | `json_decode` | A format v4 filter: a format v5 template that calls it, after a `\|` or as a `{% filter json_decode %}` block, does not load, and the error names `as_json`. Parse a JSON string into a structured value the template can index and iterate, the decode counterpart of `json_encode`. `{{ cast \| json_decode \| first \| get(key='id') }}`. As the whole expression, it gives the decoded value itself, which `transformation: "object"` or `"array"` keeps, as do a `ListProperty` and a `JsonProperty` with no transformation. To read a whole field that holds JSON text, name the `json`, `object`, or `array` transformation instead, or declare a `JsonProperty`, which reads it with none. A non-string passes through unchanged, and empty text yields nothing. A non-empty, malformed string fails the template, so the attribute is dropped with a warning. `as_json` decodes the same way, but counts malformed text under `extractor-json-text-unreadable`, as the `json` transformation does. |
@@ -268,7 +269,7 @@ A reading reads a declaration's whole value: `as: "number"` reads `"21,5"` as `2
 - **Absent values.** A plain reference followed only by reading filters, such as `{{ t | as_number }}`, resolves to nothing, with no warning, when the field is missing or null, as the plain reference alone does. Empty text is read as the matching transformation reads it: `as_string` keeps it, and every other filter gives nothing. A filter that reads nothing in a chain, as `as_integer` reads nothing in blank text, makes the whole reference give nothing, so `{{ t | as_integer | ascii_id }}` over blank text gives nothing rather than empty text. The empty text `as_string` keeps is a value of a whole `source` and of one item of a list-form `source`; joined into text with other parts, as in `Station-{{ t | as_string }}`, it still makes the template give nothing, as an empty field does. A reading filter inside a larger Tera expression follows Tera's rules, so `{{ (t + 1) | as_number }}` over a record with no `t` fails to render.
 - **The declaration still reads the result.** As for any template whose whole output is one expression (see [Keep a value's type](#keep-a-values-type)), the declaration's `as`, or its type's default, then reads what the filter gave. A `Property` or `ListProperty` without `as` keeps what the filter gave as it is. In format v4, the declaration's `transformation` reads it instead, and a `Property` without one writes a number or a boolean as its text.
 - **Nulls.** A null a reading filter leaves out is counted under `extractor-null-dropped` for the attribute whose template ran the filter, once each time the filter runs, so a template that reads the same value twice, as a guard and then as the expression it guards, counts its nulls twice. A null left out of an identity, a scope, a relationship target, or an `expiresAt` or `observedAt` template is not counted, since no attribute holds it.
-- **No arguments.** A reading filter takes no arguments, as `ascii_id` and `tokens` take none. A filter given one, as in `{{ t | as_integer(base=2) }}`, is rendered by Tera and fails the template.
+- **No arguments.** A reading filter takes no arguments, as `ascii_id` and `tokens` take none. A filter given one, as in `{{ t | as_integer(base=2) }}`, is rendered by Tera and fails the template. The [time filters](#time-filters) are the exception: they take a `format`, and all but `as_date` a `timezone`.
 - **`json_decode` keeps working in format v4.** A format v5 mapping that calls `json_decode` is refused, and `as_json` replaces it: it is the reading-filter form of the same decoding. It differs only in that malformed text is counted under `extractor-json-text-unreadable`, where `json_decode` counts it under `extractor-template-unresolvable`.
 
 | Template | Record | Gives |
@@ -284,6 +285,44 @@ A reading reads a declaration's whole value: `as: "number"` reads `"21,5"` as `2
 | `{{ s \| split(pat=',') \| as_integer }}` | `s` is `"5,12"` | `[5, 12]` |
 | `{{ payload \| as_json }}` | `payload` is `"{\"a\":1}"` or `{"a": 1}` | `{"a": 1}` |
 | `{{ t \| as_integer }}` | `t` is `"abc"` | fails, under `extractor-number-unreadable` |
+
+### Time filters
+
+`as_datetime`, `as_date`, and `as_time` read a value as a time, each with the reader of the `valueType` of its name (see [Read dates and times](mapping.md#read-dates-and-times)), and write it in the form clause 4.6.3 gives. They join the reading filters: a null or blank value gives nothing, an array is read item by item, and a value that does not read fails the template under `extractor-timestamp-unreadable`, quoting the value. Each takes two optional arguments, which make a source's own spelling and zone readable:
+
+~~~json5
+no2: {
+    value: "{{ this['NO2'] }}",
+    as: "number",
+    observedAt: "{{ this['Zeit-NO2 MESZ'] | as_datetime(format='%d.%m.%Y, %H:%M', timezone='Europe/Vienna') }}",
+},
+~~~
+
+| Filter | Writes | Arguments |
+| --- | --- | --- |
+| `as_datetime` | A `DateTime` in UTC, such as `2026-11-06T21:30:00Z` | `format`, `timezone` |
+| `as_date` | A `Date`, such as `2026-11-06` | `format` |
+| `as_time` | A `Time` in UTC, such as `21:30:00Z` | `format`, `timezone` |
+
+- **Without arguments,** each filter reads every spelling its `valueType` reads.
+- **`format`** is the format the value is written in, not the one it is written out in, which is always the form the table gives. It uses the strftime syntax the [`date`](#the-date-filter) filter writes with, such as `%d.%m.%Y, %H:%M`. With a `format`, only that format is tried, so `2026-11-06 22:30` is unreadable under `%d.%m.%Y, %H:%M`. A number is read as the digits it is written with, so `20261106` reads under `%Y%m%d`. A format that reads no time of day reads midnight, and a format that reads no part of a date reads a time of day alone, which only `as_time` writes.
+- **`timezone`** is an IANA time zone name, such as `Europe/Vienna` or `UTC`. It applies to a value written without an offset or zone of its own, a date and time with a `T` and no zone, such as `2026-11-06T22:30`, included: without a zone, such a value is unreadable, while a space-separated one, such as `2026-11-06 22:30`, reads as UTC. A local time is resolved through the zone's rules, summer time included, as a bracketed zone without an offset is: a time the change to summer time skips is moved on by the length of the gap, so `29.03.2026, 02:30` in Vienna is `2026-03-29T01:30:00Z`, and a time the change back passes twice takes the earlier offset, so `25.10.2026, 02:30` is `2026-10-25T00:30:00Z`. A value with its own offset or zone keeps it. A zone's offset depends on the date, so `as_time` applies `timezone` only to a value that holds a date, and a time alone, such as `22:30`, is unreadable under one. `as_date` takes no `timezone`: a date is the day a time is written on, whatever its zone.
+- **The input's zone.** A CSV input may state the zone every time without one is written in, as [`dialect.timezone`](manifest.md#csv-dialect). A time filter without a `timezone` of its own reads in that zone; `timezone='UTC'` reads a time without a zone as UTC there.
+- **`24:00`** is the end of its day, so `06.11.2026, 24:00` in Vienna is `2026-11-07T00:00` local time, `2026-11-06T23:00:00Z` (ISO 8601:2004 clause 4.2.3). This holds wherever a time is read, with or without a `format`. Any other time past `24:00`, such as `24:30`, is unreadable.
+- **Checked when the mapping loads.** A `format` or `timezone` written as a literal is checked when the mapping loads: an unknown zone, a format the strftime syntax does not parse, or an argument the filter does not take, such as `timezone` for `as_date`, stops the mapping, naming the template. One read from the record, as in `timezone=zone`, is checked per value, and an unknown zone or an unparsable format makes that value unreadable. Zone names are those of the IANA Time Zone Database, from the copy Cassiopeia bundles.
+- **In a qualifier.** A value that does not read in an attribute's `observedAt` or `expiresAt` costs the attribute that qualifier alone: the attribute is written without it, under `transform-observed-at-unreadable` or `transform-expires-at-unreadable`. In an entity's `expiresAt`, the entity is written without it, under `expander-expires-at-unreadable`. Everywhere else, the declaration holding the template is dropped under `extractor-timestamp-unreadable`.
+
+| Template | Record | Gives |
+| --- | --- | --- |
+| `{{ t \| as_datetime(format='%d.%m.%Y, %H:%M', timezone='Europe/Vienna') }}` | `t` is `"06.11.2026, 22:30"` | `"2026-11-06T21:30:00Z"` |
+| the same | `t` is `"06.07.2026, 22:30"` | `"2026-07-06T20:30:00Z"`, under summer time |
+| the same | `t` is `"06.11.2026, 24:00"` | `"2026-11-06T23:00:00Z"` |
+| the same | `t` is `"06.11.2026, 24:30"` or `"2026-11-06 22:30"` | fails, under `extractor-timestamp-unreadable` |
+| `{{ t \| as_datetime(timezone='Europe/Vienna') }}` | `t` is `"2026-11-06 22:30:00"` or `"2026-11-06T22:30"` | `"2026-11-06T21:30:00Z"` |
+| the same | `t` is `"2026-11-06T22:30:00+00:00"` | `"2026-11-06T22:30:00Z"` |
+| `{{ t \| as_time(timezone='Europe/Vienna') }}` | `t` is `"2026-11-06 22:30:00"` | `"21:30:00Z"` |
+| `{{ t \| as_time(format='%H:%M', timezone='Europe/Vienna') }}` | `t` is `"22:30"` | fails, under `extractor-timestamp-unreadable` |
+| `{{ d \| as_date(format='%d.%m.%Y') }}` | `d` is `"06.11.2026"` | `"2026-11-06"` |
 
 ### Unit codes
 

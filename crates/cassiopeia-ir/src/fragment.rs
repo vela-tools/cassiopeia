@@ -1,5 +1,5 @@
 use crate::{relationship_object::RelationshipObject, shared_record::SharedRecord, source_position::SourcePosition};
-use cassiopeia_mapping::template::{record_bindings::RecordBindings, run_variables::RunVariables};
+use cassiopeia_mapping::template::{input_reading::InputReading, record_bindings::RecordBindings};
 use cassiopeia_ngsi_ld::entity::{ngsi_ld_uri::NgsiLdUri, scope::NgsiLdScope};
 use chrono::{DateTime, Utc};
 use getset::Getters;
@@ -27,10 +27,10 @@ pub struct Fragment {
     /// them.
     #[builder(default)]
     objects: Vec<RelationshipObject>,
-    /// The run variables of the input the source data came from, which every template of the
-    /// fragment's mapping reads it with; none for an input that sets no variables.
-    #[builder(default = RunVariables::none())]
-    variables: RunVariables,
+    /// What the input the source data came from is read with, its run variables and the zone its
+    /// times are in, which every template of the fragment's mapping reads it with.
+    #[builder(default = InputReading::none())]
+    reading: InputReading,
     /// What the record binds the templates of the fragment's entity that are resolved once its
     /// records are merged to read beside it: the identifiers of the record's entities and the item
     /// the entity is produced for.
@@ -55,8 +55,8 @@ pub struct FragmentParts {
     pub expires_at: Option<DateTime<Utc>>,
     /// The objects of the relationships the fragment's entity holds.
     pub objects: Vec<RelationshipObject>,
-    /// The run variables the source data is read with.
-    pub variables: RunVariables,
+    /// What the source data is read with.
+    pub reading: InputReading,
     /// What the record binds the entity's templates to read beside it.
     pub bindings: RecordBindings,
 }
@@ -76,7 +76,7 @@ impl Fragment {
             scope: self.scope,
             expires_at: self.expires_at,
             objects: self.objects,
-            variables: self.variables,
+            reading: self.reading,
             bindings: self.bindings,
         }
     }
@@ -91,7 +91,7 @@ mod tests {
         relationship_path::RelationshipPath,
         source_position::SourcePosition,
     };
-    use cassiopeia_mapping::template::run_variables::RunVariables;
+    use cassiopeia_mapping::template::input_reading::InputReading;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
@@ -121,26 +121,26 @@ mod tests {
         assert_eq!(fragment.scope(), &None);
         assert_eq!(fragment.expires_at(), &Some(expires_at));
         assert_eq!(fragment.objects(), &[object]);
-        assert_eq!(fragment.variables(), &RunVariables::none());
+        assert_eq!(fragment.reading(), &InputReading::none());
     }
 
     #[test]
-    fn a_fragment_carries_its_position_and_the_run_variables_of_its_input_into_its_parts() {
+    fn a_fragment_carries_its_position_and_the_reading_of_its_input_into_its_parts() {
         let mut variables = Map::new();
         variables.insert("network".to_string(), json!("bikes"));
-        let variables = RunVariables::new(variables);
+        let reading = InputReading::new(variables, None);
 
         let parts = Fragment::builder()
             .source_data(json!({"id": 1}))
             .target_id(urn("urn:ngsi-ld:Station:bikes-1"))
             .position(SourcePosition::first_of(0).advanced(4))
-            // The fragment takes its own handle on the shared map, while the test keeps one to compare.
-            .variables(variables.clone())
+            // The fragment takes its own handle on the shared reading, while the test keeps one to compare.
+            .reading(reading.clone())
             .build()
             .into_parts();
 
         assert_eq!(*parts.source_data, json!({"id": 1}));
         assert_eq!(parts.position, SourcePosition::first_of(0).advanced(4));
-        assert_eq!(parts.variables.address(), variables.address());
+        assert_eq!(parts.reading.address(), reading.address());
     }
 }

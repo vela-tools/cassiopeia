@@ -94,7 +94,7 @@ mod tests {
     };
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
-        template::{run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+        template::{input_reading::InputReading, runner::TemplateRunner, template_input::TemplateInput},
     };
     use cassiopeia_mapping_v5::read::compile;
     use cassiopeia_ngsi_ld::{
@@ -143,7 +143,7 @@ mod tests {
         let (relationships, dropped, variables) = (
             minted.into_iter().collect::<EntityRelationships>(),
             DroppedAttributes::new(),
-            RunVariables::none(),
+            InputReading::none(),
         );
         let ctx = ResolutionContext::new(TemplateInput::new(record, &variables), &resolver, &relationships, &dropped, None, None);
         let (attribute, instances) = template.attributes().get_key_value(attribute).unwrap();
@@ -255,7 +255,7 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let (record, variables, dropped) = (json!({ "model": "ecmwf" }), RunVariables::none(), DroppedAttributes::new());
+        let (record, variables, dropped) = (json!({ "model": "ecmwf" }), InputReading::none(), DroppedAttributes::new());
         let ctx = ResolutionContext::new(TemplateInput::new(&record, &variables), &resolver, &minted, &dropped, None, None);
         let (link, instances) = template.attributes().get_key_value("link").unwrap();
 

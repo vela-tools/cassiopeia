@@ -81,13 +81,14 @@ mod tests {
         supersession::{RecordOrdinal, SlotRanking, Supersession},
     };
     use cassiopeia_ir::source_position::SourcePosition;
+    use cassiopeia_ngsi_ld::value::time_reading::TimeReading;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use std::num::NonZeroU64;
 
     /// The instant a record whose `observedAt` renders as `rendered` ranks by.
     fn observed(rendered: Value) -> Option<ObservationInstant> {
-        RecordTimestamp::read(rendered).instant()
+        RecordTimestamp::read(rendered, TimeReading::default()).instant()
     }
 
     fn declared(text: &str) -> Option<ObservationInstant> {

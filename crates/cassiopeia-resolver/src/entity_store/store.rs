@@ -298,11 +298,14 @@ pub(crate) mod tests {
         source_reads::SourceReads,
         template::{binding_reads::BindingReads, entity_ids::EntityIds, item_position::ItemPosition, record_bindings::RecordBindings},
     };
-    use cassiopeia_ngsi_ld::entity::{
-        dataset_id::DatasetId,
-        dataset_reference::DatasetReference,
-        ngsi_ld_uri::NgsiLdUri,
-        scope::{NgsiLdScope, ScopeBuf},
+    use cassiopeia_ngsi_ld::{
+        entity::{
+            dataset_id::DatasetId,
+            dataset_reference::DatasetReference,
+            ngsi_ld_uri::NgsiLdUri,
+            scope::{NgsiLdScope, ScopeBuf},
+        },
+        value::time_reading::TimeReading,
     };
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
@@ -314,14 +317,21 @@ pub(crate) mod tests {
 
     /// How a record of a mapping with one `observedAt` template, rendering `observed_at`, ranks.
     pub(crate) fn ranked(observed_at: &str) -> RecordRanking {
-        RecordRanking::Ranked(Observations::of([RecordTimestamp::read(json!(observed_at))], &[], Vec::new()))
+        RecordRanking::Ranked(Observations::of(
+            [RecordTimestamp::read(json!(observed_at), TimeReading::default())],
+            &[],
+            Vec::new(),
+        ))
     }
 
     /// How a record of a mapping with two `observedAt` templates, each ranking a slot of its own and
     /// rendering `a` and `b`, ranks.
     pub(crate) fn ranked_in_two_slots(a: &str, b: &str) -> RecordRanking {
         RecordRanking::Ranked(Observations::of(
-            [RecordTimestamp::read(json!(a)), RecordTimestamp::read(json!(b))],
+            [
+                RecordTimestamp::read(json!(a), TimeReading::default()),
+                RecordTimestamp::read(json!(b), TimeReading::default()),
+            ],
             &[ObservedTemplateIndex::new(0), ObservedTemplateIndex::new(1)],
             Vec::new(),
         ))
@@ -349,7 +359,11 @@ pub(crate) mod tests {
                 )
             })
             .collect();
-        RecordRanking::Ranked(Observations::of([RecordTimestamp::read(json!(observed_at))], &[], instances))
+        RecordRanking::Ranked(Observations::of(
+            [RecordTimestamp::read(json!(observed_at), TimeReading::default())],
+            &[],
+            instances,
+        ))
     }
 
     /// What a record bound for an entity whose templates read `item.code`, produced for the item at

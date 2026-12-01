@@ -109,7 +109,7 @@ mod tests {
     use cassiopeia_expander::{error::ExpanderError, expander::Expander, expansion_losses::ExpansionLosses, generic::GenericExpander, router::MappingRouter};
     use cassiopeia_geometry::{error::GeometryError, geometry::GeometryKind};
     use cassiopeia_ir::{record::Record, source_position::SourcePosition};
-    use cassiopeia_mapping::template::{run_variables::RunVariables, runner::TemplateRunner};
+    use cassiopeia_mapping::template::{input_reading::InputReading, runner::TemplateRunner};
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_ngsi_ld::entity::error::{MandatoryMember, NgsiLdError};
     use cassiopeia_transformer::error::TransformationError;
@@ -122,7 +122,7 @@ mod tests {
     fn expansion_code(document: &str, data: Value) -> DiagnosticCode {
         let mut runner = TemplateRunner::new();
         let mapping = compile(document, Path::new("sites.json5"), &mut runner).unwrap().0;
-        let expander = GenericExpander::new(MappingRouter::Single(Arc::new(mapping)), runner.resolver(), RunVariables::none());
+        let expander = GenericExpander::new(MappingRouter::Single(Arc::new(mapping)), runner.resolver(), InputReading::none());
         let Value::Object(data) = data else {
             panic!("test record must be a JSON object");
         };

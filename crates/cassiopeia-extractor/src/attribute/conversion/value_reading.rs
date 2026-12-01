@@ -74,6 +74,7 @@ mod tests {
     };
     use cassiopeia_ngsi_ld::value::{
         omitted_nulls::OmittedNulls,
+        time_reading::TimeReading,
         types::{Number, TemporalValueType, Value},
     };
     use pretty_assertions::assert_eq;
@@ -92,7 +93,15 @@ mod tests {
     /// What reading the parts the way `reading` names, under `policy`, found.
     fn read_under(parts: SourceParts, reading: ValueReading, policy: GeometryPolicy) -> Result<Option<ReadValue>, ValueRefusal> {
         let mut omitted = OmittedNulls::default();
-        read(parts, reading, &mut ReadContext { policy, omitted: &mut omitted })
+        read(
+            parts,
+            reading,
+            &mut ReadContext {
+                policy,
+                time: TimeReading::default(),
+                omitted: &mut omitted,
+            },
+        )
     }
 
     /// What reading the parts the way `reading` names, under the default policy, found.

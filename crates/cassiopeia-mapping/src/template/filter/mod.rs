@@ -9,6 +9,7 @@ pub mod get;
 pub mod json_decode;
 pub(crate) mod reading;
 pub mod rounding;
+pub mod time_filter;
 pub mod tokens;
 pub mod trigonometry;
 
@@ -36,6 +37,7 @@ pub fn register(registrar: &mut Registrar) {
     elementary::register(registrar);
     json_decode::register(registrar);
     rounding::register(registrar);
+    time_filter::register(registrar);
     trigonometry::register(registrar);
 }
 
@@ -87,6 +89,16 @@ mod tests {
         assert_eq!(
             render(r#"{{ '{"type":"Point","coordinates":[1,2]}' | as_geometry | get(key="type") }}"#),
             "Point"
+        );
+    }
+
+    #[test]
+    fn the_time_filters_are_registered() {
+        assert_eq!(
+            render(
+                r#"{{ "06.11.2026, 22:30" | as_datetime(format="%d.%m.%Y, %H:%M", timezone="Europe/Vienna") }} {{ "06/11/2026" | as_date }} {{ "2026-11-06 22:30" | as_time }}"#
+            ),
+            "2026-11-06T21:30:00Z 2026-11-06 22:30:00Z"
         );
     }
 

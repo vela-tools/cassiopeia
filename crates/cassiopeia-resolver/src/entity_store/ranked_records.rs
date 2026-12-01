@@ -269,6 +269,7 @@ mod tests {
         observed_template::ObservedTemplateIndex,
         template::record_bindings::RecordBindings,
     };
+    use cassiopeia_ngsi_ld::value::time_reading::TimeReading;
     use chrono::{DateTime, TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
@@ -301,7 +302,15 @@ mod tests {
             bindings: RecordBindings::none(),
             position: SourcePosition::first_of(0).advanced(record.position),
             record: RecordOrdinal::new(NonZeroU64::new(count).unwrap()),
-            observations: Observations::of(record.rendered.iter().cloned().map(RecordTimestamp::read), slots, Vec::new()),
+            observations: Observations::of(
+                record
+                    .rendered
+                    .iter()
+                    .cloned()
+                    .map(|rendered| RecordTimestamp::read(rendered, TimeReading::default())),
+                slots,
+                Vec::new(),
+            ),
             expires_at: record.expires_at,
             objects: Vec::new(),
         }

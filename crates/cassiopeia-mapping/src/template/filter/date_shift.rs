@@ -1,4 +1,4 @@
-use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, types::Value as NgsiValue};
+use cassiopeia_ngsi_ld::value::{omitted_nulls::OmittedNulls, time_reading::TimeReading, types::Value as NgsiValue};
 use jiff::{
     SignedDuration,
     Span,
@@ -88,7 +88,7 @@ fn instant(value: &Value) -> TeraResult<ZonedDateTime> {
     serde_json::to_value(value)
         .ok()
         .and_then(|json| NgsiValue::from_json(json, &mut OmittedNulls::default()))
-        .and_then(|read| read.try_parse_datetime())
+        .and_then(|read| read.to_instant(TimeReading::default()))
         .and_then(|instant| Timestamp::new(instant.timestamp(), i32::try_from(instant.timestamp_subsec_nanos()).ok()?).ok())
         .map(|timestamp| timestamp.to_zoned_datetime(TimeZone::UTC))
         .ok_or_else(|| Error::message(format!("`{DATE_SHIFT}` could not read `{}` as a date and time", written(value))))

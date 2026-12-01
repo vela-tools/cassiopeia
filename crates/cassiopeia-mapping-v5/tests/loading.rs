@@ -830,6 +830,42 @@ mod tests {
     }
 
     #[test]
+    fn a_time_filter_naming_an_unknown_zone_or_an_unparsable_format_is_refused_at_load_naming_the_template() {
+        for (template, reason) in [
+            (
+                "{{ t | as_datetime(timezone='Europe/Wien') }}",
+                "`as_datetime` in `{{ t | as_datetime(timezone='Europe/Wien') }}` gives `timezone` as `Europe/Wien`, which is no time zone of the IANA Time Zone Database",
+            ),
+            (
+                "{{ t | as_time(format='%H:%K') }}",
+                "`as_time` in `{{ t | as_time(format='%H:%K') }}` gives `format` as `%H:%K`, which the strftime syntax does not parse",
+            ),
+            (
+                "{{ t | as_date(timezone='UTC') }}",
+                "`as_date` in `{{ t | as_date(timezone='UTC') }}` takes no argument `timezone`",
+            ),
+        ] {
+            let refusal = compile_refusal(template);
+            assert!(matches!(refusal, TemplateCompileError::TimeFilterArguments { .. }), "{template}: {refusal:?}");
+            assert_eq!(refusal.to_string(), reason);
+        }
+    }
+
+    #[test]
+    fn a_time_filter_with_valid_literals_or_arguments_read_from_the_record_loads() {
+        let document = entity(
+            r#"
+            measured: { value: "{{ t | as_datetime(format='%d.%m.%Y, %H:%M', timezone='Europe/Vienna') }}" },
+            zoned: { value: "{{ t | as_datetime(timezone=zone, format=f) }}" },
+            day: { value: "{{ d | as_date(format='%d.%m.%Y') }}" },
+            clock: { value: "{{ c | as_time }}" },
+            "#,
+        );
+
+        assert!(compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()).is_ok());
+    }
+
+    #[test]
     fn a_json_decode_filter_is_refused_when_the_templates_compile_naming_as_json() {
         let document = entity(r#"p: { value: "{{ raw | json_decode }}" }"#);
         let Err(MappingError::UncompilableTemplate { source, .. }) = compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()) else {

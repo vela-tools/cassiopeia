@@ -771,6 +771,7 @@ dependencies = [
 name = "cassiopeia-csv-dialect"
 version = "1.3.1"
 dependencies = [
+ "cassiopeia-time-zone",
  "csv",
  "csv-core",
  "derive_more",
@@ -855,6 +856,7 @@ dependencies = [
  "cassiopeia-mapping-v4",
  "cassiopeia-mapping-v5",
  "cassiopeia-ngsi-ld",
+ "cassiopeia-time-zone",
  "cassiopeia-unreadable-timestamps",
  "cassiopeia-unresolved-templates",
  "cassiopeia-uri-template",
@@ -880,6 +882,7 @@ dependencies = [
  "cassiopeia-mapping-v4",
  "cassiopeia-mapping-v5",
  "cassiopeia-ngsi-ld",
+ "cassiopeia-time-zone",
  "cassiopeia-unreadable-timestamps",
  "cassiopeia-unresolved-templates",
  "compact_str 0.10.0",
@@ -1030,6 +1033,7 @@ dependencies = [
  "cassiopeia-geometry",
  "cassiopeia-ngsi-ld",
  "cassiopeia-sensorthings",
+ "cassiopeia-time-zone",
  "cassiopeia-unit-notation",
  "cassiopeia-uri-template",
  "cassiopeia-value-type-expansion",
@@ -1173,6 +1177,7 @@ dependencies = [
  "cassiopeia-sensorthings-cursor",
  "cassiopeia-smart-data-models",
  "cassiopeia-terminal-style",
+ "cassiopeia-time-zone",
  "cassiopeia-transformer",
  "cassiopeia-unreadable-timestamps",
  "cassiopeia-unresolved-templates",
@@ -1262,6 +1267,7 @@ dependencies = [
  "cassiopeia-mapping-v4",
  "cassiopeia-mapping-v5",
  "cassiopeia-ngsi-ld",
+ "cassiopeia-time-zone",
  "chrono",
  "dashmap",
  "derive_more",
@@ -1366,6 +1372,18 @@ version = "1.3.1"
 dependencies = [
  "anstyle",
  "pretty_assertions",
+]
+
+[[package]]
+name = "cassiopeia-time-zone"
+version = "1.3.1"
+dependencies = [
+ "derive_more",
+ "jiff 1.0.3",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

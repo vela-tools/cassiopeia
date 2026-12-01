@@ -134,7 +134,7 @@ mod tests {
     use cassiopeia_ir::entity_relationships::EntityRelationships;
     use cassiopeia_mapping::{
         declaration_trail::{DeclarationTrail, Nesting},
-        template::{run_variables::RunVariables, runner::TemplateRunner, template_input::TemplateInput},
+        template::{input_reading::InputReading, runner::TemplateRunner, template_input::TemplateInput},
     };
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use pretty_assertions::assert_eq;
@@ -148,7 +148,7 @@ mod tests {
     /// `leaf` by.
     fn path_of(owners: Option<&DeclarationTrail<'_>>, leaf: &str) -> String {
         let record = json!({});
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let resolver = TemplateRunner::new().resolver();
         let relationships = EntityRelationships::default();
         let dropped = DroppedAttributes::new();

@@ -97,7 +97,7 @@ impl Pipeline {
                 let own = mapping.own_entities();
                 let synthetic = mapping.entities().iter().filter(|template| template.declarer().is_some());
                 for template in own.chain(synthetic) {
-                    fragment_resolver.register(template, &lane.input.variables);
+                    fragment_resolver.register(template, &lane.input.reading);
                 }
             }
         }
@@ -158,7 +158,7 @@ impl Pipeline {
 
             // The lane keeps its variables for the next cycle, so the expander takes its own handle on
             // the shared map.
-            let expander: Box<dyn Expander> = Box::new(GenericExpander::new(router, template_resolver.clone(), input.variables.clone()));
+            let expander: Box<dyn Expander> = Box::new(GenericExpander::new(router, template_resolver.clone(), input.reading.clone()));
             // Each lane's expander writes its fragments straight onto the shared resolver intake, so
             // no per-lane channel or bridge thread sits between the expander and the resolver.
             spawn_expander_thread(

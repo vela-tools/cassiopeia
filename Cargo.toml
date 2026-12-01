@@ -141,6 +141,7 @@ cassiopeia-sensorthings = { path = "crates/cassiopeia-sensorthings" }
 cassiopeia-sensorthings-cursor = { path = "crates/cassiopeia-sensorthings-cursor" }
 cassiopeia-smart-data-models = { path = "crates/cassiopeia-smart-data-models" }
 cassiopeia-terminal-style = { path = "crates/cassiopeia-terminal-style" }
+cassiopeia-time-zone = { path = "crates/cassiopeia-time-zone" }
 cassiopeia-transformer = { path = "crates/cassiopeia-transformer" }
 cassiopeia-tui = { path = "crates/cassiopeia-tui" }
 cassiopeia-unit-notation = { path = "crates/cassiopeia-unit-notation" }

@@ -4,7 +4,7 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_ngsi_ld::{
     entity::ngsi_ld_uri::NgsiLdUri,
-    value::{omitted_nulls::OmittedNulls, types::Value as NgsiValue},
+    value::{omitted_nulls::OmittedNulls, time_reading::TimeReading, types::Value as NgsiValue},
 };
 use cassiopeia_unreadable_timestamps::unreadable_expiries::UnreadableExpiries;
 use chrono::{DateTime, Utc};
@@ -46,13 +46,15 @@ impl ResolvedExpiry {
 /// A template without the declaration resolves to [`ResolvedExpiry::Absent`], as does a template
 /// whose plain path reads a missing or empty field: a record that carries no expiry contributes
 /// none, exactly as it contributes no scope. Resolved text is read in the same spellings as
-/// attribute date-times, and a number as a Unix epoch. Text that reads as no instant is
-/// [`ResolvedExpiry::Unreadable`], which the caller records once the entity is known to be written,
-/// so an expiry resolved more than once for one entity is recorded once.
+/// attribute date-times, a time written without a zone in the zone the record's input states, and a
+/// number as a Unix epoch. Text that reads as no instant is [`ResolvedExpiry::Unreadable`], which
+/// the caller records once the entity is known to be written, so an expiry resolved more than once
+/// for one entity is recorded once. So is text a time filter of the template, such as
+/// `as_datetime`, could not read: the time is what is wrong, not the template.
 ///
 /// # Errors
 ///
-/// Returns [`TemplateError`] when the template fails to resolve.
+/// Returns [`TemplateError`] when the template fails to resolve for any other reason.
 pub(crate) fn resolve_expiry(
     resolver: &TemplateResolver,
     declared: &CompiledEntityTemplate,
@@ -61,8 +63,15 @@ pub(crate) fn resolve_expiry(
     let Some(expires_at) = declared.expires_at() else {
         return Ok(ResolvedExpiry::Absent);
     };
-    let Some(rendered) = resolver.resolve_complete(expires_at, input)? else {
-        return Ok(ResolvedExpiry::Absent);
+    let rendered = match resolver.resolve_complete(expires_at, input) {
+        Ok(Some(rendered)) => rendered,
+        Ok(None) => return Ok(ResolvedExpiry::Absent),
+        Err(failed) => {
+            return match failed.unreadable_time() {
+                Some(text) => Ok(ResolvedExpiry::Unreadable(Box::from(text))),
+                None => Err(failed),
+            };
+        }
     };
 
     // The value is only read for an instant and never written, so a null nested in it is no loss
@@ -70,7 +79,11 @@ pub(crate) fn resolve_expiry(
     let Some(value) = NgsiValue::from_json(rendered, &mut OmittedNulls::default()) else {
         return Ok(ResolvedExpiry::Absent);
     };
-    Ok(match (value.try_parse_datetime(), value.reported_text()) {
+    let reading = TimeReading {
+        format: None,
+        zone: input.reading().zone(),
+    };
+    Ok(match (value.to_instant(reading), value.reported_text()) {
         (Some(instant), _) => ResolvedExpiry::Instant(instant),
         (None, Some(text)) => ResolvedExpiry::Unreadable(text.into()),
         (None, None) => ResolvedExpiry::Absent,
@@ -84,18 +97,25 @@ mod tests {
         expiry_resolution::{ResolvedExpiry, resolve_expiry},
     };
     use cassiopeia_batch_sink::batch_sink::BatchSink;
-    use cassiopeia_mapping::template::{error::TemplateError, run_variables::RunVariables, template_input::TemplateInput};
+    use cassiopeia_mapping::template::{error::TemplateError, input_reading::InputReading, template_input::TemplateInput};
     use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+    use cassiopeia_time_zone::iana_time_zone::IanaTimeZone;
     use cassiopeia_unreadable_timestamps::unreadable_expiries::UnreadableExpiries;
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use serde_json::{Map, Value, json};
 
     /// What the `expiresAt` of the mapping format v4 `document`'s entity resolves to for one record.
     fn resolved_expiry(document: &str, data: &Value) -> Result<ResolvedExpiry, TemplateError> {
+        resolved_expiry_in(document, data, &InputReading::none())
+    }
+
+    /// What the `expiresAt` of the mapping format v4 `document`'s entity resolves to for one record of
+    /// an input read as `reading`.
+    fn resolved_expiry_in(document: &str, data: &Value, reading: &InputReading) -> Result<ResolvedExpiry, TemplateError> {
         let (mapping, resolver) = compiled_with_resolver(document);
 
-        resolve_expiry(&resolver, &mapping.entities()[0], TemplateInput::new(data, &RunVariables::none()))
+        resolve_expiry(&resolver, &mapping.entities()[0], TemplateInput::new(data, reading))
     }
 
     /// A `Sensor` mapping document with `expires_at`, which is empty or an `expiresAt` member, spliced in
@@ -196,6 +216,29 @@ mod tests {
         let expiry = resolved_expiry(&sensor(r#"expiresAt: "{{ until + 1 }}","#), &json!({"id": 1}));
 
         assert!(expiry.is_err(), "{expiry:?}");
+    }
+
+    #[test]
+    fn an_expires_at_without_a_zone_is_read_in_the_zone_the_input_states() {
+        let in_vienna = InputReading::new(Map::new(), Some(IanaTimeZone::named("Europe/Vienna").unwrap()));
+
+        let expiry = resolved_expiry_in(
+            &sensor(r#"expiresAt: "{{ until }}","#),
+            &json!({"id": 1, "until": "2026-11-06 22:30"}),
+            &in_vienna,
+        );
+
+        assert_eq!(expiry.unwrap(), ResolvedExpiry::Instant(Utc.with_ymd_and_hms(2026, 11, 6, 21, 30, 0).unwrap()));
+    }
+
+    #[test]
+    fn an_expires_at_a_time_filter_cannot_read_drops_the_expiry_and_keeps_its_text_for_the_report() {
+        let expiry = resolved_expiry(
+            &sensor(r#"expiresAt: "{{ until | as_datetime(format='%d.%m.%Y, %H:%M') }}","#),
+            &json!({"id": 1, "until": "06.11.2026, 24:30"}),
+        );
+
+        assert_eq!(expiry.unwrap(), ResolvedExpiry::Unreadable("06.11.2026, 24:30".into()));
     }
 
     #[test]

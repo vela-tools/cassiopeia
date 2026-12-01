@@ -164,8 +164,8 @@ mod tests {
             TemplateSource,
             compile_error::TemplateCompileError,
             entity_ids::EntityIds,
+            input_reading::InputReading,
             produced_identifiers::ProducedIdentifiers,
-            run_variables::RunVariables,
             runner::TemplateRunner,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
@@ -216,7 +216,7 @@ mod tests {
         let mut runner = TemplateRunner::new();
         let classified = UriTemplate::classify(&TemplateSource::new(template), namespaces).unwrap();
         let compiled = runner.compile_uri(&classified, &location()).unwrap();
-        let variables = RunVariables::none();
+        let variables = InputReading::none();
         let mut input = TemplateInput::new(record, &variables);
         if let Some(ids) = ids {
             input = input.with_ids(ids);
