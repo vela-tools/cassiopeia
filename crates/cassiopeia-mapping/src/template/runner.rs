@@ -772,6 +772,14 @@ mod tests {
     }
 
     #[test]
+    fn two_unspaced_closing_braces_end_the_expression_so_a_nested_map_literal_closed_by_them_is_a_compile_error() {
+        let source = "{{ {'outer': {'inner': x}} }}";
+
+        assert_eq!(compile_error(source).template(), &TemplateSource::new(source));
+        assert!(matches!(compile("{{ {'outer': {'inner': x} } }}").1, CompiledTemplate::Expression(_)));
+    }
+
+    #[test]
     fn a_failed_compilation_leaves_earlier_templates_renderable() {
         let mut runner = TemplateRunner::new();
         let compiled = runner

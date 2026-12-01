@@ -42,6 +42,7 @@ mod stopped_cycles;
 mod synthetic_entities;
 mod template_filters;
 mod things;
+mod typed_expressions;
 mod unit_codes;
 mod unreadable_geometries;
 mod value_conversions;

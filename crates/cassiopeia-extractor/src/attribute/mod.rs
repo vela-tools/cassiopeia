@@ -15,5 +15,7 @@ pub(crate) mod resolution_fixture;
 pub(crate) mod resolver;
 pub(crate) mod structured_value;
 pub(crate) mod timestamp_filing;
+#[cfg(test)]
+mod typed_expressions;
 pub(crate) mod value_resolution;
 pub(crate) mod vocab_resolution;
