@@ -70,7 +70,7 @@ pub struct MigrateArgs {
     pub idiomatic: bool,
 
     /// Write nothing. Exit 0 when every mapping migrates exactly, 1 when the report lists a
-    /// `changed` or an `applied` finding, 2 when a mapping cannot be read.
+    /// `changed` or an `applied` finding, 2 when the manifest or a mapping cannot be read.
     #[arg(long, default_value_t = false)]
     pub check: bool,
 }

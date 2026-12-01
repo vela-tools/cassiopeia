@@ -166,6 +166,22 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_check_cannot_read_is_reported_as_a_file_that_cannot_be_migrated() {
+        let directory = TempDir::new().unwrap();
+        let manifest = directory.path().join("missing.json5");
+        let run = migrate_mappings(&MigrationSource::Manifest(manifest.clone()), &MigrationTarget::Check, MigrationStyle::Exact).unwrap();
+
+        let report = render_migration_report(run.files(), Verbosity::Concise, Rendering::Plain);
+
+        let headline = format!(
+            "{}: cannot be migrated: Failed to read the manifest at '{}'",
+            manifest.display(),
+            manifest.display()
+        );
+        assert!(report.starts_with(&headline), "{report}");
+    }
+
+    #[test]
     fn a_file_that_cannot_be_migrated_is_reported_with_its_causes_at_the_run_s_verbosity() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("broken.json5");
