@@ -1,7 +1,22 @@
+use crate::template::registrar::Registrar;
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, Utc};
 use tera::{Error, Kwargs, State, TeraResult, Value};
 
+/// The name the filter is registered under, which only a template compiled under
+/// [`TemplateNamespaces::V4`](crate::template::template_namespaces::TemplateNamespaces::V4) may call.
+pub const DATE_SUBTRACT_SECONDS: &str = "date_subtract_seconds";
+
 const DEFAULT_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
+
+/// Registers the `date_subtract_seconds` filter on a Tera engine.
+///
+/// Exists for mapping format v4 only, and is removed with it: a template of any other format shifts
+/// a time with `date_shift`, which `mapping migrate` writes in its place.
+pub fn register(registrar: &mut Registrar) {
+    registrar.filter(DATE_SUBTRACT_SECONDS, |value: &Value, kwargs: Kwargs, _state: &State| {
+        date_subtract_seconds(value, &kwargs)
+    });
+}
 
 /// Tera filter `date_subtract_seconds`: shifts a timestamp backwards by `seconds` and formats the
 /// result with `format`, defaulting to RFC 3339 in UTC.
@@ -12,10 +27,7 @@ const DEFAULT_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
 /// # Errors
 /// Returns a [`tera::Error`] when the value or the `seconds` argument is not a readable timestamp
 /// or whole-second count.
-// `Kwargs` is taken by value because tera's blanket `Filter` impl is `Fn(Arg, Kwargs, &State)`;
-// borrowing it would no longer satisfy the trait and `register_filter` would fail to compile.
-#[allow(clippy::needless_pass_by_value, reason = "tera's Filter trait requires Kwargs by value")]
-pub fn date_subtract_seconds(value: &Value, kwargs: Kwargs, _state: &State) -> TeraResult<String> {
+fn date_subtract_seconds(value: &Value, kwargs: &Kwargs) -> TeraResult<String> {
     let format = kwargs.get::<String>("format")?.unwrap_or_else(|| DEFAULT_FORMAT.to_string());
     let seconds = seconds_argument(kwargs.get::<Value>("seconds")?.as_ref())?;
     let timestamp = parse_timestamp(value)? - Duration::seconds(seconds);
@@ -86,14 +98,23 @@ fn parse_textual_timestamp(text: &str) -> TeraResult<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::template::filter::timestamp::{date_subtract_seconds, parse_textual_timestamp, seconds_argument};
+    use crate::template::{
+        filter::date_subtract_seconds::{parse_textual_timestamp, register, seconds_argument},
+        registrar::Registrar,
+    };
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use tera::{Context, Tera, Value};
 
+    /// An engine holding Tera's built-ins and the `date_subtract_seconds` filter.
+    fn engine() -> Tera {
+        let mut registrar = Registrar::with_engine_builtins();
+        register(&mut registrar);
+        registrar.finish().0
+    }
+
     fn render(value: Value, seconds: Value) -> Result<String, tera::Error> {
-        let mut tera = Tera::default();
-        tera.register_filter("date_subtract_seconds", date_subtract_seconds);
+        let mut tera = engine();
         tera.add_raw_template("t", "{{ value | date_subtract_seconds(seconds=seconds) }}").unwrap();
 
         let mut context = Context::new();
@@ -138,8 +159,7 @@ mod tests {
 
     #[test]
     fn honours_an_explicit_format_argument() {
-        let mut tera = Tera::default();
-        tera.register_filter("date_subtract_seconds", date_subtract_seconds);
+        let mut tera = engine();
         tera.add_raw_template("t", r#"{{ value | date_subtract_seconds(seconds=20, format="%Y-%m-%d %H:%M") }}"#)
             .unwrap();
 
@@ -151,8 +171,7 @@ mod tests {
 
     #[test]
     fn defaults_to_no_shift_when_seconds_is_absent() {
-        let mut tera = Tera::default();
-        tera.register_filter("date_subtract_seconds", date_subtract_seconds);
+        let mut tera = engine();
         tera.add_raw_template("t", "{{ value | date_subtract_seconds }}").unwrap();
 
         let mut context = Context::new();

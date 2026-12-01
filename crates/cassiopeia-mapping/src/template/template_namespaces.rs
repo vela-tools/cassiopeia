@@ -1,6 +1,7 @@
 use crate::template::{
-    filter::json_decode::JSON_DECODE,
-    lexer::{Lexeme, LexemeKind, Lexer},
+    filter_application::applied_filters,
+    lexer::{Lexeme, Lexer},
+    v4_filter::V4Filter,
 };
 
 /// The names a template reads besides the fields of the record, fixed when the template is
@@ -34,25 +35,18 @@ impl TemplateNamespaces {
         }
     }
 
-    /// The filter `template` calls that templates under this set may not call, if any: `json_decode`
-    /// outside a mapping format v4 template.
+    /// The first filter `template` calls that templates under this set may not call, if any: a
+    /// [`V4Filter`] outside a mapping format v4 template.
     ///
     /// The filter is registered with the one engine every template shares, so the namespaces a
     /// template is compiled under refuse it rather than the engine.
     #[must_use]
-    pub fn refused_filter(self, template: &str) -> Option<&'static str> {
+    pub fn refused_filter(self, template: &str) -> Option<V4Filter> {
         match self {
             TemplateNamespaces::V4 => None,
             TemplateNamespaces::Entities => {
-                // A filter is named after a pipe, or after `filter` opening a `{% filter %}` block.
                 let lexemes = Lexer::new(template).map_while(Result::ok).collect::<Vec<Lexeme<'_>>>();
-                lexemes
-                    .windows(2)
-                    .any(|pair| {
-                        let names_filter = pair[0].is_symbol("|") || (pair[0].kind == LexemeKind::Identifier && pair[0].text == "filter");
-                        names_filter && pair[1].kind == LexemeKind::Identifier && pair[1].text == JSON_DECODE
-                    })
-                    .then_some(JSON_DECODE)
+                applied_filters(&lexemes).find_map(|index| V4Filter::named(lexemes[index].text))
             }
         }
     }
@@ -60,20 +54,29 @@ impl TemplateNamespaces {
 
 #[cfg(test)]
 mod tests {
-    use crate::template::template_namespaces::TemplateNamespaces;
+    use crate::template::{template_namespaces::TemplateNamespaces, v4_filter::V4Filter};
     use pretty_assertions::assert_eq;
 
     #[test]
     fn json_decode_is_refused_outside_a_v4_template() {
-        assert_eq!(TemplateNamespaces::Entities.refused_filter("{{ x | json_decode }}"), Some("json_decode"));
+        assert_eq!(TemplateNamespaces::Entities.refused_filter("{{ x | json_decode }}"), Some(V4Filter::JsonDecode));
         assert_eq!(TemplateNamespaces::V4.refused_filter("{{ x | json_decode }}"), None);
+    }
+
+    #[test]
+    fn date_subtract_seconds_is_refused_outside_a_v4_template() {
+        assert_eq!(
+            TemplateNamespaces::Entities.refused_filter("{{ t | date_subtract_seconds(seconds=20) }}"),
+            Some(V4Filter::DateSubtractSeconds)
+        );
+        assert_eq!(TemplateNamespaces::V4.refused_filter("{{ t | date_subtract_seconds(seconds=20) }}"), None);
     }
 
     #[test]
     fn json_decode_opening_a_filter_block_is_refused_outside_a_v4_template() {
         assert_eq!(
             TemplateNamespaces::Entities.refused_filter("{% filter json_decode %}{{ x }}{% endfilter %}"),
-            Some("json_decode")
+            Some(V4Filter::JsonDecode)
         );
         assert_eq!(TemplateNamespaces::V4.refused_filter("{% filter json_decode %}{{ x }}{% endfilter %}"), None);
     }

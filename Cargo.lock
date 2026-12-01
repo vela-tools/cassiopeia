@@ -1044,6 +1044,7 @@ dependencies = [
  "getset",
  "indexmap 2.14.2",
  "iri-rs",
+ "jiff 1.0.3",
  "lazy-regex",
  "md5",
  "pretty_assertions",

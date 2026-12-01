@@ -170,6 +170,7 @@ mod tests {
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
             uri::{uri_failure::UriFailure, uri_template::UriTemplate},
+            v4_filter::V4Filter,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -408,7 +409,10 @@ mod tests {
                 .map(|_| ())
                 .unwrap_err()
                 .as_ref(),
-            TemplateCompileError::V4OnlyFilter { filter: "json_decode", .. }
+            TemplateCompileError::V4OnlyFilter {
+                filter: V4Filter::JsonDecode,
+                ..
+            }
         ));
     }
 }

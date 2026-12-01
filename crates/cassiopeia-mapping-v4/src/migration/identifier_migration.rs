@@ -12,7 +12,7 @@ use crate::migration::{
     entity_migration::EntityMigration,
     migration_error::MigrationError,
     migration_style::MigrationStyle,
-    template_migration::{TemplateMigration, TemplateScope},
+    template_migration::{DATE_SHIFT_CAUSE, TemplateMigration, TemplateScope},
 };
 use cassiopeia_mapping::{
     refusal::declaration_path::DeclarationPath,
@@ -314,6 +314,9 @@ impl EntityMigration<'_> {
     pub(crate) fn token_items(&mut self, path: &DeclarationPath, templates: &Vec1<TemplateSource>) -> TemplateSource {
         let mut record = TemplateMigration::new(TemplateScope::Record);
         let converted = templates.iter().map(|template| record.template(template)).collect::<Vec<TemplateSource>>();
+        if record.shifts_dates() {
+            self.log.changed(path, DATE_SHIFT_CAUSE.to_owned());
+        }
         if let [single] = converted.as_slice()
             && matches!(TemplateShape::of(single, TemplateNamespaces::Entities), TemplateShape::Reference(_))
             && let Some(tokens) = with_trailing_filter(single, DirectFilter::Tokens)

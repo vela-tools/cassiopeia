@@ -133,6 +133,7 @@ mod tests {
                 uri_part::UriPart,
                 uri_template::{UriForm, UriTemplate},
             },
+            v4_filter::V4Filter,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -373,7 +374,10 @@ mod tests {
 
         assert!(matches!(
             *refused.unwrap_err(),
-            TemplateCompileError::V4OnlyFilter { filter: "json_decode", .. }
+            TemplateCompileError::V4OnlyFilter {
+                filter: V4Filter::JsonDecode,
+                ..
+            }
         ));
         assert!(admitted.is_ok());
     }

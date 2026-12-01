@@ -1,20 +1,26 @@
 pub mod ascii_id;
 pub mod cefact_unit;
 pub mod clean;
+pub mod date_shift;
+pub mod date_subtract_seconds;
 pub mod direct_filter;
 pub mod elementary;
 pub mod get;
 pub mod json_decode;
 pub(crate) mod reading;
 pub mod rounding;
-pub mod timestamp;
 pub mod tokens;
 pub mod trigonometry;
 
 use crate::template::{
-    filter::{clean::clean, get::get, timestamp::date_subtract_seconds},
+    filter::{
+        clean::clean,
+        date_shift::{DATE_SHIFT, date_shift},
+        get::get,
+    },
     registrar::Registrar,
 };
+use tera::{Kwargs, State, Value};
 
 /// Registers every Cassiopeia-defined filter on a Tera engine.
 ///
@@ -23,8 +29,9 @@ use crate::template::{
 pub fn register(registrar: &mut Registrar) {
     registrar.filter("clean", clean);
     registrar.filter("get", get);
-    registrar.filter("date_subtract_seconds", date_subtract_seconds);
+    registrar.filter(DATE_SHIFT, |value: &Value, kwargs: Kwargs, _state: &State| date_shift(value, &kwargs));
     cefact_unit::register(registrar);
+    date_subtract_seconds::register(registrar);
     direct_filter::register(registrar);
     elementary::register(registrar);
     json_decode::register(registrar);
@@ -89,6 +96,11 @@ mod tests {
             render(r#"{{ "2026-04-03T22:00:20Z" | date_subtract_seconds(seconds=20) }}"#),
             "2026-04-03T22:00:00Z"
         );
+    }
+
+    #[test]
+    fn the_date_shift_filter_is_registered() {
+        assert_eq!(render(r#"{{ "2026-04-03T22:00:20Z" | date_shift(seconds=-20) }}"#), "2026-04-03T22:00:00Z");
     }
 
     #[test]

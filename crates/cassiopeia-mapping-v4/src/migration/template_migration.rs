@@ -1,8 +1,13 @@
 use cassiopeia_mapping::template::{
     TemplateSource,
-    filter::{direct_filter::DirectFilter, json_decode::JSON_DECODE},
+    filter::{
+        date_shift::{DATE_SHIFT, SECONDS},
+        date_subtract_seconds::DATE_SUBTRACT_SECONDS,
+        direct_filter::DirectFilter,
+        json_decode::JSON_DECODE,
+    },
     resolver::RECORD_VARIABLE,
-    source_rewrite::{renamed_filter, renamed_reads, renamed_record_column},
+    source_rewrite::{renamed_filter, renamed_filter_negating, renamed_reads, renamed_record_column},
     template_namespaces::TemplateNamespaces,
     template_shape::TemplateShape,
     top_level_names::top_level_names,
@@ -17,6 +22,9 @@ const ITEM: &str = "item";
 
 /// The name the run variables are bound as, in v4 and v5 alike.
 const VARIABLES: &str = "vars";
+
+/// Why a template that shifted a time with `date_subtract_seconds` changes.
+pub(crate) const DATE_SHIFT_CAUSE: &str = "a template of this entity shifts a time with `date_subtract_seconds`, written as `date_shift` with `seconds` negated; `date_shift` refuses a time without an offset, such as `2026-04-03T22:00:20`, which `date_subtract_seconds` read as UTC, so append a `Z` to such a time, reads a whole-number epoch by its magnitude, where `date_subtract_seconds` read every integer as seconds, and reads `seconds` only as a number";
 
 /// The record a v4 entity template's templates read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,12 +44,18 @@ pub(crate) struct TemplateMigration {
     scope: TemplateScope,
     /// Whether a template of a token's entity reads the record beyond the token.
     reads_record: bool,
+    /// Whether a template shifts a time with `date_subtract_seconds`.
+    shifts_dates: bool,
 }
 
 impl TemplateMigration {
     /// Converts templates reading `scope`.
     pub(crate) const fn new(scope: TemplateScope) -> TemplateMigration {
-        TemplateMigration { scope, reads_record: false }
+        TemplateMigration {
+            scope,
+            reads_record: false,
+            shifts_dates: false,
+        }
     }
 
     /// Whether a template of a token's entity read the record beyond the token, which v4 read as
@@ -50,12 +64,24 @@ impl TemplateMigration {
         self.reads_record
     }
 
+    /// Whether a template shifts a time with `date_subtract_seconds`, which v5 writes as
+    /// `date_shift` reading its input differently.
+    pub(crate) const fn shifts_dates(&self) -> bool {
+        self.shifts_dates
+    }
+
     /// `source`, a template of a v4 document, as a v5 template that reads what it read: a field
     /// named after a v5 namespace or a reserved name read through `this`, as `{{ this['ids'] }}`, the
-    /// `json_decode` filter as `as_json`, and, for a token's entity, the token as `{{ item }}`.
+    /// `json_decode` filter as `as_json`, `date_subtract_seconds(seconds=N)` as
+    /// `date_shift(seconds=-N)`, and, for a token's entity, the token as `{{ item }}`.
     pub(crate) fn template(&mut self, source: &TemplateSource) -> TemplateSource {
         let renamed = renamed_reads(source, |name| SHADOWED.contains(&name).then(|| format!("{RECORD_VARIABLE}['{name}']")));
-        let converted = renamed_filter(&renamed, JSON_DECODE, DirectFilter::AsJson);
+        let decoded = renamed_filter(&renamed, JSON_DECODE, DirectFilter::AsJson);
+        // `date_subtract_seconds` read a missing `seconds` as 0.
+        let converted = renamed_filter_negating(&decoded, DATE_SUBTRACT_SECONDS, DATE_SHIFT, SECONDS, 0);
+        if converted != decoded {
+            self.shifts_dates = true;
+        }
         match self.scope {
             TemplateScope::Record => converted,
             TemplateScope::Token => {
@@ -113,6 +139,22 @@ mod tests {
             converted(TemplateScope::Record, "{{ cast | json_decode | length }}").0,
             "{{ cast | as_json | length }}"
         );
+    }
+
+    #[test]
+    fn date_subtract_seconds_becomes_date_shift_with_its_seconds_negated_and_is_noted() {
+        let mut migration = TemplateMigration::new(TemplateScope::Record);
+        assert_eq!(
+            migration
+                .template(&TemplateSource::new("{{ end | date_subtract_seconds(seconds=20, format='%H:%M') }}"))
+                .as_str(),
+            "{{ end | date_shift(seconds=-20, format='%H:%M') }}"
+        );
+        assert!(migration.shifts_dates());
+
+        let mut untouched = TemplateMigration::new(TemplateScope::Record);
+        untouched.template(&TemplateSource::new("{{ end | date_shift(seconds=-20) }}"));
+        assert!(!untouched.shifts_dates());
     }
 
     #[test]
