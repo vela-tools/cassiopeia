@@ -24,7 +24,7 @@ A file already in format v5 is reported as such and left unchanged.
 
 The v5 mapping is written as JSON5, except to a file whose name ends in `.json`, which `--output` or `--replace` writes as plain JSON, its keys in the same order, so that whatever reads the file as JSON keeps reading it.
 
-Without `--check`, the command exits `0` once every mapping is migrated, and non-zero when one cannot be read. With `--check`, it exits `0` when every mapping migrates exactly, `1` when the report lists a `changed` finding, or with `--idiomatic` an `applied` one, since each writes other output, and `2` when a mapping cannot be read, which is reported rather than stopping the check.
+Without `--check`, the command exits `0` once every mapping is migrated, and non-zero when one cannot be read. With `--check`, it exits `0` when every mapping migrates exactly, `1` when the report lists a `changed` finding, or with `--idiomatic` an `applied` one, since each writes other output, and `2` when the manifest or a mapping cannot be read, which is reported rather than stopping the check.
 
 ## Read the report
 
@@ -50,7 +50,7 @@ Each finding names the declaration of the v5 document by its entity label and pa
 
 JSON5 comments are not kept. A file that had any gets one `dropped` finding for the document.
 
-Under `--check`, a mapping that cannot be read is listed as `cannot be migrated`, with what went wrong, and the lines beneath it say why, as a failing command would: its outermost and its root cause, or every cause with `-v`.
+Under `--check`, a manifest or a mapping that cannot be read is listed as `cannot be migrated`, with what went wrong, and the lines beneath it say why, as a failing command would: its outermost and its root cause, or every cause with `-v`.
 
 ## How each construct converts
 

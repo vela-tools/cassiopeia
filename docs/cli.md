@@ -168,7 +168,7 @@ Migrate a mapping format v4 file, or every mapping a manifest references, to map
 * `--idiomatic` — Apply every idiomatic alternative the report suggests, and list the output difference each causes
 
   Default value: `false`
-* `--check` — Write nothing. Exit 0 when every mapping migrates exactly, 1 when the report lists a `changed` or an `applied` finding, 2 when a mapping cannot be read
+* `--check` — Write nothing. Exit 0 when every mapping migrates exactly, 1 when the report lists a `changed` or an `applied` finding, 2 when the manifest or a mapping cannot be read
 
   Default value: `false`
 

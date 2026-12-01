@@ -45,15 +45,17 @@ pub enum FileOutcome {
     AlreadyV5,
     /// The file migrated.
     Migrated(MigratedMapping),
-    /// The file cannot be migrated, which `--check` reports rather than fails on.
+    /// The file cannot be read or migrated, which `--check` reports rather than fails on: a mapping,
+    /// or the manifest naming the mappings.
     Unreadable(CliError),
 }
 
-/// One mapping file `mapping migrate` read, and what migrating it gave.
+/// One file `mapping migrate` read, and what migrating it gave: a mapping, or under `--check` the
+/// manifest naming the mappings when it cannot be read.
 #[derive(Debug, Getters)]
 #[getset(get = "pub")]
 pub struct FileMigration {
-    /// The mapping file.
+    /// The mapping file, or the manifest that cannot be read.
     path: PathBuf,
     /// What migrating it gave.
     outcome: FileOutcome,
@@ -66,7 +68,7 @@ pub enum MigrationVerdict {
     Exact,
     /// A mapping migrates to a form whose output differs from v4's.
     Changed,
-    /// A mapping cannot be read.
+    /// A mapping, or the manifest naming the mappings, cannot be read.
     Unreadable,
 }
 
@@ -129,19 +131,32 @@ impl MigrationRun {
 ///
 /// Every mapping is migrated in memory before anything is written, so one that cannot be migrated
 /// leaves every file as it was. A mapping in v5 already is reported and left alone. Under
-/// [`MigrationTarget::Check`] nothing is written, and a mapping that cannot be read is reported
-/// rather than failed on.
+/// [`MigrationTarget::Check`] nothing is written, and a manifest or a mapping that cannot be read is
+/// reported rather than failed on.
 ///
 /// # Errors
 /// Returns [`CliError::ReadManifest`] for a manifest that cannot be read,
 /// [`CliError::MappingNotFound`] and [`CliError::MigrateMapping`] for a mapping that cannot be
-/// migrated outside `--check`, [`CliError::FileAlreadyExists`] for an `--output` that exists, and
-/// [`CliError::FileOperation`] for a file that cannot be read or written.
+/// migrated, each outside `--check`, [`CliError::FileAlreadyExists`] for an `--output` that exists,
+/// and [`CliError::FileOperation`] for a file that cannot be read or written.
 pub fn migrate_mappings(source: &MigrationSource, target: &MigrationTarget, style: MigrationStyle) -> Result<MigrationRun> {
     let paths = match source {
         // The run owns the paths it reports, apart from the source naming them.
         MigrationSource::Mapping(mapping) => vec![mapping.clone()],
-        MigrationSource::Manifest(manifest) => manifest_mappings(manifest)?,
+        MigrationSource::Manifest(manifest) => match (manifest_mappings(manifest), target) {
+            (Ok(paths), _) => paths,
+            // A failed command exits 1, the status of a `changed` verdict, so a check that cannot read
+            // its manifest reports it as a file that cannot be read, whose verdict exits 2.
+            (Err(error), MigrationTarget::Check) => {
+                // The run owns the path it reports, apart from the source naming it.
+                let file = FileMigration {
+                    path: manifest.clone(),
+                    outcome: FileOutcome::Unreadable(error),
+                };
+                return Ok(MigrationRun { files: vec![file] });
+            }
+            (Err(error), MigrationTarget::Stdout | MigrationTarget::Output(_) | MigrationTarget::Replace) => return Err(error),
+        },
     };
     if let MigrationTarget::Output(output) = target
         && metadata(output).is_ok()
@@ -401,6 +416,35 @@ mod tests {
 
         assert!(matches!(error, CliError::MigrateMapping { .. }), "{error}");
         assert_eq!(read_to_string(&v4).unwrap(), EXACT);
+    }
+
+    #[test]
+    fn check_reports_a_manifest_it_cannot_read_as_a_file_that_cannot_be_read_whose_status_is_2() {
+        let directory = TempDir::new().unwrap();
+        let manifest = directory.path().join("missing.json5");
+
+        let run = migrate_mappings(&MigrationSource::Manifest(manifest.clone()), &MigrationTarget::Check, MigrationStyle::Exact).unwrap();
+
+        assert_eq!(run.files().len(), 1);
+        assert_eq!(run.files()[0].path(), &manifest);
+        assert!(
+            matches!(run.files()[0].outcome(), FileOutcome::Unreadable(CliError::ReadManifest { .. })),
+            "{:?}",
+            run.files()[0].outcome()
+        );
+        assert_eq!(run.verdict(), MigrationVerdict::Unreadable);
+        assert_eq!(run.verdict().status(), 2);
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_manifest_replace_fails_on_a_manifest_it_cannot_read() {
+        let directory = TempDir::new().unwrap();
+        let manifest = directory.path().join("missing.json5");
+
+        let error = migrate_mappings(&MigrationSource::Manifest(manifest), &MigrationTarget::Replace, MigrationStyle::Exact).unwrap_err();
+
+        assert!(matches!(error, CliError::ReadManifest { .. }), "{error}");
     }
 
     #[test]
