@@ -601,6 +601,35 @@ mod tests {
         assert_eq!(findings(&observed), []);
     }
 
+    /// Whether `migrated` lists a declaration whose templated `datasetId` v5 keys its instances by.
+    fn lists_a_keyed_dataset_id(migrated: &MigratedMapping) -> bool {
+        migrated.findings().iter().any(|finding| {
+            finding
+                .cause()
+                .contains("the `datasetId` is a template and the declaration has an `observedAt` of its own")
+        })
+    }
+
+    #[test]
+    fn an_observed_relationship_s_templated_dataset_id_is_changed_as_a_property_s_is() {
+        for (kind, source) in [("Relationship", "{{ b }}"), ("ListRelationship", "{{ codes }}")] {
+            let observed = migrated(&sensor(&format!(
+                r#"{{ link: {{ type: "{kind}", source: "{source}", target: {{ entity: "Building" }}, properties: {{ datasetId: {{ source: "urn:ngsi-ld:Dataset:{{{{ model }}}}" }}, observedAt: {{ source: "{{{{ t }}}}" }} }} }} }}"#
+            )));
+            assert!(lists_a_keyed_dataset_id(&observed), "{kind} {:?}", findings(&observed));
+
+            let unobserved = migrated(&sensor(&format!(
+                r#"{{ link: {{ type: "{kind}", source: "{source}", target: {{ entity: "Building" }}, properties: {{ datasetId: {{ source: "urn:ngsi-ld:Dataset:{{{{ model }}}}" }} }} }} }}"#
+            )));
+            assert!(!lists_a_keyed_dataset_id(&unobserved), "{kind} {:?}", findings(&unobserved));
+
+            let literal = migrated(&sensor(&format!(
+                r#"{{ link: {{ type: "{kind}", source: "{source}", target: {{ entity: "Building" }}, properties: {{ datasetId: {{ source: "urn:ngsi-ld:Dataset:gfs" }}, observedAt: {{ source: "{{{{ t }}}}" }} }} }} }}"#
+            )));
+            assert!(!lists_a_keyed_dataset_id(&literal), "{kind} {:?}", findings(&literal));
+        }
+    }
+
     #[test]
     fn a_file_with_comments_is_reported_as_losing_them() {
         let migrated = migrated(&format!("// What the mapping shows.\n{}", named("{{ id }}")));

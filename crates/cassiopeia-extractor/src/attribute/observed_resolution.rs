@@ -158,13 +158,15 @@ impl ObservedFragment<'_> {
                         }
                     }
                 }
-                // A declaration without instances, keyed by `datasetId`, gives one instance per record.
+                // A declaration without instances, keyed by `datasetId`, gives one instance per record,
+                // a relationship's holding the objects the record gave it.
                 Some(ResolvedAttribute::Single(content)) => {
                     if let Some(slot) = members.first().and_then(|member| contents.get_mut(*member)) {
                         *slot = Some(content);
                     }
                 }
-                // A relationship's objects travel on the entity, so it resolves to its metadata alone.
+                // The objects of a relationship none of whose declarations is keyed by `datasetId` travel
+                // on the entity, so it resolves to its metadata alone.
                 None => {}
             }
             match group_metadata.swap_remove(name) {
@@ -569,6 +571,204 @@ mod tests {
                     ("observedAt".to_string(), json!("2026-03-01T12:00:00Z")),
                     ("measuredBy".to_string(), json!("urn:ngsi-ld:Device:G")),
                 ],
+            ]
+        );
+    }
+
+    /// A forecast whose records each name the model they come from and the devices that measured it,
+    /// once as a `Relationship` and once as a `ListRelationship`.
+    const LINKED_MODELS: &str = r#"{
+        version: "v5",
+        entities: {
+            forecast: {
+                id: "urn:ngsi-ld:WeatherForecast:{{ station }}",
+                type: "WeatherForecast",
+                measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device }}", datasetId: "urn:ngsi-ld:Dataset:{{ model }}", observedAt: "{{ time }}" },
+                calibratedBy: {
+                    type: "ListRelationship",
+                    objectList: ["urn:ngsi-ld:Device:{{ device }}"],
+                    datasetId: "urn:ngsi-ld:Dataset:{{ model }}",
+                    observedAt: "{{ time }}",
+                },
+            },
+        },
+    }"#;
+
+    /// The objects of the relationships of `LINKED_MODELS` its records minted under the dataset each
+    /// named: the path of the attribute in the dataset, and the object.
+    fn dataset_objects(objects: &[(&str, &str)]) -> EntityRelationships {
+        let mut nested = NestedRelationships::default();
+        for (path, object) in objects {
+            nested.insert(path.parse().unwrap(), vec![object.parse().unwrap()]);
+        }
+        EntityRelationships::new(Relationships::default(), Some(nested), None)
+    }
+
+    /// The earlier `ecmwf` record, the newer `gfs` one, and the two instances of `LINKED_MODELS`
+    /// they were kept for.
+    fn linked_records() -> (JsonValue, ObservedRecords) {
+        let newest = json!({"station": "S1", "model": "gfs", "device": "G", "time": "2026-03-01T12:00:00Z"});
+        let earlier = json!({"station": "S1", "model": "ecmwf", "device": "E", "time": "2026-03-01T11:00:00Z"});
+        let observed = ObservedRecords::new(
+            vec![KeptRecord::unbound(earlier.into())],
+            Vec::new(),
+            [DatasetKeyedIndex::new(0), DatasetKeyedIndex::new(1)]
+                .into_iter()
+                .flat_map(|keyed| {
+                    [
+                        InstanceChoice::new(keyed, RecordChoice::Observed(0)),
+                        InstanceChoice::new(keyed, RecordChoice::Newest),
+                    ]
+                })
+                .collect(),
+        );
+        (newest, observed)
+    }
+
+    fn device(name: &str) -> AttributeContent {
+        AttributeContent::Value(Value::String(format!("urn:ngsi-ld:Device:{name}").into()))
+    }
+
+    fn devices(names: &[&str]) -> AttributeContent {
+        AttributeContent::Value(Value::Array(
+            names.iter().map(|name| Value::String(format!("urn:ngsi-ld:Device:{name}").into())).collect(),
+        ))
+    }
+
+    #[test]
+    fn each_instance_of_a_relationship_keyed_by_dataset_id_holds_the_objects_minted_for_its_dataset() {
+        let (newest, observed) = linked_records();
+        let relationships = dataset_objects(&[
+            ("measuredBy{urn:ngsi-ld:Dataset:ecmwf}", "urn:ngsi-ld:Device:E"),
+            ("measuredBy{urn:ngsi-ld:Dataset:gfs}", "urn:ngsi-ld:Device:G"),
+            ("calibratedBy{urn:ngsi-ld:Dataset:ecmwf}", "urn:ngsi-ld:Device:E"),
+            ("calibratedBy{urn:ngsi-ld:Dataset:gfs}", "urn:ngsi-ld:Device:G"),
+        ]);
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = read::compile(LINKED_MODELS, Path::new("test.json5"), &mut runner).unwrap();
+
+        let entity = extract_observed(&runner, &mapping, newest, observed, relationships, &DroppedAttributes::new());
+
+        let values = entity.values().as_ref().unwrap();
+        assert_eq!(
+            values.get(&name("measuredBy")),
+            Some(&ResolvedAttribute::Instances(vec![
+                ResolvedInstance::new(InstanceIndex::from(0), Some(device("E"))),
+                ResolvedInstance::new(InstanceIndex::from(0), Some(device("G"))),
+            ]))
+        );
+        assert_eq!(
+            values.get(&name("calibratedBy")),
+            Some(&ResolvedAttribute::Instances(vec![
+                ResolvedInstance::new(InstanceIndex::from(0), Some(devices(&["E"]))),
+                ResolvedInstance::new(InstanceIndex::from(0), Some(devices(&["G"]))),
+            ]))
+        );
+        let items: Vec<Vec<(String, JsonValue)>> = entity
+            .metadata()
+            .as_ref()
+            .unwrap()
+            .get(&name("measuredBy"))
+            .unwrap()
+            .as_per_item()
+            .unwrap()
+            .iter()
+            .map(entries)
+            .collect();
+        assert_eq!(
+            items,
+            [
+                vec![
+                    ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:ecmwf")),
+                    ("observedAt".to_string(), json!("2026-03-01T11:00:00Z")),
+                ],
+                vec![
+                    ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:gfs")),
+                    ("observedAt".to_string(), json!("2026-03-01T12:00:00Z")),
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn an_instance_of_a_relationship_whose_record_gave_no_object_keeps_its_place_without_content() {
+        let (newest, observed) = linked_records();
+        let relationships = dataset_objects(&[("measuredBy{urn:ngsi-ld:Dataset:gfs}", "urn:ngsi-ld:Device:G")]);
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = read::compile(LINKED_MODELS, Path::new("test.json5"), &mut runner).unwrap();
+
+        let entity = extract_observed(&runner, &mapping, newest, observed, relationships, &DroppedAttributes::new());
+
+        let values = entity.values().as_ref().unwrap();
+        assert_eq!(
+            values.get(&name("measuredBy")),
+            Some(&ResolvedAttribute::Instances(vec![
+                ResolvedInstance::new(InstanceIndex::from(0), None),
+                ResolvedInstance::new(InstanceIndex::from(0), Some(device("G"))),
+            ]))
+        );
+        assert_eq!(values.get(&name("calibratedBy")), None);
+    }
+
+    #[test]
+    fn a_relationship_keyed_by_dataset_id_naming_one_instance_resolves_as_a_record_kept_whole() {
+        let newest = json!({"station": "S1", "model": "gfs", "device": "G", "time": "2026-03-01T12:00:00Z"});
+        let observed = ObservedRecords::new(
+            vec![KeptRecord::unbound(json!({"station": "S1"}).into())],
+            Vec::new(),
+            vec![InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest)],
+        );
+        let relationships = dataset_objects(&[("measuredBy{urn:ngsi-ld:Dataset:gfs}", "urn:ngsi-ld:Device:G")]);
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = read::compile(LINKED_MODELS, Path::new("test.json5"), &mut runner).unwrap();
+
+        let entity = extract_observed(&runner, &mapping, newest, observed, relationships, &DroppedAttributes::new());
+
+        assert_eq!(
+            entity.values().as_ref().unwrap().get(&name("measuredBy")),
+            Some(&ResolvedAttribute::Single(device("G")))
+        );
+        assert_eq!(
+            shared(&entity, "measuredBy"),
+            [
+                ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:gfs")),
+                ("observedAt".to_string(), json!("2026-03-01T12:00:00Z")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relationship_whose_dataset_id_is_literal_resolves_to_its_metadata_alone_and_its_objects_travel_on_the_entity() {
+        let document = r#"{
+            version: "v5",
+            entities: {
+                forecast: {
+                    id: "urn:ngsi-ld:WeatherForecast:{{ station }}",
+                    type: "WeatherForecast",
+                    measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device }}", datasetId: "urn:ngsi-ld:Dataset:gfs", observedAt: "{{ time }}" },
+                },
+            },
+        }"#;
+        let newest = json!({"station": "S1", "device": "G", "time": "2026-03-01T12:00:00Z"});
+        let observed = ObservedRecords::new(Vec::new(), Vec::new(), Vec::new());
+        let mut top_level = Relationships::default();
+        top_level.insert(name("measuredBy"), vec!["urn:ngsi-ld:Device:G".parse().unwrap()]);
+        let relationships = EntityRelationships::new(top_level, None, None);
+        let mut runner = TemplateRunner::new();
+        let (mapping, _) = read::compile(document, Path::new("test.json5"), &mut runner).unwrap();
+
+        let entity = extract_observed(&runner, &mapping, newest, observed, relationships, &DroppedAttributes::new());
+
+        assert_eq!(entity.values().as_ref().unwrap().get(&name("measuredBy")), None);
+        assert_eq!(
+            entity.relationships().get(&name("measuredBy")),
+            Some(&vec!["urn:ngsi-ld:Device:G".parse().unwrap()])
+        );
+        assert_eq!(
+            shared(&entity, "measuredBy"),
+            [
+                ("datasetId".to_string(), json!("urn:ngsi-ld:Dataset:gfs")),
+                ("observedAt".to_string(), json!("2026-03-01T12:00:00Z")),
             ]
         );
     }

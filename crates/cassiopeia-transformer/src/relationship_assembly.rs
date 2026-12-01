@@ -1,13 +1,16 @@
 use crate::{
-    attribute_builder::{build_list_relationship, build_relationship, list_relationship_instance, relationship_instance},
+    attribute_builder::{build_list_relationship, build_relationship, build_sub_attribute, list_relationship_instance, relationship_instance},
     distinct_instances::{distinct_instances, renders_datasets},
     entity_losses::EntityLosses,
     metadata::transform_metadata,
     qualifier_cache::QualifierCache,
 };
 use cassiopeia_ir::{
+    attribute_content::AttributeContent,
+    entity::AttributeValues,
     metadata::EntityMetadata,
     relationships::{InstanceRelationships, Relationships},
+    resolved_attribute::ResolvedAttribute,
 };
 use cassiopeia_mapping::document::{
     attribute_declaration::AttributeDeclaration,
@@ -41,6 +44,33 @@ pub(crate) fn build_single_relationship(
     // The declaration answers for every entity it produces, so each attribute takes its own copy of
     // the object types it names.
     Some(build_relationship(objects, declared.object_type().clone(), meta))
+}
+
+/// Builds the one instance a `Relationship` or `ListRelationship` keyed by the `datasetId` each
+/// record renders gives when its records named one dataset (ETSI GS CIM 009 v1.9.1 clause 4.5.5), from
+/// the objects the extractor resolved for it, unless its `datasetId` is no URI.
+///
+/// Such a relationship's objects were minted per dataset and read back as the content of its
+/// instance, as a Property's value is, so they travel with the values rather than with the
+/// relationships; several datasets are built by [`build_multi_instance_attribute`].
+///
+/// [`build_multi_instance_attribute`]: crate::property_instances::build_multi_instance_attribute
+pub(crate) fn build_keyed_relationship(
+    name: &NameBuf,
+    declaration: &AttributeDeclaration<Compiled>,
+    values: &mut AttributeValues,
+    metadata: Option<&EntityMetadata>,
+    cache: &mut QualifierCache<'_>,
+    losses: EntityLosses<'_>,
+) -> Option<NgsiLdAttributeWrapper> {
+    let ResolvedAttribute::Single(content @ AttributeContent::Value(_)) = values.swap_remove(name.as_str())? else {
+        return None;
+    };
+    let meta = transform_metadata(metadata, name, None, cache, losses)?;
+
+    // The declaration answers for every entity it produces, so each attribute takes its own copy of
+    // the object types it names.
+    build_sub_attribute(declaration.kind(), content, declaration.object_type().cloned(), meta)
 }
 
 /// The objects a Relationship declaring `declared` writes of the `targets` its records gave, or
@@ -87,6 +117,11 @@ pub(crate) fn build_list_relationship_attribute(
 /// the objects its own declaration says, as a plain Relationship does. An instance whose `datasetId`
 /// is no URI is dropped, since written without it, it would be the default instance (clause
 /// 4.5.5.1). When no instance survives, the attribute is omitted.
+///
+/// Only an attribute none of whose declarations is keyed by the `datasetId` each record renders is
+/// built here: the objects of one that is are the content of its instances, and
+/// [`build_multi_instance_attribute`](crate::property_instances::build_multi_instance_attribute)
+/// builds it.
 pub(crate) fn build_multi_instance_relationship(
     name: &NameBuf,
     declarations: &[AttributeDeclaration<Compiled>],
@@ -131,6 +166,9 @@ pub(crate) fn build_multi_instance_relationship(
 /// simply absent and every other instance still meets its own `datasetId`. An instance whose
 /// `datasetId` is no URI is dropped, since written without it, it would be the default instance
 /// (clause 4.5.5.1). When no instance survives, the attribute is omitted.
+///
+/// Only an attribute none of whose declarations is keyed by the `datasetId` each record renders is
+/// built here, as [`build_multi_instance_relationship`] builds a `Relationship`.
 pub(crate) fn build_multi_instance_list_relationship(
     name: &NameBuf,
     declarations: &[AttributeDeclaration<Compiled>],

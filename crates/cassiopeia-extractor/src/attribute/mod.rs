@@ -7,6 +7,7 @@ pub(crate) mod localized_text;
 pub(crate) mod metadata;
 pub(crate) mod observed_resolution;
 pub(crate) mod qualifier_resolution;
+pub(crate) mod relationship_content;
 pub(crate) mod resolution_context;
 pub(crate) mod resolution_error;
 #[cfg(test)]

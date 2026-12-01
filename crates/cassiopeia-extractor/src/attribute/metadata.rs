@@ -1,6 +1,7 @@
 use crate::attribute::{
     earlier_instance::EarlierInstance,
     qualifier_resolution::resolve_qualifiers,
+    relationship_content::objects_value,
     resolution_context::ResolutionContext,
     resolution_error::Result,
     resolver::resolve_content,
@@ -18,16 +19,11 @@ use cassiopeia_mapping::{
     document::{
         attribute_declaration::{AttributeDeclaration, SubAttributes as DeclaredSubAttributes},
         attribute_instances::AttributeInstances,
-        relationship_objects::RelationshipObjects,
         template_form::Compiled,
     },
     instance_key::InstanceKey,
 };
-use cassiopeia_ngsi_ld::{
-    entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri},
-    value::types::Value,
-};
-use compact_str::CompactString;
+use cassiopeia_ngsi_ld::entity::name::NameBuf;
 use smallvec::SmallVec;
 use vec1::Vec1;
 
@@ -279,41 +275,14 @@ impl MetadataExtractor {
             return Ok(None);
         };
 
-        let (value, object_type) = match sub {
-            AttributeDeclaration::Relationship(relationship) => {
-                let Some(value) = relationship_value(relationship.object(), objects) else {
-                    return Ok(None);
-                };
-                (value, relationship.object_type())
-            }
-            AttributeDeclaration::ListRelationship(relationship) => (
-                Value::Array(objects.iter().map(|object| Value::String(CompactString::from(object.to_string()))).collect()),
-                relationship.object_type(),
-            ),
-            AttributeDeclaration::Property(_)
-            | AttributeDeclaration::GeoProperty(_)
-            | AttributeDeclaration::LanguageProperty(_)
-            | AttributeDeclaration::VocabProperty(_)
-            | AttributeDeclaration::ListProperty(_)
-            | AttributeDeclaration::JsonProperty(_) => return Ok(None),
+        let Some(value) = objects_value(sub, objects) else {
+            return Ok(None);
         };
 
         let owner = DeclarationTrail::below(name, Nesting::SubAttribute, ctx.owners);
         let metadata = Self::metadata_of(&ctx.child(ctx.input.record()), &owner, &steps, sub, &[])?;
 
         // The sub-attribute owns the target type its declaration names for every record.
-        Ok(Some(SubAttribute::new_relationship(sub.kind(), value, object_type.clone(), metadata)))
-    }
-}
-/// The value of a nested `Relationship` whose records gave `objects`, in order: the first object,
-/// for a relationship declared with one, as a top-level one keeps the object of its first record, and
-/// every object, for one declared with several (ETSI GS CIM 009 v1.9.1 Table 5.2.6-1); none when
-/// the records gave none.
-fn relationship_value(declared: &RelationshipObjects<Compiled>, objects: &[NgsiLdUri]) -> Option<Value> {
-    let text = |object: &NgsiLdUri| Value::String(CompactString::from(object.as_str()));
-    match (declared, objects) {
-        (RelationshipObjects::One(_) | RelationshipObjects::List(_), []) => None,
-        (RelationshipObjects::One(_), [first, ..]) | (RelationshipObjects::List(_), [first]) => Some(text(first)),
-        (RelationshipObjects::List(_), several) => Some(Value::Array(several.iter().map(text).collect())),
+        Ok(Some(SubAttribute::new_relationship(sub.kind(), value, sub.object_type().cloned(), metadata)))
     }
 }

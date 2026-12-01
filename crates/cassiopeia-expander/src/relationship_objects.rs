@@ -66,7 +66,8 @@ impl ObjectRendering<'_> {
             match instances {
                 AttributeInstances::Single(declaration) => {
                     // Each object owns its key, which outlives the mapping the name is borrowed from.
-                    self.declared(name, declaration, &|| RelationshipKey::Path(RelationshipPath::flat(name.clone())), &mut objects)?;
+                    let plain = || RelationshipKey::Path(RelationshipPath::flat(name.clone()));
+                    self.declared_under(name, declaration, &|| PathStep::new(name.clone()), &plain, &mut objects)?;
                 }
                 AttributeInstances::Multiple(declarations) => {
                     // A multi-attribute relationship (ETSI GS CIM 009 v1.9.1 clause 4.5.5) records each
@@ -74,11 +75,12 @@ impl ObjectRendering<'_> {
                     // transformer intact however many objects an instance gives.
                     for (index, declaration) in declarations.iter().enumerate() {
                         // Each object owns its key, which outlives the mapping the name is borrowed from.
-                        let key = || RelationshipKey::Instance {
+                        let plain = || RelationshipKey::Instance {
                             attribute: name.clone(),
                             index: InstanceIndex::from(index),
                         };
-                        self.declared(name, declaration, &key, &mut objects)?;
+                        let step = || PathStep::of_instance(name.clone(), InstanceIndex::from(index));
+                        self.declared_under(name, declaration, &step, &plain, &mut objects)?;
                     }
                 }
             }
@@ -126,6 +128,36 @@ impl ObjectRendering<'_> {
             Some(InstanceKey::Unwritable) => return None,
         };
         Some(RelationshipPath::from_steps(Vec1::new(step)))
+    }
+
+    /// Records the objects of the top-level relationship `declaration` of the attribute `name`, under
+    /// the key its relationship stores them by: the key `plain` builds, or, for a declaration keyed
+    /// by the `datasetId` each record renders, the path `step` reaches the declaration by, into the
+    /// instance this record names.
+    ///
+    /// A declaration keyed by `datasetId` gives one instance per dataset its records name, so a
+    /// relationship's objects are told apart by the dataset they were minted for as the instances of
+    /// any other attribute are (ETSI GS CIM 009 v1.9.1 clause 4.5.5; clauses 4.5.3 and 4.5.22 for a
+    /// `Relationship` and a `ListRelationship`), and the objects of the records naming another dataset
+    /// never reach this one's instance. A record whose `datasetId` names no dataset names no instance
+    /// that can be written, and the records that do not are ranked together, so their objects are
+    /// minted under the key `plain` builds, which no instance naming a dataset uses: the transformer
+    /// drops that instance and reports its `datasetId`, as it does a Property's.
+    fn declared_under(
+        &self,
+        name: &NameBuf,
+        declaration: &AttributeDeclaration<Compiled>,
+        step: &dyn Fn() -> PathStep,
+        plain: &dyn Fn() -> RelationshipKey,
+        objects: &mut Vec<RelationshipObject>,
+    ) -> Result<(), ExpanderError> {
+        match InstanceKey::named_by(declaration, self.resolver, self.input) {
+            None | Some(InstanceKey::Unwritable) => self.declared(name, declaration, plain, objects),
+            Some(InstanceKey::Instance(dataset)) => {
+                let path = RelationshipPath::from_steps(Vec1::new(step().in_dataset(dataset)));
+                self.declared(name, declaration, &|| RelationshipKey::Path(path.clone()), objects)
+            }
+        }
     }
 
     /// Records the objects of the relationship `declaration`, a top-level attribute `name`, under
@@ -1005,6 +1037,111 @@ mod tests {
         assert_eq!(
             expander.lost_links(),
             [("sensor.reading.measuredBy".to_string(), "urn:ngsi-ld:Sensor:1".to_string(), 1)]
+        );
+    }
+
+    /// A forecast whose relationships are observed, each under the dataset its record names, beside
+    /// one under a literal dataset.
+    const DATASET_RELATIONSHIPS: &str = r#"{
+        version: "v5",
+        entities: {
+            forecast: {
+                id: "urn:ngsi-ld:WeatherForecast:{{ id }}",
+                type: "WeatherForecast",
+                measuredBy: { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device }}", datasetId: "{{ dataset }}", observedAt: "{{ time }}" },
+                calibratedBy: {
+                    type: "ListRelationship",
+                    objectList: ["urn:ngsi-ld:Device:{{ a }}", "urn:ngsi-ld:Device:{{ b }}"],
+                    datasetId: "{{ dataset }}",
+                    observedAt: "{{ time }}",
+                },
+                servedBy: { type: "Relationship", object: "urn:ngsi-ld:Line:{{ line }}", datasetId: "urn:ngsi-ld:Dataset:fixed", observedAt: "{{ time }}" },
+            },
+        },
+    }"#;
+
+    #[test]
+    fn a_relationship_keyed_by_dataset_id_mints_its_objects_under_the_dataset_its_record_names_as_a_list_relationship_does() {
+        let expander = v5_expander(DATASET_RELATIONSHIPS);
+        let reading = |dataset: Value| json!({"id": 1, "time": "2026-03-01T10:00:00Z", "dataset": dataset, "device": "d1", "a": "A", "b": "B", "line": "L"});
+
+        let named = expander.expand(record(reading(json!("urn:ngsi-ld:Dataset:a.b")))).unwrap();
+        let default = expander.expand(record(reading(Value::Null))).unwrap();
+
+        // A relationship under a literal `datasetId` is no instance a record names, so it is minted
+        // under its attribute alone.
+        assert_eq!(
+            edges(&named[0]),
+            [
+                ("measuredBy{urn:ngsi-ld:Dataset:a.b}".to_string(), "urn:ngsi-ld:Device:d1".to_string()),
+                ("calibratedBy{urn:ngsi-ld:Dataset:a.b}".to_string(), "urn:ngsi-ld:Device:A".to_string()),
+                ("calibratedBy{urn:ngsi-ld:Dataset:a.b}".to_string(), "urn:ngsi-ld:Device:B".to_string()),
+                ("servedBy".to_string(), "urn:ngsi-ld:Line:L".to_string()),
+            ]
+        );
+        assert_eq!(
+            edges(&default[0]),
+            [
+                ("measuredBy{@none}".to_string(), "urn:ngsi-ld:Device:d1".to_string()),
+                ("calibratedBy{@none}".to_string(), "urn:ngsi-ld:Device:A".to_string()),
+                ("calibratedBy{@none}".to_string(), "urn:ngsi-ld:Device:B".to_string()),
+                ("servedBy".to_string(), "urn:ngsi-ld:Line:L".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relationship_keyed_by_a_dataset_id_naming_no_dataset_mints_under_its_attribute_for_the_transformer_to_drop_and_report() {
+        let expander = v5_expander(DATASET_RELATIONSHIPS);
+
+        let fragments = expander
+            .expand(record(
+                json!({"id": 1, "time": "2026-03-01T10:00:00Z", "dataset": "gfs model", "device": "d1", "a": "A", "b": "B", "line": "L"}),
+            ))
+            .unwrap();
+
+        assert_eq!(
+            edges(&fragments[0]),
+            [
+                ("measuredBy".to_string(), "urn:ngsi-ld:Device:d1".to_string()),
+                ("calibratedBy".to_string(), "urn:ngsi-ld:Device:A".to_string()),
+                ("calibratedBy".to_string(), "urn:ngsi-ld:Device:B".to_string()),
+                ("servedBy".to_string(), "urn:ngsi-ld:Line:L".to_string()),
+            ]
+        );
+        assert_eq!(expander.lost_links(), Vec::<(String, String, u64)>::new());
+    }
+
+    #[test]
+    fn a_relationship_instance_keyed_by_dataset_id_mints_under_its_index_and_the_dataset_its_record_names() {
+        let expander = v5_expander(
+            r#"{
+                version: "v5",
+                entities: {
+                    forecast: {
+                        id: "urn:ngsi-ld:WeatherForecast:{{ id }}",
+                        type: "WeatherForecast",
+                        measuredBy: [
+                            { type: "Relationship", object: "urn:ngsi-ld:Device:{{ fixed }}", datasetId: "urn:ngsi-ld:Dataset:fixed" },
+                            { type: "Relationship", object: "urn:ngsi-ld:Device:{{ device }}", datasetId: "{{ dataset }}", observedAt: "{{ time }}" },
+                        ],
+                    },
+                },
+            }"#,
+        );
+
+        let fragments = expander
+            .expand(record(
+                json!({"id": 1, "time": "2026-03-01T10:00:00Z", "dataset": "urn:ngsi-ld:Dataset:gfs", "device": "d1", "fixed": "f"}),
+            ))
+            .unwrap();
+
+        assert_eq!(
+            edges(&fragments[0]),
+            [
+                ("measuredBy#0".to_string(), "urn:ngsi-ld:Device:f".to_string()),
+                ("measuredBy#1{urn:ngsi-ld:Dataset:gfs}".to_string(), "urn:ngsi-ld:Device:d1".to_string()),
+            ]
         );
     }
 

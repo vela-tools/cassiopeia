@@ -25,6 +25,7 @@ mod observation_ranking;
 mod reading_filters;
 mod reason_codes;
 mod record_merges;
+mod relationship_dataset_instance_ranking;
 mod relationship_targets;
 mod relationships;
 mod repeated_runs;

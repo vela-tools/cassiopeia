@@ -16,8 +16,10 @@ use getset::Getters;
 pub struct EntityRelationships {
     /// Top-level relationship objects, keyed by attribute name.
     top_level: Relationships,
-    /// Nested relationship objects, keyed by their path from the entity; `None` when the entity has
-    /// none (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2 with 4.5.3).
+    /// Nested relationship objects, keyed by their path from the entity, and the objects of a
+    /// top-level relationship keyed by the `datasetId` each record renders, keyed by the dataset
+    /// they were minted for; `None` when the entity has none (ETSI GS CIM 009 v1.9.1 clause 4.5.2.2
+    /// with 4.5.3, and clause 4.5.5).
     nested: Option<NestedRelationships>,
     /// Multi-attribute relationship objects, grouped per instance; `None` when the entity has none
     /// (clause 4.5.5).

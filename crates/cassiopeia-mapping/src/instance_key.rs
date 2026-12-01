@@ -31,8 +31,9 @@ impl InstanceKey {
     /// [`AttributeDeclaration::is_keyed_by_dataset_id`]), or `None` for a declaration that is not.
     ///
     /// Every stage that tells a keyed declaration's instances apart reads the key here, so the
-    /// stage ranking a record, the one minting the relationships nested beneath its instance and the
-    /// one reading them back all name the same instance for it.
+    /// stage ranking a record, the one minting the objects of a relationship that is the instance
+    /// or the relationships nested beneath it, and the one reading them back all name the same
+    /// instance for it.
     #[must_use]
     pub fn named_by(declaration: &AttributeDeclaration<Compiled>, resolver: &TemplateResolver, input: TemplateInput<'_>) -> Option<InstanceKey> {
         if !declaration.is_keyed_by_dataset_id() {

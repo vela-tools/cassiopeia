@@ -82,10 +82,11 @@ impl FragmentResolver {
     /// fragment by fragment, the objects `kept` from the records the unit's observed relationships
     /// were kept from, split by the key each was minted under (see [`EntityRelationships`]).
     ///
-    /// A fragment keeps each observed relationship's objects from one record, so its own repeats of
-    /// a target stay, as the relationship store keeps one record's (ETSI GS CIM 009 v1.9.1 clause
-    /// 4.5.22), while a target the key already holds from the records joined, or from an earlier
-    /// fragment, is left out.
+    /// A fragment keeps each observed relationship's objects from one record, and those of a key
+    /// naming a dataset, which a declaration keyed by the `datasetId` each record renders mints, from
+    /// the record that dataset's instance was kept from, so its own repeats of a target stay, as the
+    /// relationship store keeps one record's (ETSI GS CIM 009 v1.9.1 clause 4.5.22), while a target
+    /// the key already holds from the records joined, or from an earlier fragment, is left out.
     fn unit_relationships(mut joined: KeyedObjects, kept: Vec<Vec<RelationshipObject>>) -> EntityRelationships {
         for fragment in kept {
             let mut given = KeyedObjects::default();
@@ -403,7 +404,7 @@ mod tests {
             dashmap_store::DashMapRelationshipStore,
             relationship_edge::{FragmentEdges, RelationshipEdge},
         },
-        test_order::{next_batch, next_position},
+        test_order::{EVERY_ORDER_OF_THREE, next_batch, next_position},
     };
     use cassiopeia_ir::{
         assembled_entity::AssembledEntity,
@@ -424,6 +425,7 @@ mod tests {
         template_site::TemplateSite,
     };
     use cassiopeia_mapping_v4::read::compile;
+    use cassiopeia_mapping_v5::read::compile as compile_v5;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
@@ -1216,6 +1218,122 @@ mod tests {
                     "{reversed}"
                 );
             }
+        }
+    }
+
+    /// A forecast whose relationship is observed, under the dataset each record names.
+    const DATASET_LINKED: &str = r#"{
+        version: "v5",
+        entities: {
+            forecast: {
+                id: "urn:ngsi-ld:Forecast:{{ id }}",
+                type: "Forecast",
+                measuredBy: {
+                    type: "Relationship",
+                    object: "urn:ngsi-ld:Device:{{ device }}",
+                    datasetId: "urn:ngsi-ld:Dataset:{{ model }}",
+                    observedAt: "{{ time }}",
+                },
+            },
+        },
+    }"#;
+
+    /// Three records of one forecast, each with the object it minted under the dataset it names: two
+    /// of `ecmwf`, at `10:00` and `11:00`, and one of `gfs`, at `12:00`.
+    fn dataset_linked_batch(mapping: &Arc<CompiledEntityTemplate>, base: &NgsiLdUri, order: [usize; 3]) -> Vec<Mapped<Fragment>> {
+        let records = [
+            ("ecmwf", "D1", "2026-03-01T10:00:00Z"),
+            ("ecmwf", "D3", "2026-03-01T11:00:00Z"),
+            ("gfs", "D2", "2026-03-01T12:00:00Z"),
+        ];
+        let first = SourcePosition::first_of(0);
+        order
+            .into_iter()
+            .map(|record| {
+                let (model, device, time) = records[record];
+                let key: RelationshipPath = format!("measuredBy{{urn:ngsi-ld:Dataset:{model}}}").parse().unwrap();
+                Mapped::new(
+                    Fragment::builder()
+                        .source_data(json!({"id": 1, "model": model, "device": device, "time": time}))
+                        .target_id(base.clone())
+                        .position(first.advanced(record))
+                        .objects(vec![RelationshipObject::new(
+                            RelationshipKey::Path(key),
+                            urn(&format!("urn:ngsi-ld:Device:{device}")),
+                        )])
+                        .build(),
+                    Arc::clone(mapping),
+                )
+            })
+            .collect()
+    }
+
+    /// The objects the units of `resolver` hold for `base` under the instance of `measuredBy` each of
+    /// the datasets of `models` names, unit by unit, one entry for each of `models`.
+    fn dataset_objects(resolver: &FragmentResolver, base: &NgsiLdUri, models: &[&str]) -> Vec<Vec<Option<Vec<NgsiLdUri>>>> {
+        let keys: Vec<RelationshipPath> = models
+            .iter()
+            .map(|model| format!("measuredBy{{urn:ngsi-ld:Dataset:{model}}}").parse().unwrap())
+            .collect();
+        resolver
+            .assemble(base)
+            .unwrap()
+            .units
+            .iter()
+            .map(|unit| {
+                keys.iter()
+                    .map(|key| unit.relationships().nested().as_ref().and_then(|nested| nested.get(key)).cloned())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_current_state_entity_takes_each_dataset_s_relationship_objects_from_the_record_its_instance_was_kept_from_in_every_store_and_order() {
+        for order in EVERY_ORDER_OF_THREE {
+            let current_state_stores: [Box<dyn EntityStore>; 2] = [Box::new(DashMapLatestEntityStore::new()), Box::new(RedbLatestEntityStore::new().unwrap())];
+            for store in current_state_stores {
+                let mut runner = TemplateRunner::new();
+                let mapping = Arc::clone(&compile_v5(DATASET_LINKED, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]);
+                let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
+                let base = urn("urn:ngsi-ld:Forecast:1");
+
+                assert!(resolver.resolve_batch(dataset_linked_batch(&mapping, &base, order)).iter().all(Result::is_ok));
+
+                // The earlier `ecmwf` record is released, and takes its object with it.
+                assert_eq!(
+                    dataset_objects(&resolver, &base, &["ecmwf", "gfs"]),
+                    [vec![Some(vec![urn("urn:ngsi-ld:Device:D3")]), Some(vec![urn("urn:ngsi-ld:Device:D2")])]],
+                    "{order:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_series_observation_takes_the_relationship_objects_its_own_record_minted_under_its_dataset_in_every_series_store() {
+        let series_stores: [Box<dyn EntityStore>; 2] = [Box::new(DashMapSeriesEntityStore::new()), Box::new(RedbSeriesEntityStore::new().unwrap())];
+        for store in series_stores {
+            let mut runner = TemplateRunner::new();
+            let mapping = Arc::clone(&compile_v5(DATASET_LINKED, Path::new("test.json5"), &mut runner).unwrap().0.entities()[0]);
+            let resolver = FragmentResolver::new(store, Box::new(DashMapRelationshipStore::new()), runner.resolver());
+            let base = urn("urn:ngsi-ld:Forecast:1");
+
+            assert!(
+                resolver
+                    .resolve_batch(dataset_linked_batch(&mapping, &base, [0, 1, 2]))
+                    .iter()
+                    .all(Result::is_ok)
+            );
+
+            assert_eq!(
+                dataset_objects(&resolver, &base, &["ecmwf", "gfs"]),
+                [
+                    vec![Some(vec![urn("urn:ngsi-ld:Device:D1")]), None],
+                    vec![Some(vec![urn("urn:ngsi-ld:Device:D3")]), None],
+                    vec![None, Some(vec![urn("urn:ngsi-ld:Device:D2")])],
+                ]
+            );
         }
     }
 
