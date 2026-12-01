@@ -20,6 +20,8 @@ mod mapping_format_deprecation;
 mod mapping_keys;
 mod mapping_migration;
 mod mapping_v5;
+mod mapping_v5_identifiers;
+mod mapping_v5_values;
 mod multi_datastreams;
 mod observation_ranking;
 mod reading_filters;
