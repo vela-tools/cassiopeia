@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-ahash = "0.8.14"
+ahash = "0.8.15"
 bytes = "1.12.2"
 cassiopeia-common.workspace = true
 cassiopeia-diagnostic.workspace = true

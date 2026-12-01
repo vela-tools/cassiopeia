@@ -8,8 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-geo = "0.33.1"
-geo-types = "0.7.20"
+geo = "0.34.0"
+geo-types = "0.7.21"
 proj4rs = "0.3.1"
 proj4wkt = "0.2.0"
 thiserror = "2.0.21"
