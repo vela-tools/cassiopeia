@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod comprehension_variables;
+#[cfg(test)]
+mod contrib_dates;
 pub(crate) mod conversion;
 pub(crate) mod declaration_output;
 pub(crate) mod declared_value;

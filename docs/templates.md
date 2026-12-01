@@ -346,6 +346,46 @@ Tests, used in a condition as `{% if value is <test> %}`: `after`, `before`, `ma
 
 Tera's [contributed set](https://github.com/Keats/tera/tree/master/tera-contrib) describes each of these in detail.
 
+### The `date` filter
+
+`date` writes a time as text in a pattern the mapping states. It is how a time inside a structured value, such as the `start` of an object, is written in a known form, since a `valueType` reads only a whole value (see [Read dates and times](mapping.md#read-dates-and-times)):
+
+~~~text
+{{ t | date(format='%Y-%m-%dT%H:%M:%SZ', timezone='UTC') }}
+~~~
+
+This gives `2026-11-26T10:00:00Z` for `t` holding the number `1795687200`, the text `2026-11-26T11:00:00+01:00`, or the text `2026-11-26T10:00:00Z`.
+
+| Argument | Effect |
+| --- | --- |
+| `format` | A strftime pattern, from the [jiff pattern table](https://docs.rs/jiff/0.2/jiff/fmt/strtime/index.html#conversion-specifications). Without it, the pattern is `%Y-%m-%d`, so `{{ t \| date }}` gives `2026-11-26` for `1795687200`. `%S` writes whole seconds, so `2019-07-04T13:33:03.969Z` gives `2019-07-04T13:33:03Z` under the pattern above. |
+| `timezone` | A time zone name, such as `UTC` or `Europe/Ljubljana`. A time with an offset is converted into the zone, summer time included: with `format='%Y-%m-%d %H:%M'` and `Europe/Ljubljana`, `2026-11-26T10:00:00Z` gives `2026-11-26 11:00` and `2026-07-01T10:00:00Z` gives `2026-07-01 12:00`. A time without an offset is read in the zone, not converted into it, so `2026-11-26T10:00:00` gives `10:00` under `format='%H:%M'`. |
+| `locale` | A language, such as `fr`, to write the names of months and days in. It takes a pattern of [Unicode UTS 35](https://unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table) in `format`, not a strftime one: `{{ t \| date(format='d MMMM y', locale='fr') }}` gives `24 août 2026` for `2026-08-24`. Tera's contributed set describes it further. |
+
+Without `timezone`, a time with an offset keeps it, so `{{ t | date(format='%Y-%m-%d %H:%M %z') }}` gives `2026-11-26 11:00 +0100` for `2026-11-26T11:00:00+01:00`, and a time without an offset is read in UTC.
+
+`date` reads these values:
+
+- A whole number, as POSIX seconds: `1795687200` is `2026-11-26T10:00:00Z`.
+- Text in RFC 3339, such as `2026-11-26T11:00:00+01:00` or `2026-11-26T10:00:00Z`, or in RFC 9557, such as `2026-11-26T11:00:00+01:00[Europe/Ljubljana]`.
+- Text holding a date and time without an offset, such as `2026-11-26T10:00:00`, or a date, such as `2026-11-26`, read as its midnight.
+
+Any other value fails the template, and the attribute is dropped under `extractor-template-unresolvable` (see [When a template fails](#when-a-template-fails)). That covers the text of an epoch, such as `"1795687200"`, a number of milliseconds, such as `1795687200000`, a fractional number, text in another spelling, such as `yesterday` or `26.11.2026`, a `null`, and a missing field. An unknown `timezone`, a `format` jiff cannot read, a `locale` without a `format`, and a `locale` with a strftime pattern fail it the same way. Run with `-v` to see Tera's reason, which quotes the text `date` could not read. Read the text of an epoch through `as_integer` first: `{{ t | as_integer | date(format='%Y-%m-%dT%H:%M:%SZ', timezone='UTC') }}` gives `2026-11-26T10:00:00Z` for `"1795687200"`. Guard a field that may be absent: `{% if t %}{{ t | date }}{% endif %}` gives no value over a record without `t`, so the attribute is left out without a warning.
+
+`date` writes a time and does not shift it; `date_subtract_seconds` shifts one backwards (see [Cassiopeia filters](#cassiopeia-filters)). It reads fewer spellings than a `valueType` of `DateTime`, which also reads ISO 8601 basic offsets, space-separated stamps, `d/m/Y` dates, and epochs in milliseconds or nanoseconds (see [Read dates and times](mapping.md#read-dates-and-times)).
+
+### The `before` and `after` tests
+
+`a is before(other=b)` holds when `a` is an earlier instant than `b`, and `a is after(other=b)` when it is a later one. With `inclusive=true`, the same instant passes too; without it, `inclusive` is `false`. Each side is read as `date` reads a value, and the two are compared as instants, whatever offset each is written with:
+
+~~~text
+{% if a is before(other=b) %}open{% else %}closed{% endif %}
+~~~
+
+With `a` holding `2026-11-26T11:00:00+01:00` and `b` holding `2026-11-26T10:30:00Z`, `a` is before `b`, since the instants are 10:00:00Z and 10:30:00Z. With `b` holding `2026-11-26T10:00:00Z`, the two are the same instant, so neither test holds unless it names `inclusive=true`. A number of POSIX seconds compares with text, and a time without an offset is read in UTC. As the whole expression, `{{ a is before(other=b) }}` gives a boolean.
+
+A side that `date` cannot read fails the template, a missing field included. Guard a field that may be absent: `{% if a and a is before(other=b) %}…{% else %}…{% endif %}` takes the `else` branch over a record without `a`, without a warning.
+
 ## When a computation has no answer
 
 A math filter or function whose result is not a finite number resolves to nothing. When that computation is the whole expression, Cassiopeia omits the attribute without a warning, just as it would omit a missing field. The rest of the entity is unaffected. This covers the square root of a negative, the logarithm of zero, an inverse sine outside `[-1, 1]`, a `map_range` over a zero-width input span, and any other computation that produces `NaN` or infinity.

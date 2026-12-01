@@ -764,6 +764,19 @@ mod tests {
     }
 
     #[test]
+    fn the_date_filter_and_the_before_and_after_tests_compile_with_their_arguments() {
+        let document = entity(
+            r#"
+            stamp: { value: "{{ t | date(format='%Y-%m-%dT%H:%M:%SZ', timezone='Europe/Ljubljana') }}" },
+            early: { value: "{{ a is before(other=b, inclusive=true) }}" },
+            late: { value: "{% if a is after(other=b) %}late{% endif %}" },
+            "#,
+        );
+
+        assert!(compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()).is_ok());
+    }
+
+    #[test]
     fn a_json_decode_filter_is_refused_when_the_templates_compile_naming_as_json() {
         let document = entity(r#"p: { value: "{{ raw | json_decode }}" }"#);
         let Err(MappingError::UncompilableTemplate { source, .. }) = compile(&document, Path::new("m.json5"), &mut TemplateRunner::new()) else {
