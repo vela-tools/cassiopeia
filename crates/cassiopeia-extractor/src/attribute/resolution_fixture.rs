@@ -5,6 +5,7 @@ use crate::{
     attribute::{
         declared_value::DeclaredValue,
         resolution_context::ResolutionContext,
+        resolution_error::ResolutionError,
         value_resolution::{convert_declared, read_declared},
     },
     dropped_attributes::DroppedAttributes,
@@ -31,18 +32,30 @@ pub(crate) fn name(value: &str) -> NameBuf {
 /// The value, as JSON, of the format v5 `Property` declared as `{ value: "<template>" }` over
 /// `record`, or `None` when it holds none, checked to have dropped no null and refused no value.
 pub(crate) fn v5_property_value(template: &str, record: JsonValue) -> Option<JsonValue> {
+    v5_property(template, record).unwrap()
+}
+
+/// Why the format v5 `Property` declared as `{ value: "<template>" }` could not be read from
+/// `record`, checked to have failed.
+pub(crate) fn v5_property_failure(template: &str, record: JsonValue) -> ResolutionError {
+    v5_property(template, record).unwrap_err()
+}
+
+/// The value, as JSON, of the format v5 `Property` declared as `{ value: "<template>" }` over
+/// `record`, or why it could not be read, checked to have dropped no null and refused no value.
+fn v5_property(template: &str, record: JsonValue) -> Result<Option<JsonValue>, ResolutionError> {
     let resolution = Resolution::v5(&format!(r#"{{ value: "{template}" }}"#), record);
-    let read = read_declared(&resolution.context(), &name("value"), resolution.declared()).unwrap();
+    let read = read_declared(&resolution.context(), &name("value"), resolution.declared())?;
     let content = convert_declared::<AttributeContent>(&resolution.context(), &name("value"), read);
 
     assert!(resolution.dropped.nulls.is_empty(), "{template}");
     assert!(resolution.dropped.unusable_values.is_empty(), "{template}");
-    content.map(|content| match content {
+    Ok(content.map(|content| match content {
         AttributeContent::Value(value) => serde_json::to_value(value).unwrap(),
         other @ (AttributeContent::Json(_) | AttributeContent::Vocab(_) | AttributeContent::Language(_)) => {
             panic!("expected the value of a Property, got {other:?}")
         }
-    })
+    }))
 }
 
 /// One attribute named `value`, compiled, with the record it is read from and the sinks its losses
