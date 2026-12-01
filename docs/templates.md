@@ -81,6 +81,10 @@ Put a space on at least one side of a `-` between two names. `{{ a - b }}` subtr
 When a template's whole output is one `{{ }}` expression, the attribute receives that expression's value with its type intact:
 
 - `split` gives an array, and `json_decode`, in a format v4 mapping, gives whatever the text encodes.
+- `pairs` gives an array of a map's entries as `[key, value]` pairs, in the order of the map: `{{ m | pairs }}` with `m` holding `{"bike": 8, "ebike": 8}` gives `[["bike", 8], ["ebike", 8]]`.
+- A list comprehension gives an array: `{{ [ {'a': r.x} for r in rows ] }}` with `rows` holding `[{"x": 1}, {"x": 2}]` gives `[{"a": 1}, {"a": 2}]`. An `if` keeps only the items it admits, so `{{ [ r.x for r in rows if r.x > 1 ] }}` gives `[2]`.
+- A map literal gives an object, and `...` spreads another map into it. `{{ [ {'a': r.x, ...({'b': r.y} if r.y is defined else {}) } for r in rows ] }}` with `rows` holding `[{"x": 1}, {"x": 2, "y": 3}]` gives `[{"a": 1}, {"a": 2, "b": 3}]`: the first item has no `b` member, not even a `null` one.
+- A conditional expression gives the value of the branch it takes: `{{ (t | lower) if t is defined else '' }}` gives `key` with `t` holding `KEY`, and blank text over a record without `t`. In a format v5 mapping, a `Property` without `as` writes that blank text as `""` (see [Convert values](mapping.md#convert-values)).
 - Arithmetic such as `{{ n + 1 }}` gives a number, and so do `round`, `int`, `float`, `length`, the math filters, and the math functions.
 - A comparison such as `{{ n > 1 }}`, or a test such as `{{ code is string }}`, gives a boolean.
 - `get` gives the entry with its own type.
@@ -105,6 +109,14 @@ The expression may sit behind `{% if %}`, `{% elif %}`, `{% else %}`, and `{% se
 ~~~
 
 Anything else renders to text. That covers literal text around or between the tags, more than one expression, and a loop. For example, `{% if code %}{{ code }}{% else %}none{% endif %}` always gives a string. A reading such as `integer` still reads a number out of that text.
+
+Two closing braces outside a string end an expression, even where they close a nested map literal, so `{{ {'outer': {'inner': x}} }}` stops the mapping from loading. Inside an expression, write two closing braces with a space between them, `} }`:
+
+~~~text
+{{ {'outer': {'inner': x} } }}
+~~~
+
+With `x` holding `1`, this gives the object `{"outer": {"inner": 1}}`.
 
 ## URI templates
 

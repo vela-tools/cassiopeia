@@ -58,7 +58,7 @@ fn the_warning_of_a_dropped<'outcome>(outcome: &'outcome RunOutcome, attribute: 
 }
 
 /// Checks that `outcome` reported nothing at all.
-fn assert_silent(outcome: &RunOutcome) {
+pub(crate) fn assert_silent(outcome: &RunOutcome) {
     assert!(outcome.diagnostics.is_empty(), "{:?}", outcome.diagnostics);
     assert_eq!(outcome.warnings, 0, "{:?}", outcome.diagnostics);
 }
