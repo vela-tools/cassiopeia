@@ -1,8 +1,10 @@
 use crate::template::{
     CompiledTemplate,
     TemplateSource,
+    filter::filter_failure::FilterFailure,
     resolver::TemplateResolver,
     template_input::TemplateInput,
+    template_origin::TemplateOrigin,
     uri::{
         compiled_uri_template::{CompiledUriForm, CompiledUriPart, CompiledUriTemplate},
         insertion::Insertion,
@@ -29,9 +31,9 @@ impl TemplateResolver {
     ///
     /// # Errors
     /// Returns [`UriFailure::Template`] when a template fails to render, [`UriFailure::NotText`]
-    /// when a value that is no text is inserted or is the whole URI, [`UriFailure::SectionRefused`]
-    /// when a section's filter refuses its text, and [`UriFailure::Invalid`] when the rendered text
-    /// is no URI.
+    /// when a value that is no text is inserted or is the whole URI, or a section's filter gives or
+    /// is given one, [`UriFailure::SectionRefused`] when a section's reading filter refuses its
+    /// text, and [`UriFailure::Invalid`] when the rendered text is no URI.
     pub fn resolve_uri(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Option<NgsiLdUri>, UriFailure> {
         self.resolve_uri_text(template, input)?.map(|text| Ok(NgsiLdUri::parse(text)?)).transpose()
     }
@@ -100,18 +102,16 @@ impl TemplateResolver {
                     };
                     let filtered = filter
                         .apply(Cow::Owned(JsonValue::String(joined)), &mut OmittedNulls::default())
-                        .map_err(|refusal| UriFailure::SectionRefused {
-                            filter: *filter,
-                            // The failure outlives the record and the mapping the section is borrowed from.
-                            origin: Box::new(origin.clone()),
-                            refusal,
+                        .map_err(|failure| match failure {
+                            FilterFailure::Refused(refusal) => UriFailure::SectionRefused {
+                                filter: *filter,
+                                // The failure outlives the record and the mapping the section is borrowed from.
+                                origin: Box::new(origin.clone()),
+                                refusal,
+                            },
+                            FilterFailure::NotText(not_text) => section_not_text(origin, not_text),
                         })?;
-                    let Some(text) = inserted_text(&filtered).map_err(|NotText(shape)| UriFailure::NotText {
-                        // The failure outlives the record and the mapping the section is borrowed from.
-                        template: origin.source.clone(),
-                        shape,
-                    })?
-                    else {
+                    let Some(text) = inserted_text(&filtered).map_err(|not_text| section_not_text(origin, not_text))? else {
                         return Ok(None);
                     };
                     assembly.push_raw(&text);
@@ -135,6 +135,16 @@ fn whole_text(compiled: &CompiledTemplate, value: JsonValue) -> Result<Option<St
         JsonValue::Object(_) => NonTextShape::Object,
     };
     Err(not_text(compiled, shape))
+}
+
+/// The failure of the section written as `origin` meeting a value that is no text, given to its
+/// filter or given by it.
+fn section_not_text(origin: &TemplateOrigin, NotText(shape): NotText) -> UriFailure {
+    UriFailure::NotText {
+        // The failure outlives the record and the mapping the section is borrowed from.
+        template: origin.source.clone(),
+        shape,
+    }
 }
 
 /// The failure of `compiled` giving a value of `shape` where a URI needs text.
@@ -235,6 +245,26 @@ mod tests {
     /// The text of the URI `template` renders for a record holding `value` as `x`.
     fn rendered_text(template: &str, value: &JsonValue) -> Option<String> {
         render(template, &json!({ "x": value })).unwrap().map(String::from)
+    }
+
+    /// The text of the URI `template`, a mapping format v5 template, renders for `record`.
+    fn rendered_v5(template: &str, record: &JsonValue) -> Option<String> {
+        render_with(template, TemplateNamespaces::Entities, record, (None, None))
+            .unwrap()
+            .map(String::from)
+    }
+
+    /// The texts `template`, a mapping format v5 template in a list position, renders for `record`.
+    fn rendered_v5_list(template: &str, record: &JsonValue) -> Vec<String> {
+        let mut runner = TemplateRunner::new();
+        let classified = UriTemplate::classify(&TemplateSource::new(template), TemplateNamespaces::Entities).unwrap();
+        let compiled = runner.compile_uri(&classified, &location()).unwrap();
+        let variables = InputReading::none();
+
+        runner
+            .resolver()
+            .resolve_uri_text_list(&compiled, TemplateInput::new(record, &variables))
+            .unwrap()
     }
 
     #[test]
@@ -414,5 +444,74 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn every_row_of_the_uri_segment_interplay_table_holds() {
+        let station = json!({"id": "A/17"});
+        let dataset = json!({"system": "A B", "type_ids": ["b/1", "a"]});
+
+        for (template, record, uri) in [
+            ("urn:ngsi-ld:Station:{{ id }}", &station, "urn:ngsi-ld:Station:A%2F17"),
+            ("{{ 'urn:ngsi-ld:Station:' ~ (id | uri_segment) }}", &station, "urn:ngsi-ld:Station:A%2F17"),
+            ("urn:ngsi-ld:Station:{{ id | uri_segment }}", &station, "urn:ngsi-ld:Station:A%252F17"),
+            ("urn:ngsi-ld:Station:{{ id | uri_segment | safe }}", &station, "urn:ngsi-ld:Station:A%2F17"),
+            (
+                "urn:ngsi-ld:Dataset:T:{{ system }}:{{ [ t | uri_segment for t in type_ids | sort ] | join(sep='/') | safe }}",
+                &dataset,
+                "urn:ngsi-ld:Dataset:T:A%20B:a/b%2F1",
+            ),
+            (
+                "urn:ngsi-ld:Dataset:T:{{ system }}:{{ [ t | uri_segment for t in type_ids | sort ] | join(sep='/') }}",
+                &dataset,
+                "urn:ngsi-ld:Dataset:T:A%20B:a%2Fb%252F1",
+            ),
+        ] {
+            assert_eq!(rendered_v5(template, record).as_deref(), Some(uri), "{template}");
+        }
+    }
+
+    #[test]
+    fn a_whole_expression_encoding_its_value_names_the_uri_a_template_inserting_it_names() {
+        for value in table() {
+            let record = json!({ "id": value });
+
+            assert_eq!(
+                rendered_v5("{{ 'urn:ngsi-ld:Station:' ~ (id | uri_segment) }}", &record),
+                rendered_v5("urn:ngsi-ld:Station:{{ id }}", &record),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_comprehension_encoding_each_id_names_one_uri_per_id() {
+        assert_eq!(
+            rendered_v5_list(
+                "{{ [ 'urn:ngsi-ld:Station:' ~ (s | uri_segment) for s in station_ids ] }}",
+                &json!({"station_ids": ["A/17", "b c"]})
+            ),
+            ["urn:ngsi-ld:Station:A%2F17", "urn:ngsi-ld:Station:b%20c"]
+        );
+    }
+
+    #[test]
+    fn an_encoded_value_alone_is_no_absolute_uri() {
+        assert!(matches!(
+            render_with("{{ id | uri_segment }}", TemplateNamespaces::Entities, &json!({"id": "A/17"}), (None, None)),
+            Err(UriFailure::Invalid(InvalidUri::NotAbsolute { .. }))
+        ));
+    }
+
+    #[test]
+    fn a_uri_segment_section_encodes_the_whole_text_it_joins() {
+        assert_eq!(
+            rendered_v5(
+                "urn:ngsi-ld:T:{% filter uri_segment %}{{ a | safe }}/{{ b | safe }}{% endfilter %}",
+                &json!({"a": "x y", "b": "z"})
+            )
+            .as_deref(),
+            Some("urn:ngsi-ld:T:x%20y%2Fz")
+        );
     }
 }

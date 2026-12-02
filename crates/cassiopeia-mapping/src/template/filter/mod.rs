@@ -5,6 +5,7 @@ pub mod date_shift;
 pub mod date_subtract_seconds;
 pub mod direct_filter;
 pub mod elementary;
+pub mod filter_failure;
 pub mod get;
 pub mod json_decode;
 pub(crate) mod reading;
@@ -12,6 +13,7 @@ pub mod rounding;
 pub mod time_filter;
 pub mod tokens;
 pub mod trigonometry;
+pub mod uri_segment;
 
 use crate::template::{
     filter::{
@@ -67,9 +69,10 @@ mod tests {
     }
 
     #[test]
-    fn the_ascii_id_and_tokens_filters_are_registered() {
+    fn the_ascii_id_tokens_and_uri_segment_filters_are_registered() {
         assert_eq!(render(r#"{{ "E 7/W" | ascii_id }}"#), "E7W");
         assert_eq!(render(r#"{{ "744 777, 320" | tokens | last }}"#), "320");
+        assert_eq!(render(r#"{{ "A/17" | uri_segment }}"#), "A%2F17");
     }
 
     #[test]

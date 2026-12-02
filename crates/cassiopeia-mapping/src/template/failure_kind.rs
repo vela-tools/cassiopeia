@@ -11,8 +11,8 @@ use crate::{
 /// so a report keeps an example of each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FailureKind {
-    /// The template could not be resolved: Tera could not render it, or its value could not be
-    /// decoded.
+    /// The template could not be resolved: Tera could not render it, its value could not be decoded,
+    /// or `uri_segment` was given a value it cannot encode.
     Unresolved,
     /// A reading filter refused the value it read.
     Refused(RefusalKind),
@@ -24,7 +24,8 @@ impl From<&TemplateError> for FailureKind {
     fn from(error: &TemplateError) -> FailureKind {
         match error.failure.as_ref() {
             ResolutionFailure::Unreadable { refusal, .. } => FailureKind::Refused(RefusalKind::from(refusal)),
-            ResolutionFailure::MissingField { .. }
+            ResolutionFailure::Unencodable { .. }
+            | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
             | ResolutionFailure::Decode { .. } => FailureKind::Unresolved,
@@ -44,6 +45,7 @@ mod tests {
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
+    use cassiopeia_uri_template::{non_text_shape::NonTextShape, not_text::NotText};
     use pretty_assertions::assert_eq;
     use std::{path::Path, sync::Arc};
 
@@ -68,5 +70,15 @@ mod tests {
 
         assert_eq!(FailureKind::from(&refused), FailureKind::Refused(RefusalKind::Unusable(RequiredValue::Integer)));
         assert_eq!(FailureKind::from(&undecoded), FailureKind::Unresolved);
+    }
+
+    #[test]
+    fn a_value_uri_segment_cannot_encode_is_unresolved() {
+        let unencodable = failing(ResolutionFailure::Unencodable {
+            template: TemplateSource::new("{{ v | uri_segment }}"),
+            source: NotText(NonTextShape::Object),
+        });
+
+        assert_eq!(FailureKind::from(&unencodable), FailureKind::Unresolved);
     }
 }

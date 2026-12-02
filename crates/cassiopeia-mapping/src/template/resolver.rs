@@ -1,19 +1,16 @@
-use crate::{
-    reading::value_refusal::ValueRefusal,
-    template::{
-        CompiledTemplate,
-        TemplatePart,
-        error::{ResolutionFailure, Result},
-        field_path::{IDS, ITEM},
-        filter::tokens::collect_tokens,
-        input_reading::VARIABLES,
-        printed_text::printed_text,
-        reading_log,
-        registered_template::RegisteredTemplate,
-        render_diagnosis::diagnose,
-        render_zone,
-        template_input::TemplateInput,
-    },
+use crate::template::{
+    CompiledTemplate,
+    TemplatePart,
+    error::{ResolutionFailure, Result},
+    field_path::{IDS, ITEM},
+    filter::{filter_failure::FilterFailure, tokens::collect_tokens},
+    input_reading::VARIABLES,
+    printed_text::printed_text,
+    reading_log,
+    registered_template::RegisteredTemplate,
+    render_diagnosis::diagnose,
+    render_zone,
+    template_input::TemplateInput,
 };
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::{Map, Value as JsonValue};
@@ -51,19 +48,20 @@ impl TemplateResolver {
     ///
     /// # Errors
     /// Returns a [`TemplateError`](crate::template::error::TemplateError) when a Tera template fails
-    /// to render, an `Expression` template's rendering is not the JSON encoding of a value, or a
-    /// reading filter refuses the value it reads; it names the template's declaration, and its
-    /// [`ResolutionFailure`] names a field the record lacks or holds as null when that is what Tera
-    /// failed on, or the value the reading filter refused.
+    /// to render, an `Expression` template's rendering is not the JSON encoding of a value, a
+    /// reading filter refuses the value it reads, or `uri_segment` is given a value it cannot
+    /// encode; it names the template's declaration, and its [`ResolutionFailure`] names a field the
+    /// record lacks or holds as null when that is what Tera failed on, the value the reading filter
+    /// refused, or the shape `uri_segment` could not encode.
     pub fn resolve(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue> {
         match compiled {
             // The return type owns its `JsonValue`, so the literal is cloned into an owned string.
             CompiledTemplate::Static(literal) => Ok(JsonValue::String(literal.clone())),
             CompiledTemplate::Simple { reference, origin } => {
-                counted_on_success(omitted, |read| reference.read(input, read)).map_err(|refusal| origin.unreadable(refusal))
+                counted_on_success(omitted, |read| reference.read(input, read)).map_err(|failure| origin.filter_failed(failure))
             }
             CompiledTemplate::Composite { parts, origin } => Ok(counted_on_success(omitted, |read| Self::join_complete(parts, input, read))
-                .map_err(|refusal| origin.unreadable(refusal))?
+                .map_err(|failure| origin.filter_failed(failure))?
                 .map_or(JsonValue::Null, JsonValue::String)),
             CompiledTemplate::Expression(template) => self.evaluate(template, input, omitted),
             CompiledTemplate::Complex(template) => Ok(JsonValue::String(self.render(template, input, omitted)?)),
@@ -84,7 +82,7 @@ impl TemplateResolver {
     pub fn resolve_held(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<Option<JsonValue>> {
         match compiled {
             CompiledTemplate::Simple { reference, origin } => {
-                counted_on_success(omitted, |read| Ok(reference.value(input, read)?.map(Cow::into_owned))).map_err(|refusal| origin.unreadable(refusal))
+                counted_on_success(omitted, |read| Ok(reference.value(input, read)?.map(Cow::into_owned))).map_err(|failure| origin.filter_failed(failure))
             }
             CompiledTemplate::Static(_) | CompiledTemplate::Composite { .. } | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
                 Ok(Some(self.resolve(compiled, input, omitted)?).filter(|value| !value.is_null()))
@@ -201,8 +199,8 @@ impl TemplateResolver {
     /// entity the source never described, into which every such record would merge.
     ///
     /// # Errors
-    /// Returns the [`ValueRefusal`] of a value a reading filter of a part cannot read.
-    fn join_complete(parts: &[TemplatePart], input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<Option<String>, ValueRefusal> {
+    /// Returns the [`FilterFailure`] of a value a filter of a part cannot take.
+    fn join_complete(parts: &[TemplatePart], input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<Option<String>, FilterFailure> {
         let mut out = String::with_capacity(Self::joined_capacity(parts));
         for part in parts {
             match part {
@@ -345,8 +343,8 @@ impl TemplateResolver {
 }
 
 /// Runs `read` with a null count of its own, and adds that count to `omitted` only when the read
-/// succeeds, since a refused read gives no value to have lost nulls from.
-fn counted_on_success<T>(omitted: &mut OmittedNulls, read: impl FnOnce(&mut OmittedNulls) -> Result<T, ValueRefusal>) -> Result<T, ValueRefusal> {
+/// succeeds, since a failed read gives no value to have lost nulls from.
+fn counted_on_success<T>(omitted: &mut OmittedNulls, read: impl FnOnce(&mut OmittedNulls) -> Result<T, FilterFailure>) -> Result<T, FilterFailure> {
     let mut counted = OmittedNulls::default();
     let value = read(&mut counted)?;
     *omitted += counted;
@@ -1066,6 +1064,28 @@ mod tests {
     }
 
     #[test]
+    fn an_identifier_filter_inside_tera_fails_over_a_missing_field_and_the_hint_names_it() {
+        for source in [
+            "{{ code | ascii_id | lower }}",
+            "{{ code | tokens | length }}",
+            "{{ 'urn:ngsi-ld:T:' ~ (code | uri_segment) }}",
+        ] {
+            let failure = reading(source, &json!({})).0.unwrap_err().failure;
+
+            assert!(
+                matches!(failure.as_ref(), ResolutionFailure::MissingField { field, .. } if field.as_str() == "code"),
+                "{source}: {failure:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_identifier_filter_inside_tera_reads_a_null_field_as_null() {
+        assert_eq!(read_through("{{ code | ascii_id | lower }}", &json!({"code": null})), json!(""));
+        assert_eq!(read_through("{{ code | tokens | length }}", &json!({"code": null})), json!(0));
+    }
+
+    #[test]
     fn a_composite_with_a_filtered_reference_joins_the_filtered_text() {
         let mut runner = TemplateRunner::new();
         let compiled = runner
@@ -1120,7 +1140,8 @@ mod tests {
     fn refused(source: &str, record: &JsonValue) -> ValueRefusal {
         match *reading(source, record).0.unwrap_err().failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
-            other @ (ResolutionFailure::MissingField { .. }
+            other @ (ResolutionFailure::Unencodable { .. }
+            | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
             | ResolutionFailure::Decode { .. }) => panic!("`{source}` failed otherwise: {other}"),
@@ -1238,7 +1259,8 @@ mod tests {
         let (resolved, omitted) = reading(source, record);
         let resolved = resolved.map_err(|error| match *error.failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
-            other @ (ResolutionFailure::MissingField { .. }
+            other @ (ResolutionFailure::Unencodable { .. }
+            | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
             | ResolutionFailure::Decode { .. }) => panic!("`{source}` failed otherwise: {other}"),

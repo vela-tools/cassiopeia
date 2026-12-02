@@ -97,7 +97,7 @@ fn push_scope(text: String, scopes: &mut Vec<ScopeBuf>) -> Result<(), ScopeError
 /// Refuses a concatenated scope template whose plain reference gives a boolean, an array or an
 /// object, none of which prints as a level the source meant.
 ///
-/// A plain reference whose reading filter refuses its value fails the template written as `origin`.
+/// A plain reference whose filter fails over its value fails the template written as `origin`.
 /// A scope holds no null, so the nulls a reading filter leaves out are not counted.
 fn refuse_non_text_parts(
     template: &CompiledScopeTemplate,
@@ -109,7 +109,7 @@ fn refuse_non_text_parts(
         TemplatePart::Static(_) => Ok(()),
         TemplatePart::Dynamic(field) => match field
             .value(input, &mut OmittedNulls::default())
-            .map_err(|refusal| origin.unreadable(refusal))?
+            .map_err(|failure| origin.filter_failed(failure))?
             .as_deref()
             .and_then(NonTextShape::of)
         {

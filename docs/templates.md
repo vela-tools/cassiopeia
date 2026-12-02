@@ -11,7 +11,7 @@ A record's fields are available by name. Use dot access to follow a path into ne
 {{ properties.name }}
 ~~~
 
-A `{{ }}` that holds nothing but a field reference, optionally followed by the [`ascii_id`](#identifier-segments) or [`tokens`](#tokens) filter or a [reading filter](#reading-filters), is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. The field reference is one of these:
+A `{{ }}` that holds nothing but a field reference, optionally followed by the [`ascii_id`](#identifier-segments), [`tokens`](#tokens), or [`uri_segment`](#uri-segments) filter or a [reading filter](#reading-filters), is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. The field reference is one of these:
 
 - A name, or a dotted path of names such as `properties.name`. A name starts with a letter or `_` and continues with letters, digits, and `_`. Letters outside ASCII count, so `{{ čas }}` and `{{ ulica.številka }}` are plain references.
 - `this['key']`, a single-quoted key that contains no `.` and no `\`.
@@ -19,7 +19,7 @@ A `{{ }}` that holds nothing but a field reference, optionally followed by the [
 
 Tera reads `true`, `false`, `none`, `null`, `not`, and a bare `this` as keywords, so `{{ none }}` is not a reference to a field called `none`. Read such a field as `{{ this['none'] }}`.
 
-The field reference may be followed by `| ascii_id`, `| tokens`, a reading filter such as `| as_number`, or a chain of them, as in `{{ code | ascii_id }}`, `{{ codes | tokens }}`, or `{{ t | as_number }}`, written without arguments. Any other filter, or one of these with arguments, makes the `{{ }}` a template Tera evaluates.
+The field reference may be followed by `| ascii_id`, `| tokens`, `| uri_segment`, a reading filter such as `| as_number`, or a chain of them, as in `{{ code | ascii_id }}`, `{{ codes | tokens }}`, `{{ id | uri_segment }}`, or `{{ t | as_number }}`, written without arguments. Any other filter, or one of these with arguments, makes the `{{ }}` a template Tera evaluates.
 
 A template made only of literal text and plain references, such as `Station-{{ id }}`, `{{ first }} {{ last }}`, `urn:ngsi-ld:Dataset:{{ name | ascii_id }}`, or `{{ t | as_number }} °C`, joins them as text. Tera evaluates every other template: one with another filter, an operator, a literal, a tag, a comment, or whitespace control.
 
@@ -35,7 +35,7 @@ In a format v4 mapping, `{{ context }}`, written as the whole `source` string an
 
 A run's variables are read the same way, as `{{ vars.NAME }}`, from the `vars` a manifest sets or from `--var` on the command line. A bare `vars` always names them, so a source field called `vars` is read through `this`, as `{{ this['vars'] }}`. See [Run variables](manifest.md#run-variables).
 
-A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id`, `tokens`, or a reading filter other than `as_string`, it also resolves to nothing over a field that holds empty text, without a warning; `as_string` keeps the empty text, as the `string` transformation does. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute, or the member of a structured value, with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
+A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id`, `tokens`, `uri_segment`, or a reading filter other than `as_string`, it also resolves to nothing over a field that holds empty text, without a warning; `as_string` keeps the empty text, as the `string` transformation does. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute, or the member of a structured value, with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
 
 Inside a template that Tera evaluates, the operation decides what a missing or null field does. A filter such as `upper` or `split` fails on a missing or null field. Arithmetic, an ordering comparison such as `>`, and printing a field the record does not have fail on a missing field. Other operations treat the field as empty: `~` joins it as empty text, `==` compares it as unequal, and printing a null field prints nothing. Guard or default a field that can be absent, as in `{% if code %}{{ code | split(pat=' ') }}{% endif %}`.
 
@@ -131,7 +131,7 @@ A format v5 mapping renders a URI from a template wherever NGSI-LD expects one: 
 
 A template with tags, such as `{% if %}`, is rendered whole, and every value it prints is encoded by the same rule.
 
-A `{% filter %}` section whose every expression is marked `safe`, such as `urn:ngsi-ld:T:{% filter ascii_id %}Station-{{ station_id | safe }}{% endfilter %}`, joins its text, applies the filter to the whole of it, and inserts what the filter gives as it is, a number as its text. The filter is `ascii_id`, `as_string`, `as_number`, `as_integer`, `as_json`, `as_iri`, or `as_urn`; `tokens`, `as_array`, `as_object`, `as_geometry`, and `as_boolean` give no text, so a section of them stops the mapping from loading, and a value `as_json` decodes that is no text is refused as an inserted value is. Text the filter cannot read fails the section as a [reading filter](#reading-filters) fails a template: the run counts it under the reading's code, and it costs what the template's failure costs where it stands.
+A `{% filter %}` section whose every expression is marked `safe`, such as `urn:ngsi-ld:T:{% filter ascii_id %}Station-{{ station_id | safe }}{% endfilter %}`, joins its text, applies the filter to the whole of it, and inserts what the filter gives as it is, a number as its text. The filter is `ascii_id`, `uri_segment`, `as_string`, `as_number`, `as_integer`, `as_json`, `as_iri`, or `as_urn`; `tokens`, `as_array`, `as_object`, `as_geometry`, and `as_boolean` give no text, so a section of them stops the mapping from loading, and a value `as_json` decodes that is no text is refused as an inserted value is. Text the filter cannot read fails the section as a [reading filter](#reading-filters) fails a template: the run counts it under the reading's code, and it costs what the template's failure costs where it stands.
 
 A value inserted into literal text is turned into text and encoded:
 
@@ -151,6 +151,14 @@ A value inserted into literal text is turned into text and encoded:
 | the number `7` | `7` |
 
 Because `/`, `?`, `#`, and `%` are always encoded, an inserted value never adds a path segment, a query, or a fragment, and never forms a percent-encoding by accident. Two different values never give the same text. Text inserted into `urn:ngsi-ld:<Type>:` always forms a valid URN, since RFC 8141 builds the namespace-specific string from `pchar`.
+
+A whole expression is used as written, so nothing encodes what it builds. To build a URI from a list of values inside one expression, such as one relationship target for each id in a list, encode each value with [`uri_segment`](#uri-segments), which gives the text a value inserted into literal text gives: `{{ 'urn:ngsi-ld:Station:' ~ (id | uri_segment) }}` names the same URI as `urn:ngsi-ld:Station:{{ id }}`. A value inserted into literal text is encoded whatever it holds, the text `uri_segment` gives included, so `urn:ngsi-ld:Station:{{ id | uri_segment }}` encodes `id` twice. Mark it `safe` to insert text that is encoded already:
+
+~~~text
+urn:ngsi-ld:Dataset:T:{{ system }}:{{ [ t | uri_segment for t in type_ids | sort ] | join(sep='/') | safe }}
+~~~
+
+With `system` holding `A B` and `type_ids` holding `["b/1", "a"]`, this gives `urn:ngsi-ld:Dataset:T:A%20B:a/b%2F1`: each id is encoded, and the `/` the join writes between the sorted ids stays a separator. Without `| safe`, the joined text is encoded again and gives `urn:ngsi-ld:Dataset:T:A%20B:a%2Fb%252F1`. [URI segments](#uri-segments) gives every case.
 
 A URI template resolves to nothing when an expression in literal text renders nothing, from a missing, null, or empty field or a filter whose output is empty, when a template with tags renders empty output, or when a whole expression reads a missing, null, or empty field. What that costs depends on where the template stands: an entity whose `id` resolves to nothing is not produced, an object or `objectList` element is left out, a `datasetId` makes the instance the default instance, and a `vocab` value is left out.
 
@@ -206,6 +214,7 @@ Cassiopeia adds these filters to the built-in set.
 | `date_shift(by=..., seconds=..., format=...)` | Move a time by `by`, an ISO 8601 duration such as `PT1H`, or `-P1D` for a negative one, or by `seconds`, a whole number of either sign, and write it in `format`: `{{ now() \| date_shift(by='PT1H') }}` is an hour after the fetch. Give exactly one of `by` and `seconds`. The time is read as a `valueType` of `DateTime` reads one (see [Read dates and times](mapping.md#read-dates-and-times)), so RFC 9557 text, an epoch as a number or as text, read by its magnitude, and every other spelling read there can be shifted. A time without an offset, such as `2026-04-03T22:00:20`, cannot: append a `Z` to read it as UTC, as in `{{ (t ~ 'Z') \| date_shift(by='PT1H') }}`. The shift is applied in UTC, so `P1D` is 24 hours and `P1M` follows the UTC calendar. `format` is a strftime pattern, as for [`date`](#the-date-filter), and defaults to `%Y-%m-%dT%H:%M:%SZ`, which drops a fraction of a second. A call with neither `by` nor `seconds`, with both, with a literal `by` that is no ISO 8601 duration, or with a literal `seconds` that is no whole number stops the mapping from loading. A time it cannot read, or a `by` or `seconds` read from the record that is not valid, fails the template, and `-v` quotes the value. |
 | `date_subtract_seconds(seconds=..., format=...)` | A format v4 filter: a format v5 template that calls it does not load, and the error names `date_shift`, which `mapping migrate` writes in its place, as `date_shift(seconds=-N)` for `date_subtract_seconds(seconds=N)`. Shift a timestamp backwards by `seconds` and format it. `seconds` defaults to 0, and `format` defaults to `%Y-%m-%dT%H:%M:%SZ`. The input may be an epoch number or a textual date-time. |
 | `tokens` | Split a value into a list of identifiers exactly as a format v4 `ListRelationship` splits its `source`. `{{ codes \| tokens }}`. See [Tokens](#tokens). |
+| `uri_segment` | Encode a value exactly as a [URI template](#uri-templates) encodes a value it inserts into its literal text, so a URI built in one expression names the entity a URI template identifies. `{{ 'urn:ngsi-ld:Station:' ~ (id \| uri_segment) }}`. See [URI segments](#uri-segments). |
 
 ### Identifier segments
 
@@ -245,7 +254,60 @@ Cassiopeia adds these filters to the built-in set.
 
 A `ListProperty` declaring `valueList: "{{ codes | tokens }}"` over `744 777, 320` writes `["744", "777", "320"]`.
 
-As a plain reference, `{{ code | ascii_id }}` and `{{ codes | tokens }}` resolve to nothing, with no warning, when the field is missing, null, or empty, as a plain reference does. Inside a template Tera evaluates, such as `{{ code | ascii_id | lower }}`, Tera's rules apply: a missing field fails the template, and null gives empty text or an empty list.
+As a plain reference, `{{ code | ascii_id }}` and `{{ codes | tokens }}` resolve to nothing, with no warning, when the field is missing, null, or empty, as a plain reference does. Inside a template Tera evaluates, such as `{{ code | ascii_id | lower }}`, Tera's rules apply: a missing field fails the template, and the hint names it, while null gives empty text or an empty list.
+
+### URI segments
+
+`uri_segment` encodes one value exactly as a [URI template](#uri-templates) encodes a value it inserts into its literal text, so a value the filter encodes and the same value inserted into a URI template give one text. A whole expression is used as written, which makes the filter the way to build a URI from a list of values, such as one relationship target for each id in a list, or one `datasetId` from a group of ids, that names the entity whose `id` a URI template writes. It takes no argument:
+
+~~~text
+{{ id | uri_segment }}
+{{ 'urn:ngsi-ld:Station:' ~ (id | uri_segment) }}
+{{ [ 'urn:ngsi-ld:Station:' ~ (s | uri_segment) for s in station_ids ] }}
+~~~
+
+- Text is used as it is. A number is its JSON text, such as `7` or `2.5`.
+- A boolean, an array, or an object fails the template, as inserting one into a URI template does. The failure costs what a template failure costs where the template sits (see [When a template fails](#when-a-template-fails)): on a `Property` value it drops the attribute under `extractor-template-unresolvable`, and `-v` names the shape that was given.
+- `null` gives nothing, as it does for `cefact_unit`. Empty text gives empty text.
+
+The text is normalized to Unicode normalization form C, so composed and decomposed spellings of one character give one result. Every byte of its UTF-8 form is then percent-encoded, written with uppercase hexadecimal digits (RFC 3986 section 2.1), except the characters that RFC 3986 section 3.3 admits unencoded in a path segment as `pchar`:
+
+| Left as they are | RFC 3986 |
+| --- | --- |
+| `A` to `Z`, `a` to `z`, `0` to `9`, `-`, `.`, `_`, `~` | Section 2.3, unreserved characters |
+| `!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `;`, `=` | Section 2.2, sub-delimiters |
+| `:`, `@` | Section 3.3, `pchar` |
+
+Every other byte is encoded, among them the space (`%20`), `"` (`%22`), `#` (`%23`), `%` (`%25`), `/` (`%2F`), `<` (`%3C`), `>` (`%3E`), `?` (`%3F`), `[` (`%5B`), `\` (`%5C`), `]` (`%5D`), `^` (`%5E`), `` ` `` (`%60`), `{` (`%7B`), `|` (`%7C`), `}` (`%7D`), and every byte of a non-ASCII character. So the result never adds a path segment, a query, or a fragment, never forms a percent-encoding by accident, and never holds a character a URN's namespace-specific string cannot (RFC 8141).
+
+| Value | Result |
+| --- | --- |
+| `A-17` | `A-17` |
+| `A 17` | `A%2017` |
+| `A/17` | `A%2F17` |
+| `München` | `M%C3%BCnchen` |
+| `é` as U+00E9, and `e` followed by U+0301 | `%C3%A9` for both |
+| `50%` | `50%25` |
+| `a:b` | `a:b` |
+| `x?y#z` | `x%3Fy%23z` |
+| the number `7`, the number `2.5` | `7`, `2.5` |
+
+As the whole expression, `{{ id | uri_segment }}` is a plain reference, as `{{ id | ascii_id }}` is: over a record with no `id`, with a null `id`, or with empty text, it resolves to nothing, with no warning. Inside a larger Tera expression, the filter follows Tera's rules, so `{{ 'urn:ngsi-ld:Station:' ~ (id | uri_segment) }}` over a record with no `id` fails to render, and the hint names `id`.
+
+The filter returns ordinary text, which is not exempt from encoding, so what happens to it follows the rule of [URI templates](#uri-templates) for the template it sits in:
+
+| Template | Record | Gives |
+| --- | --- | --- |
+| `urn:ngsi-ld:Station:{{ id }}` | `id` is `A/17` | `urn:ngsi-ld:Station:A%2F17` |
+| `{{ 'urn:ngsi-ld:Station:' ~ (id \| uri_segment) }}` | `id` is `A/17` | `urn:ngsi-ld:Station:A%2F17`: a whole expression is used as written, so nothing encodes it again |
+| `urn:ngsi-ld:Station:{{ id \| uri_segment }}` | `id` is `A/17` | `urn:ngsi-ld:Station:A%252F17`: a value inserted into literal text is encoded, `%` included |
+| `urn:ngsi-ld:Station:{{ id \| uri_segment \| safe }}` | `id` is `A/17` | `urn:ngsi-ld:Station:A%2F17`: `safe` inserts the text without encoding |
+| `urn:ngsi-ld:Dataset:T:{{ system }}:{{ [ t \| uri_segment for t in type_ids \| sort ] \| join(sep='/') \| safe }}` | `system` is `A B`, `type_ids` is `["b/1", "a"]` | `urn:ngsi-ld:Dataset:T:A%20B:a/b%2F1`: each id is encoded, the sorted ids are joined with a `/` that stays a separator, and `safe` keeps the join from being encoded again |
+| The same template without `\| safe` | the same | `urn:ngsi-ld:Dataset:T:A%20B:a%2Fb%252F1` |
+
+The rendered text is then checked as for any URI template: an `id`, an `object`, or a `datasetId` must be an absolute URI, and one whose scheme is `urn` must be a URN in its normal form. `{{ id | uri_segment }}` alone as an `object` over `A/17` gives `A%2F17`, which is no absolute URI, so the target is left out with an `expander-object-not-a-uri` warning.
+
+Tera's `urlencode` and `urlencode_strict` (see [Additional filters, functions, and tests](#additional-filters-functions-and-tests)) encode other characters than a URI template does, and neither normalizes: `urlencode` keeps `/` and encodes `:`, `@`, and the sub-delimiters, and `urlencode_strict` also encodes `-`, `.`, `_`, and `~`. A link built with either names a different URI than the `id` a URI template writes for the same value, whenever the value holds a character that needs encoding.
 
 ### Reading filters
 
@@ -266,10 +328,10 @@ A reading reads a declaration's whole value: `as: "number"` reads `"21,5"` as `2
 
 - **Lists.** `as_number`, `as_integer`, `as_boolean`, `as_iri`, and `as_urn` read an array item by item, as a `ListProperty` declaring that transformation reads its items: `{{ stops | split(pat=',') | as_integer }}` gives an array of integers. A blank item is left out, and a `null` item is left out under `extractor-null-dropped`. The other filters read an array as the table says.
 - **Unreadable values.** A value the filter cannot read fails the template, so it costs what a template failure costs where the template sits (see [When a template fails](#when-a-template-fails)). The run warns under the reader's code, quoting the value, instead of `extractor-template-unresolvable`.
-- **Absent values.** A plain reference followed only by reading filters, such as `{{ t | as_number }}`, resolves to nothing, with no warning, when the field is missing or null, as the plain reference alone does. Empty text is read as the matching transformation reads it: `as_string` keeps it, and every other filter gives nothing. A filter that reads nothing in a chain, as `as_integer` reads nothing in blank text, makes the whole reference give nothing, so `{{ t | as_integer | ascii_id }}` over blank text gives nothing rather than empty text. The empty text `as_string` keeps is a value of a whole `source` and of one item of a list-form `source`; joined into text with other parts, as in `Station-{{ t | as_string }}`, it still makes the template give nothing, as an empty field does. A reading filter inside a larger Tera expression follows Tera's rules, so `{{ (t + 1) | as_number }}` over a record with no `t` fails to render.
+- **Absent values.** A plain reference followed only by reading filters, such as `{{ t | as_number }}`, resolves to nothing, with no warning, when the field is missing or null, as the plain reference alone does. Empty text is read as the matching transformation reads it: `as_string` keeps it, and every other filter gives nothing. A filter that reads nothing in a chain, as `as_integer` reads nothing in blank text, makes the whole reference give nothing, so `{{ t | as_integer | ascii_id }}` over blank text gives nothing rather than empty text. The empty text `as_string` keeps is a value of a whole `source` and of one item of a list-form `source`; joined into text with other parts, as in `Station-{{ t | as_string }}`, it still makes the template give nothing, as an empty field does. A reading filter inside a larger Tera expression follows Tera's rules, so `{{ (t + 1) | as_number }}` over a record with no `t` fails to render. The filter itself reads a field the record does not have as nothing, as its transformation reads a missing value, so `{% if open | as_boolean %}open{% else %}closed{% endif %}` over a record with no `open` gives `closed`, without a warning.
 - **The declaration still reads the result.** As for any template whose whole output is one expression (see [Keep a value's type](#keep-a-values-type)), the declaration's `as`, or its type's default, then reads what the filter gave. A `Property` or `ListProperty` without `as` keeps what the filter gave as it is. In format v4, the declaration's `transformation` reads it instead, and a `Property` without one writes a number or a boolean as its text.
 - **Nulls.** A null a reading filter leaves out is counted under `extractor-null-dropped` for the attribute whose template ran the filter, once each time the filter runs, so a template that reads the same value twice, as a guard and then as the expression it guards, counts its nulls twice. A null left out of an identity, a scope, a relationship target, or an `expiresAt` or `observedAt` template is not counted, since no attribute holds it.
-- **No arguments.** A reading filter takes no arguments, as `ascii_id` and `tokens` take none. A filter given one, as in `{{ t | as_integer(base=2) }}`, is rendered by Tera and fails the template. The [time filters](#time-filters) are the exception: they take a `format`, and all but `as_date` a `timezone`.
+- **No arguments.** A reading filter takes no arguments, as `ascii_id`, `tokens`, and `uri_segment` take none. A filter given one, as in `{{ t | as_integer(base=2) }}`, is rendered by Tera and fails the template. The [time filters](#time-filters) are the exception: they take a `format`, and all but `as_date` a `timezone`.
 - **`json_decode` keeps working in format v4.** A format v5 mapping that calls `json_decode` is refused, and `as_json` replaces it: it is the reading-filter form of the same decoding. It differs only in that malformed text is counted under `extractor-json-text-unreadable`, where `json_decode` counts it under `extractor-template-unresolvable`.
 
 | Template | Record | Gives |

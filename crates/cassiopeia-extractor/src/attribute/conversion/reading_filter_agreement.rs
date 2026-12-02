@@ -47,7 +47,8 @@ fn through_filter(filter: &str, value: &JsonValue) -> Reading {
         .resolve(&compiled, TemplateInput::new(&record, &InputReading::none()), &mut omitted)
         .map_err(|error| match *error.failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
-            other @ (ResolutionFailure::MissingField { .. }
+            other @ (ResolutionFailure::Unencodable { .. }
+            | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
             | ResolutionFailure::Decode { .. }) => panic!("`{filter}` over {value} failed to resolve: {other}"),
