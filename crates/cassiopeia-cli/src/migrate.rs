@@ -285,8 +285,8 @@ mod tests {
     const EXACT: &str =
         r#"{ version: "v4", dataModel: "T", identity: { entityName: "{{ id }}" }, attributes: { t: { source: "{{ t }}", transformation: "float" } } }"#;
 
-    /// A v4 mapping whose migration changes its output: a member read as a time.
-    const CHANGED: &str = r#"{ version: "v4", dataModel: "T", identity: { entityName: "{{ id }}" }, attributes: { obj: { transformation: "object", mappings: { b: { source: "{{ y }}", transformation: "datetime" } } } } }"#;
+    /// A v4 mapping whose migration changes its output: a member typed as a `ListProperty`.
+    const CHANGED: &str = r#"{ version: "v4", dataModel: "T", identity: { entityName: "{{ id }}" }, attributes: { obj: { transformation: "object", mappings: { b: { type: "ListProperty", source: "{{ y }}" } } } } }"#;
 
     /// A v5 mapping.
     const V5: &str = r#"{ version: "v5", entities: { t: { id: "urn:ngsi-ld:T:1", type: "T" } } }"#;

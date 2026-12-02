@@ -3,9 +3,8 @@ use crate::{
         property_conversion::PropertyConversion,
         value_reading::{IdentifierReading, ValueReading},
     },
-    reading::value_refusal::ValueRefusal,
     template::{
-        filter::{ascii_id::ascii_id_of, reading::read_as, tokens::collect_tokens},
+        filter::{ascii_id::ascii_id_of, filter_failure::FilterFailure, reading::read_as, tokens::collect_tokens, uri_segment::uri_segment},
         reading_log,
         registrar::Registrar,
     },
@@ -21,12 +20,13 @@ use tera::{Error, Kwargs, State, TeraResult, Value};
 /// }}` or `{{ t | as_number }}`, and that is registered with Tera for every other template.
 ///
 /// These filters exist to reproduce what a declaration does to the value it reads: `ascii_id` and
-/// `tokens` what an identity and a `ListRelationship` do, and each reading filter what the
-/// transformation it reads like does. All of them treat a missing or null field as no value, and all
-/// but `as_string` treat empty text that way too. A filter Tera runs fails over a missing field
-/// instead, so a plain reference followed only by these filters is read without Tera and resolves to
-/// nothing over such a field, as the plain reference alone does. Both paths run
-/// [`apply`](DirectFilter::apply), so each rule exists once. None of them takes an argument.
+/// `tokens` what an identity and a `ListRelationship` do, `uri_segment` what a URI template does to
+/// a value it inserts, and each reading filter what the transformation it reads like does. All of
+/// them treat a missing or null field as no value, and all but `as_string` treat empty text that way
+/// too. A filter Tera runs fails over a missing field instead, so a plain reference followed only by
+/// these filters is read without Tera and resolves to nothing over such a field, as the plain
+/// reference alone does. Both paths run [`apply`](DirectFilter::apply), so each rule exists once.
+/// None of them takes an argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumIter, EnumString, IntoStaticStr)]
 // A filter is named in the snake_case every Tera filter name uses.
 #[strum(serialize_all = "snake_case")]
@@ -37,6 +37,9 @@ pub enum DirectFilter {
     /// `tokens`: splits the value into identifiers exactly as a `ListRelationship` splits its
     /// source (see [`collect_tokens`]).
     Tokens,
+    /// `uri_segment`: encodes the value exactly as a URI template encodes a value it inserts into
+    /// its literal text (see [`uri_segment`]).
+    UriSegment,
     /// `as_string`: reads the value as the `string` transformation does: text as it is, and any
     /// other value as its compact JSON text.
     AsString,
@@ -67,6 +70,8 @@ enum FilterWork {
     Clean,
     /// Splits the value into identifiers.
     Split,
+    /// Encodes the value as a URI template encodes a value it inserts.
+    Encode,
     /// Reads the value as a `Property` declaring this reading reads its value.
     Read(PropertyConversion),
 }
@@ -77,6 +82,7 @@ impl DirectFilter {
         match self {
             DirectFilter::AsciiId => FilterWork::Clean,
             DirectFilter::Tokens => FilterWork::Split,
+            DirectFilter::UriSegment => FilterWork::Encode,
             DirectFilter::AsString => FilterWork::Read(PropertyConversion::One(ValueReading::Text)),
             DirectFilter::AsNumber => FilterWork::Read(PropertyConversion::One(ValueReading::Float)),
             DirectFilter::AsInteger => FilterWork::Read(PropertyConversion::One(ValueReading::Integer)),
@@ -91,23 +97,25 @@ impl DirectFilter {
     }
 
     /// The reading a reading filter reads its value with, as a `Property` declaring it reads its
-    /// value, or `None` for `ascii_id` and `tokens`, which read no value that way.
+    /// value, or `None` for `ascii_id`, `tokens` and `uri_segment`, which read no value that way.
     #[must_use]
     pub const fn reading(self) -> Option<PropertyConversion> {
         match self.work() {
             FilterWork::Read(reading) => Some(reading),
-            FilterWork::Clean | FilterWork::Split => None,
+            FilterWork::Clean | FilterWork::Split | FilterWork::Encode => None,
         }
     }
 
     /// The value this filter gives for `value`, counting in `omitted` each null a reading filter
-    /// leaves out of it: text for `ascii_id`, an array of text for `tokens`, and what the
-    /// transformation reads for a reading filter (see [`read_as`]), null when it reads nothing.
+    /// leaves out of it: text for `ascii_id`, an array of text for `tokens`, text for `uri_segment`
+    /// and null for null, and what the transformation reads for a reading filter (see [`read_as`]),
+    /// null when it reads nothing.
     ///
     /// # Errors
-    /// Returns the [`ValueRefusal`] of a value a reading filter cannot read, as its transformation
-    /// refuses it.
-    pub fn apply(self, value: Cow<'_, JsonValue>, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+    /// Returns [`FilterFailure::Refused`] for a value a reading filter cannot read, as its
+    /// transformation refuses it, and [`FilterFailure::NotText`] for a value `uri_segment` cannot
+    /// encode, as a URI template refuses to insert it.
+    pub fn apply(self, value: Cow<'_, JsonValue>, omitted: &mut OmittedNulls) -> Result<JsonValue, FilterFailure> {
         match self.work() {
             FilterWork::Clean => Ok(JsonValue::String(ascii_id_of(&value))),
             FilterWork::Split => {
@@ -115,19 +123,22 @@ impl DirectFilter {
                 collect_tokens(&value, &mut tokens);
                 Ok(JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect()))
             }
+            FilterWork::Encode => Ok(uri_segment(&value)?),
             // A reading consumes the value it reads, and the record keeps its own.
-            FilterWork::Read(reading) => read_as(reading, value.into_owned(), TimeReading::default(), omitted),
+            FilterWork::Read(reading) => Ok(read_as(reading, value.into_owned(), TimeReading::default(), omitted)?),
         }
     }
 
-    /// Whether every value this filter gives can be inserted into a URI as text: `ascii_id` and the
-    /// readings that give text or a number can, while `tokens` and `as_array` give an array,
-    /// `as_object` and `as_geometry` an object, and `as_boolean` a boolean, none of which a URI is
-    /// made of. `as_json` gives whatever the text encodes, so only the value it gives tells.
+    /// Whether every value this filter gives can be inserted into a URI as text: `ascii_id`,
+    /// `uri_segment` and the readings that give text or a number can, while `tokens` and `as_array`
+    /// give an array, `as_object` and `as_geometry` an object, and `as_boolean` a boolean, none of
+    /// which a URI is made of. `as_json` gives whatever the text encodes, so only the value it gives
+    /// tells.
     #[must_use]
     pub const fn gives_uri_text(self) -> bool {
         match self {
             DirectFilter::AsciiId
+            | DirectFilter::UriSegment
             | DirectFilter::AsString
             | DirectFilter::AsNumber
             | DirectFilter::AsInteger
@@ -146,19 +157,41 @@ impl DirectFilter {
     pub const fn keeps_empty_text(self) -> bool {
         match self.work() {
             FilterWork::Read(reading) => matches!(reading, PropertyConversion::One(ValueReading::Text)),
-            FilterWork::Clean | FilterWork::Split => false,
+            FilterWork::Clean | FilterWork::Split | FilterWork::Encode => false,
+        }
+    }
+
+    /// Whether this filter fails over a field the record does not have inside a template Tera
+    /// renders, as Tera's own filters do, rather than reading it as null: `ascii_id`, `tokens` and
+    /// `uri_segment`, whose result names identifiers, since an identifier built around a missing
+    /// value, such as `urn:ngsi-ld:Station:`, would name an entity the source never described. A
+    /// reading filter reads a missing field as nothing, as its transformation reads a missing value.
+    const fn fails_over_undefined(self) -> bool {
+        match self.work() {
+            FilterWork::Clean | FilterWork::Split | FilterWork::Encode => true,
+            FilterWork::Read(_) => false,
         }
     }
 
     /// Applies this filter to a value inside a template Tera renders, writing the nulls it leaves
-    /// out, and a value it refuses, into the reading log of the render (see [`reading_log`]).
+    /// out, and a value a reading filter refuses, into the reading log of the render (see
+    /// [`reading_log`]).
+    ///
+    /// A value `uri_segment` cannot encode, and a field the record does not have that `ascii_id`,
+    /// `tokens` or `uri_segment` reads (see the private `fails_over_undefined`), are not written into
+    /// the log: each fails the render as any other failure of the template does, which the run
+    /// counts as one. The failure over a missing field names Tera's `undefined`, so the hint names
+    /// the field.
     ///
     /// # Errors
     /// Returns Tera's error for an argument the filter was given, since it takes none, and for a
-    /// value it refuses.
+    /// value it cannot take.
     fn apply_in_engine(self, value: &Value, kwargs: &Kwargs) -> TeraResult<Value> {
         if kwargs.iter().next().is_some() {
             return Err(Error::message(format!("`{self}` takes no arguments")));
+        }
+        if value.is_undefined() && self.fails_over_undefined() {
+            return Err(Error::message(format!("`{self}` was given `{}`: the field it reads is missing", value.name())));
         }
         let read = serde_json::to_value(value).map_err(|error| Error::message(format!("`{self}` cannot read the {} value: {error}", value.name())))?;
         let mut omitted = OmittedNulls::default();
@@ -167,11 +200,12 @@ impl DirectFilter {
 
         match applied {
             Ok(json) => Value::try_from_serializable(&json),
-            Err(refusal) => {
+            Err(FilterFailure::Refused(refusal)) => {
                 let message = format!("`{self}` could not read the value it was given: {refusal}");
                 reading_log::refuse(refusal);
                 Err(Error::message(message))
             }
+            Err(FilterFailure::NotText(not_text)) => Err(Error::message(format!("`{self}` could not encode the value it was given: {not_text}"))),
         }
     }
 }
@@ -194,13 +228,17 @@ mod tests {
         },
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
         template::{
-            filter::direct_filter::{DirectFilter, register},
+            filter::{
+                direct_filter::{DirectFilter, register},
+                filter_failure::FilterFailure,
+            },
             reading_log::during,
             registrar::Registrar,
         },
     };
     use cassiopeia_geometry::target::GeometryTarget;
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+    use cassiopeia_uri_template::{non_text_shape::NonTextShape, not_text::NotText};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use std::borrow::Cow;
@@ -226,7 +264,7 @@ mod tests {
     }
 
     /// What `filter` gives for `value`.
-    fn apply(filter: DirectFilter, value: JsonValue) -> Result<JsonValue, ValueRefusal> {
+    fn apply(filter: DirectFilter, value: JsonValue) -> Result<JsonValue, FilterFailure> {
         filter.apply(Cow::Owned(value), &mut OmittedNulls::default())
     }
 
@@ -234,8 +272,10 @@ mod tests {
     fn a_filter_parses_from_and_renders_as_its_template_name() {
         assert_eq!("ascii_id".parse::<DirectFilter>().ok(), Some(DirectFilter::AsciiId));
         assert_eq!("tokens".parse::<DirectFilter>().ok(), Some(DirectFilter::Tokens));
+        assert_eq!("uri_segment".parse::<DirectFilter>().ok(), Some(DirectFilter::UriSegment));
         assert_eq!(<&str>::from(DirectFilter::AsciiId), "ascii_id");
         assert_eq!(DirectFilter::Tokens.to_string(), "tokens");
+        assert_eq!(DirectFilter::UriSegment.to_string(), "uri_segment");
     }
 
     #[test]
@@ -245,6 +285,7 @@ mod tests {
             [
                 "ascii_id",
                 "tokens",
+                "uri_segment",
                 "as_string",
                 "as_number",
                 "as_integer",
@@ -261,7 +302,18 @@ mod tests {
 
     #[test]
     fn a_name_that_is_no_direct_filter_does_not_parse() {
-        for name in ["upper", "asciiId", "ascii-id", "Tokens", " tokens", "as_float", "asNumber", "int"] {
+        for name in [
+            "upper",
+            "asciiId",
+            "ascii-id",
+            "Tokens",
+            " tokens",
+            "uriSegment",
+            "uri-segment",
+            "as_float",
+            "asNumber",
+            "int",
+        ] {
             assert!(name.parse::<DirectFilter>().is_err(), "{name}");
         }
     }
@@ -270,6 +322,29 @@ mod tests {
     fn ascii_id_gives_text_and_tokens_an_array() {
         assert_eq!(apply(DirectFilter::AsciiId, json!("E 7/W")), Ok(json!("E7W")));
         assert_eq!(apply(DirectFilter::Tokens, json!("744 777, 320")), Ok(json!(["744", "777", "320"])));
+    }
+
+    #[test]
+    fn uri_segment_gives_the_text_a_uri_template_inserts() {
+        assert_eq!(apply(DirectFilter::UriSegment, json!("A/17")), Ok(json!("A%2F17")));
+        assert_eq!(apply(DirectFilter::UriSegment, json!(2.5)), Ok(json!("2.5")));
+        assert_eq!(apply(DirectFilter::UriSegment, json!(null)), Ok(JsonValue::Null));
+    }
+
+    #[test]
+    fn uri_segment_fails_over_a_value_that_is_no_text_naming_its_shape() {
+        assert_eq!(
+            apply(DirectFilter::UriSegment, json!([1])),
+            Err(FilterFailure::NotText(NotText(NonTextShape::Array)))
+        );
+    }
+
+    #[test]
+    fn a_reading_filter_fails_over_a_value_it_cannot_read_with_its_refusal() {
+        assert_eq!(
+            apply(DirectFilter::AsInteger, json!("abc")),
+            Err(FilterFailure::Refused(ValueRefusal::unusable(RequiredValue::Integer, "abc")))
+        );
     }
 
     #[test]
@@ -299,6 +374,7 @@ mod tests {
         for (filter, reading) in [
             (DirectFilter::AsciiId, None),
             (DirectFilter::Tokens, None),
+            (DirectFilter::UriSegment, None),
             (DirectFilter::AsString, Some(PropertyConversion::One(ValueReading::Text))),
             (DirectFilter::AsNumber, Some(PropertyConversion::One(ValueReading::Float))),
             (DirectFilter::AsInteger, Some(PropertyConversion::One(ValueReading::Integer))),
@@ -329,6 +405,7 @@ mod tests {
             "{{ value | as_integer(base=2) }}",
             "{{ value | tokens(sep=',') }}",
             "{{ value | ascii_id(keep='-') }}",
+            "{{ value | uri_segment(keep='/') }}",
         ] {
             let error = rendered(template, Value::from("7")).unwrap_err().to_string();
             assert!(error.contains("takes no arguments"), "{template}: {error}");
@@ -351,6 +428,73 @@ mod tests {
     fn ascii_id_reads_a_number_tera_holds_as_its_json_text() {
         assert_eq!(render("{{ value | ascii_id }}", Value::from(1.5)), "15");
         assert_eq!(render("{{ value | ascii_id }}", Value::from(true)), "true");
+    }
+
+    #[test]
+    fn uri_segment_runs_inside_a_template_tera_renders() {
+        assert_eq!(
+            render("{{ 'urn:ngsi-ld:Station:' ~ (value | uri_segment) }}", Value::from("A/17")),
+            "urn:ngsi-ld:Station:A%2F17"
+        );
+        assert_eq!(render("{{ value | uri_segment }}", Value::from(7)), "7");
+    }
+
+    #[test]
+    fn uri_segment_prints_nothing_for_a_null_or_empty_text_inside_tera() {
+        assert_eq!(render("[{{ value | uri_segment }}]", Value::none()), "[]");
+        assert_eq!(render("[{{ value | uri_segment }}]", Value::from("")), "[]");
+    }
+
+    #[test]
+    fn uri_segment_fails_over_a_missing_field_inside_tera_naming_it_undefined() {
+        let error = format!(
+            "{:?}",
+            rendered("{{ 'urn:ngsi-ld:Station:' ~ (absent | uri_segment) }}", Value::none()).unwrap_err()
+        );
+
+        assert!(error.contains("`uri_segment` was given `undefined`"), "{error}");
+    }
+
+    #[test]
+    fn only_the_identifier_filters_fail_over_a_missing_field_inside_tera() {
+        for filter in DirectFilter::iter() {
+            assert_eq!(
+                filter.fails_over_undefined(),
+                matches!(filter, DirectFilter::AsciiId | DirectFilter::Tokens | DirectFilter::UriSegment),
+                "{filter}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_id_and_tokens_fail_over_a_missing_field_inside_tera_naming_it_undefined() {
+        for (template, filter) in [("{{ absent | ascii_id | lower }}", "ascii_id"), ("{{ absent | tokens | length }}", "tokens")] {
+            let error = format!("{:?}", rendered(template, Value::none()).unwrap_err());
+
+            assert!(error.contains(&format!("`{filter}` was given `undefined`")), "{template}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_reading_filter_reads_a_missing_field_inside_tera_as_nothing() {
+        assert_eq!(render("{% if absent | as_boolean %}open{% else %}closed{% endif %}", Value::none()), "closed");
+        assert_eq!(render("[{{ absent | as_number }}]", Value::none()), "[]");
+    }
+
+    #[test]
+    fn a_value_uri_segment_cannot_encode_fails_the_render_naming_its_shape_and_is_not_logged() {
+        for (value, shape) in [(json!(true), "a boolean"), (json!(["a"]), "an array"), (json!({"a": 1}), "an object")] {
+            let (rendered, log) = during(|| rendered("{{ value | uri_segment }}", Value::try_from_serializable(&value).unwrap()));
+
+            let error = format!("{:?}", rendered.unwrap_err());
+            assert!(
+                error.contains(&format!(
+                    "`uri_segment` could not encode the value it was given: {shape} cannot be inserted into a URI"
+                )),
+                "{error}"
+            );
+            assert_eq!(log.refusal, None, "{value}");
+        }
     }
 
     #[test]

@@ -1,13 +1,14 @@
-use crate::{
-    reading::value_refusal::ValueRefusal,
-    template::{field_path::FieldPath, filter::direct_filter::DirectFilter, template_input::TemplateInput},
+use crate::template::{
+    field_path::FieldPath,
+    filter::{direct_filter::DirectFilter, filter_failure::FilterFailure},
+    template_input::TemplateInput,
 };
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
 use std::{borrow::Cow, fmt};
 
 /// A plain reference: a field path, followed by the filters Cassiopeia applies itself, such as `id`,
-/// `code | ascii_id`, or `t | as_number`.
+/// `code | ascii_id`, `id | uri_segment`, or `t | as_number`.
 ///
 /// It is what one `{{ }}` of a template Cassiopeia resolves without Tera holds, so reading it never
 /// enters the engine.
@@ -44,8 +45,8 @@ impl FieldReference {
     /// out.
     ///
     /// # Errors
-    /// Returns the [`ValueRefusal`] of a value a reading filter cannot read.
-    pub fn read(&self, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue, ValueRefusal> {
+    /// Returns the [`FilterFailure`] of a value a filter cannot take.
+    pub fn read(&self, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue, FilterFailure> {
         Ok(self.value(input, omitted)?.map_or(JsonValue::Null, Cow::into_owned))
     }
 
@@ -63,8 +64,9 @@ impl FieldReference {
     /// included.
     ///
     /// # Errors
-    /// Returns the [`ValueRefusal`] of a value a reading filter cannot read.
-    pub fn value<'a>(&self, input: TemplateInput<'a>, omitted: &mut OmittedNulls) -> Result<Option<Cow<'a, JsonValue>>, ValueRefusal> {
+    /// Returns the [`FilterFailure`] of a value a filter cannot take: a value a reading filter
+    /// cannot read, or one `uri_segment` cannot encode.
+    pub fn value<'a>(&self, input: TemplateInput<'a>, omitted: &mut OmittedNulls) -> Result<Option<Cow<'a, JsonValue>>, FilterFailure> {
         let Some(found) = self.path.lookup(input) else {
             return Ok(None);
         };
@@ -108,13 +110,14 @@ mod tests {
         template::{
             field_path::FieldPath,
             field_reference::FieldReference,
-            filter::direct_filter::DirectFilter,
+            filter::{direct_filter::DirectFilter, filter_failure::FilterFailure},
             input_reading::InputReading,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
         },
     };
     use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
+    use cassiopeia_uri_template::{non_text_shape::NonTextShape, not_text::NotText};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use std::borrow::Cow;
@@ -125,7 +128,7 @@ mod tests {
     }
 
     /// What `reference` reads from `record`, with the nulls its filters left out.
-    fn read_counting(reference: &FieldReference, record: &JsonValue) -> (Result<JsonValue, ValueRefusal>, OmittedNulls) {
+    fn read_counting(reference: &FieldReference, record: &JsonValue) -> (Result<JsonValue, FilterFailure>, OmittedNulls) {
         let mut omitted = OmittedNulls::default();
         let read = reference.read(TemplateInput::new(record, &InputReading::none()), &mut omitted);
         (read, omitted)
@@ -165,6 +168,7 @@ mod tests {
             json!(["744", "777", "320"])
         );
         assert_eq!(read(&reference("t", &[DirectFilter::AsNumber]), &json!({"t": "21,5"})), json!(21.5));
+        assert_eq!(read(&reference("id", &[DirectFilter::UriSegment]), &json!({"id": "A/17"})), json!("A%2F17"));
     }
 
     #[test]
@@ -187,7 +191,13 @@ mod tests {
 
     #[test]
     fn a_filtered_reference_over_a_missing_null_or_empty_field_gives_nothing() {
-        for filter in [DirectFilter::AsciiId, DirectFilter::Tokens, DirectFilter::AsNumber, DirectFilter::AsJson] {
+        for filter in [
+            DirectFilter::AsciiId,
+            DirectFilter::Tokens,
+            DirectFilter::UriSegment,
+            DirectFilter::AsNumber,
+            DirectFilter::AsJson,
+        ] {
             for record in [json!({}), json!({"code": null}), json!({"code": ""})] {
                 assert_eq!(read(&reference("code", &[filter]), &record), JsonValue::Null, "{filter} over {record}");
             }
@@ -248,7 +258,15 @@ mod tests {
     fn a_value_a_reading_filter_cannot_read_is_refused() {
         assert_eq!(
             read_counting(&reference("t", &[DirectFilter::AsInteger]), &json!({"t": "abc"})).0,
-            Err(ValueRefusal::unusable(RequiredValue::Integer, "abc"))
+            Err(FilterFailure::Refused(ValueRefusal::unusable(RequiredValue::Integer, "abc")))
+        );
+    }
+
+    #[test]
+    fn a_value_uri_segment_cannot_encode_fails_naming_its_shape() {
+        assert_eq!(
+            read_counting(&reference("id", &[DirectFilter::UriSegment]), &json!({"id": {"a": 1}})).0,
+            Err(FilterFailure::NotText(NotText(NonTextShape::Object)))
         );
     }
 

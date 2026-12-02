@@ -48,5 +48,6 @@ mod things;
 mod typed_expressions;
 mod unit_codes;
 mod unreadable_geometries;
+mod uri_segments;
 mod value_conversions;
 mod value_types;

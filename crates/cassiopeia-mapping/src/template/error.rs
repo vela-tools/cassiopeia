@@ -3,6 +3,7 @@ use crate::{
     template::{TemplateSource, engine_report::EngineReport, field_path::FieldPath},
     template_location::TemplateLocation,
 };
+use cassiopeia_uri_template::not_text::NotText;
 use std::result;
 use thiserror::Error;
 
@@ -77,6 +78,19 @@ pub enum ResolutionFailure {
         refusal: ValueRefusal,
     },
 
+    /// `uri_segment` was given a value that is no text and no number, which a URI template refuses
+    /// to insert: a boolean, an array or an object.
+    ///
+    /// Unlike a refused reading, this is a failure of the template, counted as any other.
+    #[error("`{template}` could not encode the value it was given")]
+    Unencodable {
+        /// The template exactly as the mapping document wrote it.
+        template: TemplateSource,
+        /// The shape of the value it was given.
+        #[source]
+        source: NotText,
+    },
+
     /// A template whose output is one expression rendered text that is not the JSON encoding of a
     /// value, which means the encoding filter it was registered with did not produce its output.
     #[error("`{template}` did not render its value as JSON")]
@@ -103,6 +117,7 @@ impl TemplateError {
                 ..
             } => Some(text),
             ResolutionFailure::Unreadable { .. }
+            | ResolutionFailure::Unencodable { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
@@ -129,6 +144,7 @@ mod tests {
         template_site::TemplateSite,
     };
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+    use cassiopeia_uri_template::{non_text_shape::NonTextShape, not_text::NotText};
     use pretty_assertions::assert_eq;
     use std::{error::Error, path::Path, sync::Arc};
 
@@ -214,6 +230,17 @@ mod tests {
 
         assert_eq!(failure.to_string(), "`{{ t | as_integer }}` could not read the value it was given");
         assert_eq!(failure.source().unwrap().to_string(), "`abc` is not an integer");
+    }
+
+    #[test]
+    fn an_unencodable_value_names_the_template_and_chains_its_shape() {
+        let failure = ResolutionFailure::Unencodable {
+            template: TemplateSource::new("{{ v | uri_segment }}"),
+            source: NotText(NonTextShape::Boolean),
+        };
+
+        assert_eq!(failure.to_string(), "`{{ v | uri_segment }}` could not encode the value it was given");
+        assert_eq!(failure.source().unwrap().to_string(), "a boolean cannot be inserted into a URI");
     }
 
     #[test]

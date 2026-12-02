@@ -3,6 +3,7 @@ use crate::{
     template::{
         TemplateSource,
         error::{ResolutionFailure, TemplateError},
+        filter::filter_failure::FilterFailure,
     },
     template_location::TemplateLocation,
 };
@@ -48,16 +49,38 @@ impl TemplateOrigin {
             refusal,
         })
     }
+
+    /// The error for a filter Cassiopeia applies itself failing over the value it was given in this
+    /// template: a refused reading as [`unreadable`](Self::unreadable) reports it, and a value
+    /// `uri_segment` cannot encode as a failure of the template.
+    #[must_use]
+    pub fn filter_failed(&self, failure: FilterFailure) -> TemplateError {
+        match failure {
+            FilterFailure::Refused(refusal) => self.unreadable(refusal),
+            FilterFailure::NotText(source) => self.fail(ResolutionFailure::Unencodable {
+                // The failure outlives the mapping the template is borrowed from.
+                template: self.source.clone(),
+                source,
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         reading::{required_value::RequiredValue, value_refusal::ValueRefusal},
-        template::{TemplateSource, engine_report::EngineReport, error::ResolutionFailure, template_origin::TemplateOrigin},
+        template::{
+            TemplateSource,
+            engine_report::EngineReport,
+            error::ResolutionFailure,
+            filter::filter_failure::FilterFailure,
+            template_origin::TemplateOrigin,
+        },
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
+    use cassiopeia_uri_template::{non_text_shape::NonTextShape, not_text::NotText};
     use pretty_assertions::assert_eq;
     use std::{error::Error, path::Path, sync::Arc};
 
@@ -94,5 +117,30 @@ mod tests {
         ));
         let hint = error.source().expect("the failure is chained");
         assert_eq!(hint.source().expect("the refusal is chained").to_string(), "`abc` is not an integer");
+    }
+
+    #[test]
+    fn a_refused_reading_a_filter_met_is_the_refused_reading() {
+        let error = origin("{{ t | as_integer }}").filter_failed(FilterFailure::Refused(ValueRefusal::unusable(RequiredValue::Integer, "abc")));
+
+        assert!(matches!(
+            error.failure.as_ref(),
+            ResolutionFailure::Unreadable { refusal, .. } if *refusal == ValueRefusal::unusable(RequiredValue::Integer, "abc")
+        ));
+    }
+
+    #[test]
+    fn a_value_uri_segment_cannot_encode_names_the_template_and_chains_its_shape() {
+        let error = origin("{{ v | uri_segment }}").filter_failed(FilterFailure::NotText(NotText(NonTextShape::Array)));
+
+        assert!(matches!(
+            error.failure.as_ref(),
+            ResolutionFailure::Unencodable { template, source } if template.as_str() == "{{ v | uri_segment }}" && *source == NotText(NonTextShape::Array)
+        ));
+        let hint = error.source().expect("the failure is chained");
+        assert_eq!(
+            hint.source().expect("the shape is chained").to_string(),
+            "an array cannot be inserted into a URI"
+        );
     }
 }
