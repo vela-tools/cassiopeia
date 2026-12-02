@@ -49,10 +49,10 @@ impl TemplateResolver {
     /// # Errors
     /// Returns a [`TemplateError`](crate::template::error::TemplateError) when a Tera template fails
     /// to render, an `Expression` template's rendering is not the JSON encoding of a value, a
-    /// reading filter refuses the value it reads, or `uri_segment` is given a value it cannot
-    /// encode; it names the template's declaration, and its [`ResolutionFailure`] names a field the
+    /// reading filter refuses the value it reads, or a filter Cassiopeia applies itself is given a
+    /// value of a shape it cannot take; it names the template's declaration, and its [`ResolutionFailure`] names a field the
     /// record lacks or holds as null when that is what Tera failed on, the value the reading filter
-    /// refused, or the shape `uri_segment` could not encode.
+    /// refused, or the shape a filter could not take.
     pub fn resolve(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue> {
         match compiled {
             // The return type owns its `JsonValue`, so the literal is cloned into an owned string.
@@ -1140,7 +1140,7 @@ mod tests {
     fn refused(source: &str, record: &JsonValue) -> ValueRefusal {
         match *reading(source, record).0.unwrap_err().failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
-            other @ (ResolutionFailure::Unencodable { .. }
+            other @ (ResolutionFailure::Unfit { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
@@ -1259,7 +1259,7 @@ mod tests {
         let (resolved, omitted) = reading(source, record);
         let resolved = resolved.map_err(|error| match *error.failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
-            other @ (ResolutionFailure::Unencodable { .. }
+            other @ (ResolutionFailure::Unfit { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }

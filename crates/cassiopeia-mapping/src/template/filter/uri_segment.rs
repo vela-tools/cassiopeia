@@ -180,14 +180,14 @@ mod tests {
             let error = resolved("{{ v | uri_segment }}", &json!({ "v": value })).unwrap_err();
 
             assert!(
-                matches!(error.failure.as_ref(), ResolutionFailure::Unencodable { source, .. } if *source == NotText(shape)),
+                matches!(error.failure.as_ref(), ResolutionFailure::Unfit { source, .. } if source.shape() == shape),
                 "{value}: {error:?}"
             );
             assert_eq!(FailureKind::from(&error), FailureKind::Unresolved, "{value}");
             assert_eq!(
                 causes("{{ v | uri_segment }}", &json!({ "v": value })),
                 [
-                    "`{{ v | uri_segment }}` could not encode the value it was given".to_owned(),
+                    "`{{ v | uri_segment }}` could not take the value it was given".to_owned(),
                     format!("{shape} cannot be inserted into a URI"),
                 ]
             );
@@ -221,7 +221,7 @@ mod tests {
         assert!(
             causes("{{ 'urn:ngsi-ld:Station:' ~ (v | uri_segment) }}", &json!({"v": true}))
                 .iter()
-                .any(|cause| cause.contains("`uri_segment` could not encode the value it was given: a boolean cannot be inserted into a URI")),
+                .any(|cause| cause.contains("`uri_segment` could not take the value it was given: a boolean cannot be inserted into a URI")),
             "{error:?}"
         );
     }

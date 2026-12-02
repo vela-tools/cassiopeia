@@ -4,7 +4,14 @@ use crate::{
         value_reading::{IdentifierReading, ValueReading},
     },
     template::{
-        filter::{ascii_id::ascii_id_of, filter_failure::FilterFailure, reading::read_as, tokens::collect_tokens, uri_segment::uri_segment},
+        filter::{
+            ascii_id::ascii_id_of,
+            filter_failure::FilterFailure,
+            reading::read_as,
+            tokens::collect_tokens,
+            unfit_value::UnfitValue,
+            uri_segment::uri_segment,
+        },
         reading_log,
         registrar::Registrar,
     },
@@ -113,7 +120,7 @@ impl DirectFilter {
     ///
     /// # Errors
     /// Returns [`FilterFailure::Refused`] for a value a reading filter cannot read, as its
-    /// transformation refuses it, and [`FilterFailure::NotText`] for a value `uri_segment` cannot
+    /// transformation refuses it, and [`FilterFailure::Unfit`] for a value `uri_segment` cannot
     /// encode, as a URI template refuses to insert it.
     pub fn apply(self, value: Cow<'_, JsonValue>, omitted: &mut OmittedNulls) -> Result<JsonValue, FilterFailure> {
         match self.work() {
@@ -123,7 +130,7 @@ impl DirectFilter {
                 collect_tokens(&value, &mut tokens);
                 Ok(JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect()))
             }
-            FilterWork::Encode => Ok(uri_segment(&value)?),
+            FilterWork::Encode => Ok(uri_segment(&value).map_err(UnfitValue::from)?),
             // A reading consumes the value it reads, and the record keeps its own.
             FilterWork::Read(reading) => Ok(read_as(reading, value.into_owned(), TimeReading::default(), omitted)?),
         }
@@ -205,7 +212,7 @@ impl DirectFilter {
                 reading_log::refuse(refusal);
                 Err(Error::message(message))
             }
-            Err(FilterFailure::NotText(not_text)) => Err(Error::message(format!("`{self}` could not encode the value it was given: {not_text}"))),
+            Err(FilterFailure::Unfit(unfit)) => Err(Error::message(format!("`{self}` could not take the value it was given: {unfit}"))),
         }
     }
 }
@@ -231,6 +238,7 @@ mod tests {
             filter::{
                 direct_filter::{DirectFilter, register},
                 filter_failure::FilterFailure,
+                unfit_value::UnfitValue,
             },
             reading_log::during,
             registrar::Registrar,
@@ -335,7 +343,7 @@ mod tests {
     fn uri_segment_fails_over_a_value_that_is_no_text_naming_its_shape() {
         assert_eq!(
             apply(DirectFilter::UriSegment, json!([1])),
-            Err(FilterFailure::NotText(NotText(NonTextShape::Array)))
+            Err(FilterFailure::Unfit(UnfitValue::NotUriText(NotText(NonTextShape::Array))))
         );
     }
 
@@ -489,7 +497,7 @@ mod tests {
             let error = format!("{:?}", rendered.unwrap_err());
             assert!(
                 error.contains(&format!(
-                    "`uri_segment` could not encode the value it was given: {shape} cannot be inserted into a URI"
+                    "`uri_segment` could not take the value it was given: {shape} cannot be inserted into a URI"
                 )),
                 "{error}"
             );

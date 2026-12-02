@@ -16,6 +16,7 @@ mod incremental_reads;
 mod input_failures;
 mod inputs_sharing_a_mapping;
 mod json_collections;
+mod language_maps;
 mod local_contexts;
 mod local_times;
 mod locations;
