@@ -1,9 +1,8 @@
 use crate::{
     reading::value_refusal::ValueRefusal,
-    template::{TemplateSource, engine_report::EngineReport, field_path::FieldPath},
+    template::{TemplateSource, engine_report::EngineReport, field_path::FieldPath, filter::unfit_value::UnfitValue},
     template_location::TemplateLocation,
 };
-use cassiopeia_uri_template::not_text::NotText;
 use std::result;
 use thiserror::Error;
 
@@ -78,17 +77,17 @@ pub enum ResolutionFailure {
         refusal: ValueRefusal,
     },
 
-    /// `uri_segment` was given a value that is no text and no number, which a URI template refuses
-    /// to insert: a boolean, an array or an object.
+    /// A filter Cassiopeia applies itself was given a value of a shape it cannot take: `uri_segment`
+    /// one that is no text and no number, or `language_map` a number or a boolean.
     ///
     /// Unlike a refused reading, this is a failure of the template, counted as any other.
-    #[error("`{template}` could not encode the value it was given")]
-    Unencodable {
+    #[error("`{template}` could not take the value it was given")]
+    Unfit {
         /// The template exactly as the mapping document wrote it.
         template: TemplateSource,
-        /// The shape of the value it was given.
+        /// What the filter could not take, naming the value's shape.
         #[source]
-        source: NotText,
+        source: UnfitValue,
     },
 
     /// A template whose output is one expression rendered text that is not the JSON encoding of a
@@ -117,7 +116,7 @@ impl TemplateError {
                 ..
             } => Some(text),
             ResolutionFailure::Unreadable { .. }
-            | ResolutionFailure::Unencodable { .. }
+            | ResolutionFailure::Unfit { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
@@ -138,6 +137,7 @@ mod tests {
             engine_report::EngineReport,
             error::{ResolutionFailure, TemplateError},
             field_path::FieldPath,
+            filter::unfit_value::UnfitValue,
             template_namespaces::TemplateNamespaces,
         },
         template_location::TemplateLocation,
@@ -233,13 +233,13 @@ mod tests {
     }
 
     #[test]
-    fn an_unencodable_value_names_the_template_and_chains_its_shape() {
-        let failure = ResolutionFailure::Unencodable {
+    fn an_unfit_value_names_the_template_and_chains_its_shape() {
+        let failure = ResolutionFailure::Unfit {
             template: TemplateSource::new("{{ v | uri_segment }}"),
-            source: NotText(NonTextShape::Boolean),
+            source: UnfitValue::from(NotText(NonTextShape::Boolean)),
         };
 
-        assert_eq!(failure.to_string(), "`{{ v | uri_segment }}` could not encode the value it was given");
+        assert_eq!(failure.to_string(), "`{{ v | uri_segment }}` could not take the value it was given");
         assert_eq!(failure.source().unwrap().to_string(), "a boolean cannot be inserted into a URI");
     }
 

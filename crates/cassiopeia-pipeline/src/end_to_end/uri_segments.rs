@@ -145,7 +145,7 @@ fn a_value_that_is_no_text_drops_the_attribute_as_a_template_failure_naming_its_
             assert_eq!(
                 dropping(&outcome, attribute).causes,
                 [
-                    format!("`{{{{ {field} | uri_segment }}}}` could not encode the value it was given"),
+                    format!("`{{{{ {field} | uri_segment }}}}` could not take the value it was given"),
                     format!("{shape} cannot be inserted into a URI"),
                 ]
             );

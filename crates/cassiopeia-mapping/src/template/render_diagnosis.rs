@@ -161,7 +161,7 @@ mod tests {
             ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
             | ResolutionFailure::Unreadable { .. }
-            | ResolutionFailure::Unencodable { .. }
+            | ResolutionFailure::Unfit { .. }
             | ResolutionFailure::Decode { .. } => None,
         }
     }

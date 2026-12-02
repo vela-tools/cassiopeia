@@ -51,13 +51,13 @@ impl TemplateOrigin {
     }
 
     /// The error for a filter Cassiopeia applies itself failing over the value it was given in this
-    /// template: a refused reading as [`unreadable`](Self::unreadable) reports it, and a value
-    /// `uri_segment` cannot encode as a failure of the template.
+    /// template: a refused reading as [`unreadable`](Self::unreadable) reports it, and a value of a
+    /// shape the filter cannot take as a failure of the template.
     #[must_use]
     pub fn filter_failed(&self, failure: FilterFailure) -> TemplateError {
         match failure {
             FilterFailure::Refused(refusal) => self.unreadable(refusal),
-            FilterFailure::NotText(source) => self.fail(ResolutionFailure::Unencodable {
+            FilterFailure::Unfit(source) => self.fail(ResolutionFailure::Unfit {
                 // The failure outlives the mapping the template is borrowed from.
                 template: self.source.clone(),
                 source,
@@ -74,7 +74,7 @@ mod tests {
             TemplateSource,
             engine_report::EngineReport,
             error::ResolutionFailure,
-            filter::filter_failure::FilterFailure,
+            filter::{filter_failure::FilterFailure, unfit_value::UnfitValue},
             template_origin::TemplateOrigin,
         },
         template_location::TemplateLocation,
@@ -131,11 +131,12 @@ mod tests {
 
     #[test]
     fn a_value_uri_segment_cannot_encode_names_the_template_and_chains_its_shape() {
-        let error = origin("{{ v | uri_segment }}").filter_failed(FilterFailure::NotText(NotText(NonTextShape::Array)));
+        let unfit = UnfitValue::from(NotText(NonTextShape::Array));
+        let error = origin("{{ v | uri_segment }}").filter_failed(FilterFailure::Unfit(unfit));
 
         assert!(matches!(
             error.failure.as_ref(),
-            ResolutionFailure::Unencodable { template, source } if template.as_str() == "{{ v | uri_segment }}" && *source == NotText(NonTextShape::Array)
+            ResolutionFailure::Unfit { template, source } if template.as_str() == "{{ v | uri_segment }}" && *source == unfit
         ));
         let hint = error.source().expect("the failure is chained");
         assert_eq!(

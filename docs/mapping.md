@@ -532,6 +532,8 @@ label: { type: "LanguageProperty", languageMap: "{{ labels }}" },
 - In the template form, entries whose key is no language tag, or whose value is no text or list of text, are left out, and a value that is no object, or leaves no entry, drops the attribute under `extractor-language-map-misshapen`.
 - With no entry left, the attribute is left out.
 
+When the source names a text's language in its data, as a list of `{ text, language }` objects or as a field beside plain text, build the whole map with the [`language_map`](templates.md#language-maps) filter: `languageMap: "{{ name | language_map }}"` or `languageMap: "{{ name | language_map(language=lang) }}"`.
+
 ### VocabProperty
 
 A VocabProperty holds one or more strings the `@context` turns into IRIs (ETSI GS CIM 009 v1.9.1 clause 4.5.20, Table 5.2.35-1). Its `vocab` is a URI template, or an array of them, whose values are terms such as `scheduled`, compact IRIs such as `schema:Flight`, or absolute IRIs:

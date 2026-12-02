@@ -1,14 +1,10 @@
-use crate::template::{
-    field_path::FieldPath,
-    filter::{direct_filter::DirectFilter, filter_failure::FilterFailure},
-    template_input::TemplateInput,
-};
+use crate::template::{field_path::FieldPath, filter::filter_failure::FilterFailure, reference_filter::ReferenceFilter, template_input::TemplateInput};
 use cassiopeia_ngsi_ld::value::omitted_nulls::OmittedNulls;
 use serde_json::Value as JsonValue;
 use std::{borrow::Cow, fmt};
 
 /// A plain reference: a field path, followed by the filters Cassiopeia applies itself, such as `id`,
-/// `code | ascii_id`, `id | uri_segment`, or `t | as_number`.
+/// `code | ascii_id`, `id | uri_segment`, `t | as_number`, or `name | language_map(language=lang)`.
 ///
 /// It is what one `{{ }}` of a template Cassiopeia resolves without Tera holds, so reading it never
 /// enters the engine.
@@ -17,13 +13,13 @@ pub struct FieldReference {
     /// The field the reference reads.
     path: FieldPath,
     /// The filters applied to the field's value, in the order they are written.
-    filters: Vec<DirectFilter>,
+    filters: Vec<ReferenceFilter>,
 }
 
 impl FieldReference {
     /// A reference reading `path` and applying `filters` to its value in order.
     #[must_use]
-    pub const fn new(path: FieldPath, filters: Vec<DirectFilter>) -> FieldReference {
+    pub const fn new(path: FieldPath, filters: Vec<ReferenceFilter>) -> FieldReference {
         FieldReference { path, filters }
     }
 
@@ -31,6 +27,12 @@ impl FieldReference {
     #[must_use]
     pub const fn path(&self) -> &FieldPath {
         &self.path
+    }
+
+    /// The fields the arguments of the reference's filters read, beside its own path, in the order
+    /// the filters are written: the field a `language_map` reads its language from.
+    pub fn argument_fields(&self) -> impl Iterator<Item = &FieldPath> {
+        self.filters.iter().filter_map(ReferenceFilter::argument_field)
     }
 
     /// Whether this is the reference an attribute source writes, alone, to take the whole record as
@@ -55,7 +57,7 @@ impl FieldReference {
     /// reading filter leaves out.
     ///
     /// A filtered reference also gives `None` as soon as a filter would be handed null, or empty
-    /// text it does not keep (see [`DirectFilter::keeps_empty_text`]), whether the field holds it
+    /// text it does not keep (see [`ReferenceFilter::keeps_empty_text`]), whether the field holds it
     /// or an earlier filter gave it. So `{{ code | ascii_id }}` and `{{ t | as_number }}` name no
     /// value over such a field, as `{{ code }}` names none, `{{ t | as_integer | ascii_id }}` names
     /// none over blank text `as_integer` reads as nothing, and `{{ t | as_string }}` keeps the empty
@@ -65,7 +67,7 @@ impl FieldReference {
     ///
     /// # Errors
     /// Returns the [`FilterFailure`] of a value a filter cannot take: a value a reading filter
-    /// cannot read, or one `uri_segment` cannot encode.
+    /// cannot read, or one of a shape `uri_segment` or `language_map` cannot take.
     pub fn value<'a>(&self, input: TemplateInput<'a>, omitted: &mut OmittedNulls) -> Result<Option<Cow<'a, JsonValue>>, FilterFailure> {
         let Some(found) = self.path.lookup(input) else {
             return Ok(None);
@@ -79,17 +81,17 @@ impl FieldReference {
             if value.is_null() || matches!(value.as_ref(), JsonValue::String(text) if text.is_empty() && !filter.keeps_empty_text()) {
                 return Ok(None);
             }
-            value = Cow::Owned(filter.apply(value, omitted)?);
+            value = Cow::Owned(filter.apply(value, input, omitted)?);
         }
         Ok(if value.is_null() { None } else { Some(value) })
     }
 
     /// Whether empty text this reference gives is a value rather than no value: when its last
-    /// filter keeps empty text (see [`DirectFilter::keeps_empty_text`]), as `{{ t | as_string }}`
+    /// filter keeps empty text (see [`ReferenceFilter::keeps_empty_text`]), as `{{ t | as_string }}`
     /// does over empty text.
     #[must_use]
     pub fn keeps_empty_text(&self) -> bool {
-        self.filters.last().is_some_and(|filter| filter.keeps_empty_text())
+        self.filters.last().is_some_and(ReferenceFilter::keeps_empty_text)
     }
 }
 
@@ -110,8 +112,10 @@ mod tests {
         template::{
             field_path::FieldPath,
             field_reference::FieldReference,
-            filter::{direct_filter::DirectFilter, filter_failure::FilterFailure},
+            filter::{direct_filter::DirectFilter, filter_failure::FilterFailure, unfit_value::UnfitValue},
             input_reading::InputReading,
+            language_argument::LanguageArgument,
+            reference_filter::ReferenceFilter,
             template_input::TemplateInput,
             template_namespaces::TemplateNamespaces,
         },
@@ -124,7 +128,17 @@ mod tests {
 
     /// A reference to `path` applying `filters`.
     fn reference(path: &str, filters: &[DirectFilter]) -> FieldReference {
-        FieldReference::new(FieldPath::new(path, TemplateNamespaces::V4), filters.to_vec())
+        FieldReference::new(
+            FieldPath::new(path, TemplateNamespaces::V4),
+            filters.iter().copied().map(ReferenceFilter::Direct).collect(),
+        )
+    }
+
+    /// A reference to `path` applying `language_map` with its language read from `language`, or
+    /// without a language.
+    fn language_map(path: &str, language: Option<&str>) -> FieldReference {
+        let argument = language.map(|field| LanguageArgument::Field(FieldPath::new(field, TemplateNamespaces::V4)));
+        FieldReference::new(FieldPath::new(path, TemplateNamespaces::V4), vec![ReferenceFilter::LanguageMap(argument)])
     }
 
     /// What `reference` reads from `record`, with the nulls its filters left out.
@@ -266,8 +280,39 @@ mod tests {
     fn a_value_uri_segment_cannot_encode_fails_naming_its_shape() {
         assert_eq!(
             read_counting(&reference("id", &[DirectFilter::UriSegment]), &json!({"id": {"a": 1}})).0,
-            Err(FilterFailure::NotText(NotText(NonTextShape::Object)))
+            Err(FilterFailure::Unfit(UnfitValue::NotUriText(NotText(NonTextShape::Object))))
         );
+    }
+
+    #[test]
+    fn language_map_reads_its_language_from_the_record_beside_the_field() {
+        let reference = language_map("name", Some("lang"));
+
+        assert_eq!(read(&reference, &json!({"name": "Središče", "lang": "sl"})), json!({"sl": "Središče"}));
+        assert_eq!(read(&reference, &json!({"name": "Center"})), json!({"@none": "Center"}));
+        assert_eq!(
+            reference.argument_fields().collect::<Vec<_>>(),
+            [&FieldPath::new("lang", TemplateNamespaces::V4)]
+        );
+    }
+
+    #[test]
+    fn language_map_over_a_missing_null_blank_or_empty_field_gives_nothing() {
+        for record in [
+            json!({}),
+            json!({"name": null}),
+            json!({"name": ""}),
+            json!({"name": "  "}),
+            json!({"name": []}),
+        ] {
+            assert_eq!(read(&language_map("name", Some("lang")), &record), JsonValue::Null, "{record}");
+        }
+    }
+
+    #[test]
+    fn a_reference_whose_filters_take_no_argument_reads_no_other_field() {
+        assert_eq!(reference("code", &[DirectFilter::AsciiId]).argument_fields().count(), 0);
+        assert_eq!(language_map("name", None).argument_fields().count(), 0);
     }
 
     #[test]
@@ -292,5 +337,6 @@ mod tests {
             "codes | tokens | ascii_id"
         );
         assert_eq!(reference("t", &[DirectFilter::AsNumber]).to_string(), "t | as_number");
+        assert_eq!(language_map("name", Some("lang")).to_string(), "name | language_map(language=lang)");
     }
 }

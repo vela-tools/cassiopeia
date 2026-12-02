@@ -1,5 +1,5 @@
 use crate::template::{
-    field_path::{IDS, ITEM},
+    field_path::{FieldPath, IDS, ITEM},
     field_reference::FieldReference,
     input_reading::VARIABLES,
     resolver::RECORD_VARIABLE,
@@ -7,7 +7,7 @@ use crate::template::{
 };
 use derive_more::Display;
 use lazy_regex::regex;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, iter};
 
 /// The prefix of the engine's own variables, such as `__tera_context`, which dumps the whole context
 /// and which the engine leaves out of the variables it reports a template reading.
@@ -54,13 +54,20 @@ impl SourceReads {
 
     /// What a plain reference reads: the first segment of its path, the whole record for the
     /// reference an attribute source uses to take the record as its value, or no key at all for a
-    /// run variable, which is not part of the record. A filter reads nothing more.
+    /// run variable, which is not part of the record. A filter reads nothing more, but for the field
+    /// its argument names, as `language_map(language=lang)` reads `lang`.
     #[must_use]
     pub fn of_reference(reference: &FieldReference) -> SourceReads {
         if reference.is_whole_record() {
             return SourceReads::Everything;
         }
-        SourceReads::Keys(reference.path().record_key().map(SourceKey::new).into_iter().collect())
+        SourceReads::Keys(
+            iter::once(reference.path())
+                .chain(reference.argument_fields())
+                .filter_map(FieldPath::record_key)
+                .map(SourceKey::new)
+                .collect(),
+        )
     }
 
     /// What a template the engine renders reads, from the top-level variables the engine reports and
@@ -118,7 +125,14 @@ impl SourceReads {
 mod tests {
     use crate::{
         source_reads::{SourceKey, SourceReads},
-        template::{field_path::FieldPath, field_reference::FieldReference, filter::direct_filter::DirectFilter, template_namespaces::TemplateNamespaces},
+        template::{
+            field_path::FieldPath,
+            field_reference::FieldReference,
+            filter::direct_filter::DirectFilter,
+            language_argument::LanguageArgument,
+            reference_filter::ReferenceFilter,
+            template_namespaces::TemplateNamespaces,
+        },
     };
     use pretty_assertions::assert_eq;
     use std::collections::BTreeSet;
@@ -143,16 +157,32 @@ mod tests {
 
     #[test]
     fn a_filtered_reference_reads_the_first_segment_of_its_path() {
-        let filtered = FieldReference::new(FieldPath::new("properties.code", TemplateNamespaces::V4), vec![DirectFilter::AsciiId]);
+        let filtered = FieldReference::new(
+            FieldPath::new("properties.code", TemplateNamespaces::V4),
+            vec![ReferenceFilter::Direct(DirectFilter::AsciiId)],
+        );
 
         assert_eq!(SourceReads::of_reference(&filtered), keys(&["properties"]));
     }
 
     #[test]
     fn a_filtered_context_reference_reads_only_the_context_key() {
-        let filtered = FieldReference::new(FieldPath::new("context", TemplateNamespaces::V4), vec![DirectFilter::Tokens]);
+        let filtered = FieldReference::new(
+            FieldPath::new("context", TemplateNamespaces::V4),
+            vec![ReferenceFilter::Direct(DirectFilter::Tokens)],
+        );
 
         assert_eq!(SourceReads::of_reference(&filtered), keys(&["context"]));
+    }
+
+    #[test]
+    fn a_reference_reads_the_field_a_language_map_reads_its_language_from() {
+        let language = |path: &str| ReferenceFilter::LanguageMap(Some(LanguageArgument::Field(FieldPath::new(path, TemplateNamespaces::Entities))));
+        let reference = |filter| FieldReference::new(FieldPath::new("name", TemplateNamespaces::Entities), vec![filter]);
+
+        assert_eq!(SourceReads::of_reference(&reference(language("system.lang"))), keys(&["name", "system"]));
+        assert_eq!(SourceReads::of_reference(&reference(language("vars.lang"))), keys(&["name"]));
+        assert_eq!(SourceReads::of_reference(&reference(ReferenceFilter::LanguageMap(None))), keys(&["name"]));
     }
 
     #[test]

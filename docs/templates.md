@@ -11,7 +11,7 @@ A record's fields are available by name. Use dot access to follow a path into ne
 {{ properties.name }}
 ~~~
 
-A `{{ }}` that holds nothing but a field reference, optionally followed by the [`ascii_id`](#identifier-segments), [`tokens`](#tokens), or [`uri_segment`](#uri-segments) filter or a [reading filter](#reading-filters), is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. The field reference is one of these:
+A `{{ }}` that holds nothing but a field reference, optionally followed by the [`ascii_id`](#identifier-segments), [`tokens`](#tokens), [`uri_segment`](#uri-segments), or [`language_map`](#language-maps) filter or a [reading filter](#reading-filters), is a plain reference, and Cassiopeia reads it straight from the record without Tera. Whitespace inside the braces does not matter. The field reference is one of these:
 
 - A name, or a dotted path of names such as `properties.name`. A name starts with a letter or `_` and continues with letters, digits, and `_`. Letters outside ASCII count, so `{{ čas }}` and `{{ ulica.številka }}` are plain references.
 - `this['key']`, a single-quoted key that contains no `.` and no `\`.
@@ -19,7 +19,7 @@ A `{{ }}` that holds nothing but a field reference, optionally followed by the [
 
 Tera reads `true`, `false`, `none`, `null`, `not`, and a bare `this` as keywords, so `{{ none }}` is not a reference to a field called `none`. Read such a field as `{{ this['none'] }}`.
 
-The field reference may be followed by `| ascii_id`, `| tokens`, `| uri_segment`, a reading filter such as `| as_number`, or a chain of them, as in `{{ code | ascii_id }}`, `{{ codes | tokens }}`, `{{ id | uri_segment }}`, or `{{ t | as_number }}`, written without arguments. Any other filter, or one of these with arguments, makes the `{{ }}` a template Tera evaluates.
+The field reference may be followed by `| ascii_id`, `| tokens`, `| uri_segment`, `| language_map`, a reading filter such as `| as_number`, or a chain of them, as in `{{ code | ascii_id }}`, `{{ codes | tokens }}`, `{{ id | uri_segment }}`, or `{{ t | as_number }}`, written without arguments. `language_map` may also carry its one argument, `language`, written as a language in single or double quotes or as a field reference: `{{ name | language_map(language='en') }}`, `{{ name | language_map(language=lang) }}`. Any other filter, or another argument, makes the `{{ }}` a template Tera evaluates.
 
 A template made only of literal text and plain references, such as `Station-{{ id }}`, `{{ first }} {{ last }}`, `urn:ngsi-ld:Dataset:{{ name | ascii_id }}`, or `{{ t | as_number }} °C`, joins them as text. Tera evaluates every other template: one with another filter, an operator, a literal, a tag, a comment, or whitespace control.
 
@@ -35,7 +35,7 @@ In a format v4 mapping, `{{ context }}`, written as the whole `source` string an
 
 A run's variables are read the same way, as `{{ vars.NAME }}`, from the `vars` a manifest sets or from `--var` on the command line. A bare `vars` always names them, so a source field called `vars` is read through `this`, as `{{ this['vars'] }}`. See [Run variables](manifest.md#run-variables).
 
-A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id`, `tokens`, `uri_segment`, or a reading filter other than `as_string`, it also resolves to nothing over a field that holds empty text, without a warning; `as_string` keeps the empty text, as the `string` transformation does. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute, or the member of a structured value, with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
+A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id`, `tokens`, `uri_segment`, `language_map`, or a reading filter other than `as_string`, it also resolves to nothing over a field that holds empty text, without a warning, and with `language_map` over blank text and an empty list too; `as_string` keeps the empty text, as the `string` transformation does. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute, or the member of a structured value, with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
 
 Inside a template that Tera evaluates, the operation decides what a missing or null field does. A filter such as `upper` or `split` fails on a missing or null field. Arithmetic, an ordering comparison such as `>`, and printing a field the record does not have fail on a missing field. Other operations treat the field as empty: `~` joins it as empty text, `==` compares it as unequal, and printing a null field prints nothing. Guard or default a field that can be absent, as in `{% if code %}{{ code | split(pat=' ') }}{% endif %}`.
 
@@ -215,6 +215,7 @@ Cassiopeia adds these filters to the built-in set.
 | `date_subtract_seconds(seconds=..., format=...)` | A format v4 filter: a format v5 template that calls it does not load, and the error names `date_shift`, which `mapping migrate` writes in its place, as `date_shift(seconds=-N)` for `date_subtract_seconds(seconds=N)`. Shift a timestamp backwards by `seconds` and format it. `seconds` defaults to 0, and `format` defaults to `%Y-%m-%dT%H:%M:%SZ`. The input may be an epoch number or a textual date-time. |
 | `tokens` | Split a value into a list of identifiers exactly as a format v4 `ListRelationship` splits its `source`. `{{ codes \| tokens }}`. See [Tokens](#tokens). |
 | `uri_segment` | Encode a value exactly as a [URI template](#uri-templates) encodes a value it inserts into its literal text, so a URI built in one expression names the entity a URI template identifies. `{{ 'urn:ngsi-ld:Station:' ~ (id \| uri_segment) }}`. See [URI segments](#uri-segments). |
+| `language_map(language=...)` | Build the `languageMap` of a `LanguageProperty` from text in the language `language` names, from a list of `{ text, language }` objects, or from a language map. `languageMap: "{{ name \| language_map(language=lang) }}"`. See [Language maps](#language-maps). |
 
 ### Identifier segments
 
@@ -308,6 +309,43 @@ The filter returns ordinary text, which is not exempt from encoding, so what hap
 The rendered text is then checked as for any URI template: an `id`, an `object`, or a `datasetId` must be an absolute URI, and one whose scheme is `urn` must be a URN in its normal form. `{{ id | uri_segment }}` alone as an `object` over `A/17` gives `A%2F17`, which is no absolute URI, so the target is left out with an `expander-object-not-a-uri` warning.
 
 Tera's `urlencode` and `urlencode_strict` (see [Additional filters, functions, and tests](#additional-filters-functions-and-tests)) encode other characters than a URI template does, and neither normalizes: `urlencode` keeps `/` and encodes `:`, `@`, and the sub-delimiters, and `urlencode_strict` also encodes `-`, `.`, `_`, and `~`. A link built with either names a different URI than the `id` a URI template writes for the same value, whenever the value holds a character that needs encoding.
+
+### Language maps
+
+A `LanguageProperty` holds its text as a `languageMap`, an object of language tag to text (ETSI GS CIM 009 v1.9.1 clause 4.5.18, Table 5.2.32-1). The object form of a `languageMap` takes literal keys (see [LanguageProperty](mapping.md#languageproperty)), and so does a Tera map literal, so neither can write a text under a language the record names. `language_map` builds the map from such a source, whether it writes each text as a list of `{ text, language }` objects, as GBFS v3 writes every name and description (GBFS "Field Types", Localized String), or writes plain text and names its language elsewhere, as GBFS v2 names it in the `language` of `system_information`. It is the whole template of a `languageMap`:
+
+~~~json5
+name: { type: "LanguageProperty", languageMap: "{{ name | language_map }}" },
+label: { type: "LanguageProperty", languageMap: "{{ label | language_map(language=lang) }}" },
+~~~
+
+It takes one value, and one optional argument, `language`, which names the language of a text:
+
+| Input | Result |
+| --- | --- |
+| Text, with `language='en'` | `{"en": "Center"}` for the text `Center` |
+| Text, without `language` | `{"@none": "Center"}` |
+| A list of objects that each have a `text` and a `language` | A map of each `language` to its `text`: `[{"text":"Center","language":"en"},{"text":"Središče","language":"sl"}]` gives `{"en":"Center","sl":"Središče"}` |
+| The same, with a language named twice | A language named twice holds the list of its texts, in the order of the list: `[{"text":"A","language":"en"},{"text":"B","language":"en"}]` gives `{"en":["A","B"]}` |
+| A list item without a `language` | The item goes under `@none`: `[{"text":"A"}]` gives `{"@none":"A"}` |
+| A list item that is no object | The item is its own text in no language: `["Center","Zentrum"]` gives `{"@none":["Center","Zentrum"]}` |
+| A list item whose `text` is missing, `null`, or blank | Nothing for that item: `[{"language":"en"},{"text":"B","language":"sl"}]` gives `{"sl":"B"}` |
+| An object | The object, unchanged: `{"en":"Center"}` gives `{"en":"Center"}` |
+| Missing, `null`, blank text, an empty list, a list no item of which gives a text | Nothing |
+| A number or a boolean | The template fails |
+
+- The keys of the map are the `language` values as the list writes them, and the map keeps the order in which each language first appears. A `language` that is missing, `null`, or blank names no language, so its text goes under `@none`; one that is no text is written as its JSON text.
+- `language` applies to a text. For a list and for an object it has no effect. Written as a field reference, as in `language=lang` or `language=system.language`, it is read from the record, and a field the record does not have, or holds as `null` or blank text, names no language, so the text goes under `@none`.
+- The filter does not check that a key is a language tag, nor that a text is text. It builds the map, and the reader of `languageMap` decides what to keep, as [LanguageProperty](mapping.md#languageproperty) says: a key that is neither an IETF RFC 5646 language tag nor `@none` (clause 4.5.18.2), and a value that is neither text nor a list of text, are left out, and a value that leaves no entry drops the attribute under `extractor-language-map-misshapen`. So `[{"text":"A","language":"not a tag"}]` as a `languageMap` leaves the attribute out under `extractor-language-map-misshapen`, and `[{"text":"A","language":"en"},{"text":"B","language":"not a tag"}]` writes `{"en":"A"}`.
+- A number or a boolean fails the template. The failure costs what a template failure costs where the template sits (see [When a template fails](#when-a-template-fails)): on a `languageMap` it drops the attribute under `extractor-template-unresolvable`, and `-v` names the shape that was given.
+- As the whole expression, `{{ name | language_map }}`, with or without `language`, is a plain reference (see [Read the record](#read-the-record)): over a record with no `name`, with a `null` `name`, with blank text, or with `[]`, it resolves to nothing, with no warning, and the attribute is left out. Inside a larger Tera expression the filter follows Tera's rules for a missing field: the template fails to render over a record with no `name`, and the hint names `name`.
+- The filter raises no diagnostic code of its own.
+
+With `name` holding `[{"text":"Center","language":"en"},{"text":"Središče","language":"sl"}]`, `name: { type: "LanguageProperty", languageMap: "{{ name | language_map }}" }` writes, in the normalized representation:
+
+~~~json
+{ "type": "LanguageProperty", "languageMap": { "en": "Center", "sl": "Središče" } }
+~~~
 
 ### Reading filters
 

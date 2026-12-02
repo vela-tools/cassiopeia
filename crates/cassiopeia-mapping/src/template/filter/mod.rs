@@ -8,12 +8,15 @@ pub mod elementary;
 pub mod filter_failure;
 pub mod get;
 pub mod json_decode;
+pub mod language_map;
 pub(crate) mod reading;
 pub mod rounding;
 pub mod time_filter;
 pub mod tokens;
 pub mod trigonometry;
+pub mod unfit_value;
 pub mod uri_segment;
+pub mod written_language;
 
 use crate::template::{
     filter::{
@@ -38,6 +41,7 @@ pub fn register(registrar: &mut Registrar) {
     direct_filter::register(registrar);
     elementary::register(registrar);
     json_decode::register(registrar);
+    language_map::register(registrar);
     rounding::register(registrar);
     time_filter::register(registrar);
     trigonometry::register(registrar);
@@ -121,6 +125,11 @@ mod tests {
     #[test]
     fn the_elementary_filters_are_registered() {
         assert_eq!(render("{{ 16 | sqrt }}"), "4.0");
+    }
+
+    #[test]
+    fn the_language_map_filter_is_registered() {
+        assert_eq!(render(r#"{% set map = "Center" | language_map(language='en') %}{{ map.en }}"#), "Center");
     }
 
     #[test]

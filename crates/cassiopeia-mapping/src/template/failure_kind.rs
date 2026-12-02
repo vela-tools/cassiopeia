@@ -12,7 +12,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FailureKind {
     /// The template could not be resolved: Tera could not render it, its value could not be decoded,
-    /// or `uri_segment` was given a value it cannot encode.
+    /// or a filter Cassiopeia applies itself was given a value of a shape it cannot take.
     Unresolved,
     /// A reading filter refused the value it read.
     Refused(RefusalKind),
@@ -24,7 +24,7 @@ impl From<&TemplateError> for FailureKind {
     fn from(error: &TemplateError) -> FailureKind {
         match error.failure.as_ref() {
             ResolutionFailure::Unreadable { refusal, .. } => FailureKind::Refused(RefusalKind::from(refusal)),
-            ResolutionFailure::Unencodable { .. }
+            ResolutionFailure::Unfit { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
@@ -41,6 +41,7 @@ mod tests {
             TemplateSource,
             error::{ResolutionFailure, TemplateError},
             failure_kind::FailureKind,
+            filter::unfit_value::UnfitValue,
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -73,12 +74,12 @@ mod tests {
     }
 
     #[test]
-    fn a_value_uri_segment_cannot_encode_is_unresolved() {
-        let unencodable = failing(ResolutionFailure::Unencodable {
+    fn a_value_a_filter_cannot_take_is_unresolved() {
+        let unfit = failing(ResolutionFailure::Unfit {
             template: TemplateSource::new("{{ v | uri_segment }}"),
-            source: NotText(NonTextShape::Object),
+            source: UnfitValue::from(NotText(NonTextShape::Object)),
         });
 
-        assert_eq!(FailureKind::from(&unencodable), FailureKind::Unresolved);
+        assert_eq!(FailureKind::from(&unfit), FailureKind::Unresolved);
     }
 }

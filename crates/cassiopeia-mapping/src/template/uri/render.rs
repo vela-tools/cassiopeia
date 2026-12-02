@@ -109,9 +109,9 @@ impl TemplateResolver {
                                 origin: Box::new(origin.clone()),
                                 refusal,
                             },
-                            FilterFailure::NotText(not_text) => section_not_text(origin, not_text),
+                            FilterFailure::Unfit(unfit) => section_not_text(origin, unfit.shape()),
                         })?;
-                    let Some(text) = inserted_text(&filtered).map_err(|not_text| section_not_text(origin, not_text))? else {
+                    let Some(text) = inserted_text(&filtered).map_err(|NotText(shape)| section_not_text(origin, shape))? else {
                         return Ok(None);
                     };
                     assembly.push_raw(&text);
@@ -137,9 +137,9 @@ fn whole_text(compiled: &CompiledTemplate, value: JsonValue) -> Result<Option<St
     Err(not_text(compiled, shape))
 }
 
-/// The failure of the section written as `origin` meeting a value that is no text, given to its
-/// filter or given by it.
-fn section_not_text(origin: &TemplateOrigin, NotText(shape): NotText) -> UriFailure {
+/// The failure of the section written as `origin` meeting a value of `shape`, which is no text,
+/// given to its filter or given by it.
+fn section_not_text(origin: &TemplateOrigin, shape: NonTextShape) -> UriFailure {
     UriFailure::NotText {
         // The failure outlives the record and the mapping the section is borrowed from.
         template: origin.source.clone(),

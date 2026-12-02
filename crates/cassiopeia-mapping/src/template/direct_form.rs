@@ -5,8 +5,10 @@ use crate::{
         TemplateSource,
         field_path::FieldPath,
         field_reference::FieldReference,
-        filter::direct_filter::DirectFilter,
+        filter::{direct_filter::DirectFilter, written_language::WrittenLanguage},
         identifier::is_identifier,
+        language_argument::LanguageArgument,
+        reference_filter::ReferenceFilter,
         resolver::RECORD_VARIABLE,
         template_namespaces::TemplateNamespaces,
         template_origin::TemplateOrigin,
@@ -76,27 +78,74 @@ fn part(piece: ShapePiece<'_>) -> TemplatePart {
 /// Reads the body of one `{{ }}` as a plain reference, with the text of its field path, or returns
 /// `None` when it is any other expression.
 ///
-/// A plain reference is a field path (see [`field_path`]) followed by any number of
-/// [`DirectFilter`]s, each written as `|` and the filter's name with no arguments, with the ASCII
-/// whitespace Tera skips around them: `code | ascii_id`, `codes|tokens`. The filters are read from
-/// the end of the body, so a `|` inside a quoted `this['a|b']` key is never taken for one. The path's
-/// text is written without the whitespace around it.
+/// A plain reference is a field path (see [`field_path`]) followed by any number of filters, each
+/// written as `|` and the filter (see [`reference_filter`]), with the ASCII whitespace Tera skips
+/// around them: `code | ascii_id`, `codes|tokens`, `name | language_map(language=lang)`. The
+/// filters are read from the end of the body, and a `|` inside quotes is never taken for one, so
+/// neither a quoted `this['a|b']` key nor a quoted language ends a filter. The path's text is written
+/// without the whitespace around it.
 pub(crate) fn field_reference(body: &str, namespaces: TemplateNamespaces) -> Option<(FieldReference, &str)> {
     let mut filters = Vec::new();
     let mut rest = body;
-    while let Some((head, name)) = rest.rsplit_once('|')
-        && let Ok(filter) = name.trim_matches(|character: char| character.is_ascii_whitespace()).parse::<DirectFilter>()
+    while let Some(pipe) = last_unquoted_pipe(rest)
+        && let Some(filter) = rest.get(pipe + 1..).and_then(|written| reference_filter(written, namespaces))
     {
         filters.push(filter);
-        rest = head;
+        rest = rest.get(..pipe)?;
     }
     filters.reverse();
 
     let path = field_path(rest, namespaces)?;
-    Some((
-        FieldReference::new(path, filters),
-        rest.trim_matches(|character: char| character.is_ascii_whitespace()),
-    ))
+    Some((FieldReference::new(path, filters), trimmed(rest)))
+}
+
+/// The byte offset of the last `|` of `text` outside single or double quotes, if any.
+fn last_unquoted_pipe(text: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut last = None;
+    for (offset, character) in text.char_indices() {
+        if let Some(open) = quote {
+            if character == open {
+                quote = None;
+            }
+        } else if character == '\'' || character == '"' {
+            quote = Some(character);
+        } else if character == '|' {
+            last = Some(offset);
+        }
+    }
+    last
+}
+
+/// Reads the text after one `|` of a plain reference as a filter Cassiopeia applies itself, or
+/// returns `None` when it is any other filter or call.
+///
+/// The filter is a [`DirectFilter`] written by its name alone, or `language_map`, by its name alone
+/// or called with one `language` argument: a language in single or double quotes, holding no `\`
+/// and no quote of its kind, which Tera would unescape or end there, or a field path. A blank
+/// language names none, as no argument does.
+fn reference_filter(written: &str, namespaces: TemplateNamespaces) -> Option<ReferenceFilter> {
+    let written = trimmed(written);
+    if let Ok(filter) = written.parse::<DirectFilter>() {
+        return Some(ReferenceFilter::Direct(filter));
+    }
+    let call = regex!(r"^language_map(?:[\t\n\x0C\r ]*\([\t\n\x0C\r ]*language[\t\n\x0C\r ]*=(.*)\))?$"s).captures(written)?;
+    let Some(argument) = call.get(1) else {
+        return Some(ReferenceFilter::LanguageMap(None));
+    };
+    let argument = trimmed(argument.as_str());
+    if let Some(captures) = regex!(r#"^(?:'([^'\\]*)'|"([^"\\]*)")$"#).captures(argument) {
+        let quoted = captures.get(1).or_else(|| captures.get(2))?.as_str();
+        return Some(ReferenceFilter::LanguageMap(
+            WrittenLanguage::named(quoted).map(|language| LanguageArgument::Written(language.into_owned())),
+        ));
+    }
+    field_path(argument, namespaces).map(|path| ReferenceFilter::LanguageMap(Some(LanguageArgument::Field(path))))
+}
+
+/// `text` without the ASCII whitespace Tera skips around a token.
+fn trimmed(text: &str) -> &str {
+    text.trim_matches(|character: char| character.is_ascii_whitespace())
 }
 
 /// Reads a field path, or returns `None` when the text is any other expression.
@@ -492,6 +541,54 @@ mod tests {
         ] {
             assert!(compile(template).is_none(), "{template}");
         }
+    }
+
+    #[test]
+    fn language_map_with_or_without_its_language_is_a_direct_lookup() {
+        for (template, reference) in [
+            ("{{ name | language_map }}", "name | language_map"),
+            ("{{ name|language_map(language='en') }}", "name | language_map(language='en')"),
+            (r#"{{ name | language_map(language="sl") }}"#, "name | language_map(language='sl')"),
+            ("{{ name | language_map ( language = 'en' ) }}", "name | language_map(language='en')"),
+            ("{{ name | language_map(language=lang) }}", "name | language_map(language=lang)"),
+            (
+                "{{ name | language_map(language=system.language) }}",
+                "name | language_map(language=system.language)",
+            ),
+            ("{{ name | language_map(language=this['lang tag']) }}", "name | language_map(language=lang tag)"),
+            ("{{ this['a|b'] | language_map(language='x|y') }}", "a|b | language_map(language='x|y')"),
+            ("{{ name | language_map(language='') }}", "name | language_map"),
+        ] {
+            assert!(
+                matches!(compile(template), Some(CompiledTemplate::Simple { reference: found, .. }) if found.to_string() == reference),
+                "{template}: {:?}",
+                compile(template)
+            );
+        }
+    }
+
+    #[test]
+    fn language_map_with_any_other_argument_or_followed_by_another_filter_needs_the_engine() {
+        for template in [
+            "{{ name | language_map() }}",
+            "{{ name | language_map(lang='en') }}",
+            "{{ name | language_map(language='en', other=1) }}",
+            "{{ name | language_map(language=true) }}",
+            "{{ name | language_map(language=lang | lower) }}",
+            r"{{ name | language_map(language='e\'n') }}",
+            "{{ name | language_map(language=) }}",
+            "{{ name | language_map | length }}",
+            "{{ name | language_map(language='en') | upper }}",
+        ] {
+            assert!(compile(template).is_none(), "{template}");
+        }
+    }
+
+    #[test]
+    fn a_bar_inside_a_quoted_language_is_part_of_the_language() {
+        let reference = field_reference("name | language_map(language='a|tokens')", TemplateNamespaces::V4).unwrap().0;
+
+        assert_eq!(reference.to_string(), "name | language_map(language='a|tokens')");
     }
 
     #[test]
