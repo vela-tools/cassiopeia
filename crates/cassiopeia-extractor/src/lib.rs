@@ -19,7 +19,10 @@
 //! tag, are recorded in [`UnusableValues`](crate::unusable_values::UnusableValues), named by their
 //! [`AttributePath`](cassiopeia_ngsi_ld::entity::attribute_path::AttributePath). An attribute whose
 //! template fails to render against the record is dropped the same way, and recorded in
-//! [`UnresolvedTemplates`](cassiopeia_unresolved_templates::unresolved_templates::UnresolvedTemplates).
+//! [`UnresolvedTemplates`](cassiopeia_unresolved_templates::unresolved_templates::UnresolvedTemplates),
+//! naming the instance an item of a declaration's `each` gave when the template is that item's, and
+//! the instance of an item whose `datasetId` holds a comma is dropped and recorded in
+//! [`CommaDatasetIds`](crate::comma_dataset_ids::CommaDatasetIds).
 //!
 //! No value holds a null: NGSI-LD admits none anywhere in an entity (ETSI GS CIM 009 v1.9.1 clause
 //! 4.5.0), so a null nested in a source value is left out of it and recorded in
@@ -33,6 +36,7 @@
 
 pub mod attribute;
 pub(crate) mod attribute_claims;
+pub mod comma_dataset_ids;
 pub mod dropped_attributes;
 pub mod dropped_geometries;
 pub mod dropped_geometry;

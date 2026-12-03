@@ -3,9 +3,10 @@ use cassiopeia_ir::sited_ref::SitedRef;
 use cassiopeia_mapping::document::{attribute_declaration::AttributeDeclaration, dataset_id_declaration::DatasetIdDeclaration, template_form::Compiled};
 use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttribute, attribute_path::AttributePath, dataset_id::DatasetId, dataset_reference::DatasetReference};
 
-/// Whether the instances `declarations` declare render their `datasetId`s from URI templates, or
-/// name the default instance by `@none`, as mapping format v5 declares them: such instances may
-/// resolve to one dataset in one record, and only the first of them is written.
+/// Whether the instances `declarations` declare render their `datasetId`s from URI templates, for
+/// each record or for each item of an `each`, or name the default instance by `@none`, as mapping
+/// format v5 declares them: such instances may resolve to one dataset in one record, and only the
+/// first of them is written.
 ///
 /// A mapping format v4 `datasetId` is read as text, and its instances are written as v4 writes
 /// them, so they are never compared.
@@ -13,7 +14,7 @@ pub(crate) fn renders_datasets(declarations: &[AttributeDeclaration<Compiled>]) 
     declarations.iter().any(|declaration| {
         matches!(
             declaration.qualifiers().dataset_id(),
-            Some(DatasetIdDeclaration::Uri(_) | DatasetIdDeclaration::DefaultInstance)
+            Some(DatasetIdDeclaration::Uri(_) | DatasetIdDeclaration::Each { .. } | DatasetIdDeclaration::DefaultInstance)
         )
     })
 }

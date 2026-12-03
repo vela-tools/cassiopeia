@@ -2,7 +2,7 @@ use crate::template::{
     filter::{unfit_value::UnfitValue, written_language::WrittenLanguage},
     registrar::Registrar,
 };
-use cassiopeia_ngsi_ld::{entity::attribute::language_key::LanguageKey, value::reported_text::is_blank};
+use cassiopeia_ngsi_ld::value::reported_text::is_blank;
 use cassiopeia_uri_template::non_text_shape::NonTextShape;
 use indexmap::IndexMap;
 use serde_json::{Map, Value as JsonValue};
@@ -38,7 +38,7 @@ pub fn language_map(value: JsonValue, language: Option<WrittenLanguage<'_>>) -> 
     match value {
         JsonValue::Null => Ok(JsonValue::Null),
         JsonValue::String(text) if is_blank(&text) => Ok(JsonValue::Null),
-        text @ JsonValue::String(_) => Ok(JsonValue::Object(Map::from_iter([(key(language), text)]))),
+        text @ JsonValue::String(_) => Ok(JsonValue::Object(Map::from_iter([(key(language).into_key(), text)]))),
         JsonValue::Array(items) => Ok(localized(items)),
         map @ JsonValue::Object(_) => Ok(map),
         JsonValue::Number(_) => Err(UnfitValue::NotLocalizable(NonTextShape::Number)),
@@ -46,22 +46,22 @@ pub fn language_map(value: JsonValue, language: Option<WrittenLanguage<'_>>) -> 
     }
 }
 
-/// The key of the entry a text of `language` goes under: the language as written, or `@none` for a
-/// text in no language (clause 4.5.18.2).
-fn key(language: Option<WrittenLanguage<'_>>) -> String {
-    language.map_or_else(|| LanguageKey::None.as_str().to_owned(), WrittenLanguage::into_key)
+/// The language of the entry a text of `language` goes under: the language as written, or `@none`
+/// for a text in no language (clause 4.5.18.2).
+fn key(language: Option<WrittenLanguage<'_>>) -> WrittenLanguage<'_> {
+    language.unwrap_or_else(WrittenLanguage::none)
 }
 
 /// The map a list of localized texts gives, null when no item gives a text.
 fn localized(items: Vec<JsonValue>) -> JsonValue {
-    let mut texts: IndexMap<String, Vec<JsonValue>> = IndexMap::new();
+    let mut texts: IndexMap<WrittenLanguage<'static>, Vec<JsonValue>> = IndexMap::new();
     for item in items {
         let (language, text) = match item {
-            JsonValue::Object(mut entry) => {
-                let language = key(entry.get(LANGUAGE).and_then(WrittenLanguage::of));
-                (language, entry.remove(TEXT))
+            // The language is owned so the text can be taken out of the item it is read from.
+            JsonValue::Object(mut entry) => (key(entry.get(LANGUAGE).and_then(WrittenLanguage::of)).into_owned(), entry.remove(TEXT)),
+            other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_)) => {
+                (WrittenLanguage::none(), Some(other))
             }
-            other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_)) => (key(None), Some(other)),
         };
         if let Some(text) = text.filter(gives_text) {
             texts.entry(language).or_default().push(text);
@@ -75,7 +75,7 @@ fn localized(items: Vec<JsonValue>) -> JsonValue {
             .into_iter()
             .map(|(language, mut texts)| {
                 let entry = if texts.len() == 1 { texts.remove(0) } else { JsonValue::Array(texts) };
-                (language, entry)
+                (language.into_key(), entry)
             })
             .collect(),
     )
@@ -217,6 +217,14 @@ mod tests {
         assert_eq!(
             mapped(json!([{"text": "A", "language": null}, {"text": "B", "language": " "}]), None),
             json!({"@none": ["A", "B"]})
+        );
+    }
+
+    #[test]
+    fn an_item_whose_language_is_written_as_none_joins_the_texts_in_no_language() {
+        assert_eq!(
+            mapped(json!([{"text": "A"}, {"text": "B", "language": "@none"}, "C"]), None),
+            json!({"@none": ["A", "B", "C"]})
         );
     }
 

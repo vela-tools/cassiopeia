@@ -19,7 +19,7 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_mapping_v4::read as v4;
 use cassiopeia_mapping_v5::read as v5;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use cassiopeia_time_zone::iana_time_zone::IanaTimeZone;
 use cassiopeia_unreadable_timestamps::timestamp_loss::TimestampLoss;
 use serde_json::{Map, Value as JsonValue};
@@ -67,6 +67,7 @@ pub(crate) struct Resolution {
     record: JsonValue,
     reading: InputReading,
     relationships: EntityRelationships,
+    entity: NgsiLdUri,
     pub(crate) dropped: DroppedAttributes,
 }
 
@@ -97,6 +98,7 @@ impl Resolution {
             record,
             reading: InputReading::none(),
             relationships: EntityRelationships::default(),
+            entity: "urn:ngsi-ld:Thing:thing".parse().unwrap(),
             dropped: DroppedAttributes::new(),
         }
     }
@@ -152,6 +154,7 @@ impl Resolution {
             &self.resolver,
             &self.relationships,
             &self.dropped,
+            &self.entity,
             None,
             None,
         )

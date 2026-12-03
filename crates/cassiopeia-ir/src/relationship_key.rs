@@ -1,5 +1,5 @@
 use crate::{instance_index::InstanceIndex, path_step::INSTANCE_SEPARATOR, relationship_key_error::RelationshipKeyError, relationship_path::RelationshipPath};
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{dataset_reference::DatasetReference, name::NameBuf};
 use derive_more::Display;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -43,6 +43,16 @@ impl RelationshipKey {
             RelationshipKey::Path(RelationshipPath::Flat(name)) => (name, None),
             RelationshipKey::Path(RelationshipPath::Nested(steps)) => (steps.first().name(), steps.first().instance()),
             RelationshipKey::Instance { attribute, index } => (attribute, Some(*index)),
+        }
+    }
+
+    /// The dataset the key names for the instance of the top-level attribute it descends into, when
+    /// that declaration is keyed by the `datasetId` each record, or each item, renders.
+    #[must_use]
+    pub fn top_level_dataset(&self) -> Option<&DatasetReference> {
+        match self {
+            RelationshipKey::Path(RelationshipPath::Nested(steps)) => steps.first().dataset().as_ref(),
+            RelationshipKey::Path(RelationshipPath::Flat(_)) | RelationshipKey::Instance { .. } => None,
         }
     }
 }
@@ -114,7 +124,7 @@ mod tests {
 
     #[test]
     fn a_nested_path_key_reads_as_its_dotted_path_and_round_trips() {
-        let key = RelationshipKey::Path(RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter")));
+        let key = RelationshipKey::Path(RelationshipPath::flat(name("hasLeadActor")).push_step(PathStep::new(name("playsCharacter"))));
 
         assert_eq!(key.to_string(), "hasLeadActor.playsCharacter");
         assert_eq!("hasLeadActor.playsCharacter".parse::<RelationshipKey>().unwrap(), key);
@@ -144,7 +154,7 @@ mod tests {
     #[test]
     fn a_path_through_an_instance_is_a_path_key_and_round_trips() {
         let key = RelationshipKey::Path(
-            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(1))]).push(name("measuredBy")),
+            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(1))]).push_step(PathStep::new(name("measuredBy"))),
         );
 
         assert_eq!(key.to_string(), "forecast#1.measuredBy");
@@ -155,7 +165,8 @@ mod tests {
     fn a_path_beneath_a_dataset_s_instance_is_a_path_key_and_round_trips() {
         let dataset = DatasetReference::read("urn:ngsi-ld:Dataset:gfs.v2").unwrap();
         let key = RelationshipKey::Path(
-            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(1)).in_dataset(dataset)]).push(name("measuredBy")),
+            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(1)).in_dataset(dataset)])
+                .push_step(PathStep::new(name("measuredBy"))),
         );
 
         assert_eq!(key.to_string(), "forecast#1{urn:ngsi-ld:Dataset:gfs.v2}.measuredBy");

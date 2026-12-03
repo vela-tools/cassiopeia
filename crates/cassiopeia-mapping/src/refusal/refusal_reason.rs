@@ -324,13 +324,30 @@ pub enum RefusalReason {
 
     /// A template reads `item` where no list gives one.
     #[error(
-        "reads `item`, which only the templates of an entity template with `each` and the `object` of an `objectList` element with `each` read; read a field of that name as `this['item']`"
+        "reads `item`, which only the templates of an entity template with `each`, the templates of an attribute declaration with `each` but the `each` itself, and the `object` of an `objectList` element with `each` read; read a field of that name as `this['item']`"
     )]
     ItemOutsideEach,
 
-    /// An entity's `each` reads `item`, which the items it gives are bound as.
+    /// An `each` reads `item`, which the items it gives are bound as, where no other list gives one.
     #[error("reads `item`, but `each` gives the items, so no item is known yet; read a field of that name as `this['item']`")]
     ItemInEach,
+
+    /// The `each` of an attribute declaration is one template, the list it gives one instance per
+    /// item of.
+    #[error(
+        "holds `each` as {found}, but `each` is the directive giving the list the declaration has one instance per item of, a template, so no sub-attribute takes its name"
+    )]
+    EachShape {
+        /// What `each` holds instead.
+        found: JsonShape,
+    },
+
+    /// A declaration with `each` tells the instances of its items apart by the `datasetId` each
+    /// renders.
+    #[error(
+        "declares `each`, but an `each` needs a `datasetId` template that reads `item`, the only member that tells the instance of one item from another's (ETSI GS CIM 009 v1.9.1 clause 4.5.5)"
+    )]
+    EachWithoutItemDatasetId,
 
     /// An entity's `id` or `each` reads `ids`, which holds the identifiers only once every `each`
     /// and every `id` of the record is resolved.

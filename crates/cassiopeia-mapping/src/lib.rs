@@ -8,6 +8,7 @@ pub mod declaration_root;
 pub mod declaration_site;
 pub mod declaration_trail;
 pub mod document;
+pub mod each_items;
 pub mod error;
 pub mod instance_key;
 pub mod mapping_file;

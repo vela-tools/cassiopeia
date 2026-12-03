@@ -137,7 +137,8 @@ fn resolve_dataset_id(
         Some(DatasetIdDeclaration::V4(declared)) => {
             return Ok(resolve_qualifier(ctx, owner, AttributeQualifier::DatasetId, declared)?.map(DatasetIdValue::Value));
         }
-        Some(DatasetIdDeclaration::Uri(template)) => template,
+        // The `datasetId` of an item of an `each` renders with the item the context binds.
+        Some(DatasetIdDeclaration::Uri(template) | DatasetIdDeclaration::Each { dataset_id: template, .. }) => template,
     };
     let name = NameBuf::from(AttributeQualifier::DatasetId);
     let instance = || ctx.sited(owner.path());

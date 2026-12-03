@@ -5,11 +5,17 @@
 mod tests {
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
-        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
+        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex, KeyedTime},
         instance_key::InstanceKey,
         observation_slot::SlotIndex,
-        observed_template::ObservedTemplateIndex,
-        template::{input_reading::InputReading, runner::TemplateRunner, template_input::TemplateInput},
+        observed_template::{ItemTemplateIndex, ObservedTemplateIndex},
+        rendered_observations::{RenderedInstance, RenderedTime},
+        template::{
+            binding_reads::{ItemMember, NamespaceReads},
+            input_reading::InputReading,
+            runner::TemplateRunner,
+            template_input::TemplateInput,
+        },
     };
     use cassiopeia_mapping_v5::read::compile;
     use cassiopeia_ngsi_ld::entity::{dataset_id::DatasetId, dataset_reference::DatasetReference};
@@ -33,7 +39,10 @@ mod tests {
         let template = template(FORECAST, &mut TemplateRunner::new());
         let plan = template.observation_plan();
 
-        assert_eq!(plan.keyed(), [DatasetKeyedDeclaration::new(0, 0, ObservedTemplateIndex::new(0))]);
+        assert_eq!(
+            plan.keyed(),
+            [DatasetKeyedDeclaration::new(0, 0, KeyedTime::Record(ObservedTemplateIndex::new(0)))]
+        );
         assert_eq!(plan.keyed_index(0, 0), Some(DatasetKeyedIndex::new(0)));
         assert_eq!(plan.keyed_index(0, 1), None);
         assert_eq!(plan.slot_templates(), []);
@@ -66,8 +75,8 @@ mod tests {
         assert_eq!(
             plan.keyed(),
             [
-                DatasetKeyedDeclaration::new(0, 0, ObservedTemplateIndex::new(0)),
-                DatasetKeyedDeclaration::new(1, 0, ObservedTemplateIndex::new(0)),
+                DatasetKeyedDeclaration::new(0, 0, KeyedTime::Record(ObservedTemplateIndex::new(0))),
+                DatasetKeyedDeclaration::new(1, 0, KeyedTime::Record(ObservedTemplateIndex::new(0))),
             ]
         );
         assert_eq!(plan.keyed_index(0, 0), Some(DatasetKeyedIndex::new(0)));
@@ -89,7 +98,10 @@ mod tests {
         assert_eq!(plan.slot_templates(), [ObservedTemplateIndex::new(0)]);
         let slots = plan.slots_of(0).unwrap();
         assert_eq!((slots.instance(0), slots.instance(1)), (Some(SlotIndex::new(0)), None));
-        assert_eq!(plan.keyed(), [DatasetKeyedDeclaration::new(0, 1, ObservedTemplateIndex::new(1))]);
+        assert_eq!(
+            plan.keyed(),
+            [DatasetKeyedDeclaration::new(0, 1, KeyedTime::Record(ObservedTemplateIndex::new(1)))]
+        );
     }
 
     /// The instance a record of `template` holding `record` names for its one keyed declaration.
@@ -99,11 +111,10 @@ mod tests {
         let (times, instances, _) = observations.into_parts();
         assert_eq!(times.len(), 1);
         let [instance] = <[_; 1]>::try_from(instances).unwrap();
-        assert_eq!(
-            (instance.keyed(), instance.observed_at()),
-            (DatasetKeyedIndex::new(0), ObservedTemplateIndex::new(0))
-        );
-        instance.into_key()
+        assert_eq!(instance.keyed(), DatasetKeyedIndex::new(0));
+        let (key, time) = instance.into_ranking();
+        assert_eq!(time, RenderedTime::Record(ObservedTemplateIndex::new(0)));
+        key
     }
 
     #[test]
@@ -197,6 +208,78 @@ mod tests {
         assert_eq!(
             named_by(&template, &runner, "links", &json!({ "dataset": "gfs model" })),
             Some(InstanceKey::Unwritable)
+        );
+    }
+
+    /// The count of a station: its total, observed at the record's time, and one instance per
+    /// vehicle type, each observed at the time its item names.
+    const COUNT: &str = r#"count: [
+        { value: "{{ total }}", observedAt: "{{ time }}" },
+        { each: "{{ types }}", value: "{{ item.n }}", datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}", observedAt: "{{ item.at }}" },
+    ]"#;
+
+    /// The instance `urn:ngsi-ld:Dataset:` followed by `name` names.
+    fn dataset(name: &str) -> InstanceKey {
+        InstanceKey::Instance(DatasetReference::Named(DatasetId::new(&format!("urn:ngsi-ld:Dataset:{name}")).unwrap()))
+    }
+
+    #[test]
+    fn a_declaration_with_each_ranks_each_item_s_instance_by_the_time_its_own_observed_at_renders_for_the_item() {
+        let mut runner = TemplateRunner::new();
+        let template = template(COUNT, &mut runner);
+        let plan = template.observation_plan();
+
+        assert!(plan.is_temporal());
+        assert_eq!(plan.templates().len(), 1);
+        assert_eq!(plan.keyed(), [DatasetKeyedDeclaration::new(0, 1, KeyedTime::Item(ItemTemplateIndex::new(0)))]);
+        assert_eq!(
+            plan.item_template(ItemTemplateIndex::new(0)).map(|item| item.source().as_str()),
+            Some("{{ item.at }}")
+        );
+
+        let record = json!({
+            "total": 7,
+            "time": "2026-11-26T10:00:00Z",
+            "types": [{ "t": "bike", "at": "2026-11-26T09:00:00Z" }, { "t": "ebike" }, { "t": "bike", "at": "2026-11-26T08:00:00Z" }],
+        });
+        let reading = InputReading::none();
+        let (times, instances, _) = template.observe(&runner.resolver(), TemplateInput::new(&record, &reading)).into_parts();
+
+        assert_eq!(times.len(), 1);
+        assert_eq!(
+            instances.into_iter().map(RenderedInstance::into_ranking).collect::<Vec<_>>(),
+            [
+                (dataset("bike"), RenderedTime::Item(Some(json!("2026-11-26T09:00:00Z")))),
+                (dataset("ebike"), RenderedTime::Item(Some(JsonValue::Null))),
+                (dataset("bike"), RenderedTime::Item(Some(json!("2026-11-26T08:00:00Z")))),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_declaration_with_each_and_no_observed_at_follows_the_record_and_names_no_instance_to_rank() {
+        let template = template(
+            r#"count: { each: "{{ types }}", value: "{{ item.n }}", datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}", rate: { value: 1, observedAt: "{{ item.at }}" } }"#,
+            &mut TemplateRunner::new(),
+        );
+
+        assert!(!template.observation_plan().is_temporal());
+        assert_eq!(template.observation_plan().keyed(), []);
+    }
+
+    #[test]
+    fn only_what_the_each_of_a_declaration_reads_of_the_entity_s_item_travels_with_its_records() {
+        let document = r#"{ version: "v5", entities: { s: {
+            each: "{{ stations }}",
+            id: "urn:ngsi-ld:S:{{ item.id }}",
+            type: "S",
+            count: { each: "{{ item.counts }}", value: "{{ item.n }}", datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}", kind: { type: "Relationship", object: "urn:ngsi-ld:K:{{ item.k }}" } },
+        } } }"#;
+        let (mapping, _) = compile(document, Path::new("m.json5"), &mut TemplateRunner::new()).unwrap();
+
+        assert_eq!(
+            mapping.entities()[0].binding_reads().item(),
+            &NamespaceReads::Members([ItemMember::new("counts")].into_iter().collect())
         );
     }
 }

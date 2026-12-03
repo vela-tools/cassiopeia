@@ -1,5 +1,12 @@
 use crate::kept_record::KeptRecord;
-use cassiopeia_mapping::{dataset_keyed_declaration::DatasetKeyedIndex, observation_slot::SlotIndex, template::record_bindings::RecordBindings};
+use cassiopeia_mapping::{
+    dataset_keyed_declaration::DatasetKeyedIndex,
+    instance_key::InstanceKey,
+    observation_slot::SlotIndex,
+    template::record_bindings::RecordBindings,
+};
+use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
+use getset::{CopyGetters, Getters};
 use serde_json::Value as JsonValue;
 
 /// Which of a fragment's records one slot of its mapping kept: the newest record the fragment
@@ -13,19 +20,56 @@ pub enum RecordChoice {
 }
 
 /// One instance a declaration keyed by `datasetId` gives the entity, and the record it was kept from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InstanceChoice {
     /// The declaration giving the instance.
     keyed: DatasetKeyedIndex,
+    /// The instance, by the `datasetId` its record names for it.
+    key: InstanceKey,
     /// The record the instance was kept from.
     choice: RecordChoice,
 }
 
 impl InstanceChoice {
-    /// The instance the declaration `keyed` gives, kept from the record `choice` names.
+    /// The instance `key` the declaration `keyed` gives, kept from the record `choice` names.
     #[must_use]
-    pub const fn new(keyed: DatasetKeyedIndex, choice: RecordChoice) -> InstanceChoice {
-        InstanceChoice { keyed, choice }
+    pub const fn new(keyed: DatasetKeyedIndex, key: InstanceKey, choice: RecordChoice) -> InstanceChoice {
+        InstanceChoice { keyed, key, choice }
+    }
+}
+
+/// The instances a declaration gives the entity against one record, and the record they were kept
+/// from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, CopyGetters, Getters)]
+pub struct KeptInstance {
+    /// The instance, by the `datasetId` its record names for it, or `None` for every instance the
+    /// declaration gives against the record: one not keyed by `datasetId` gives one, and a fragment
+    /// that kept every attribute from one record keeps every instance of it.
+    #[getset(get = "pub")]
+    key: Option<InstanceKey>,
+    /// The record the instances were kept from.
+    #[getset(get_copy = "pub")]
+    choice: RecordChoice,
+}
+
+impl KeptInstance {
+    /// Every instance the declaration gives against the record `choice` names.
+    #[must_use]
+    pub const fn every(choice: RecordChoice) -> KeptInstance {
+        KeptInstance { key: None, choice }
+    }
+
+    /// The instance `key`, kept from the record `choice` names.
+    #[must_use]
+    pub const fn keyed(key: InstanceKey, choice: RecordChoice) -> KeptInstance {
+        KeptInstance { key: Some(key), choice }
+    }
+
+    /// Whether the instance a record names by the dataset `dataset` is one of these, `None` naming
+    /// no instance that can be written.
+    #[must_use]
+    pub fn admits(&self, dataset: Option<&DatasetReference>) -> bool {
+        self.key.as_ref().is_none_or(|kept| kept.dataset() == dataset)
     }
 }
 
@@ -64,13 +108,14 @@ impl ObservedRecords {
         self.by_slot.get(slot.get()).copied().unwrap_or(RecordChoice::Newest)
     }
 
-    /// The record each instance the declaration `keyed` gives was kept from, in the order the
-    /// instances are written.
-    pub fn instance_choices(&self, keyed: DatasetKeyedIndex) -> impl Iterator<Item = RecordChoice> + '_ {
+    /// Each instance the declaration `keyed` gives, with the record it was kept from, in the order
+    /// the instances are written.
+    pub fn instance_choices(&self, keyed: DatasetKeyedIndex) -> impl Iterator<Item = KeptInstance> + '_ {
         self.by_instance
             .iter()
             .filter(move |instance| instance.keyed == keyed)
-            .map(|instance| instance.choice)
+            // Each kept instance owns its key, apart from the records' choices.
+            .map(|instance| KeptInstance::keyed(instance.key.clone(), instance.choice))
     }
 
     /// The record `choice` names, `None` for the newest one, which the fragment holds itself, or for
@@ -100,9 +145,10 @@ impl ObservedRecords {
 mod tests {
     use crate::{
         kept_record::KeptRecord,
-        observed_records::{InstanceChoice, ObservedRecords, RecordChoice},
+        observed_records::{InstanceChoice, KeptInstance, ObservedRecords, RecordChoice},
     };
-    use cassiopeia_mapping::{dataset_keyed_declaration::DatasetKeyedIndex, observation_slot::SlotIndex};
+    use cassiopeia_mapping::{dataset_keyed_declaration::DatasetKeyedIndex, instance_key::InstanceKey, observation_slot::SlotIndex};
+    use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -120,25 +166,52 @@ mod tests {
         assert_eq!(observed.record(RecordChoice::Newest), None);
     }
 
+    fn dataset(text: &str) -> InstanceKey {
+        InstanceKey::Instance(DatasetReference::read(text).unwrap())
+    }
+
     #[test]
-    fn each_keyed_declaration_names_the_records_of_its_own_instances_in_order() {
+    fn each_keyed_declaration_names_its_own_instances_and_their_records_in_order() {
         let [first, second] = [DatasetKeyedIndex::new(0), DatasetKeyedIndex::new(1)];
         let observed = ObservedRecords::new(
             vec![KeptRecord::unbound(json!({"a": 1}).into()), KeptRecord::unbound(json!({"a": 2}).into())],
             Vec::new(),
             vec![
-                InstanceChoice::new(first, RecordChoice::Observed(1)),
-                InstanceChoice::new(first, RecordChoice::Newest),
-                InstanceChoice::new(second, RecordChoice::Observed(0)),
+                InstanceChoice::new(first, dataset("urn:ngsi-ld:Dataset:gfs"), RecordChoice::Observed(1)),
+                InstanceChoice::new(first, dataset("urn:ngsi-ld:Dataset:ecmwf"), RecordChoice::Newest),
+                InstanceChoice::new(second, InstanceKey::Unwritable, RecordChoice::Observed(0)),
             ],
         );
 
         assert_eq!(
             observed.instance_choices(first).collect::<Vec<_>>(),
-            [RecordChoice::Observed(1), RecordChoice::Newest]
+            [
+                KeptInstance::keyed(dataset("urn:ngsi-ld:Dataset:gfs"), RecordChoice::Observed(1)),
+                KeptInstance::keyed(dataset("urn:ngsi-ld:Dataset:ecmwf"), RecordChoice::Newest),
+            ]
         );
-        assert_eq!(observed.instance_choices(second).collect::<Vec<_>>(), [RecordChoice::Observed(0)]);
+        assert_eq!(
+            observed.instance_choices(second).collect::<Vec<_>>(),
+            [KeptInstance::keyed(InstanceKey::Unwritable, RecordChoice::Observed(0))]
+        );
         assert_eq!(observed.instance_choices(DatasetKeyedIndex::new(2)).count(), 0);
+    }
+
+    #[test]
+    fn a_kept_instance_admits_its_own_dataset_and_every_instance_admits_any() {
+        let gfs = DatasetReference::read("urn:ngsi-ld:Dataset:gfs").unwrap();
+        let kept = KeptInstance::keyed(dataset("urn:ngsi-ld:Dataset:gfs"), RecordChoice::Newest);
+        let unwritable = KeptInstance::keyed(InstanceKey::Unwritable, RecordChoice::Newest);
+
+        assert!(kept.admits(Some(&gfs)));
+        assert!(!kept.admits(Some(&DatasetReference::Default)));
+        assert!(!kept.admits(None));
+        assert!(unwritable.admits(None));
+        assert!(!unwritable.admits(Some(&gfs)));
+        assert!(KeptInstance::every(RecordChoice::Newest).admits(Some(&gfs)));
+        assert!(KeptInstance::every(RecordChoice::Newest).admits(None));
+        assert_eq!(kept.choice(), RecordChoice::Newest);
+        assert_eq!(kept.key(), &Some(dataset("urn:ngsi-ld:Dataset:gfs")));
     }
 
     #[test]

@@ -2,7 +2,7 @@ use crate::{
     attribute_reader::{DeclarationRole, read_instances},
     data_models_reader::read_data_models,
     entity_keys::GEO_PROPERTIES,
-    reader::{EntityItems, Reader},
+    reader::{ItemScope, Reader},
     template_text::{TemplateRole, template, uri_template},
     types_reader::read_types,
 };
@@ -39,7 +39,7 @@ pub(crate) fn read_entity(reader: &Reader<'_>, path: &DeclarationPath, entity: J
         .shift_remove("each")
         .map(|each| read_each(reader, &path.key("each"), each))
         .transpose()?;
-    let reader = &reader.in_entity(if each.is_some() { EntityItems::PerItem } else { EntityItems::None });
+    let reader = &reader.with_items(if each.is_some() { ItemScope::Bound } else { ItemScope::Unbound });
     let id = members
         .shift_remove("id")
         .ok_or_else(|| reader.refuse(path, RefusalReason::MissingEntityMember { member: "id" }))?;

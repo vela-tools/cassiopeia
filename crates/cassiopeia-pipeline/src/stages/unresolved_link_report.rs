@@ -67,7 +67,7 @@ mod tests {
         code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
         context_field::ContextField,
     };
-    use cassiopeia_ir::{relationship_path::RelationshipPath, sited::Sited};
+    use cassiopeia_ir::{path_step::PathStep, relationship_path::RelationshipPath, sited::Sited};
     use cassiopeia_mapping::{
         template::{
             TemplateSource,
@@ -137,7 +137,10 @@ mod tests {
         let sink = RecordingReporter::new();
         let unresolved = UnresolvedTemplates::new();
         unresolved.record(
-            &Sited::new(None, RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter"))),
+            &Sited::new(
+                None,
+                RelationshipPath::flat(name("hasLeadActor")).push_step(PathStep::new(name("playsCharacter"))),
+            ),
             &urn("urn:ngsi-ld:Movie:M-1"),
             failure(),
         );

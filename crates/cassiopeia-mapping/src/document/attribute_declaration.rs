@@ -4,6 +4,7 @@ use crate::{
         attribute_instances::AttributeInstances,
         dataset_id_declaration::DatasetIdDeclaration,
         geo_property_declaration::GeoPropertyDeclaration,
+        item_source::ItemSource,
         json_property_declaration::JsonPropertyDeclaration,
         language_property_declaration::LanguagePropertyDeclaration,
         list_property_declaration::ListPropertyDeclaration,
@@ -178,10 +179,9 @@ impl<F: TemplateForm> AttributeDeclaration<F> {
     }
 
     /// Whether the instances this top-level declaration gives are told apart by the `datasetId`
-    /// each record renders rather than by the declaration (ETSI GS CIM 009 v1.9.1 clause 4.5.5): a
-    /// declaration with an `observedAt` of its own whose `datasetId` is a URI template that is not
-    /// literal, so a current-state store ranks every instance its records name on its own (clause
-    /// 4.5.5.3).
+    /// each record renders rather than by the declaration (ETSI GS CIM 009 v1.9.1 clause 4.5.5): one
+    /// ranked by it (see [`AttributeDeclaration::is_ranked_by_dataset_id`]), or one giving an
+    /// instance per item of its `each`, which only the `datasetId` each item renders tells apart.
     ///
     /// Clause 4.5.5 identifies the instances of a Property, a Relationship and every other attribute
     /// type alike by the entity, the attribute name and the `datasetId`, so a relationship is keyed
@@ -190,11 +190,28 @@ impl<F: TemplateForm> AttributeDeclaration<F> {
     /// v4 declaration is keyed by it.
     #[must_use]
     pub fn is_keyed_by_dataset_id(&self) -> bool {
+        self.each().is_some() || self.is_ranked_by_dataset_id()
+    }
+
+    /// Whether a current-state store ranks every instance this top-level declaration's records name
+    /// on its own (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3): a declaration with an `observedAt` of its
+    /// own whose `datasetId` is a URI template that is not literal, rendered for each record or for
+    /// each item of its `each`.
+    #[must_use]
+    pub fn is_ranked_by_dataset_id(&self) -> bool {
         let rendered = match self.qualifiers().dataset_id() {
             Some(DatasetIdDeclaration::Uri(template)) => !F::is_literal_uri(template),
+            Some(DatasetIdDeclaration::Each { .. }) => true,
             Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => false,
         };
         rendered && self.qualifiers().observed_at().is_some()
+    }
+
+    /// What the items of this declaration's `each` are read from, when it gives one instance per
+    /// item of a list.
+    #[must_use]
+    pub fn each(&self) -> Option<&ItemSource<F>> {
+        self.qualifiers().dataset_id().as_ref().and_then(DatasetIdDeclaration::items)
     }
 }
 

@@ -6,27 +6,29 @@ use cassiopeia_mapping::{
 use serde_json::{Map, Value as JsonValue};
 use std::path::Path;
 
-/// Whether the entity template being read produces one entity per item of a list, which decides
-/// whether its templates may read `item`.
+/// Whether the templates being read are rendered for an item of a list, which decides whether they
+/// may read `item`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EntityItems {
-    /// No entity template is being read, or the one being read declares no `each`.
-    None,
-    /// The entity template being read declares `each`.
-    PerItem,
+pub(crate) enum ItemScope {
+    /// No item is bound: no entity template is being read, or neither the one being read nor any
+    /// declaration holding the templates declares `each`.
+    Unbound,
+    /// An item is bound: the entity template being read, or a declaration holding the templates,
+    /// declares `each`.
+    Bound,
 }
 
 /// What reading one mapping format v5 document needs everywhere: the document, which every refusal
 /// names, the labels its entity templates are declared under, which `ids` reads, and whether the
-/// entity template being read declares `each`.
+/// templates being read are rendered for an item.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Reader<'a> {
     /// The mapping document being read.
     origin: &'a Path,
     /// The labels of the document's entity templates.
     labels: &'a [EntityLabel],
-    /// Whether the entity template being read declares `each`.
-    items: EntityItems,
+    /// Whether the templates being read are rendered for an item.
+    items: ItemScope,
 }
 
 impl<'a> Reader<'a> {
@@ -35,7 +37,7 @@ impl<'a> Reader<'a> {
         Reader {
             origin,
             labels: &[],
-            items: EntityItems::None,
+            items: ItemScope::Unbound,
         }
     }
 
@@ -44,9 +46,8 @@ impl<'a> Reader<'a> {
         Reader { labels, ..self }
     }
 
-    /// This reader, for the templates of an entity template that declares `each` or not, as `items`
-    /// says.
-    pub(crate) const fn in_entity(self, items: EntityItems) -> Reader<'a> {
+    /// This reader, for templates rendered for an item or not, as `items` says.
+    pub(crate) const fn with_items(self, items: ItemScope) -> Reader<'a> {
         Reader { items, ..self }
     }
 
@@ -60,8 +61,8 @@ impl<'a> Reader<'a> {
         self.labels
     }
 
-    /// Whether the entity template being read declares `each`.
-    pub(crate) const fn items(&self) -> EntityItems {
+    /// Whether the templates being read are rendered for an item.
+    pub(crate) const fn items(&self) -> ItemScope {
         self.items
     }
 

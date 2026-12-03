@@ -122,6 +122,16 @@ impl BindingReads {
         }
     }
 
+    /// What this reads of `ids` alone, for templates that read `item` as the item of their own
+    /// declaration's `each`, which no record keeps, rather than the item of their entity.
+    #[must_use]
+    pub fn without_item(self) -> BindingReads {
+        BindingReads {
+            ids: self.ids,
+            item: NamespaceReads::nothing(),
+        }
+    }
+
     /// Adds everything `other` reads.
     pub fn absorb(&mut self, other: BindingReads) {
         self.ids.absorb(other.ids);
@@ -190,6 +200,14 @@ mod tests {
         assert!(reads.ids().reads(&EntityLabel::new("anything").unwrap()));
         assert_eq!(reads.item(), &NamespaceReads::Whole);
         assert!(reads.item().reads(&ItemMember::new("anything")));
+    }
+
+    #[test]
+    fn reads_without_the_item_keep_the_labels_alone() {
+        let reads = BindingReads::of_source("{{ ids.owner }}-{{ item.code }}").without_item();
+
+        assert_eq!(reads.ids(), &labels(&["owner"]));
+        assert_eq!(reads.item(), &members(&[]));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::{error::ExpanderError, expansion_losses::ExpansionLosses, id_error::IdError, item_tokens::item_tokens, lost_object::ObjectLoss};
+use crate::{error::ExpanderError, expansion_losses::ExpansionLosses, id_error::IdError, lost_object::ObjectLoss};
 use cassiopeia_ir::{
     entity_site::EntitySite,
     instance_index::InstanceIndex,
@@ -17,6 +17,7 @@ use cassiopeia_mapping::{
         relationship_objects::RelationshipObjects,
         template_form::Compiled,
     },
+    each_items::each_items,
     instance_key::InstanceKey,
     template::{
         resolver::TemplateResolver,
@@ -25,10 +26,12 @@ use cassiopeia_mapping::{
         uri::{compiled_uri_template::CompiledUriTemplate, uri_failure::UriFailure},
     },
 };
-use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
+use cassiopeia_ngsi_ld::entity::{dataset_reference::DatasetReference, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use vec1::Vec1;
 
-/// The rendering of the relationship objects one entity holds, against the record that produced it.
+/// The rendering of the relationship objects one entity holds, against the record that produced it,
+/// and the item of a declaration's `each` the objects of one instance are rendered for.
+#[derive(Clone, Copy)]
 pub(crate) struct ObjectRendering<'a> {
     /// The resolver every object template is rendered with.
     pub(crate) resolver: &'a TemplateResolver,
@@ -38,7 +41,7 @@ pub(crate) struct ObjectRendering<'a> {
     pub(crate) holder: &'a NgsiLdUri,
     /// The entity template, and the item of its `each`, that produced the holder, for a mapping
     /// format v5 document: the entity a lost link or object is named beneath.
-    pub(crate) site: Option<EntitySite>,
+    pub(crate) site: Option<&'a EntitySite>,
     /// Where a lost object is recorded.
     pub(crate) losses: &'a ExpansionLosses,
 }
@@ -48,7 +51,44 @@ impl ObjectRendering<'_> {
     fn sited(&self, path: RelationshipPath) -> Sited<RelationshipPath> {
         // A lost link or object outlives the template and record the site was read from; this runs
         // only for a relationship that lost something.
-        Sited::new(self.site.clone(), path)
+        Sited::new(self.site.cloned(), path)
+    }
+
+    /// Runs `render` with the rendering of every instance `declaration` gives: this one, or, for a
+    /// declaration with `each`, one per item, binding the item, in the order of the items.
+    ///
+    /// An item naming the dataset an earlier item of the declaration named is a later instance of
+    /// that dataset, which is dropped and reported where the instances are written (ETSI GS CIM 009
+    /// v1.9.1 clause 4.5.5), so nothing is minted for it and the earlier instance keeps its own
+    /// objects alone. An `each` that fails to render gives no instance, which is reported where the
+    /// declaration's value is resolved, so it mints nothing and records no loss here.
+    fn per_instance(
+        &self,
+        declaration: &AttributeDeclaration<Compiled>,
+        key: impl Fn(&AttributeDeclaration<Compiled>, &TemplateResolver, TemplateInput<'_>) -> Option<InstanceKey>,
+        mut render: impl FnMut(ObjectRendering<'_>) -> Result<(), ExpanderError>,
+    ) -> Result<(), ExpanderError> {
+        let Some(items) = declaration.each() else {
+            return render(*self);
+        };
+        let Ok(items) = each_items(self.resolver, items, self.input) else {
+            return Ok(());
+        };
+        let mut named: Vec<DatasetReference> = Vec::with_capacity(items.len());
+        for (_, item) in &items {
+            let rendering = ObjectRendering {
+                input: self.input.with_item(item),
+                ..*self
+            };
+            if let Some(InstanceKey::Instance(dataset)) = key(declaration, rendering.resolver, rendering.input) {
+                if named.contains(&dataset) {
+                    continue;
+                }
+                named.push(dataset);
+            }
+            render(rendering)?;
+        }
+        Ok(())
     }
 
     /// The objects of every relationship `template` declares, top-level, per instance and nested,
@@ -67,7 +107,9 @@ impl ObjectRendering<'_> {
                 AttributeInstances::Single(declaration) => {
                     // Each object owns its key, which outlives the mapping the name is borrowed from.
                     let plain = || RelationshipKey::Path(RelationshipPath::flat(name.clone()));
-                    self.declared_under(name, declaration, &|| PathStep::new(name.clone()), &plain, &mut objects)?;
+                    self.per_instance(declaration, InstanceKey::named_by, |rendering| {
+                        rendering.declared_under(name, declaration, &|| PathStep::new(name.clone()), &plain, &mut objects)
+                    })?;
                 }
                 AttributeInstances::Multiple(declarations) => {
                     // A multi-attribute relationship (ETSI GS CIM 009 v1.9.1 clause 4.5.5) records each
@@ -80,7 +122,9 @@ impl ObjectRendering<'_> {
                             index: InstanceIndex::from(index),
                         };
                         let step = || PathStep::of_instance(name.clone(), InstanceIndex::from(index));
-                        self.declared_under(name, declaration, &step, &plain, &mut objects)?;
+                        self.per_instance(declaration, InstanceKey::named_by, |rendering| {
+                            rendering.declared_under(name, declaration, &step, &plain, &mut objects)
+                        })?;
                     }
                 }
             }
@@ -95,16 +139,20 @@ impl ObjectRendering<'_> {
             for (name, instances) in template.attributes() {
                 // The walk owns the path it extends, which the objects beneath it are keyed by.
                 match instances {
-                    AttributeInstances::Single(declaration) => {
-                        if let Some(path) = self.root(PathStep::new(name.clone()), declaration) {
-                            self.nested(&path, declaration.sub_attributes(), &mut objects)?;
+                    AttributeInstances::Single(declaration) => self.per_instance(declaration, InstanceKey::named_by, |rendering| {
+                        match rendering.root(PathStep::new(name.clone()), declaration) {
+                            Some(path) => rendering.nested(&path, declaration.sub_attributes(), &mut objects),
+                            None => Ok(()),
                         }
-                    }
+                    })?,
                     AttributeInstances::Multiple(declarations) => {
                         for (index, declaration) in declarations.iter().enumerate() {
-                            if let Some(path) = self.root(PathStep::of_instance(name.clone(), InstanceIndex::from(index)), declaration) {
-                                self.nested(&path, declaration.sub_attributes(), &mut objects)?;
-                            }
+                            self.per_instance(declaration, InstanceKey::named_by, |rendering| {
+                                match rendering.root(PathStep::of_instance(name.clone(), InstanceIndex::from(index)), declaration) {
+                                    Some(path) => rendering.nested(&path, declaration.sub_attributes(), &mut objects),
+                                    None => Ok(()),
+                                }
+                            })?;
                         }
                     }
                 }
@@ -187,23 +235,38 @@ impl ObjectRendering<'_> {
     }
 
     /// Records the objects of every relationship declared as a sub-attribute beneath `path`, to any
-    /// depth, each under its full path, which names the instance of every multi-attribute it passes.
+    /// depth, each under its full path, which names the instance of every multi-attribute it passes
+    /// and the dataset every item of an `each` it passes names.
     ///
     /// The walk descends every sub-attribute, since a Property sub-attribute may itself carry a
     /// nested relationship, and a nested relationship a further one.
     fn nested(&self, path: &RelationshipPath, sub_attributes: &SubAttributes<Compiled>, objects: &mut Vec<RelationshipObject>) -> Result<(), ExpanderError> {
         for (name, instances) in sub_attributes {
             match instances {
-                // The child path owns its steps, since every object beneath it is keyed by it.
-                AttributeInstances::Single(sub) => self.nested_declaration(&path.push(name.clone()), sub, objects)?,
+                AttributeInstances::Single(sub) => self.per_instance(sub, InstanceKey::named_beneath, |rendering| {
+                    rendering.nested_declaration(&rendering.beneath(path, PathStep::new(name.clone()), sub), sub, objects)
+                })?,
                 AttributeInstances::Multiple(subs) => {
                     for (index, sub) in subs.iter().enumerate() {
-                        self.nested_declaration(&path.push_instance(name.clone(), InstanceIndex::from(index)), sub, objects)?;
+                        self.per_instance(sub, InstanceKey::named_beneath, |rendering| {
+                            let step = PathStep::of_instance(name.clone(), InstanceIndex::from(index));
+                            rendering.nested_declaration(&rendering.beneath(path, step, sub), sub, objects)
+                        })?;
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// The path one `step` beneath `path`, into the sub-attribute `sub`, and into the dataset the
+    /// item this rendering binds names when `sub` has `each`.
+    fn beneath(&self, path: &RelationshipPath, step: PathStep, sub: &AttributeDeclaration<Compiled>) -> RelationshipPath {
+        // The child path owns its steps, since every object beneath it is keyed by it.
+        match InstanceKey::named_beneath(sub, self.resolver, self.input) {
+            Some(InstanceKey::Instance(dataset)) => path.push_step(step.in_dataset(dataset)),
+            Some(InstanceKey::Unwritable) | None => path.push_step(step),
+        }
     }
 
     /// Records the objects of `sub`, a sub-attribute reached by the path `child`, when it is a
@@ -256,7 +319,7 @@ impl ObjectRendering<'_> {
             ObjectListDeclaration::Elements(templates) => self.objects_in_lists(templates, path),
             ObjectListDeclaration::Each { items, object } => {
                 let mut objects = Vec::new();
-                for (_, item) in item_tokens(self.resolver, items, self.input).map_err(IdError::Template)? {
+                for (_, item) in each_items(self.resolver, items, self.input).map_err(IdError::Template)? {
                     objects.extend(self.object(object, self.input.with_item(&item), path)?);
                 }
                 Ok(objects)

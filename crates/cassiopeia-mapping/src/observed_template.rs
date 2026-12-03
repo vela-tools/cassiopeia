@@ -21,6 +21,25 @@ impl ObservedTemplateIndex {
     }
 }
 
+/// The position of one `observedAt` template a declaration with `each` declares, which is rendered
+/// for each of its items, among those the mapping declares, in the order it first declares them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct ItemTemplateIndex(usize);
+
+impl ItemTemplateIndex {
+    /// The template at `index`.
+    #[must_use]
+    pub const fn new(index: usize) -> ItemTemplateIndex {
+        ItemTemplateIndex(index)
+    }
+
+    /// The position of the template.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
 /// One distinct `observedAt` template a mapping declares, compiled once, with the attribute every
 /// declaration reading it qualifies.
 ///

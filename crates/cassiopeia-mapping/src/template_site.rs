@@ -41,6 +41,12 @@ pub enum TemplateSite {
     /// neither carries an attribute name of its own.
     #[display("attribute `{_0}`")]
     Attribute(AttributePath),
+
+    /// The `each` of the attribute declaration at the path, the list it gives one instance per item
+    /// of, boxed so that every site is no larger than an attribute's own, which keeps the error
+    /// naming a site small.
+    #[display("`each` of attribute `{_0}`")]
+    AttributeEach(Box<AttributePath>),
 }
 
 #[cfg(test)]
@@ -60,6 +66,10 @@ mod tests {
         assert_eq!(
             TemplateSite::Attribute(AttributePath::top_level(NameBuf::new("temperature").unwrap())).to_string(),
             "attribute `temperature`"
+        );
+        assert_eq!(
+            TemplateSite::AttributeEach(Box::new(AttributePath::top_level(NameBuf::new("count").unwrap()))).to_string(),
+            "`each` of attribute `count`"
         );
     }
 

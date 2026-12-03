@@ -291,10 +291,10 @@ pub(crate) mod tests {
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::{
-        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
+        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex, KeyedTime},
         instance_key::InstanceKey,
         observed_template::ObservedTemplateIndex,
-        rendered_observations::RenderedInstance,
+        rendered_observations::{RenderedInstance, RenderedTime},
         source_reads::SourceReads,
         template::{binding_reads::BindingReads, entity_ids::EntityIds, item_position::ItemPosition, record_bindings::RecordBindings},
     };
@@ -321,6 +321,7 @@ pub(crate) mod tests {
             [RecordTimestamp::read(json!(observed_at), TimeReading::default())],
             &[],
             Vec::new(),
+            TimeReading::default(),
         ))
     }
 
@@ -334,7 +335,13 @@ pub(crate) mod tests {
             ],
             &[ObservedTemplateIndex::new(0), ObservedTemplateIndex::new(1)],
             Vec::new(),
+            TimeReading::default(),
         ))
+    }
+
+    /// The instance `urn:ngsi-ld:Dataset:` followed by `dataset` names.
+    pub(crate) fn named(dataset: &str) -> InstanceKey {
+        InstanceKey::Instance(DatasetReference::Named(DatasetId::new(&format!("urn:ngsi-ld:Dataset:{dataset}")).unwrap()))
     }
 
     /// How a record of a mapping with one `observedAt` template, rendering `observed_at`, and one
@@ -354,8 +361,9 @@ pub(crate) mod tests {
             .map(|(declaration, dataset)| {
                 RenderedInstance::new(
                     DatasetKeyedIndex::new(declaration),
-                    DatasetKeyedDeclaration::new(0, declaration, ObservedTemplateIndex::new(0)),
-                    InstanceKey::Instance(DatasetReference::Named(DatasetId::new(&format!("urn:ngsi-ld:Dataset:{dataset}")).unwrap())),
+                    DatasetKeyedDeclaration::new(0, declaration, KeyedTime::Record(ObservedTemplateIndex::new(0))),
+                    named(dataset),
+                    RenderedTime::Record(ObservedTemplateIndex::new(0)),
                 )
             })
             .collect();
@@ -363,6 +371,7 @@ pub(crate) mod tests {
             [RecordTimestamp::read(json!(observed_at), TimeReading::default())],
             &[],
             instances,
+            TimeReading::default(),
         ))
     }
 
@@ -691,8 +700,8 @@ pub(crate) mod tests {
                         vec![KeptRecord::unbound(json!({ "record": 2 }).into())],
                         Vec::new(),
                         vec![
-                            InstanceChoice::new(keyed, RecordChoice::Observed(0)),
-                            InstanceChoice::new(keyed, RecordChoice::Newest),
+                            InstanceChoice::new(keyed, named("a"), RecordChoice::Observed(0)),
+                            InstanceChoice::new(keyed, named("b"), RecordChoice::Newest),
                         ],
                     )),
                     "{id}"
@@ -742,10 +751,10 @@ pub(crate) mod tests {
                         vec![KeptRecord::unbound(json!({ "record": 1 }).into())],
                         Vec::new(),
                         vec![
-                            InstanceChoice::new(second, RecordChoice::Observed(0)),
-                            InstanceChoice::new(first, RecordChoice::Observed(0)),
-                            InstanceChoice::new(first, RecordChoice::Newest),
-                            InstanceChoice::new(second, RecordChoice::Newest),
+                            InstanceChoice::new(second, named("a"), RecordChoice::Observed(0)),
+                            InstanceChoice::new(first, named("b"), RecordChoice::Observed(0)),
+                            InstanceChoice::new(first, named("c"), RecordChoice::Newest),
+                            InstanceChoice::new(second, named("c"), RecordChoice::Newest),
                         ],
                     )),
                     "{id}"

@@ -1,5 +1,5 @@
 use crate::{
-    dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
+    dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex, KeyedTime},
     document::{
         attribute_declaration::AttributeDeclaration,
         attribute_instances::AttributeInstances,
@@ -11,7 +11,7 @@ use crate::{
     },
     error::{MappingError, Result},
     observation_slot::{AttributeSlots, SlotIndex},
-    observed_template::{ObservedTemplate, ObservedTemplateIndex},
+    observed_template::{ItemTemplateIndex, ObservedTemplate, ObservedTemplateIndex},
     rendered_observations::RenderedTimes,
     template::{TemplateSource, resolver::TemplateResolver, runner::TemplateRunner, template_input::TemplateInput, template_namespaces::TemplateNamespaces},
     template_location::TemplateLocation,
@@ -34,13 +34,19 @@ use serde_json::Value as JsonValue;
 /// A mapping with one distinct template has no slots: every slot would rank by the same instant,
 /// with the same tie-break, as the record observed last, so that one record is all a store keeps.
 ///
-/// Clause 4.5.5 identifies an instance by its `datasetId`, so a declaration keyed by the `datasetId`
-/// each record renders (see [`AttributeDeclaration::is_keyed_by_dataset_id`]) takes no slot: every
-/// instance its records name is ranked on its own, by the declaration's `observedAt`.
+/// Clause 4.5.5 identifies an instance by its `datasetId`, so a declaration ranked by the `datasetId`
+/// each record renders (see [`AttributeDeclaration::is_ranked_by_dataset_id`]) takes no slot: every
+/// instance its records name is ranked on its own, by the declaration's `observedAt`. Every template
+/// of a declaration with `each` reads the item of that `each`, which no record holds alone, so its
+/// own `observedAt` is rendered for each item, and an `observedAt` of its sub-attributes ranks nothing.
 #[derive(Debug, Clone, Default)]
 pub struct ObservationPlan {
-    /// Every distinct template, in the order the mapping first declares it.
+    /// Every distinct template rendered once for each record, in the order the mapping first
+    /// declares it.
     templates: Vec<ObservedTemplate>,
+    /// The `observedAt` of every declaration with `each` that is ranked by the `datasetId` each item
+    /// renders, rendered for each item, in the order the mapping first declares it.
+    item_templates: Vec<ObservedTemplate>,
     /// The template each slot ranks by, slot by slot. Empty unless the mapping declares more than one
     /// distinct template.
     slots: Vec<ObservedTemplateIndex>,
@@ -58,9 +64,9 @@ enum DeclarationRanking {
     Unobserved,
     /// The declaration is ranked in the slot of this template.
     Observed(ObservedTemplateIndex),
-    /// The instances the declaration gives are keyed by the `datasetId` each record renders, and each
-    /// ranked by this template.
-    KeyedByDataset(ObservedTemplateIndex),
+    /// The instances the declaration gives are keyed by the `datasetId` each record, or each item,
+    /// renders, and each ranked by this template.
+    KeyedByDataset(KeyedTime),
 }
 
 impl DeclarationRanking {
@@ -73,7 +79,7 @@ impl DeclarationRanking {
     }
 
     /// The template the instances of a declaration keyed by `datasetId` rank by.
-    const fn keyed_template(self) -> Option<ObservedTemplateIndex> {
+    const fn keyed_template(self) -> Option<KeyedTime> {
         match self {
             DeclarationRanking::KeyedByDataset(template) => Some(template),
             DeclarationRanking::Unobserved | DeclarationRanking::Observed(_) => None,
@@ -99,27 +105,34 @@ impl AttributeTemplates {
 }
 
 /// The distinct templates met while walking a mapping, with the attribute each declaration reading
-/// one qualifies.
+/// one qualifies: those rendered for each record, and those rendered for each item of an `each`.
 #[derive(Default)]
 struct TemplateTable {
     entries: Vec<(TemplateSource, Vec<NameBuf>)>,
+    items: Vec<(TemplateSource, Vec<NameBuf>)>,
+}
+
+/// Notes in `entries` that an `observedAt` qualifying the top-level attribute `attribute` reads
+/// `source`, and returns the template's position among them.
+fn note_entry(entries: &mut Vec<(TemplateSource, Vec<NameBuf>)>, attribute: &NameBuf, source: TemplateSource) -> usize {
+    let index = if let Some(index) = entries.iter().position(|(known, _)| *known == source) {
+        index
+    } else {
+        entries.push((source, Vec::new()));
+        entries.len() - 1
+    };
+    if let Some((_, attributes)) = entries.get_mut(index) {
+        // The table owns the name past the walk that borrows the mapping's attributes.
+        attributes.push(attribute.clone());
+    }
+    index
 }
 
 impl TemplateTable {
     /// Notes that an `observedAt` qualifying the top-level attribute `attribute` reads `source`, and
     /// returns the template's index.
     fn note_source(&mut self, attribute: &NameBuf, source: TemplateSource) -> ObservedTemplateIndex {
-        let index = if let Some(index) = self.entries.iter().position(|(known, _)| *known == source) {
-            index
-        } else {
-            self.entries.push((source, Vec::new()));
-            self.entries.len() - 1
-        };
-        if let Some((_, attributes)) = self.entries.get_mut(index) {
-            // The table owns the name past the walk that borrows the mapping's attributes.
-            attributes.push(attribute.clone());
-        }
-        ObservedTemplateIndex::new(index)
+        ObservedTemplateIndex::new(note_entry(&mut self.entries, attribute, source))
     }
 
     /// Notes the `observedAt` the qualifier `observed_at`, qualifying the top-level attribute
@@ -154,12 +167,23 @@ impl TemplateTable {
 
     /// Notes every `observedAt` the declaration `declaration` of the top-level attribute `name`
     /// declares, and returns how it is ranked.
+    ///
+    /// Every template of a declaration with `each` reads the item of that `each`, so its own
+    /// `observedAt` is noted among the templates rendered for each item, and those of its
+    /// sub-attributes, which no record renders alone, are not noted at all.
     fn note_declaration(&mut self, name: &NameBuf, declaration: &AttributeDeclaration<Written>) -> DeclarationRanking {
-        let own = self.note_qualifier(name, declaration.qualifiers().observed_at().as_ref());
+        let observed_at = declaration.qualifiers().observed_at().as_ref();
+        if declaration.each().is_some() {
+            return match observed_at.and_then(|observed_at| observed_template(observed_at.value())) {
+                Some(source) => DeclarationRanking::KeyedByDataset(KeyedTime::Item(ItemTemplateIndex::new(note_entry(&mut self.items, name, source)))),
+                None => DeclarationRanking::Unobserved,
+            };
+        }
+        let own = self.note_qualifier(name, observed_at);
         self.note_sub_attributes(name, declaration);
         match own {
             None => DeclarationRanking::Unobserved,
-            Some(template) if declaration.is_keyed_by_dataset_id() => DeclarationRanking::KeyedByDataset(template),
+            Some(template) if declaration.is_ranked_by_dataset_id() => DeclarationRanking::KeyedByDataset(KeyedTime::Record(template)),
             Some(template) => DeclarationRanking::Observed(template),
         }
     }
@@ -218,34 +242,37 @@ impl ObservationPlan {
         location: &TemplateLocation,
         runner: &mut TemplateRunner,
     ) -> Result<ObservationPlan> {
-        let templates = table
-            .entries
-            .into_iter()
-            .map(|(source, attributes)| {
-                let compiled = runner
-                    .compile(&source, location, namespaces)
-                    .map_err(|error| MappingError::UncompilableTemplate {
-                        location: Box::new(location.clone()),
-                        source: error,
-                    })?;
-                Ok(ObservedTemplate::new(source, compiled, attributes))
-            })
-            .collect::<Result<Vec<ObservedTemplate>>>()?;
+        let mut compile = |entries: Vec<(TemplateSource, Vec<NameBuf>)>| {
+            entries
+                .into_iter()
+                .map(|(source, attributes)| {
+                    let compiled = runner
+                        .compile(&source, location, namespaces)
+                        .map_err(|error| MappingError::UncompilableTemplate {
+                            location: Box::new(location.clone()),
+                            source: error,
+                        })?;
+                    Ok(ObservedTemplate::new(source, compiled, attributes))
+                })
+                .collect::<Result<Vec<ObservedTemplate>>>()
+        };
+        let templates = compile(table.entries)?;
+        let item_templates = compile(table.items)?;
         let keyed = per_attribute
             .iter()
             .enumerate()
             .flat_map(|(attribute, templates)| {
-                templates.declarations().enumerate().filter_map(move |(declaration, ranking)| {
-                    ranking
-                        .keyed_template()
-                        .map(|template| DatasetKeyedDeclaration::new(attribute, declaration, template))
-                })
+                templates
+                    .declarations()
+                    .enumerate()
+                    .filter_map(move |(declaration, ranking)| ranking.keyed_template().map(|time| DatasetKeyedDeclaration::new(attribute, declaration, time)))
             })
             .collect();
 
         if templates.len() < 2 {
             return Ok(ObservationPlan {
                 templates,
+                item_templates,
                 slots: Vec::new(),
                 by_attribute: Vec::new(),
                 keyed,
@@ -266,23 +293,31 @@ impl ObservationPlan {
             .collect();
         Ok(ObservationPlan {
             templates,
+            item_templates,
             slots,
             by_attribute,
             keyed,
         })
     }
 
-    /// Whether the mapping declares an `observedAt` anywhere, so its records are ranked rather than
-    /// merged.
+    /// Whether the mapping declares an `observedAt` that ranks its records, so they are ranked
+    /// rather than merged.
     #[must_use]
     pub const fn is_temporal(&self) -> bool {
-        !self.templates.is_empty()
+        !self.templates.is_empty() || !self.item_templates.is_empty()
     }
 
-    /// Every distinct template, in the order the mapping first declares it.
+    /// Every distinct template rendered once for each record, in the order the mapping first
+    /// declares it.
     #[must_use]
     pub fn templates(&self) -> &[ObservedTemplate] {
         &self.templates
+    }
+
+    /// The `observedAt` at `index` among those rendered for each item of an `each`.
+    #[must_use]
+    pub fn item_template(&self, index: ItemTemplateIndex) -> Option<&ObservedTemplate> {
+        self.item_templates.get(index.get())
     }
 
     /// The template at `index`.

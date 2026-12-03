@@ -1,24 +1,28 @@
 use crate::{
-    attribute::{instance_selection::InstanceSelection, resolution_context::ResolutionContext, resolution_error::Result, resolver::resolve},
+    attribute::{
+        instance_selection::InstanceSelection,
+        resolution_context::ResolutionContext,
+        resolution_error::Result,
+        resolver::{ResolvedEntry, resolve, resolve_entries},
+    },
     dropped_attributes::DroppedAttributes,
 };
 use cassiopeia_ir::{
     assembled_entity::AssembledFragment,
-    attribute_content::AttributeContent,
     attribute_metadata::AttributeMetadata,
     entity_relationships::EntityRelationships,
     entity_site::EntitySite,
     instance_index::InstanceIndex,
     metadata::{EntityMetadata, MetadataStorage},
-    observed_records::RecordChoice,
+    observed_records::{KeptInstance, RecordChoice},
     resolved_attribute::ResolvedAttribute,
     resolved_instance::ResolvedInstance,
 };
 use cassiopeia_mapping::{
-    document::{attribute_instances::AttributeInstances, template_form::Compiled},
+    document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Compiled},
     template::resolver::TemplateResolver,
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use smallvec::SmallVec;
 use std::{iter, mem};
 
@@ -33,6 +37,8 @@ use std::{iter, mem};
 pub(crate) struct ObservedFragment<'a> {
     /// The fragment, carrying its newest record and the records its slots kept besides.
     pub(crate) fragment: &'a AssembledFragment,
+    /// The entity the fragment contributes to.
+    pub(crate) entity: &'a NgsiLdUri,
     /// The compiled-template resolver shared across the extraction stage.
     pub(crate) resolver: &'a TemplateResolver,
     /// Relationship objects already minted for the entity.
@@ -41,14 +47,14 @@ pub(crate) struct ObservedFragment<'a> {
     pub(crate) dropped: &'a DroppedAttributes,
 }
 
-/// One instance a top-level attribute is written with: the declaration it resolves through, and the
-/// record it resolves against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The instances of one declaration a top-level attribute is written with: the declaration they
+/// resolve through, which of the instances it gives they are, and the record they resolve against.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct InstanceSource {
     /// The position of the declaration among the attribute's declarations.
     declaration: usize,
-    /// The record the instance was kept from.
-    choice: RecordChoice,
+    /// The instances, and the record they were kept from.
+    kept: KeptInstance,
 }
 
 impl ObservedFragment<'_> {
@@ -57,8 +63,10 @@ impl ObservedFragment<'_> {
     ///
     /// Each declaration gives one instance, resolved against the record its slot kept, and a
     /// declaration keyed by `datasetId` one instance per `datasetId` its records named, each resolved
-    /// against the record kept for it. An attribute whose declarations each give one instance from
-    /// one record resolves against that record as it would against a record kept whole.
+    /// against the record kept for it. An attribute whose declarations each give their instances
+    /// from one record resolves against that record as it would against a record kept whole, unless
+    /// a declaration with `each` names its instances by `datasetId`: those are written in the order
+    /// their `datasetId`s first appear in the source, not in the order of one record's items.
     pub(crate) fn resolve(
         &self,
         index: usize,
@@ -67,12 +75,32 @@ impl ObservedFragment<'_> {
         metadata: &mut EntityMetadata,
     ) -> Result<Option<ResolvedAttribute>> {
         let sources = self.instance_sources(index, config);
-        match sources.split_first() {
-            Some((first, rest)) if sources.len() == config.declarations().len() && rest.iter().all(|source| source.choice == first.choice) => {
-                self.resolve_on(first.choice, InstanceSelection::All, name, config, metadata)
+        let Some((first, rest)) = sources.split_first() else {
+            return Ok(None);
+        };
+        let one_record = rest.iter().all(|source| source.kept.choice() == first.kept.choice());
+        let in_item_order = sources.iter().all(|source| {
+            source.kept.key().is_none()
+                || config
+                    .declarations()
+                    .get(source.declaration)
+                    .is_none_or(|declaration| declaration.each().is_none())
+        });
+        if one_record && in_item_order {
+            return self.resolve_on(first.kept.choice(), InstanceSelection::All, name, config, metadata);
+        }
+        match config {
+            AttributeInstances::Multiple(declarations)
+                if !config.is_keyed_by_dataset_id()
+                    && matches!(
+                        declarations.first(),
+                        AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_)
+                    ) =>
+            {
+                self.resolve_relationship_groups(&sources, name, config, metadata)?;
+                Ok(None)
             }
-            Some(_) => self.resolve_instance_groups(&sources, name, config, metadata),
-            None => Ok(None),
+            AttributeInstances::Single(_) | AttributeInstances::Multiple(_) => self.resolve_instance_groups(&sources, name, config, metadata),
         }
     }
 
@@ -85,9 +113,30 @@ impl ObservedFragment<'_> {
                 self.fragment
                     .declaration_choices(index, declaration)
                     .into_iter()
-                    .map(move |choice| InstanceSource { declaration, choice })
+                    .map(move |kept| InstanceSource { declaration, kept })
             })
             .collect()
+    }
+
+    /// The context resolving the attribute against the record `choice` names, rendering the
+    /// instances `instances` selects, recording a top-level attribute's metadata in `metadata`.
+    fn context_on<'c>(
+        &'c self,
+        choice: RecordChoice,
+        site: Option<&'c EntitySite>,
+        instances: InstanceSelection<'c>,
+        metadata: Option<&'c mut EntityMetadata>,
+    ) -> ResolutionContext<'c> {
+        ResolutionContext::new(
+            self.fragment.input(choice),
+            self.resolver,
+            self.relationships,
+            self.dropped,
+            self.entity,
+            site,
+            metadata,
+        )
+        .selecting(instances)
     }
 
     /// Resolves the attribute against the record `choice` names, rendering the instances `instances`
@@ -100,16 +149,25 @@ impl ObservedFragment<'_> {
         config: &AttributeInstances<Compiled>,
         metadata: &mut EntityMetadata,
     ) -> Result<Option<ResolvedAttribute>> {
-        let input = self.fragment.input(choice);
         let site = EntitySite::of(self.fragment.template(), self.fragment.bindings_of(choice));
-        let mut context = ResolutionContext::new(input, self.resolver, self.relationships, self.dropped, site.as_ref(), Some(metadata)).selecting(instances);
-        resolve(&mut context, name, config)
+        resolve(&mut self.context_on(choice, site.as_ref(), instances, Some(metadata)), name, config)
+    }
+
+    /// The records the instances of `sources` were kept from, each once, in the order they are first
+    /// named.
+    fn groups(sources: &[InstanceSource]) -> SmallVec<[RecordChoice; 4]> {
+        let mut groups: SmallVec<[RecordChoice; 4]> = SmallVec::new();
+        for source in sources {
+            if !groups.contains(&source.kept.choice()) {
+                groups.push(source.kept.choice());
+            }
+        }
+        groups
     }
 
     /// Resolves an attribute whose instances were kept from several records: each record renders the
-    /// declarations of the instances kept from it, contents and per-item metadata alike, and each
-    /// instance takes its place among `sources`. A record names one instance of each declaration, so
-    /// no declaration is rendered twice against one record.
+    /// instances kept from it, contents and metadata alike, and each takes its place among
+    /// `sources`, which several instances an item of an `each` gives can share.
     fn resolve_instance_groups(
         &self,
         sources: &[InstanceSource],
@@ -117,98 +175,76 @@ impl ObservedFragment<'_> {
         config: &AttributeInstances<Compiled>,
         metadata: &mut EntityMetadata,
     ) -> Result<Option<ResolvedAttribute>> {
-        let mut contents: Vec<Option<AttributeContent>> = iter::repeat_with(|| None).take(sources.len()).collect();
-        let mut per_item: Vec<AttributeMetadata> = iter::repeat_with(AttributeMetadata::default).take(sources.len()).collect();
-        let mut recorded = false;
-        let mut groups: SmallVec<[RecordChoice; 4]> = SmallVec::new();
-        for source in sources {
-            if !groups.contains(&source.choice) {
-                groups.push(source.choice);
+        let mut placed: Vec<SmallVec<[ResolvedEntry; 1]>> = iter::repeat_with(SmallVec::new).take(sources.len()).collect();
+        for group in Self::groups(sources) {
+            let kept: SmallVec<[(usize, &KeptInstance); 4]> = sources
+                .iter()
+                .filter(|source| source.kept.choice() == group)
+                .map(|source| (source.declaration, &source.kept))
+                .collect();
+            let site = EntitySite::of(self.fragment.template(), self.fragment.bindings_of(group));
+            for entry in resolve_entries(&self.context_on(group, site.as_ref(), InstanceSelection::Only(&kept), None), name, config)? {
+                let place = sources.iter().position(|source| {
+                    source.kept.choice() == group
+                        && source.declaration == entry.declaration
+                        && entry.key.as_ref().is_none_or(|key| source.kept.admits(key.dataset()))
+                });
+                if let Some(slot) = place.and_then(|place| placed.get_mut(place)) {
+                    slot.push(entry);
+                }
             }
         }
-        for group in groups {
-            let members: SmallVec<[usize; 4]> = sources
+        let (instances, per_item): (Vec<ResolvedInstance>, Vec<AttributeMetadata>) = placed
+            .into_iter()
+            .flatten()
+            .map(|entry| (ResolvedInstance::new(InstanceIndex::from(entry.declaration), entry.content), entry.metadata))
+            .unzip();
+        if !per_item.is_empty() {
+            // The map owns its key, which is only borrowed from the mapping's declaration.
+            metadata.insert(name.clone(), MetadataStorage::per_item(per_item));
+        }
+        Ok(instances
+            .iter()
+            .any(|instance| instance.content().is_some())
+            .then_some(ResolvedAttribute::Instances(instances)))
+    }
+
+    /// Records the metadata of a relationship declaring instances, none keyed by `datasetId`, whose
+    /// instances were kept from several records: each record renders the metadata of the instances
+    /// kept from it, each at its declaration's place. Its objects travel on the entity, so it holds
+    /// no value.
+    fn resolve_relationship_groups(
+        &self,
+        sources: &[InstanceSource],
+        name: &NameBuf,
+        config: &AttributeInstances<Compiled>,
+        metadata: &mut EntityMetadata,
+    ) -> Result<()> {
+        let mut per_item: Vec<AttributeMetadata> = iter::repeat_with(AttributeMetadata::default).take(sources.len()).collect();
+        let mut recorded = false;
+        for group in Self::groups(sources) {
+            let kept: SmallVec<[(usize, &KeptInstance); 4]> = sources
                 .iter()
-                .enumerate()
-                .filter(|(_, source)| source.choice == group)
-                .map(|(member, _)| member)
+                .filter(|source| source.kept.choice() == group)
+                .map(|source| (source.declaration, &source.kept))
                 .collect();
-            let selected: SmallVec<[usize; 4]> = members
-                .iter()
-                .filter_map(|member| sources.get(*member))
-                .map(|source| source.declaration)
-                .collect();
-            let member_of = |declaration: usize| {
-                members
-                    .iter()
-                    .copied()
-                    .find(|member| sources.get(*member).is_some_and(|source| source.declaration == declaration))
-            };
-            let selection = match config {
-                AttributeInstances::Single(_) => InstanceSelection::All,
-                AttributeInstances::Multiple(_) => InstanceSelection::Only(&selected),
-            };
             let mut group_metadata = EntityMetadata::default();
-            match self.resolve_on(group, selection, name, config, &mut group_metadata)? {
-                Some(ResolvedAttribute::Instances(resolved)) => {
-                    for instance in resolved {
-                        let (declaration, content) = instance.into_parts();
-                        if let Some(slot) = member_of(usize::from(declaration)).and_then(|member| contents.get_mut(member)) {
-                            *slot = content;
-                        }
-                    }
+            self.resolve_on(group, InstanceSelection::Only(&kept), name, config, &mut group_metadata)?;
+            let Some(MetadataStorage::PerItem(mut items)) = group_metadata.swap_remove(name) else {
+                continue;
+            };
+            recorded = true;
+            for (member, source) in sources.iter().enumerate().filter(|(_, source)| source.kept.choice() == group) {
+                if let (Some(item), Some(slot)) = (items.get_mut(source.declaration), per_item.get_mut(member)) {
+                    *slot = mem::take(item);
                 }
-                // A declaration without instances, keyed by `datasetId`, gives one instance per record,
-                // a relationship's holding the objects the record gave it.
-                Some(ResolvedAttribute::Single(content)) => {
-                    if let Some(slot) = members.first().and_then(|member| contents.get_mut(*member)) {
-                        *slot = Some(content);
-                    }
-                }
-                // The objects of a relationship none of whose declarations is keyed by `datasetId` travel
-                // on the entity, so it resolves to its metadata alone.
-                None => {}
-            }
-            match group_metadata.swap_remove(name) {
-                Some(MetadataStorage::PerItem(mut items)) => {
-                    recorded = true;
-                    for (member, declaration) in members.iter().zip(&selected) {
-                        if let (Some(item), Some(slot)) = (items.get_mut(*declaration), per_item.get_mut(*member)) {
-                            *slot = mem::take(item);
-                        }
-                    }
-                }
-                Some(MetadataStorage::Shared(shared)) => {
-                    recorded = true;
-                    if let Some((last, others)) = members.split_last() {
-                        for member in others {
-                            if let Some(slot) = per_item.get_mut(*member) {
-                                // Shared metadata answers for each instance of the group, so each but
-                                // the last takes its own copy.
-                                slot.clone_from(&shared);
-                            }
-                        }
-                        if let Some(slot) = per_item.get_mut(*last) {
-                            *slot = shared;
-                        }
-                    }
-                }
-                None => {}
             }
         }
         if recorded {
             // The map owns its key, which is only borrowed from the mapping's declaration.
             metadata.insert(name.clone(), MetadataStorage::per_item(per_item));
         }
-        let instances: Vec<ResolvedInstance> = sources
-            .iter()
-            .zip(contents)
-            .map(|(source, content)| ResolvedInstance::new(InstanceIndex::from(source.declaration), content))
-            .collect();
-        Ok(instances
-            .iter()
-            .any(|instance| instance.content().is_some())
-            .then_some(ResolvedAttribute::Instances(instances)))
+        Ok(())
     }
 }
 
@@ -230,14 +266,23 @@ mod tests {
     use cassiopeia_mapping::{
         compiled::compiled_mapping::CompiledMapping,
         dataset_keyed_declaration::DatasetKeyedIndex,
+        instance_key::InstanceKey,
         template::{input_reading::InputReading, record_bindings::RecordBindings, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_mapping_v5::read;
-    use cassiopeia_ngsi_ld::{entity::name::NameBuf, value::types::Value};
+    use cassiopeia_ngsi_ld::{
+        entity::{dataset_reference::DatasetReference, name::NameBuf},
+        value::types::Value,
+    };
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
     use std::{path::Path, sync::Arc};
+
+    /// The instance the dataset of the forecast model `name` names.
+    fn model(name: &str) -> InstanceKey {
+        InstanceKey::Instance(DatasetReference::read(&format!("urn:ngsi-ld:Dataset:{name}")).unwrap())
+    }
 
     /// Two attributes, each observed at a time of its own.
     const READING_AND_STATUS: &str = r#"{
@@ -437,8 +482,8 @@ mod tests {
             vec![KeptRecord::unbound(earlier.into())],
             Vec::new(),
             vec![
-                InstanceChoice::new(keyed, RecordChoice::Observed(0)),
-                InstanceChoice::new(keyed, RecordChoice::Newest),
+                InstanceChoice::new(keyed, model("ecmwf"), RecordChoice::Observed(0)),
+                InstanceChoice::new(keyed, model("gfs"), RecordChoice::Newest),
             ],
         );
         let mut runner = TemplateRunner::new();
@@ -486,7 +531,7 @@ mod tests {
         let observed = ObservedRecords::new(
             vec![KeptRecord::unbound(json!({"station": "S1"}).into())],
             Vec::new(),
-            vec![InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest)],
+            vec![InstanceChoice::new(DatasetKeyedIndex::new(0), model("gfs"), RecordChoice::Newest)],
         );
         let mut runner = TemplateRunner::new();
         let (mapping, _) = read::compile(NAMED_MODELS, Path::new("test.json5"), &mut runner).unwrap();
@@ -530,8 +575,8 @@ mod tests {
             vec![KeptRecord::unbound(earlier.into())],
             Vec::new(),
             vec![
-                InstanceChoice::new(keyed, RecordChoice::Observed(0)),
-                InstanceChoice::new(keyed, RecordChoice::Newest),
+                InstanceChoice::new(keyed, model("ecmwf"), RecordChoice::Observed(0)),
+                InstanceChoice::new(keyed, model("gfs"), RecordChoice::Newest),
             ],
         );
         let mut nested = NestedRelationships::default();
@@ -616,8 +661,8 @@ mod tests {
                 .into_iter()
                 .flat_map(|keyed| {
                     [
-                        InstanceChoice::new(keyed, RecordChoice::Observed(0)),
-                        InstanceChoice::new(keyed, RecordChoice::Newest),
+                        InstanceChoice::new(keyed, model("ecmwf"), RecordChoice::Observed(0)),
+                        InstanceChoice::new(keyed, model("gfs"), RecordChoice::Newest),
                     ]
                 })
                 .collect(),
@@ -716,7 +761,7 @@ mod tests {
         let observed = ObservedRecords::new(
             vec![KeptRecord::unbound(json!({"station": "S1"}).into())],
             Vec::new(),
-            vec![InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest)],
+            vec![InstanceChoice::new(DatasetKeyedIndex::new(0), model("gfs"), RecordChoice::Newest)],
         );
         let relationships = dataset_objects(&[("measuredBy{urn:ngsi-ld:Dataset:gfs}", "urn:ngsi-ld:Device:G")]);
         let mut runner = TemplateRunner::new();

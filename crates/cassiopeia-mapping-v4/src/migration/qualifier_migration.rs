@@ -118,7 +118,7 @@ impl EntityMigration<'_> {
         let qualifier = match dataset_id {
             DatasetIdDeclaration::V4(qualifier) => qualifier,
             // The migrated document owns its declarations, apart from the lowered one.
-            DatasetIdDeclaration::Uri(_) | DatasetIdDeclaration::DefaultInstance => return Some(dataset_id.clone()),
+            DatasetIdDeclaration::Uri(_) | DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::Each { .. } => return Some(dataset_id.clone()),
         };
         if qualifier.reading() != PropertyConversion::One(ValueReading::Text) {
             self.log.changed(path, READING_CAUSE.to_owned());

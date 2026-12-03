@@ -61,6 +61,11 @@ pub enum ExtractorCode {
     /// the default instance (ETSI GS CIM 009 v1.9.1 clause 4.5.5), so every instance after the first
     /// was dropped.
     DatasetIdDuplicate,
+    /// The `datasetId` an item of an attribute declaration's `each` rendered held a comma. The
+    /// `datasetId` query parameter of the NGSI-LD API is a comma-separated list of URIs (ETSI GS CIM
+    /// 009 v1.9.1 clauses 6.4.3.2, 6.5.3.1 and 6.18.3.2), so no consumer could select the instance,
+    /// and the item's instance was dropped.
+    DatasetIdHasComma,
 }
 
 #[cfg(test)]
@@ -87,5 +92,6 @@ mod tests {
         assert_eq!(ExtractorCode::VocabUnreadable.to_string(), "vocab-unreadable");
         assert_eq!(ExtractorCode::UriValueNotText.to_string(), "uri-value-not-text");
         assert_eq!(ExtractorCode::DatasetIdDuplicate.to_string(), "dataset-id-duplicate");
+        assert_eq!(ExtractorCode::DatasetIdHasComma.to_string(), "dataset-id-has-comma");
     }
 }

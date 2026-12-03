@@ -2,7 +2,7 @@
 //! the document around it exists.
 
 use crate::{
-    reader::EntityItems,
+    reader::ItemScope,
     template_text::{TemplateRole, classified, template_names},
 };
 use cassiopeia_mapping::{
@@ -18,7 +18,7 @@ use cassiopeia_mapping::{
 /// which no item is given for, `ids`, which no identifier is known for yet, or text that can never
 /// render a URI.
 pub fn read_entity_id(text: &str) -> Result<UriTemplate, RefusalReason> {
-    template_names(text, TemplateRole::Id, EntityItems::None, &[])?;
+    template_names(text, TemplateRole::Id, ItemScope::Unbound, &[])?;
     classified(&TemplateSource::new(text))
 }
 

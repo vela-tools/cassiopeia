@@ -171,7 +171,7 @@ mod tests {
     fn v4_qualifier(dataset_id: &DatasetIdDeclaration<Written>) -> Option<&QualifierDeclaration<Written>> {
         match dataset_id {
             DatasetIdDeclaration::V4(qualifier) => Some(qualifier),
-            DatasetIdDeclaration::Uri(_) | DatasetIdDeclaration::DefaultInstance => None,
+            DatasetIdDeclaration::Uri(_) | DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::Each { .. } => None,
         }
     }
 

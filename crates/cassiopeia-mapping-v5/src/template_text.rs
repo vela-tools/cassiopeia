@@ -1,4 +1,4 @@
-use crate::reader::{EntityItems, Reader};
+use crate::reader::{ItemScope, Reader};
 use cassiopeia_mapping::{
     document::entity_label::EntityLabel,
     error::MappingError,
@@ -16,7 +16,8 @@ use cassiopeia_mapping::{
 /// `request`.
 const RESERVED: [&str; 2] = ["let", "request"];
 
-/// The namespace holding the item an entity, or an `objectList` element, is produced for.
+/// The namespace holding the item an entity, an attribute instance, or an `objectList` element, is
+/// produced for.
 const ITEM: &str = "item";
 
 /// Where a template sits, which decides what it may read of `ids` and `item`.
@@ -28,8 +29,12 @@ pub(crate) enum TemplateRole {
     /// An entity's `each`, which gives the items and is resolved before every `id`, so it reads
     /// neither `ids` nor `item`.
     Each,
-    /// Any other template of an entity: it reads `ids`, and `item` when its entity template
-    /// declares `each`.
+    /// An attribute declaration's `each`, which gives the declaration's items, so it reads no item
+    /// of its own; it reads `item` as the item of the entity, or of a declaration holding it, when
+    /// one declares `each`, and `ids` as every other template of the entity does.
+    AttributeEach,
+    /// Any other template of an entity: it reads `ids`, and `item` when its entity template, or a
+    /// declaration holding it, declares `each`.
     Member,
     /// The `object` of an `objectList` element with `each`, rendered once per item of that list,
     /// which it reads as `item`.
@@ -57,23 +62,25 @@ pub(crate) fn uri_template(reader: &Reader<'_>, path: &DeclarationPath, text: St
     classified(&source).map_err(|reason| reader.refuse(path, reason))
 }
 
-/// Checks the names the template `text` in `role` reads, for an entity template that declares
-/// `each` or not, as `items` says, in a document whose entity templates are declared under
-/// `labels`.
+/// Checks the names the template `text` in `role` reads, rendered for an item or not, as `items`
+/// says, in a document whose entity templates are declared under `labels`.
 ///
 /// # Errors
 /// Returns the reason the first read is refused: a reserved name, `item` where no item is given,
 /// `ids` where no identifier is known yet, or a label none of `labels` is.
-pub(crate) fn template_names(text: &str, role: TemplateRole, items: EntityItems, labels: &[EntityLabel]) -> Result<(), RefusalReason> {
+pub(crate) fn template_names(text: &str, role: TemplateRole, items: ItemScope, labels: &[EntityLabel]) -> Result<(), RefusalReason> {
     for name in top_level_names(text) {
         if let Some(reserved) = RESERVED.iter().find(|reserved| **reserved == name) {
             return Err(RefusalReason::ReservedTemplateName { name: reserved });
         }
         if name == ITEM {
             match (role, items) {
-                (TemplateRole::Each, EntityItems::None | EntityItems::PerItem) => return Err(RefusalReason::ItemInEach),
-                (TemplateRole::Id | TemplateRole::Member, EntityItems::None) => return Err(RefusalReason::ItemOutsideEach),
-                (TemplateRole::Id | TemplateRole::Member, EntityItems::PerItem) | (TemplateRole::EachObject, EntityItems::None | EntityItems::PerItem) => {}
+                (TemplateRole::Each, ItemScope::Unbound | ItemScope::Bound) | (TemplateRole::AttributeEach, ItemScope::Unbound) => {
+                    return Err(RefusalReason::ItemInEach);
+                }
+                (TemplateRole::Id | TemplateRole::Member, ItemScope::Unbound) => return Err(RefusalReason::ItemOutsideEach),
+                (TemplateRole::Id | TemplateRole::Member | TemplateRole::AttributeEach, ItemScope::Bound)
+                | (TemplateRole::EachObject, ItemScope::Unbound | ItemScope::Bound) => {}
             }
         }
     }
@@ -85,10 +92,12 @@ pub(crate) fn template_names(text: &str, role: TemplateRole, items: EntityItems,
                 });
             }
             (TemplateRole::Id | TemplateRole::Each, NamespaceRead::Whole) => return Err(RefusalReason::IdsBeforeIdentifiers { label: None }),
-            (TemplateRole::Member | TemplateRole::EachObject, NamespaceRead::Member(label)) if !labels.iter().any(|declared| declared.as_str() == label) => {
+            (TemplateRole::Member | TemplateRole::EachObject | TemplateRole::AttributeEach, NamespaceRead::Member(label))
+                if !labels.iter().any(|declared| declared.as_str() == label) =>
+            {
                 return Err(RefusalReason::UnknownLabel { label: Box::from(label) });
             }
-            (TemplateRole::Member | TemplateRole::EachObject, NamespaceRead::Member(_) | NamespaceRead::Whole) => {}
+            (TemplateRole::Member | TemplateRole::EachObject | TemplateRole::AttributeEach, NamespaceRead::Member(_) | NamespaceRead::Whole) => {}
         }
     }
     Ok(())

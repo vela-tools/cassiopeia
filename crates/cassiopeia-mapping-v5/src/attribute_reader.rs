@@ -1,13 +1,15 @@
 use crate::{
     instance_rules::check_instances,
     key_class::{Directive, KeyClass, classify, value_member},
-    reader::Reader,
+    reader::{ItemScope, Reader},
+    template_text::{TemplateRole, template},
     typed_reader::read_typed,
 };
 use cassiopeia_mapping::{
     document::{attribute_declaration::AttributeDeclaration, attribute_instances::AttributeInstances, template_form::Written},
     error::Result,
     refusal::{declaration_path::DeclarationPath, json_shape::JsonShape, refusal_reason::RefusalReason, specification_table::SpecificationTable},
+    template::TemplateSource,
 };
 use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf};
 use indexmap::IndexMap;
@@ -37,6 +39,8 @@ pub(crate) struct Partition {
     pub(crate) reading: Option<JsonValue>,
     /// The `geometry` directive.
     pub(crate) geometry: Option<JsonValue>,
+    /// The `each` directive, read.
+    pub(crate) each: Option<TemplateSource>,
     /// The sub-attributes, read.
     pub(crate) sub_attributes: IndexMap<NameBuf, AttributeInstances<Written>>,
 }
@@ -62,7 +66,8 @@ pub(crate) fn read_instances(reader: &Reader<'_>, path: &DeclarationPath, value:
 }
 
 /// Reads one declaration at `path`: its type, then every key as the member, directive or
-/// sub-attribute that type makes it.
+/// sub-attribute that type makes it. Every template of a declaration with `each` but the `each`
+/// itself, its sub-attributes' included, reads the item of that `each`.
 fn read_declaration(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValue, role: DeclarationRole) -> Result<AttributeDeclaration<Written>> {
     let object = match (value, role) {
         (JsonValue::Object(object), _) => object,
@@ -84,7 +89,30 @@ fn read_declaration(reader: &Reader<'_>, path: &DeclarationPath, value: JsonValu
         }
     };
     let partition = partition(reader, path, object)?;
-    read_typed(reader, path, partition)
+    read_typed(&item_reader(reader, partition.each.as_ref()), path, partition)
+}
+
+/// The reader of the templates of a declaration whose `each` is `each`: one that reads `item` as the
+/// item of that `each` when there is one, and `reader` otherwise.
+const fn item_reader<'a>(reader: &Reader<'a>, each: Option<&TemplateSource>) -> Reader<'a> {
+    match each {
+        Some(_) => reader.with_items(ItemScope::Bound),
+        None => *reader,
+    }
+}
+
+/// The `each` of the declaration at `path`: one template, which gives the declaration's items, so it
+/// reads `item` only as the item of the entity, or of a declaration holding this one.
+fn read_each(reader: &Reader<'_>, path: &DeclarationPath, each: JsonValue) -> Result<TemplateSource> {
+    match each {
+        JsonValue::String(text) => template(reader, &path.key("each"), text, TemplateRole::AttributeEach),
+        other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) | JsonValue::Object(_)) => Err(reader.refuse(
+            path,
+            RefusalReason::EachShape {
+                found: JsonShape::from(&other),
+            },
+        )),
+    }
 }
 
 /// Sorts the keys of the declaration at `path` by the class its type makes each.
@@ -101,6 +129,7 @@ fn partition(reader: &Reader<'_>, path: &DeclarationPath, mut object: Map<String
     let mut members = Map::new();
     let mut reading = None;
     let mut geometry = None;
+    let mut each = None;
     let mut declared_sub_attributes = Vec::new();
     for (key, value) in object {
         let key_path = path.key(&key);
@@ -113,7 +142,8 @@ fn partition(reader: &Reader<'_>, path: &DeclarationPath, mut object: Map<String
             }
             KeyClass::Directive(Directive::As) | KeyClass::UnadmittedDirective(Directive::As) => reading = Some(value),
             KeyClass::Directive(Directive::Geometry) => geometry = Some(value),
-            KeyClass::UnadmittedDirective(Directive::Geometry) => return Err(reader.refuse(&key_path, RefusalReason::AttributeDirectiveName)),
+            KeyClass::Directive(Directive::Each) => each = Some(value),
+            KeyClass::UnadmittedDirective(Directive::Geometry | Directive::Each) => return Err(reader.refuse(&key_path, RefusalReason::AttributeDirectiveName)),
             KeyClass::MemberOfAnotherType => {
                 return Err(reader.refuse(
                     &key_path,
@@ -144,9 +174,11 @@ fn partition(reader: &Reader<'_>, path: &DeclarationPath, mut object: Map<String
             },
         )
     })?;
+    let each = each.map(|each| read_each(reader, path, each)).transpose()?;
+    let sub_reader = item_reader(reader, each.as_ref());
     let sub_attributes = declared_sub_attributes
         .into_iter()
-        .map(|(name, key_path, value)| Ok((name, read_instances(reader, &key_path, value, DeclarationRole::SubAttribute)?)))
+        .map(|(name, key_path, value)| Ok((name, read_instances(&sub_reader, &key_path, value, DeclarationRole::SubAttribute)?)))
         .collect::<Result<IndexMap<NameBuf, AttributeInstances<Written>>>>()?;
     Ok(Partition {
         kind,
@@ -154,6 +186,7 @@ fn partition(reader: &Reader<'_>, path: &DeclarationPath, mut object: Map<String
         members,
         reading,
         geometry,
+        each,
         sub_attributes,
     })
 }
