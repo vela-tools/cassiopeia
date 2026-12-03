@@ -4,6 +4,7 @@ use crate::{
         TemplateSource,
         compile_diagnosis::diagnose,
         compile_error::TemplateCompileError,
+        guard_reads::with_optional_guard_reads,
         registered_template::RegisteredTemplate,
         runner::TemplateRunner,
         template_name::TemplateName,
@@ -84,7 +85,8 @@ impl TemplateRunner {
     }
 
     /// Registers a URI template the engine renders whole, under a name that turns the encoding rule
-    /// on as its escape.
+    /// on as its escape, every read beneath a name in its conditions made optional (see
+    /// [`with_optional_guard_reads`]).
     ///
     /// # Errors
     /// Returns the [`TemplateCompileError`] the template is refused with.
@@ -97,7 +99,8 @@ impl TemplateRunner {
         TemplateRunner::check_engine_template(source, namespaces)?;
         let name = TemplateName::for_uri_source(source.as_str());
         let vocabulary = Arc::clone(self.vocabulary());
-        match Arc::make_mut(self.engine()).add_raw_template(name.as_str(), source.as_str()) {
+        let engine_text = with_optional_guard_reads(source.as_str());
+        match TemplateRunner::register_engine_text(Arc::make_mut(self.engine()), &name, source.as_str(), &engine_text) {
             Ok(()) => Ok(RegisteredTemplate {
                 name,
                 // The registered template outlives the mapping the template and its location are

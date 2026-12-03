@@ -11,8 +11,9 @@
 //!
 //! A missing field is named by the shortest leading part of its path the record does not have,
 //! such as `address.street` for `address.street.name` over an `address` without a `street`: Tera
-//! reads a missing last segment as undefined, so a guard or a default on that part is one Tera
-//! accepts, where one on the whole path would fail on the same missing `street`.
+//! reads a missing last segment as undefined, so a default on that part is one Tera accepts, where
+//! one on the whole path would fail on the same missing `street`. A guard accepts either, since a
+//! condition reads every member beneath a name optionally.
 
 use crate::template::{
     engine_report::EngineReport,

@@ -41,7 +41,7 @@ fn probe(outcome: &RunOutcome) -> &Value {
 
 /// The one diagnostic `outcome` reported, checked to be the only one, to be a warning counted once
 /// and to carry `code`.
-fn the_only_warning(outcome: &RunOutcome, code: DiagnosticCode) -> &RecordedDiagnostic {
+pub(crate) fn the_only_warning(outcome: &RunOutcome, code: DiagnosticCode) -> &RecordedDiagnostic {
     assert_eq!(outcome.codes(), [code], "{:?}", outcome.diagnostics);
     assert_eq!(outcome.warnings, 1, "{:?}", outcome.diagnostics);
     let reported = &outcome.diagnostics[0];

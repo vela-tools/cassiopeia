@@ -29,6 +29,14 @@ For a field name that is not a valid identifier, such as one with spaces, parent
 {{ this['CO(GT)'] }}
 ~~~
 
+A bracket read beneath another field, such as `attributes['temperature-max'].value` for a member whose name has a hyphen, is no plain reference, since only `this['key']` and `this[n]` read a field through brackets without Tera. Tera evaluates it, and printing a member the record does not have fails the template. Guard it, so that a record without the member leaves the attribute out without a warning:
+
+~~~text
+{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}
+~~~
+
+Behind the guard the expression keeps its type (see [Keep a value's type](#keep-a-values-type)), so a `value` of `41.5` gives the number `41.5`.
+
 Inside a filter, an operator, or a tag, Tera reads only ASCII names. Write a field with a non-ASCII name through `this` there as well, as in `{{ this['čas'] | upper }}`, or `{{ ulica['številka'] | upper }}` for a nested one. Cassiopeia rejects `{{ čas | upper }}` when it loads the mapping.
 
 In a format v4 mapping, `{{ context }}`, written as the whole `source` string and spaced any way, resolves to the whole current record as a value: the fields the source gave, without the run variables. Use it when a transformation needs the entire source object, such as when passing a structured geometry straight through. In a format v5 mapping, `context` is a field like any other, so `{{ context }}` reads a field called `context`.
@@ -37,7 +45,7 @@ A run's variables are read the same way, as `{{ vars.NAME }}`, from the `vars` a
 
 A plain reference to a field the record does not have, or holds as null, resolves to nothing, and Cassiopeia omits the attribute. With `ascii_id`, `tokens`, `uri_segment`, `percent_decode`, `language_map`, or a reading filter other than `as_string`, it also resolves to nothing over a field that holds empty text, without a warning, and with `language_map` over blank text and an empty list too; `as_string` keeps the empty text, as the `string` transformation does. Without a filter, a field that holds empty text resolves to empty text, and Cassiopeia writes the attribute, or the member of a structured value, with that empty value (see [Handle null and empty values](output.md#handle-null-and-empty-values)). A template of literal text and plain references resolves to nothing as soon as any of its fields is missing, null, or empty, so `{{ first }} {{ last }}` over a record with no `last` omits the attribute rather than writing `John null` or `John `.
 
-Inside a template that Tera evaluates, the operation decides what a missing or null field does. A filter such as `upper` or `split` fails on a missing or null field. Arithmetic, an ordering comparison such as `>`, and printing a field the record does not have fail on a missing field. Other operations treat the field as empty: `~` joins it as empty text, `==` compares it as unequal, and printing a null field prints nothing. Guard or default a field that can be absent, as in `{% if code %}{{ code | split(pat=' ') }}{% endif %}`.
+Inside a template that Tera evaluates, the operation decides what a missing or null field does. A filter such as `upper` or `split` fails on a missing or null field. Arithmetic, an ordering comparison such as `>`, and printing a field the record does not have fail on a missing field. Other operations treat the field as empty: `~` joins it as empty text, `==` compares it as unequal, and printing a null field prints nothing. Guard or default a field that can be absent, as in `{% if code %}{{ code | split(pat=' ') }}{% endif %}`. A condition of `{% if %}` or `{% elif %}` reads a member beneath a missing or null one as missing rather than failing, so `{% if attributes.NO2.metadata.TimeInstant %}` is false over a record without `NO2` and over an `NO2` without `metadata`.
 
 A template that fails to render costs only the attribute it belongs to. [When a template fails](#when-a-template-fails) covers what Cassiopeia reports and how to fix it.
 
@@ -129,7 +137,13 @@ A format v5 mapping renders a URI from a template wherever NGSI-LD expects one: 
 | Literal text with expressions | `urn:ngsi-ld:WeatherObserved:Station-{{ station_id }}` | The literal text kept verbatim, with each expression's value encoded by the encoding rule below. The literal text holds only characters a URI can, so a space in it stops the mapping from loading. |
 | Raw insertion | `https://data.example.org/{{ path \| safe }}` | The value inserted without encoding, as RFC 6570's `{+var}` inserts one. Use it only for a field that holds URI syntax on purpose, such as a path with its own `/` separators. |
 
-A template with tags, such as `{% if %}`, is rendered whole, and every value it prints is encoded by the same rule.
+A template with tags, such as `{% if %}`, is rendered whole, and every value it prints is encoded by the same rule. A value marked `safe` is inserted as it is, so one template can keep an identifier that is a URI already and wrap any other:
+
+~~~text
+{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}
+~~~
+
+With `entity.id` holding `d-17`, this gives `urn:ngsi-ld:Device:d-17`, and with `urn:ngsi-ld:Device:a%20b`, it gives `urn:ngsi-ld:Device:a%20b`, not encoded a second time. `starting_with` compares the text as written, so `URN:NGSI-LD:Device:d-20` is wrapped, as `urn:ngsi-ld:Device:URN:NGSI-LD:Device:d-20`. A value inserted as it is still has to give a URI that passes the check below: `urn:ngsi-ld:Device:a{b` is no URN.
 
 A `{% filter %}` section whose every expression is marked `safe`, such as `urn:ngsi-ld:T:{% filter ascii_id %}Station-{{ station_id | safe }}{% endfilter %}`, joins its text, applies the filter to the whole of it, and inserts what the filter gives as it is, a number as its text. The filter is `ascii_id`, `uri_segment`, `percent_decode`, `as_string`, `as_number`, `as_integer`, `as_json`, `as_iri`, or `as_urn`; `tokens`, `as_array`, `as_object`, `as_geometry`, and `as_boolean` give no text, so a section of them stops the mapping from loading, and a value `as_json` decodes that is no text is refused as an inserted value is. Text the filter cannot read fails the section as a [reading filter](#reading-filters) fails a template: the run counts it under the reading's code, and it costs what the template's failure costs where it stands. Text `percent_decode` cannot decode fails the section as its template, at the same cost. A `percent_decode` section inserts the decoded text unencoded, so `%2F`, `%3F`, and `%23` become a `/`, `?`, and `#` that change the URI's structure, and `%20` a space no URI holds. To decode a value and insert it as one segment, decode it in an expression instead: `urn:ngsi-ld:Device:{{ name | percent_decode }}` decodes `name`, then encodes the result as every inserted value is encoded.
 
@@ -542,6 +556,8 @@ Functions: `get_random`, `now`.
 
 Tests, used in a condition as `{% if value is <test> %}`: `after`, `before`, `matching`.
 
+`matching` takes a regular expression as `pat` and holds when the value is text the expression finds a match in, as in `{% if path is matching(pat='^/[A-Za-z]') %}`. Anchor the expression with `^` and `$` to test the whole text. It follows the syntax of the [`regex`](https://docs.rs/regex/latest/regex/#syntax) crate. A value that is no text, a missing field included, fails the template, so test a field that may be absent first: `{% if path and path is matching(pat='^/[A-Za-z]') %}`.
+
 Tera's [contributed set](https://github.com/Keats/tera/tree/master/tera-contrib) describes each of these in detail.
 
 ### The `date` filter
@@ -636,7 +652,7 @@ The run warns once per attribute and code, however many entities lost it. The wa
   ╰─ `{{ n + 1 }}` reads `n`, which this record does not have: guard it with `{% if n %}…{% endif %}` or default it with `n | default(value=…)`
 ~~~
 
-A nested field is named by its path, down to the first part the record does not have: `{{ address.street.name }}` over a record whose `address` has no `street` names `address.street`, since that is the part a guard or a default can stand in for. For a field that is present but null, the hint asks for `boolean=true`, because `default` on its own replaces only a missing field:
+A nested field is named by its path, down to the first part the record does not have: `{{ address.street.name }}` over a record whose `address` has no `street` names `address.street`, since a default on that part is one Tera accepts, where one on the whole path fails on the same missing `street`; a guard may name either. For a field that is present but null, the hint asks for `boolean=true`, because `default` on its own replaces only a missing field:
 
 ~~~text
 `{{ code | split(pat=' ') }}` reads `code`, which is null in this record: guard it with `{% if code %}…{% endif %}` or default it with `code | default(value=…, boolean=true)`

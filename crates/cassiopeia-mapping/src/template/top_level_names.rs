@@ -118,7 +118,13 @@ pub(crate) fn reads_name(lexemes: &[Lexeme<'_>], index: usize) -> bool {
     let next = lexemes.get(index + 1);
     let after_next = lexemes.get(index + 2);
     let beneath = is_beneath(lexemes, index);
-    let filter_or_test = previous.is_some_and(|previous| previous.is_symbol("|") || (previous.kind == LexemeKind::Identifier && previous.text == "is"));
+    let is_word = |lexeme: &Lexeme<'_>, word: &str| lexeme.kind == LexemeKind::Identifier && lexeme.text == word;
+    // A negated test names its test after `is not`.
+    let negated_test = index
+        .checked_sub(2)
+        .and_then(|before| lexemes.get(before..index))
+        .is_some_and(|pair| matches!(pair, [is, not] if is_word(is, "is") && is_word(not, "not")));
+    let filter_or_test = negated_test || previous.is_some_and(|previous| previous.is_symbol("|") || is_word(previous, "is"));
     let called = next.is_some_and(|next| next.is_symbol("("));
     let keyword = next.is_some_and(|next| next.is_symbol("=")) && !after_next.is_some_and(|after| after.is_symbol("="));
     !(KEYWORDS.contains(&lexemes[index].text) || beneath || filter_or_test || called || keyword)
@@ -165,6 +171,8 @@ mod tests {
         assert_eq!(top_level_names("{{ x | split(pat=' ') }}"), ["x"]);
         assert_eq!(top_level_names("{{ now() }}"), Vec::<&str>::new());
         assert_eq!(top_level_names("{{ x is defined }}"), ["x"]);
+        assert_eq!(top_level_names("{{ x is not defined }}"), ["x"]);
+        assert_eq!(top_level_names("{{ x not in y }}"), ["x", "y"]);
         assert_eq!(top_level_names("{{ a == b }}"), ["a", "b"]);
     }
 

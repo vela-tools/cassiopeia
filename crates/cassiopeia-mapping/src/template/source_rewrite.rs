@@ -13,10 +13,10 @@ use crate::template::{
     filter_call::{ArgumentValue, filter_calls, unquoted},
     lexer::{Lexeme, LexemeKind, Lexer, Opener},
     resolver::RECORD_VARIABLE,
+    splice::{Splice, spliced},
     top_level_names::{bound_names, reads_name},
     trailing_filter::TrailingFilter,
 };
-use std::ops::Range;
 
 /// The engine's filter that inserts a value as it is.
 const SAFE: &str = "safe";
@@ -24,27 +24,6 @@ const SAFE: &str = "safe";
 /// The words of Tera's own syntax that join, negate or test operands, all of which bind looser than
 /// a filter.
 const OPERATOR_WORDS: [&str; 7] = ["and", "or", "not", "in", "is", "if", "else"];
-
-/// The text of one span of a template, replaced.
-struct Splice {
-    /// The byte offsets of the span.
-    span: Range<usize>,
-    /// The text written in its place.
-    replacement: String,
-}
-
-/// `text` with each of `splices`, ordered and apart, written in place of its span.
-fn spliced(text: &str, splices: &[Splice]) -> String {
-    let mut rewritten = String::with_capacity(text.len());
-    let mut copied = 0;
-    for splice in splices {
-        rewritten.push_str(&text[copied..splice.span.start]);
-        rewritten.push_str(&splice.replacement);
-        copied = splice.span.end;
-    }
-    rewritten.push_str(&text[copied..]);
-    rewritten
-}
 
 /// The lexemes of `text` up to the first it cannot lex.
 fn lexed(text: &str) -> Vec<Lexeme<'_>> {
