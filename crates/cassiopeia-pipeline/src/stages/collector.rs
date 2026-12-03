@@ -1,4 +1,8 @@
-use crate::{cursor_stores::CycleCursors, input_config::LaneSource, stages::collection_findings_report::report_collection_findings};
+use crate::{
+    cursor_stores::CycleCursors,
+    input_config::{InputConfig, LaneSource},
+    stages::collection_findings_report::report_collection_findings,
+};
 use cassiopeia_collector::{
     collection_end::CollectionEnd,
     collector::Collector,
@@ -11,10 +15,10 @@ use cassiopeia_collector::{
 use cassiopeia_common::{
     channel::{ChannelPolicy, ChannelReceiver, channel},
     cycle_start::CycleStart,
-    format::DataFormat,
     signal::Signal,
     stage::Stage,
     telemetry::run::RunTelemetry,
+    user_agent::UserAgent,
 };
 use cassiopeia_ir::payload::CollectedPayload;
 use cassiopeia_reporter::reporter::DiagnosticSink;
@@ -23,28 +27,35 @@ use std::{
     thread::spawn,
 };
 
-/// The collector that reads a lane's `source` this cycle, fetching through `downloader`.
+/// The collector that reads the source of `input`'s lane this cycle, fetching as `user_agent` with
+/// the input's headers.
 ///
-/// Files are read as they are, tagged with the lane's declared format. A SensorThings server is read
+/// Files are read as they are, tagged with the input's declared format. A SensorThings server is read
 /// into a snapshot built from `cycle_start`, so every attempt at one scheduled run asks the server for
 /// the same thing, an incremental read resumes from the cursor it claims among `cursors`, and a
 /// server is checked for `MultiDatastreams` its input reads none of when `unread_check` is due; both
 /// stop once `shutdown` is set.
 pub(crate) fn lane_collector(
-    source: &LaneSource,
+    input: &InputConfig,
     cursors: &mut CycleCursors,
     unread_check: UnreadCheck,
-    format_override: Option<DataFormat>,
     cycle_start: CycleStart,
-    downloader: Downloader,
+    user_agent: &UserAgent,
     shutdown: &'static AtomicBool,
 ) -> Box<dyn Collector> {
-    match source {
+    let downloader = Downloader::new(
+        // The run announces itself the same way in every lane and cycle, so each downloader owns a copy.
+        user_agent.clone(),
+        // The lane configuration is borrowed and reused every cycle, so the downloader owns a copy.
+        input.headers.clone(),
+        shutdown,
+    );
+    match &input.source {
         // The lane configuration is borrowed and reused every cycle, so each collector owns a copy.
-        LaneSource::Files(files) => Box::new(GenericCollector::new(files.clone(), format_override, downloader)),
+        LaneSource::Files(files) => Box::new(GenericCollector::new(files.clone(), input.format_override, downloader)),
         LaneSource::SensorThings(service) => Box::new(SensorThingsCollector::new(
             service.clone(),
-            service.settings().read().cursor().and_then(|cursor| cursors.sensorthings.claim(cursor)),
+            cursors.sensorthings.claim_for(service),
             unread_check,
             cycle_start,
             downloader,
@@ -81,17 +92,23 @@ pub(crate) fn spawn_collector_thread(
         }
 
         let service = stage.service_span();
+        // The collector sends its payloads through a handle of its own, while the thread keeps this
+        // one to send its error and the end of the stream.
         match collector.collect(scratch, tx.clone()) {
             Ok(CollectionEnd::Collected(findings)) => telemetry.add_warnings(report_collection_findings(sink, &findings)),
             Ok(CollectionEnd::Stopped) => {}
             Err(error) => {
                 stage.failed(1);
                 telemetry.add_errors(1);
+                // A send fails only once the splitter has dropped its receiver, which leaves nobody to
+                // tell.
                 let _ = tx.send(Signal::Error(error));
             }
         }
         drop(service);
 
+        // A send fails only once the splitter has dropped its receiver, which leaves nobody to tell
+        // that the stream ended.
         let _ = tx.send(Signal::Stop);
     });
 

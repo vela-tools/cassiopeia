@@ -19,7 +19,7 @@ use crate::{
     schema_resolution::resolve_custom_schemas,
     stages::collector::lane_collector,
 };
-use cassiopeia_collector::{downloader::Downloader, sensorthings::unread_check::UnreadCheck};
+use cassiopeia_collector::sensorthings::unread_check::UnreadCheck;
 use cassiopeia_common::{telemetry::run::RunTelemetry, user_agent::UserAgent};
 use cassiopeia_expander::router::{CollectionRoutes, MappingRouter};
 use cassiopeia_manifest::mapping_binding::MappingBinding;
@@ -120,17 +120,11 @@ impl Pipeline {
                 input,
                 router,
                 collector: lane_collector(
-                    &input.source,
+                    input,
                     &mut cursors,
                     unread_check,
-                    input.format_override,
                     run.start,
-                    Downloader::new(
-                        self.config.default_user_agent.clone(),
-                        // The lane configuration is borrowed and reused every cycle, so the downloader owns a copy.
-                        input.headers.clone(),
-                        self.context.shutdown,
-                    ),
+                    &self.config.default_user_agent,
                     self.context.shutdown,
                 ),
                 scratch: scratch.files_of(number),

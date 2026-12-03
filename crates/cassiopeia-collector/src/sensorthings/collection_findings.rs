@@ -12,7 +12,7 @@ use crate::{
 /// report once collection has ended.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SensorThingsFindings {
-    /// The collection limits that stopped a read, one per server and limit.
+    /// The collection limits that stopped a read, one per source and limit.
     limits_reached: Vec<LimitReached>,
     /// The range reads whose range held no reading.
     empty_ranges: Vec<RangeEmpty>,
@@ -27,7 +27,7 @@ pub struct SensorThingsFindings {
 }
 
 impl SensorThingsFindings {
-    /// The collection limits that stopped a read, one per server and limit.
+    /// The collection limits that stopped a read, one per source and limit.
     #[must_use]
     pub fn limits_reached(&self) -> &[LimitReached] {
         &self.limits_reached
@@ -60,7 +60,7 @@ impl SensorThingsFindings {
     }
 
     /// Records that a collection limit stopped a read, unless the same limit already stopped a read
-    /// of the same server: a range read follows each data stream on its own, and one limit that stops
+    /// of the same source: a range read follows each data stream on its own, and one limit that stops
     /// several of them is one thing to report.
     pub fn limit_reached(&mut self, limit: LimitReached) {
         if !self

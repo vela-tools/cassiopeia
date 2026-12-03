@@ -33,7 +33,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn a_cycle_hands_back_its_positions_and_the_slot_the_pipeline_holds() {
+    fn a_cycle_hands_back_its_position_and_the_slot_the_pipeline_holds() {
         let slot = CursorUpdateSlot::default();
 
         let (position, left) = CursorCycle::new(3_u32, slot.clone()).into_parts();

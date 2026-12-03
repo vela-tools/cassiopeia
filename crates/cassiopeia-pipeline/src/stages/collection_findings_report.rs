@@ -31,7 +31,10 @@ fn report_sensorthings_findings(sink: &dyn DiagnosticSink, findings: &SensorThin
 
 #[cfg(test)]
 mod tests {
-    use crate::{stages::collection_findings_report::report_collection_findings, test_reporter::RecordingReporter};
+    use crate::{
+        stages::{collection_findings_report::report_collection_findings, missing_datastreams_report::tests::missing},
+        test_reporter::RecordingReporter,
+    };
     use cassiopeia_collector::{
         collection_findings::CollectionFindings,
         limit_reached::{CollectLimit, LimitReached},
@@ -86,6 +89,7 @@ mod tests {
             NonZeroU64::MIN,
         ));
         findings.multi_datastreams_unread(MultiDatastreamsUnread::new(root()));
+        findings.datastreams_missing(missing(&[5]));
         let empty = ReadWindow::new(instant("2026-11-13T00:00:00Z"), instant("2026-11-12T10:00:00Z")).unwrap_err();
         findings.range_empty(RangeEmpty::new(root(), empty));
         findings.limit_reached(LimitReached::new(
@@ -97,12 +101,13 @@ mod tests {
         let total = report_collection_findings(&sink, &CollectionFindings::SensorThings(findings));
 
         let codes: Vec<DiagnosticCode> = sink.diagnostics().iter().map(|diagnostic| diagnostic.code).collect();
-        assert_eq!(total, 4);
+        assert_eq!(total, 5);
         assert_eq!(
             codes,
             [
                 DiagnosticCode::Collect(CollectCode::LimitReached),
                 DiagnosticCode::Collect(CollectCode::RangeEmpty),
+                DiagnosticCode::Collect(CollectCode::DatastreamsMissing),
                 DiagnosticCode::Collect(CollectCode::MultiDatastreamsUnread),
                 DiagnosticCode::Collect(CollectCode::FeaturesOfInterestUnserved),
             ]

@@ -67,7 +67,9 @@ impl CursorStores {
     /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) for the first store
     /// whose commit fails; the stores before it stay committed.
     pub(crate) fn commit(&self, cycle: CycleCursors) -> Result<()> {
-        self.sensorthings.commit(cycle.sensorthings)
+        // Taken apart whole, so a table of another kind cannot be added without being committed.
+        let CycleCursors { sensorthings } = cycle;
+        self.sensorthings.commit(sensorthings)
     }
 }
 

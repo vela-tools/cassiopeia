@@ -11,7 +11,7 @@ pub(crate) struct KindStores<S>(BTreeMap<CursorName, S>);
 
 /// The cursors of one kind that one cycle reads through: the position each store committed before
 /// the cycle, until its lane claims it, and the slot each read leaves its update in.
-#[derive(Debug)]
+#[derive_where(Debug; S::Position, S::Update)]
 pub(crate) struct KindCursors<S: HeldStore> {
     /// The positions no lane has claimed yet, by cursor.
     unclaimed: BTreeMap<CursorName, S::Position>,
@@ -79,9 +79,9 @@ mod tests {
         error::{PipelineError, Result},
         held_store::HeldStore,
         kind_stores::KindStores,
-        pipeline_stage::PipelineStage,
     };
-    use cassiopeia_cursor_store::cursor_name::CursorName;
+    use cassiopeia_cursor_store::{cursor_name::CursorName, store_error::StoreError};
+    use cassiopeia_sensorthings_cursor::cursor_store_error::CursorStoreError;
     use pretty_assertions::assert_eq;
     use std::cell::RefCell;
 
@@ -92,17 +92,20 @@ mod tests {
         Fail,
     }
 
-    /// A store that holds its position in memory and keeps every update it commits.
+    /// The store of the cursor `cursor`, which holds its position in memory and keeps every update
+    /// it commits; a store whose commits fail fails as one another job holds.
     #[derive(Debug)]
     struct MemoryStore {
+        cursor: CursorName,
         position: u32,
         commits: Commits,
         committed: RefCell<Vec<u32>>,
     }
 
     impl MemoryStore {
-        fn new(position: u32, commits: Commits) -> MemoryStore {
+        fn new(cursor: &str, position: u32, commits: Commits) -> MemoryStore {
             MemoryStore {
+                cursor: name(cursor),
                 position,
                 commits,
                 committed: RefCell::new(Vec::new()),
@@ -124,7 +127,10 @@ mod tests {
                     self.committed.borrow_mut().push(update);
                     Ok(())
                 }
-                Commits::Fail => Err(PipelineError::StagePanic { stage: PipelineStage::Writer }),
+                Commits::Fail => Err(PipelineError::Cursor(CursorStoreError::Store(StoreError::InUse {
+                    // The error owns the name, while the store keeps its own.
+                    cursor: self.cursor.clone(),
+                }))),
             }
         }
     }
@@ -137,7 +143,7 @@ mod tests {
     fn stores<const N: usize>(cursors: [(&str, Commits); N]) -> KindStores<MemoryStore> {
         let mut stores = KindStores::default();
         for (cursor, commits) in cursors {
-            stores.hold(name(cursor), MemoryStore::new(0, commits));
+            stores.hold(name(cursor), MemoryStore::new(cursor, 0, commits));
         }
         stores
     }
@@ -150,7 +156,7 @@ mod tests {
     #[test]
     fn a_cursor_is_claimed_once_with_the_position_its_store_committed() {
         let mut stores = KindStores::default();
-        stores.hold(name("air"), MemoryStore::new(3, Commits::Succeed));
+        stores.hold(name("air"), MemoryStore::new("air", 3, Commits::Succeed));
 
         let mut cursors = stores.start_cycle().unwrap();
         let (position, _) = cursors.claim(&name("air")).unwrap().into_parts();
@@ -185,7 +191,10 @@ mod tests {
 
         let error = stores.commit(cursors).unwrap_err();
 
-        assert!(matches!(error, PipelineError::StagePanic { .. }), "{error:?}");
+        assert!(
+            matches!(&error, PipelineError::Cursor(CursorStoreError::Store(StoreError::InUse { cursor })) if cursor.as_str() == "b-noise"),
+            "{error:?}"
+        );
         assert_eq!(committed(&stores, "a-air"), [1]);
         assert_eq!(committed(&stores, "c-water"), Vec::<u32>::new());
     }
