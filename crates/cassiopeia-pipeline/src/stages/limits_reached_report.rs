@@ -48,10 +48,8 @@ mod tests {
         code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
         context_field::ContextField,
     };
-    use cassiopeia_sensorthings::{
-        service_root::ServiceRoot,
-        settings::collect_limits::{ObservationLimit, PageLimit},
-    };
+    use cassiopeia_paged_read::page_limit::PageLimit;
+    use cassiopeia_sensorthings::{service_root::ServiceRoot, settings::collect_limits::ObservationLimit};
     use pretty_assertions::assert_eq;
     use url::Url;
 

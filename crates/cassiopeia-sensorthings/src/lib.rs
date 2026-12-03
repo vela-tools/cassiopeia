@@ -15,8 +15,8 @@
 //! (section 8.2.7) and a `HistoricalLocation`'s `time` names (section 8.2.3), the read modes, the
 //! window a range read covers and the data streams it requests, the Things whose
 //! `HistoricalLocations` a read requests, the streams an incremental read keeps its positions for and
-//! the data streams it requests, stalest first, the points in time a read starts at or a cursor is
-//! reset to, and the snapshot file that is the boundary between transport and format.
+//! the data streams it requests, stalest first, and the snapshot file that is the boundary between
+//! transport and format.
 
 pub mod datastream_span;
 pub mod encoding_type;
@@ -24,7 +24,6 @@ pub mod entity_id;
 pub mod feature_of_interest_members;
 pub mod historical_location_time;
 pub mod incremental_datastreams;
-pub mod instant_text;
 pub mod listed_things;
 pub mod multi_datastream_elements;
 pub mod observation_members;
@@ -34,7 +33,6 @@ pub mod offered_readings;
 pub mod paging;
 pub mod phenomenon_time;
 pub mod range_datastreams;
-pub mod reach_back;
 pub mod read_kind;
 pub mod read_stream;
 pub mod read_window;
@@ -47,6 +45,5 @@ pub mod settings;
 pub mod snapshot;
 pub mod stream_id;
 pub mod stream_kind;
-pub mod time_point;
 pub mod unit_of_measurement;
 pub mod version;

@@ -49,7 +49,7 @@ impl TryFrom<Serde<Duration>> for RequestDelay {
 
 #[cfg(test)]
 mod tests {
-    use crate::settings::request_delay::RequestDelay;
+    use crate::request_delay::RequestDelay;
     use pretty_assertions::assert_eq;
     use std::time::Duration;
 

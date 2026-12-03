@@ -1,6 +1,7 @@
 use crate::{downloader::Downloader, error::CollectorError, sensorthings::request_pacing::RequestPacing};
 use cassiopeia_common::{http_retry::backoff::BackoffSleep, masked_url::MaskedUrl};
-use cassiopeia_sensorthings::{paging::page::Page, service_root::ServiceRoot, settings::request_delay::RequestDelay};
+use cassiopeia_paged_read::request_delay::RequestDelay;
+use cassiopeia_sensorthings::{paging::page::Page, service_root::ServiceRoot};
 use std::sync::atomic::{AtomicBool, Ordering};
 use url::Url;
 

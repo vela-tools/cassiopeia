@@ -1,4 +1,5 @@
-use crate::{instant_text::instant_text, served_instant::served_instant};
+use crate::served_instant::served_instant;
+use cassiopeia_time_point::instant_text::instant_text;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use std::str::FromStr;

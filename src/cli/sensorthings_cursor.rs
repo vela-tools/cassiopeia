@@ -1,6 +1,6 @@
 use cassiopeia_cursor_store::cursor_name::CursorName;
-use cassiopeia_sensorthings::time_point::TimePoint;
 use cassiopeia_sensorthings_cursor::reset::{IdText, ResetScope};
+use cassiopeia_time_point::time_point::TimePoint;
 use clap::{Args, Parser, Subcommand};
 
 /// The `sensorthings cursor` command group.
@@ -100,8 +100,8 @@ mod tests {
         sensorthings::SensorThingsSubcommand,
         sensorthings_cursor::{CursorSubcommand, ResetArgs},
     };
-    use cassiopeia_sensorthings::time_point::TimePoint;
     use cassiopeia_sensorthings_cursor::reset::{IdText, ResetScope};
+    use cassiopeia_time_point::time_point::TimePoint;
     use clap::Parser;
     use pretty_assertions::assert_eq;
     use std::time::Duration;

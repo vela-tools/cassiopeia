@@ -25,6 +25,7 @@ cassiopeia-sensorthings.workspace = true
 cassiopeia-sensorthings-cursor.workspace = true
 cassiopeia-smart-data-models.workspace = true
 cassiopeia-terminal-style.workspace = true
+cassiopeia-time-point.workspace = true
 cassiopeia-tui.workspace = true
 chrono = "0.4.45"
 clap = { version = "4.6.10", features = ["derive"] }
@@ -41,6 +42,7 @@ toml = "1.2.3"
 
 [dev-dependencies]
 cassiopeia-common.workspace = true
+cassiopeia-paged-read.workspace = true
 cefact-units = "1.0.0"
 encoding_rs = "0.8.44"
 mockito = { version = "1.7.2", default-features = false }

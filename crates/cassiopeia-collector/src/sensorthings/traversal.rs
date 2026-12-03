@@ -5,7 +5,8 @@ use crate::{
         page_reader::PageReader,
     },
 };
-use cassiopeia_sensorthings::{entity_id::EntityId, paging::next_link::resolve_next_link, settings::collect_limits::PageLimit};
+use cassiopeia_paged_read::page_limit::PageLimit;
+use cassiopeia_sensorthings::{entity_id::EntityId, paging::next_link::resolve_next_link};
 use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
 use serde_json::{Map, Value};
 use std::{collections::HashSet, mem, ops::ControlFlow};

@@ -9,12 +9,13 @@ repository.workspace = true
 
 [dependencies]
 cassiopeia-cursor-store.workspace = true
+cassiopeia-paged-read.workspace = true
+cassiopeia-time-point.workspace = true
 cassiopeia-unit-notation.workspace = true
 cefact-units = "1.0.0"
 chrono = { version = "0.4.45", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["display", "from", "into"] }
 getset = "0.1.7"
-humantime = "2.4.0"
 humantime-serde = "1.1.1"
 percent-encoding = "2.3.2"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -27,6 +28,9 @@ url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
+
+[package.metadata.cargo-machete]
+ignored = ["humantime-serde"]
 
 [lints]
 workspace = true

@@ -8,9 +8,9 @@ use thiserror::Error;
 /// A point in time: an instant, or a span before an instant the point is read against.
 ///
 /// Written as an RFC 3339 instant, such as `2026-01-01T00:00:00Z`, or as a span the way `humantime`
-/// reads it, such as `7d`. Any text that is no RFC 3339 instant is read as a span. Where an
-/// incremental read starts a data stream without a position is a point read against the cycle start,
-/// and where a cursor reset leaves a high-water mark is one read against the moment of the reset.
+/// reads it, such as `7d`. Any text that is no RFC 3339 instant is read as a span. Where a read that
+/// resumes starts a stream without a position is a point read against the cycle start, and where a
+/// cursor reset leaves a high-water mark is one read against the moment of the reset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display)]
 pub enum TimePoint {
     /// This instant.
@@ -59,6 +59,15 @@ mod tests {
 
     fn instant(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text).unwrap().to_utc()
+    }
+
+    #[test]
+    fn a_time_point_reads_an_instant_or_a_span() {
+        let cycle_start = instant("2026-12-02T10:00:00Z");
+
+        for text in ["2026-12-01T10:00:00Z", "24h"] {
+            assert_eq!(text.parse::<TimePoint>().unwrap().at(cycle_start), instant("2026-12-01T10:00:00Z"), "{text}");
+        }
     }
 
     #[test]

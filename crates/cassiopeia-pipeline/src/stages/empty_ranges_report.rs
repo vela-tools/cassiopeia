@@ -7,7 +7,7 @@ use cassiopeia_diagnostic::{
     severity::Severity,
 };
 use cassiopeia_reporter::reporter::DiagnosticSink;
-use cassiopeia_sensorthings::instant_text::instant_text;
+use cassiopeia_time_point::instant_text::instant_text;
 
 /// The one-line summary: the server and the range, so a reader can see why nothing was read.
 fn headline(range: &RangeEmpty) -> String {

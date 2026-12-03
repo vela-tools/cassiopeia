@@ -1,11 +1,12 @@
 use crate::error::{CliError, Result};
 use cassiopeia_cursor_store::cursor_name::CursorName;
-use cassiopeia_sensorthings::{read_stream::ReadStream, service_root::ServiceRoot, time_point::TimePoint};
+use cassiopeia_sensorthings::{read_stream::ReadStream, service_root::ServiceRoot};
 use cassiopeia_sensorthings_cursor::{
     cursor_store::CursorStore,
     positions::Positions,
     reset::{ResetScope, ResetTarget},
 };
+use cassiopeia_time_point::time_point::TimePoint;
 use chrono::{DateTime, Utc};
 use getset::{CopyGetters, Getters};
 use std::{
@@ -137,12 +138,13 @@ mod tests {
         sensorthings_cursors::{list_cursors, reset_cursor, reset_target, show_cursor},
         test_cursors::{RIVM, at, commit_cycle, cursor, open},
     };
-    use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId, time_point::TimePoint};
+    use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId};
     use cassiopeia_sensorthings_cursor::{
         cursor_update::CursorUpdate,
         reset::{IdText, ResetScope, ResetTarget},
         seen_entities::SeenEntities,
     };
+    use cassiopeia_time_point::time_point::TimePoint;
     use pretty_assertions::assert_eq;
     use redb::{Database, TableDefinition};
     use std::{collections::BTreeMap, fs, path::Path, time::Duration};

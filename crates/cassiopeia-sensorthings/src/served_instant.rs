@@ -19,7 +19,8 @@ pub fn served_instant(text: &str) -> Option<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{instant_text::instant_text, served_instant::served_instant};
+    use crate::served_instant::served_instant;
+    use cassiopeia_time_point::instant_text::instant_text;
     use pretty_assertions::assert_eq;
 
     fn read(text: &str) -> Option<String> {

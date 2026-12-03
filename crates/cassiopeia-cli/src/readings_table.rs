@@ -57,11 +57,11 @@ fn listed(texts: &[String]) -> String {
 mod tests {
     use crate::readings_table::{render_limit_note, render_readings};
     use cassiopeia_collector::sensorthings::limit_reached::{CollectLimit, LimitReached};
+    use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
         observed_property_name::ObservedPropertyName,
         offered_readings::{offered_reading::OfferedReading, unit_resolution::UnitResolution},
         service_root::ServiceRoot,
-        settings::collect_limits::PageLimit,
     };
     use cefact_units::UnitCode;
     use pretty_assertions::assert_eq;

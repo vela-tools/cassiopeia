@@ -15,7 +15,8 @@ pub fn historical_location_time(served: &Map<String, Value>) -> Option<DateTime<
 
 #[cfg(test)]
 mod tests {
-    use crate::{historical_location_time::historical_location_time, instant_text::instant_text};
+    use crate::historical_location_time::historical_location_time;
+    use cassiopeia_time_point::instant_text::instant_text;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 

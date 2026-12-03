@@ -1,7 +1,6 @@
 use crate::{
     encoding_type::ENCODING_TYPE_MEMBER,
     feature_of_interest_members::{CARRIED_FEATURE_OF_INTEREST_MEMBERS, FEATURE_MEMBER, FEATURE_OF_INTEREST_MEMBER},
-    instant_text::instant_text,
     observation_members::{CARRIED_OBSERVATION_MEMBERS, RESULT_MEMBER},
     phenomenon_time::PHENOMENON_TIME_MEMBER,
     read_window::ReadWindow,
@@ -11,6 +10,7 @@ use crate::{
     stream_id::StreamId,
     version::StaVersion,
 };
+use cassiopeia_time_point::instant_text::instant_text;
 use url::Url;
 
 /// The order Observations are paged in: by `phenomenonTime`, then by id, so Observations of one

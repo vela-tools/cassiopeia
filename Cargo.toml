@@ -33,6 +33,7 @@ cassiopeia-reporter.workspace = true
 cassiopeia-sensorthings.workspace = true
 cassiopeia-sensorthings-cursor.workspace = true
 cassiopeia-terminal-style.workspace = true
+cassiopeia-time-point.workspace = true
 bugreport = { version = "0.6.0", default-features = false, features = ["collector_operating_system", "format_markdown"] }
 clap = { version = "4.6.10", features = ["derive", "wrap_help"] }
 cron = "0.17.0"
@@ -134,6 +135,7 @@ cassiopeia-mapping = { path = "crates/cassiopeia-mapping" }
 cassiopeia-mapping-v4 = { path = "crates/cassiopeia-mapping-v4" }
 cassiopeia-mapping-v5 = { path = "crates/cassiopeia-mapping-v5" }
 cassiopeia-ngsi-ld = { path = "crates/cassiopeia-ngsi-ld" }
+cassiopeia-paged-read = { path = "crates/cassiopeia-paged-read" }
 cassiopeia-pipeline = { path = "crates/cassiopeia-pipeline", default-features = false }
 cassiopeia-profiler = { path = "crates/cassiopeia-profiler" }
 cassiopeia-reporter = { path = "crates/cassiopeia-reporter" }
@@ -143,6 +145,7 @@ cassiopeia-sensorthings = { path = "crates/cassiopeia-sensorthings" }
 cassiopeia-sensorthings-cursor = { path = "crates/cassiopeia-sensorthings-cursor" }
 cassiopeia-smart-data-models = { path = "crates/cassiopeia-smart-data-models" }
 cassiopeia-terminal-style = { path = "crates/cassiopeia-terminal-style" }
+cassiopeia-time-point = { path = "crates/cassiopeia-time-point" }
 cassiopeia-time-zone = { path = "crates/cassiopeia-time-zone" }
 cassiopeia-transformer = { path = "crates/cassiopeia-transformer" }
 cassiopeia-tui = { path = "crates/cassiopeia-tui" }
