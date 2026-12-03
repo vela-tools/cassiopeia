@@ -2,7 +2,7 @@ use crate::{
     sensorthings_cursors::{CursorPositions, CursorSummary},
     text_table::render_table,
 };
-use cassiopeia_sensorthings::instant_text::instant_text;
+use cassiopeia_time_point::instant_text::instant_text;
 use chrono::{DateTime, Utc};
 
 /// The headings of the cursor listing, in column order.

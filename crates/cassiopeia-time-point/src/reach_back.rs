@@ -4,8 +4,9 @@ use std::time::Duration;
 /// The instant `length` before `start`, or the earliest instant there is when `length` reaches back
 /// further.
 ///
-/// A read reaches back from an instant by a span its settings state: a range's `last` from the cycle
-/// start, and a lookback from a data stream's high-water mark.
+/// A read reaches back from an instant by a span: from the cycle start by a span its settings state,
+/// from the instant a time point is read against by the point's span, and from a stream's
+/// high-water mark by a lookback.
 #[must_use]
 pub fn reach_back(start: DateTime<Utc>, length: Duration) -> DateTime<Utc> {
     TimeDelta::from_std(length)
@@ -16,13 +17,23 @@ pub fn reach_back(start: DateTime<Utc>, length: Duration) -> DateTime<Utc> {
 
 #[cfg(test)]
 mod tests {
-    use crate::reach_back::reach_back;
+    use crate::{lookback::Lookback, reach_back::reach_back};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use std::time::Duration;
 
     fn instant(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text).unwrap().to_utc()
+    }
+
+    #[test]
+    fn reaching_back_subtracts_the_lookback() {
+        let lookback: Lookback = serde_json::from_str(r#""1m""#).unwrap();
+
+        assert_eq!(
+            reach_back(instant("2026-12-02T09:58:10.004Z"), lookback.get()),
+            instant("2026-12-02T09:57:10.004Z")
+        );
     }
 
     #[test]

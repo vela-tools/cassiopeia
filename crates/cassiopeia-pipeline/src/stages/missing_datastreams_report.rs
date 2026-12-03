@@ -7,7 +7,7 @@ use cassiopeia_diagnostic::{
     severity::Severity,
 };
 use cassiopeia_reporter::reporter::DiagnosticSink;
-use cassiopeia_sensorthings::instant_text::instant_text;
+use cassiopeia_time_point::instant_text::instant_text;
 
 /// The one-line summary: the server, the cursor, how many data streams are missing and since when,
 /// the first few of them, and the rest counted.

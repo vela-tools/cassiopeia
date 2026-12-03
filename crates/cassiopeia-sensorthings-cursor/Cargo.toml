@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 cassiopeia-cursor-store.workspace = true
 cassiopeia-sensorthings.workspace = true
+cassiopeia-time-point.workspace = true
 chrono = { version = "0.4.45", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["display", "from", "into", "into_iterator"] }
 getset = "0.1.7"

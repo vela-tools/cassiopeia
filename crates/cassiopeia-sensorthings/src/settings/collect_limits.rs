@@ -1,3 +1,4 @@
+use cassiopeia_paged_read::page_limit::PageLimit;
 use derive_more::Display;
 use getset::CopyGetters;
 use serde::{Deserialize, Serialize};
@@ -18,35 +19,15 @@ pub struct CollectLimits {
     observations: ObservationLimit,
 }
 
-/// The most pages one traversal follows, at least 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, SmartDefault, Serialize, Deserialize)]
-#[serde(try_from = "u64")]
-pub struct PageLimit(#[default(1000)] u32);
-
 /// The most Observations one cycle collects, at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, SmartDefault, Serialize, Deserialize)]
 #[serde(try_from = "u64")]
 pub struct ObservationLimit(#[default(500_000)] u64);
 
-/// Why a number is no collection limit.
+/// Why a number is no Observation limit: it is zero.
 #[derive(Debug, Error, PartialEq, Eq)]
-pub enum CollectLimitError {
-    /// `limits.pages` is zero or past what a traversal can count.
-    #[error("`limits.pages` is at least 1 and at most 4294967295, not {0}")]
-    Pages(u64),
-
-    /// `limits.observations` is zero.
-    #[error("`limits.observations` is at least 1, not 0")]
-    Observations,
-}
-
-impl PageLimit {
-    /// The most pages one traversal follows.
-    #[must_use]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
+#[error("`limits.observations` is at least 1, not 0")]
+pub struct ObservationLimitError;
 
 impl ObservationLimit {
     /// The most Observations one cycle collects.
@@ -56,24 +37,12 @@ impl ObservationLimit {
     }
 }
 
-impl TryFrom<u64> for PageLimit {
-    type Error = CollectLimitError;
-
-    fn try_from(pages: u64) -> Result<PageLimit, CollectLimitError> {
-        u32::try_from(pages)
-            .ok()
-            .filter(|pages| *pages > 0)
-            .map(PageLimit)
-            .ok_or(CollectLimitError::Pages(pages))
-    }
-}
-
 impl TryFrom<u64> for ObservationLimit {
-    type Error = CollectLimitError;
+    type Error = ObservationLimitError;
 
-    fn try_from(observations: u64) -> Result<ObservationLimit, CollectLimitError> {
+    fn try_from(observations: u64) -> Result<ObservationLimit, ObservationLimitError> {
         match observations {
-            0 => Err(CollectLimitError::Observations),
+            0 => Err(ObservationLimitError),
             observations => Ok(ObservationLimit(observations)),
         }
     }
@@ -81,7 +50,7 @@ impl TryFrom<u64> for ObservationLimit {
 
 #[cfg(test)]
 mod tests {
-    use crate::settings::collect_limits::{CollectLimitError, CollectLimits, ObservationLimit, PageLimit};
+    use crate::settings::collect_limits::{CollectLimits, ObservationLimit, ObservationLimitError};
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -94,9 +63,14 @@ mod tests {
 
     #[test]
     fn a_limit_of_zero_is_refused() {
-        assert_eq!(PageLimit::try_from(0), Err(CollectLimitError::Pages(0)));
-        assert_eq!(ObservationLimit::try_from(0), Err(CollectLimitError::Observations));
-        assert_eq!(PageLimit::try_from(5_000_000_000), Err(CollectLimitError::Pages(5_000_000_000)));
+        assert_eq!(ObservationLimit::try_from(0), Err(ObservationLimitError));
+
+        let error = serde_json::from_str::<CollectLimits>(r#"{"pages": 0}"#).unwrap_err();
+
+        assert!(
+            error.to_string().contains("`limits.pages` is at least 1 and at most 4294967295, not 0"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -1,11 +1,11 @@
 use crate::{
     entity_id::EntityId,
-    instant_text::instant_text,
     read_window::ReadWindow,
     request::{entity_key::entity_key, query_value::query_value, resource_request::resource_request},
     service_root::ServiceRoot,
     settings::page_size::PageSize,
 };
+use cassiopeia_time_point::instant_text::instant_text;
 use url::Url;
 
 /// The order `HistoricalLocations` are paged in: by `time`, then by id, so `HistoricalLocations` of one

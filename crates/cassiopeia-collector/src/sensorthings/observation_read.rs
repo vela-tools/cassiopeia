@@ -11,10 +11,10 @@ use crate::{
         traversal::{TraversalEnd, traverse_unseen},
     },
 };
+use cassiopeia_paged_read::page_limit::PageLimit;
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
     service::SensorThingsService,
-    settings::collect_limits::PageLimit,
     snapshot::{line::ObservationLine, writer::ObservationWriter},
     stream_id::StreamId,
 };

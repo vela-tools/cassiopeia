@@ -1,5 +1,5 @@
 use cassiopeia_common::http_retry::backoff::{BackoffSleep, sleep_or_shutdown};
-use cassiopeia_sensorthings::settings::request_delay::RequestDelay;
+use cassiopeia_paged_read::request_delay::RequestDelay;
 use std::{sync::atomic::AtomicBool, time::Instant};
 
 /// Spaces the requests of one cycle at least `delay` apart, so a read spares its server a burst.
@@ -35,7 +35,7 @@ impl RequestPacing {
 mod tests {
     use crate::sensorthings::request_pacing::RequestPacing;
     use cassiopeia_common::http_retry::backoff::BackoffSleep;
-    use cassiopeia_sensorthings::settings::request_delay::RequestDelay;
+    use cassiopeia_paged_read::request_delay::RequestDelay;
     use pretty_assertions::assert_eq;
     use std::{
         sync::atomic::AtomicBool,

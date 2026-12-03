@@ -1,8 +1,5 @@
-use crate::{
-    instant_text::instant_text,
-    reach_back::reach_back,
-    read_window::{EmptyWindow, ReadWindow},
-};
+use crate::read_window::{EmptyWindow, ReadWindow};
+use cassiopeia_time_point::{instant_text::instant_text, reach_back::reach_back};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;

@@ -1,7 +1,5 @@
-use cassiopeia_sensorthings::{
-    service_root::ServiceRoot,
-    settings::collect_limits::{ObservationLimit, PageLimit},
-};
+use cassiopeia_paged_read::page_limit::PageLimit;
+use cassiopeia_sensorthings::{service_root::ServiceRoot, settings::collect_limits::ObservationLimit};
 use derive_more::Display;
 use getset::{CopyGetters, Getters};
 use url::Url;
@@ -64,10 +62,8 @@ impl LimitReached {
 #[cfg(test)]
 mod tests {
     use crate::sensorthings::limit_reached::{CollectLimit, LimitReached};
-    use cassiopeia_sensorthings::{
-        service_root::ServiceRoot,
-        settings::collect_limits::{ObservationLimit, PageLimit},
-    };
+    use cassiopeia_paged_read::page_limit::PageLimit;
+    use cassiopeia_sensorthings::{service_root::ServiceRoot, settings::collect_limits::ObservationLimit};
     use pretty_assertions::assert_eq;
     use url::Url;
 

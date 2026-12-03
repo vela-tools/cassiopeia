@@ -231,12 +231,12 @@ mod tests {
         request_header::{RequestHeader, RequestHeaders},
     };
     use cassiopeia_ir::payload::FilePayload;
+    use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
         observation_name::ObservationName,
         paging::next_link::NextLinkError,
         read_kind::ReadKind,
-        settings::collect_limits::PageLimit,
         snapshot::header::SnapshotHeader,
         stream_id::StreamId,
     };

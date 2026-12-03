@@ -12,7 +12,6 @@ pub mod incremental_read;
 pub mod multi_datastreams;
 pub mod page_size;
 pub mod read_mode;
-pub mod request_delay;
 pub mod sensorthings_settings;
 pub mod things;
 pub mod time_range;

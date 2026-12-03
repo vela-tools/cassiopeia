@@ -7,9 +7,9 @@ use crate::sensorthings::{
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
     historical_location_time::{TIME_MEMBER, historical_location_time},
-    instant_text::instant_text,
     snapshot::line_number::LineNumber,
 };
+use cassiopeia_time_point::instant_text::instant_text;
 use serde_json::{Map, Value};
 
 /// The member a served `HistoricalLocation` holds its Locations in (OGC 18-088 section 8.2.3).

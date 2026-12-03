@@ -1,13 +1,12 @@
-use crate::{
+use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_time_point::{
+    lookback::Lookback,
     reach_back::reach_back,
     time_point::{TimePoint, TimePointError},
 };
-use cassiopeia_cursor_store::cursor_name::CursorName;
 use chrono::{DateTime, Utc};
 use derive_more::Display;
 use getset::{CopyGetters, Getters};
-use humantime::format_duration;
-use humantime_serde::Serde;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
 use std::time::Duration;
@@ -16,12 +15,6 @@ use thiserror::Error;
 /// How far before the cycle start a data stream without a position starts, unless `initial` says
 /// otherwise.
 const DEFAULT_INITIAL: Duration = Duration::from_hours(24);
-
-/// How far behind its high-water mark a data stream is read again, unless `lookback` says otherwise.
-const DEFAULT_LOOKBACK: Duration = Duration::from_hours(1);
-
-/// The longest lookback: seven days.
-const MAX_LOOKBACK: Duration = Duration::from_hours(7 * 24);
 
 /// An incremental read, the `incremental` of `read: { incremental: { ... } }`: every reading a data
 /// stream gained since the last successful cycle, resumed from the position its cursor keeps.
@@ -39,8 +32,9 @@ pub struct IncrementalRead {
     #[serde(default)]
     #[getset(get_copy = "pub")]
     initial: InitialPoint,
-    /// How far behind its high-water mark each data stream is read again.
-    #[serde(default)]
+    /// How far behind its high-water mark each data stream is read again: one hour, unless
+    /// `lookback` says otherwise.
+    #[serde(default = "default_lookback")]
     #[getset(get_copy = "pub")]
     lookback: Lookback,
 }
@@ -66,23 +60,14 @@ pub enum InitialPointError {
     Empty,
 }
 
-/// How far behind its high-water mark an incremental read reads each data stream again, written the
-/// way `humantime` reads it, such as `1h`, and at most seven days.
+/// How far behind its high-water mark a data stream is read again, unless `lookback` says otherwise:
+/// one hour.
 ///
 /// A server that uploads a reading late gives it an earlier `phenomenonTime` than readings already
-/// read, so only a read that reaches back that far finds it. The default is one hour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SmartDefault, Serialize, Deserialize)]
-#[serde(try_from = "Serde<Duration>")]
-pub struct Lookback(
-    #[default(DEFAULT_LOOKBACK)]
-    #[serde(with = "humantime_serde")]
-    Duration,
-);
-
-/// Why a duration is no lookback.
-#[derive(Debug, Error, PartialEq, Eq)]
-#[error("`lookback` is at most 7d, not {}", format_duration(*.0))]
-pub struct LookbackError(Duration);
+/// read, so only a read that reaches back that far finds it.
+const fn default_lookback() -> Lookback {
+    const { Lookback::from_secs::<{ Duration::from_hours(1).as_secs() }>() }
+}
 
 impl IncrementalRead {
     /// Where a data stream is read from in the cycle that started at `cycle_start`: a lookback
@@ -124,39 +109,10 @@ impl From<InitialPoint> for String {
     }
 }
 
-impl Lookback {
-    /// How far behind its high-water mark a data stream is read again.
-    #[must_use]
-    pub const fn get(self) -> Duration {
-        self.0
-    }
-}
-
-impl TryFrom<Duration> for Lookback {
-    type Error = LookbackError;
-
-    fn try_from(lookback: Duration) -> Result<Lookback, LookbackError> {
-        if lookback > MAX_LOOKBACK {
-            return Err(LookbackError(lookback));
-        }
-        Ok(Lookback(lookback))
-    }
-}
-
-impl TryFrom<Serde<Duration>> for Lookback {
-    type Error = LookbackError;
-
-    fn try_from(lookback: Serde<Duration>) -> Result<Lookback, LookbackError> {
-        Lookback::try_from(lookback.into_inner())
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{
-        settings::incremental_read::{IncrementalRead, InitialPoint, InitialPointError, Lookback},
-        time_point::TimePoint,
-    };
+    use crate::settings::incremental_read::{IncrementalRead, InitialPoint, InitialPointError, default_lookback};
+    use cassiopeia_time_point::time_point::TimePoint;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use std::time::Duration;
@@ -257,8 +213,19 @@ mod tests {
     }
 
     #[test]
+    fn an_omitted_lookback_is_the_same_setting_as_one_of_an_hour() {
+        let omitted = read(r#"{"cursor":"rivm-air"}"#).unwrap();
+
+        assert_eq!(omitted, read(r#"{"cursor":"rivm-air","lookback":"1h"}"#).unwrap());
+        assert_eq!(
+            serde_json::to_string(&omitted).unwrap(),
+            r#"{"cursor":"rivm-air","initial":"1day","lookback":"1h"}"#
+        );
+    }
+
+    #[test]
     fn the_defaults_are_a_day_back_and_an_hour_behind() {
         assert_eq!(InitialPoint::default(), InitialPoint(TimePoint::Before(Duration::from_hours(24))));
-        assert_eq!(Lookback::default().get(), Duration::from_hours(1));
+        assert_eq!(default_lookback().get(), Duration::from_hours(1));
     }
 }

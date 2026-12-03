@@ -3,8 +3,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 /// `instant` written in RFC 3339, in UTC with a `Z`, with a fraction only when it has one, in groups
 /// of three digits.
 ///
-/// A reading's time and the bounds a range read requests are both written this way, so the instants
-/// a snapshot, a record and a request hold look alike.
+/// Every instant a read writes, into a request, a snapshot, a record or a report, is written this
+/// way, so they all look alike.
 #[must_use]
 pub fn instant_text(instant: DateTime<Utc>) -> String {
     instant.to_rfc3339_opts(SecondsFormat::AutoSi, true)

@@ -33,6 +33,7 @@ cassiopeia-scheduler.workspace = true
 cassiopeia-sensorthings.workspace = true
 cassiopeia-sensorthings-cursor.workspace = true
 cassiopeia-smart-data-models.workspace = true
+cassiopeia-time-point.workspace = true
 cassiopeia-transformer.workspace = true
 cassiopeia-unreadable-timestamps.workspace = true
 cassiopeia-unresolved-templates.workspace = true
@@ -53,6 +54,7 @@ thiserror = "2.0.21"
 url = "2.5.9"
 
 [dev-dependencies]
+cassiopeia-paged-read.workspace = true
 cassiopeia-terminal-style.workspace = true
 cassiopeia-time-zone.workspace = true
 insta = { version = "1.49.0", features = ["glob", "json"] }

@@ -106,12 +106,13 @@ mod tests {
         },
     };
     use cassiopeia_common::request_header::RequestHeaders;
+    use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
         observation_name::ObservationName,
         read_kind::ReadKind,
         read_window::ReadWindow,
-        settings::collect_limits::{ObservationLimit, PageLimit},
+        settings::collect_limits::ObservationLimit,
         snapshot::header::SnapshotHeader,
         stream_id::StreamId,
     };

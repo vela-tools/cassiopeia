@@ -8,11 +8,11 @@ use crate::{
         multi_datastreams::MultiDatastreams,
         page_size::PageSize,
         read_mode::ReadMode,
-        request_delay::RequestDelay,
         things::Things,
     },
     stream_kind::StreamKind,
 };
+use cassiopeia_paged_read::request_delay::RequestDelay;
 use getset::{CopyGetters, Getters};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use typed_builder::TypedBuilder;
@@ -125,12 +125,12 @@ mod tests {
             historical_locations::HistoricalLocations,
             multi_datastreams::MultiDatastreams,
             read_mode::ReadMode,
-            request_delay::RequestDelay,
             sensorthings_settings::SensorThingsSettings,
             things::Things,
         },
         stream_kind::StreamKind,
     };
+    use cassiopeia_paged_read::request_delay::RequestDelay;
     use pretty_assertions::assert_eq;
     use std::time::Duration;
 

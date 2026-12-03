@@ -1,0 +1,23 @@
+[package]
+name = "cassiopeia-time-point"
+description = "The window of a read that resumes, whatever its input: the point in time a read starts or ends at, the lookback, the rule that reaches back from an instant, and the text an instant is written in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono = "0.4.45"
+derive_more = { version = "2.1.1", features = ["display"] }
+humantime = "2.4.0"
+humantime-serde = "1.1.1"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
