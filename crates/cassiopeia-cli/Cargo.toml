@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-anstyle = "1.0.14"
+anstyle = "1.0.15"
 cassiopeia-collector.workspace = true
 cassiopeia-configuration.workspace = true
 cassiopeia-csv-dialect.workspace = true
@@ -44,7 +44,7 @@ cefact-units = "1.0.0"
 encoding_rs = "0.8.44"
 mockito = { version = "1.7.2", default-features = false }
 pretty_assertions = "1.4.1"
-redb = "5.0.0"
+redb = "5.0.1"
 tempfile = "3.27.0"
 url = "2.5.9"
 
