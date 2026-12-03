@@ -1,6 +1,6 @@
 use crate::{cursor_store_error::CursorStoreError, positions::Positions};
+use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_sensorthings::{
-    cursor_name::CursorName,
     entity_id::EntityId,
     read_stream::{ReadStream, ReadStreamKind},
     stream_id::StreamId,

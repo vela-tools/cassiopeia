@@ -1,8 +1,8 @@
 use crate::{
-    cursor_name::CursorName,
     reach_back::reach_back,
     time_point::{TimePoint, TimePointError},
 };
+use cassiopeia_cursor_store::cursor_name::CursorName;
 use chrono::{DateTime, Utc};
 use derive_more::Display;
 use getset::{CopyGetters, Getters};

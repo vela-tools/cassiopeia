@@ -2,7 +2,8 @@ use crate::{
     error::{ManifestError, Result},
     input::ManifestInput,
 };
-use cassiopeia_sensorthings::{cursor_name::CursorName, service::SensorThingsService, settings::read_mode::ReadMode};
+use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_sensorthings::{service::SensorThingsService, settings::read_mode::ReadMode};
 use derive_more::Deref;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path};

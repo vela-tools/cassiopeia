@@ -3,7 +3,7 @@ use crate::{
     input_config::{InputConfig, LaneSource},
 };
 use cassiopeia_collector::sensorthings::{cursor_cycle::CursorCycle, cursor_update_slot::CursorUpdateSlot};
-use cassiopeia_sensorthings::cursor_name::CursorName;
+use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, positions::Positions};
 use std::{collections::BTreeMap, path::Path};
 
@@ -102,8 +102,9 @@ mod tests {
         error::PipelineError,
         input_config::{InputConfig, build_input_config},
     };
+    use cassiopeia_cursor_store::{cursor_name::CursorName, store_error::StoreError};
     use cassiopeia_manifest::input::ManifestInput;
-    use cassiopeia_sensorthings::{cursor_name::CursorName, entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
+    use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
     use cassiopeia_sensorthings_cursor::{
         cursor_store::CursorStore,
         cursor_store_error::CursorStoreError,
@@ -159,7 +160,7 @@ mod tests {
         assert!(folder.path().join("air.redb").exists());
         assert_eq!(folder.path().read_dir().unwrap().count(), 1);
         let held = CursorStore::open(folder.path(), name("air"), root("https://a.example/v1.1")).unwrap_err();
-        assert!(matches!(held, CursorStoreError::InUse { .. }), "{held:?}");
+        assert!(matches!(held, CursorStoreError::Store(StoreError::InUse { .. })), "{held:?}");
         drop(stores);
         CursorStore::open(folder.path(), name("air"), root("https://a.example/v1.1")).unwrap();
     }

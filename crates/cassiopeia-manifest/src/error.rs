@@ -1,5 +1,6 @@
 use cassiopeia_common::{collection::CollectionName, error::io::IoError, format::DataFormat, masked_url::MaskedUrl};
-use cassiopeia_sensorthings::{cursor_name::CursorName, read_kind::ReadKind, service_root::ServiceRootError};
+use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_sensorthings::{read_kind::ReadKind, service_root::ServiceRootError};
 use std::{path::PathBuf, result, string::FromUtf8Error};
 use thiserror::Error;
 

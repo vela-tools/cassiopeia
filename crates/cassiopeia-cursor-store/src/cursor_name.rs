@@ -86,23 +86,31 @@ mod tests {
     }
 
     #[test]
-    fn malformed_cursor_names_are_refused() {
-        for (text, refusal) in [
-            (String::new(), CursorNameError::Empty),
-            ("Rivm".to_owned(), CursorNameError::Character('R')),
-            ("-x".to_owned(), CursorNameError::EdgeHyphen),
-            ("x-".to_owned(), CursorNameError::EdgeHyphen),
-            ("a".repeat(65), CursorNameError::TooLong(65)),
-            ("a_b".to_owned(), CursorNameError::Character('_')),
+    fn a_cursor_name_is_lowercase_letters_digits_and_hyphens() {
+        for text in [
+            "madrid-air".to_owned(),
+            "rivm-air".to_owned(),
+            "a".to_owned(),
+            "a".repeat(64),
+            "pm10-2026".to_owned(),
         ] {
-            assert_eq!(name(&text), Err(refusal), "{text}");
+            assert_eq!(name(&text).unwrap().as_str(), text);
         }
     }
 
     #[test]
-    fn well_formed_cursor_names_are_kept() {
-        for text in ["rivm-air".to_owned(), "a".to_owned(), "a".repeat(64), "pm10-2026".to_owned()] {
-            assert_eq!(name(&text).unwrap().as_str(), text);
+    fn other_cursor_names_are_refused() {
+        for (text, refusal) in [
+            (String::new(), CursorNameError::Empty),
+            ("Madrid".to_owned(), CursorNameError::Character('M')),
+            ("Rivm".to_owned(), CursorNameError::Character('R')),
+            ("-a".to_owned(), CursorNameError::EdgeHyphen),
+            ("a-".to_owned(), CursorNameError::EdgeHyphen),
+            ("a b".to_owned(), CursorNameError::Character(' ')),
+            ("a_b".to_owned(), CursorNameError::Character('_')),
+            ("a".repeat(65), CursorNameError::TooLong(65)),
+        ] {
+            assert_eq!(name(&text), Err(refusal), "{text}");
         }
     }
 

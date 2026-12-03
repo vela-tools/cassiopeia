@@ -1,8 +1,8 @@
 use crate::error::{CliError, Result};
-use cassiopeia_sensorthings::{cursor_name::CursorName, read_stream::ReadStream, service_root::ServiceRoot, time_point::TimePoint};
+use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_sensorthings::{read_stream::ReadStream, service_root::ServiceRoot, time_point::TimePoint};
 use cassiopeia_sensorthings_cursor::{
     cursor_store::CursorStore,
-    cursors_folder::sensorthings_stores,
     positions::Positions,
     reset::{ResetScope, ResetTarget},
 };
@@ -50,7 +50,7 @@ pub struct CursorPositions {
 /// Returns [`CliError::Cursor`] when the folder cannot be read, or when a cursor in it cannot be
 /// opened or read, a cursor a running job holds among them.
 pub fn list_cursors(folder: &Path) -> Result<Vec<CursorSummary>> {
-    sensorthings_stores(folder)?.map(|store| CursorSummary::of(&store?)).collect()
+    CursorStore::list(folder)?.map(|store| CursorSummary::of(&store?)).collect()
 }
 
 /// The positions the cursor `cursor` of the cursors folder `folder` keeps.
@@ -145,11 +145,18 @@ mod tests {
     };
     use pretty_assertions::assert_eq;
     use redb::{Database, TableDefinition};
-    use std::{collections::BTreeMap, path::Path, time::Duration};
+    use std::{collections::BTreeMap, fs, path::Path, time::Duration};
     use tempfile::TempDir;
 
     /// The other server some stores were read from.
     const FROST: &str = "https://iot.example.org/v1.1";
+
+    /// The cursor store `rivm-air` as Cassiopeia 1.3.1 wrote it, after two cycles, which the
+    /// SensorThings cursor store keeps as its fixture.
+    const WRITTEN_BY_1_3_1: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../cassiopeia-sensorthings-cursor/tests/fixtures/v1.3.1/rivm-air.redb"
+    );
 
     /// The message `outcome` failed with.
     fn refusal<T>(outcome: Result<T, CliError>) -> String {
@@ -418,6 +425,36 @@ mod tests {
                 None
             )),
             "cursor 'bus' holds no position for the Thing '12512'"
+        );
+    }
+
+    #[test]
+    fn a_cursor_written_by_1_3_1_is_listed_and_shown_as_that_release_did() {
+        let folder = TempDir::new().unwrap();
+        fs::copy(WRITTEN_BY_1_3_1, folder.path().join("rivm-air.redb")).unwrap();
+
+        let listed = render_cursor_list(&list_cursors(folder.path()).unwrap());
+        let shown = render_cursor_positions(&show_cursor(folder.path(), &cursor("rivm-air")).unwrap());
+
+        assert_eq!(
+            listed,
+            [
+                "cursor    service root                         data streams  oldest high water     newest high water",
+                "rivm-air  https://api-samenmeten.rivm.nl/v1.0  3             2026-11-12T09:40:00Z  2026-11-12T10:40:00Z",
+            ]
+            .join("\n")
+        );
+        assert_eq!(
+            shown,
+            [
+                "service root: https://api-samenmeten.rivm.nl/v1.0",
+                "kind              id     high water            seen  last listed           missing since",
+                "datastream        5      2026-11-12T10:40:00Z  2     2026-11-12T11:00:00Z  -",
+                "datastream        t-9    2026-11-12T09:45:00Z  1     2026-11-12T10:00:00Z  2026-11-12T11:00:00Z",
+                "multi-datastream  4      2026-11-12T09:40:00Z  1     2026-11-12T11:00:00Z  -",
+                "thing             12512  2026-11-12T09:04:00Z  1     2026-11-12T11:00:00Z  -",
+            ]
+            .join("\n")
         );
     }
 }

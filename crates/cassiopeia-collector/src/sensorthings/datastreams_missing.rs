@@ -1,4 +1,5 @@
-use cassiopeia_sensorthings::{cursor_name::CursorName, service_root::ServiceRoot, stream_id::StreamId};
+use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_sensorthings::{service_root::ServiceRoot, stream_id::StreamId};
 use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions};
 use chrono::{DateTime, Utc};
 use getset::{CopyGetters, Getters};
@@ -64,7 +65,8 @@ impl DatastreamsMissing {
 #[cfg(test)]
 mod tests {
     use crate::sensorthings::datastreams_missing::DatastreamsMissing;
-    use cassiopeia_sensorthings::{cursor_name::CursorName, entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
+    use cassiopeia_cursor_store::cursor_name::CursorName;
+    use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
     use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions, seen_entities::SeenEntities};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;

@@ -1,5 +1,6 @@
 use crate::{cursor_store_error::CursorStoreError, position::Position, positions::Positions};
-use cassiopeia_sensorthings::{cursor_name::CursorName, read_stream::ReadStream};
+use cassiopeia_cursor_store::{cursor_name::CursorName, store_error::StoreError};
+use cassiopeia_sensorthings::read_stream::ReadStream;
 use redb::{ReadableTable, Table, TableDefinition};
 use std::collections::BTreeMap;
 
@@ -13,7 +14,7 @@ pub(crate) const POSITIONS: TableDefinition<&[u8], &[u8]> = TableDefinition::new
 /// # Errors
 ///
 /// Returns [`CursorStoreError::UnreadablePosition`] when an id or a position cannot be decoded, and
-/// [`CursorStoreError::Storage`] when the table cannot be read.
+/// [`CursorStoreError::Store`] with [`StoreError::Storage`] when the table cannot be read.
 pub(crate) fn read_positions(table: &impl ReadableTable<&'static [u8], &'static [u8]>, cursor: &CursorName) -> Result<Positions, CursorStoreError> {
     let unreadable = |source| CursorStoreError::UnreadablePosition {
         // Each error owns the name of the cursor it names, and outlives the store.
@@ -22,14 +23,14 @@ pub(crate) fn read_positions(table: &impl ReadableTable<&'static [u8], &'static 
     };
     table
         .iter()
-        .map_err(CursorStoreError::storage(cursor))?
+        .map_err(StoreError::storage(cursor))?
         .map(|entry| {
-            let (key, value) = entry.map_err(CursorStoreError::storage(cursor))?;
+            let (key, value) = entry.map_err(StoreError::storage(cursor))?;
             let stream: ReadStream = rmp_serde::from_slice(key.value()).map_err(unreadable)?;
             let position: Position = rmp_serde::from_slice(value.value()).map_err(unreadable)?;
             Ok((stream, position))
         })
-        .collect::<Result<BTreeMap<_, _>, _>>()
+        .collect::<Result<BTreeMap<_, _>, CursorStoreError>>()
         .map(Positions::from)
 }
 
@@ -39,18 +40,18 @@ pub(crate) fn read_positions(table: &impl ReadableTable<&'static [u8], &'static 
 /// # Errors
 ///
 /// Returns [`CursorStoreError::UnwritablePosition`] when an id or a position cannot be encoded, and
-/// [`CursorStoreError::Storage`] when the table cannot be written.
+/// [`CursorStoreError::Store`] with [`StoreError::Storage`] when the table cannot be written.
 pub(crate) fn write_positions(table: &mut Table<'_, &'static [u8], &'static [u8]>, positions: Positions, cursor: &CursorName) -> Result<(), CursorStoreError> {
     let unwritable = |source| CursorStoreError::UnwritablePosition {
         // Each error owns the name of the cursor it names, and outlives the store.
         cursor: cursor.clone(),
         source,
     };
-    table.retain(|_, _| false).map_err(CursorStoreError::storage(cursor))?;
+    table.retain(|_, _| false).map_err(StoreError::storage(cursor))?;
     for (stream, position) in BTreeMap::from(positions) {
         let key = rmp_serde::to_vec(&stream).map_err(unwritable)?;
         let value = rmp_serde::to_vec_named(&position).map_err(unwritable)?;
-        table.insert(key.as_slice(), value.as_slice()).map_err(CursorStoreError::storage(cursor))?;
+        table.insert(key.as_slice(), value.as_slice()).map_err(StoreError::storage(cursor))?;
     }
     Ok(())
 }
@@ -63,7 +64,8 @@ mod tests {
         positions_table::{POSITIONS, read_positions, write_positions},
         seen_entities::SeenEntities,
     };
-    use cassiopeia_sensorthings::{cursor_name::CursorName, entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId};
+    use cassiopeia_cursor_store::cursor_name::CursorName;
+    use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId};
     use chrono::DateTime;
     use pretty_assertions::assert_eq;
     use redb::{Database, ReadableDatabase};

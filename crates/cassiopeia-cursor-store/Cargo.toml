@@ -1,0 +1,23 @@
+[package]
+name = "cassiopeia-cursor-store"
+description = "What every cursor store of an incremental read shares, whatever its input: the cursor name, the cursors folder and its listing, a store's redb file and its exclusive lock, the store's record of its kind and format, and the one write transaction a store is changed in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+derive_more = { version = "2.1.1", features = ["constructor", "display"] }
+redb = "5.0.1"
+serde = { version = "1.0.229", features = ["derive"] }
+strum = { version = "0.28.0", features = ["derive"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
