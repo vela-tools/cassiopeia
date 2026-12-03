@@ -1,33 +1,33 @@
 use crate::{
     error::Result,
     input_config::{InputConfig, LaneSource},
+    kind_stores::{KindCursors, KindStores},
 };
-use cassiopeia_collector::sensorthings::{cursor_cycle::CursorCycle, cursor_update_slot::CursorUpdateSlot};
-use cassiopeia_cursor_store::cursor_name::CursorName;
-use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, positions::Positions};
-use std::{collections::BTreeMap, path::Path};
+use cassiopeia_sensorthings_cursor::cursor_store::CursorStore;
+use std::path::Path;
 
-/// The cursor stores of a run's incremental inputs, by cursor name.
+/// The cursor stores of a run's incremental inputs: one table for each kind of input, holding its
+/// stores by cursor name.
 ///
 /// Every store is opened when the run is built and held until the run ends, scheduled cycles
 /// included, so another run of the same manifest, or a cursor reset, is refused meanwhile. A store
 /// that cannot be opened fails the run before it sends any request.
-#[derive(Debug)]
-pub(crate) struct CursorStores(BTreeMap<CursorName, CursorStore>);
-
-/// The cursors one cycle reads through: the positions each store committed before the cycle, until
-/// its lane claims them, and the slot each read leaves its update in.
 #[derive(Debug, Default)]
+pub(crate) struct CursorStores {
+    /// The stores of the inputs that read a SensorThings server incrementally.
+    sensorthings: KindStores<CursorStore>,
+}
+
+/// The cursors one cycle reads through, one table for each kind of input.
+#[derive(Debug)]
 pub(crate) struct CycleCursors {
-    /// The positions no lane has claimed yet, by cursor.
-    unclaimed: BTreeMap<CursorName, Positions>,
-    /// The slot each read leaves its update in, by cursor.
-    slots: BTreeMap<CursorName, CursorUpdateSlot>,
+    /// The cursors of the inputs that read a SensorThings server incrementally.
+    pub(crate) sensorthings: KindCursors<CursorStore>,
 }
 
 impl CursorStores {
-    /// Opens, in `folder`, the store of every input among `inputs` that reads incrementally, for the
-    /// server it reads.
+    /// Opens, in `folder`, the store of every input among `inputs` that reads incrementally, in the
+    /// order of `inputs`, each as its kind of input opens one.
     ///
     /// # Errors
     ///
@@ -35,36 +35,30 @@ impl CursorStores {
     /// that cannot be opened, as when another run holds it or it keeps the positions of another
     /// server.
     pub(crate) fn open(inputs: &[InputConfig], folder: &Path) -> Result<CursorStores> {
-        let stores = inputs
-            .iter()
-            .filter_map(|input| input.source.incremental_read())
-            .map(|(service, read)| {
-                // The store and the map each own the name, and the store the root, while the lane keeps
-                // its own.
-                let store = CursorStore::open(folder, read.cursor().clone(), service.root().clone())?;
-                Ok((read.cursor().clone(), store))
-            })
-            .collect::<Result<BTreeMap<_, _>>>()?;
-        Ok(CursorStores(stores))
+        let mut stores = CursorStores::default();
+        for input in inputs {
+            match &input.source {
+                LaneSource::Files(_) => {}
+                LaneSource::SensorThings(service) => stores.sensorthings.open(folder, service)?,
+            }
+        }
+        Ok(stores)
     }
 
-    /// The cursors of the cycle about to start, each holding the positions its store holds now.
+    /// The cursors of the cycle about to start, each holding the position its store holds now.
     ///
     /// # Errors
     ///
     /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) when a store's
-    /// positions cannot be read.
+    /// position cannot be read.
     pub(crate) fn start_cycle(&self) -> Result<CycleCursors> {
-        let mut cycle = CycleCursors::default();
-        for (cursor, store) in &self.0 {
-            // The cycle names each cursor in two maps, while the stores keep their own name.
-            cycle.unclaimed.insert(cursor.clone(), store.positions()?);
-            cycle.slots.insert(cursor.clone(), CursorUpdateSlot::default());
-        }
-        Ok(cycle)
+        Ok(CycleCursors {
+            sensorthings: self.sensorthings.start_cycle()?,
+        })
     }
 
-    /// Commits the update every read of `cycle` left, each store in one write transaction.
+    /// Commits the update every read of `cycle` left, each store in one write transaction, one kind
+    /// of input after another, and the stores of one kind in cursor-name order.
     ///
     /// A cursor whose read left no update stays where it was.
     ///
@@ -73,25 +67,7 @@ impl CursorStores {
     /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) for the first store
     /// whose commit fails; the stores before it stay committed.
     pub(crate) fn commit(&self, cycle: CycleCursors) -> Result<()> {
-        for (cursor, slot) in cycle.slots {
-            if let (Some(store), Some(update)) = (self.0.get(&cursor), slot.take()) {
-                store.commit(update)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl CycleCursors {
-    /// The cursor of the lane that reads `source` this cycle, if it reads incrementally: the
-    /// positions to resume from and the slot to leave its update in. Each cursor is claimed once.
-    pub(crate) fn claim(&mut self, source: &LaneSource) -> Option<CursorCycle> {
-        let (_, read) = source.incremental_read()?;
-        let positions = self.unclaimed.remove(read.cursor())?;
-        // The read and the cycle both hold the slot: the read leaves its update there, the commit
-        // takes it.
-        let slot = self.slots.get(read.cursor())?.clone();
-        Some(CursorCycle::new(positions, slot))
+        self.sensorthings.commit(cycle.sensorthings)
     }
 }
 
@@ -183,22 +159,20 @@ mod tests {
         let time = DateTime::parse_from_rfc3339("2026-11-12T10:00:00Z").unwrap().to_utc();
 
         let mut cycle = stores.start_cycle().unwrap();
-        let claimed = cycle.claim(&inputs[0].source).unwrap();
-        assert!(cycle.claim(&inputs[0].source).is_none());
-        assert!(cycle.claim(&latest("https://b.example/v1.1").source).is_none());
+        let claimed = cycle.sensorthings.claim(&name("air")).unwrap();
+        assert!(cycle.sensorthings.claim(&name("air")).is_none());
         let (positions, slot) = claimed.into_parts();
         assert!(positions.is_empty());
         slot.fill(update(time));
         stores.commit(cycle).unwrap();
 
-        let next = stores.start_cycle().unwrap();
+        let mut next = stores.start_cycle().unwrap();
+        let (air, _) = next.sensorthings.claim(&name("air")).unwrap().into_parts();
+        let (noise, _) = next.sensorthings.claim(&name("noise")).unwrap().into_parts();
         assert_eq!(
-            next.unclaimed[&name("air")]
-                .get(&ReadStream::Data(StreamId::Datastream(EntityId::Integer(5))))
-                .unwrap()
-                .high_water(),
+            air.get(&ReadStream::Data(StreamId::Datastream(EntityId::Integer(5)))).unwrap().high_water(),
             time
         );
-        assert!(next.unclaimed[&name("noise")].is_empty());
+        assert!(noise.is_empty());
     }
 }

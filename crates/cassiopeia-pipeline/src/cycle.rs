@@ -17,8 +17,9 @@ use crate::{
     pipeline_stage::PipelineStage,
     scheduled_run::ScheduledRun,
     schema_resolution::resolve_custom_schemas,
+    stages::collector::lane_collector,
 };
-use cassiopeia_collector::sensorthings::unread_check::UnreadCheck;
+use cassiopeia_collector::{downloader::Downloader, sensorthings::unread_check::UnreadCheck};
 use cassiopeia_common::{telemetry::run::RunTelemetry, user_agent::UserAgent};
 use cassiopeia_expander::router::{CollectionRoutes, MappingRouter};
 use cassiopeia_manifest::mapping_binding::MappingBinding;
@@ -115,12 +116,24 @@ impl Pipeline {
         let lanes = loaded
             .into_iter()
             .zip(0_u32..)
-            .map(|((input, router), collector)| CycleLane {
+            .map(|((input, router), number)| CycleLane {
                 input,
                 router,
-                cursor: cursors.claim(&input.source),
-                unread_check,
-                scratch: scratch.files_of(collector),
+                collector: lane_collector(
+                    &input.source,
+                    &mut cursors,
+                    unread_check,
+                    input.format_override,
+                    run.start,
+                    Downloader::new(
+                        self.config.default_user_agent.clone(),
+                        // The lane configuration is borrowed and reused every cycle, so the downloader owns a copy.
+                        input.headers.clone(),
+                        self.context.shutdown,
+                    ),
+                    self.context.shutdown,
+                ),
+                scratch: scratch.files_of(number),
             })
             .collect();
         let resolved_count = self.run_phase1(lanes, &template_resolver, &fragment_resolver, run, &controller, Arc::clone(&telemetry))?;

@@ -1,8 +1,8 @@
 use crate::{
+    cursor_cycle::CursorCycle,
     error::CollectorError,
     sensorthings::{
         collection_findings::SensorThingsFindings,
-        cursor_cycle::CursorCycle,
         datastreams_missing::DatastreamsMissing,
         historical_location_read::read_historical_locations,
         observation_read::{ObservationSink, next_stream, read_observations},
@@ -25,7 +25,7 @@ use cassiopeia_sensorthings::{
     snapshot::{line::DatastreamLine, writer::SnapshotWriter},
     stream_id::StreamId,
 };
-use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, position::Position, seen_entities::SeenEntities};
+use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, position::Position, positions::Positions, seen_entities::SeenEntities};
 use std::{io::Write, path::Path};
 
 /// Reads every reading the data streams `service` selects gained since `cursor`'s committed
@@ -65,7 +65,7 @@ pub(crate) fn read_incremental<W: Write>(
     reader: &mut PageReader,
     service: &SensorThingsService,
     incremental: &IncrementalRead,
-    cursor: CursorCycle,
+    cursor: CursorCycle<Positions, CursorUpdate>,
     cycle_start: CycleStart,
     mut snapshot: SnapshotWriter<W>,
     path: &Path,
@@ -147,12 +147,12 @@ pub(crate) fn read_incremental<W: Write>(
 #[cfg(test)]
 mod tests {
     use crate::{
+        cursor_cycle::CursorCycle,
+        cursor_update_slot::CursorUpdateSlot,
         error::CollectorError,
         limit_reached::{CollectLimit, LimitReached},
         sensorthings::{
             collection_findings::SensorThingsFindings,
-            cursor_cycle::CursorCycle,
-            cursor_update_slot::CursorUpdateSlot,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
             test_collection::{RUNNING, collect, collector, cycle_start, resuming_collector, root, snapshot_lines},
         },

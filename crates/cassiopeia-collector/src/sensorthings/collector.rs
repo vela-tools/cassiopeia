@@ -2,12 +2,12 @@ use crate::{
     collection_end::CollectionEnd,
     collection_findings::CollectionFindings,
     collector::Collector,
+    cursor_cycle::CursorCycle,
     downloader::Downloader,
     error::CollectorError,
     scratch_files::ScratchFiles,
     sensorthings::{
         collection_findings::SensorThingsFindings,
-        cursor_cycle::CursorCycle,
         feature_of_interest_check::FeatureOfInterestCheck,
         incremental_read::read_incremental,
         multi_datastreams_unread::MultiDatastreamsUnread,
@@ -32,6 +32,7 @@ use cassiopeia_sensorthings::{
         writer::{SnapshotWriter, ThingWriter},
     },
 };
+use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions};
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -53,7 +54,7 @@ pub struct SensorThingsCollector {
     service: SensorThingsService,
     /// The cursor positions an incremental read resumes from and the slot it leaves its update in;
     /// `None` for any other read.
-    cursor: Option<CursorCycle>,
+    cursor: Option<CursorCycle<Positions, CursorUpdate>>,
     /// Whether the cycle checks the server for `MultiDatastreams` the input reads none of.
     unread_check: UnreadCheck,
     /// The instant the cycle started, which the snapshot records as its collection time.
@@ -71,7 +72,7 @@ impl SensorThingsCollector {
     #[must_use]
     pub const fn new(
         service: SensorThingsService,
-        cursor: Option<CursorCycle>,
+        cursor: Option<CursorCycle<Positions, CursorUpdate>>,
         unread_check: UnreadCheck,
         cycle_start: CycleStart,
         downloader: Downloader,
@@ -126,7 +127,7 @@ impl Collector for SensorThingsCollector {
 /// `MultiDatastreams` an input that reads none leaves unread.
 fn write_snapshot(
     service: &SensorThingsService,
-    cursor: Option<CursorCycle>,
+    cursor: Option<CursorCycle<Positions, CursorUpdate>>,
     unread_check: UnreadCheck,
     cycle_start: CycleStart,
     downloader: Downloader,
