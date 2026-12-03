@@ -1,5 +1,5 @@
 use crate::text_table::render_table;
-use cassiopeia_collector::sensorthings::limit_reached::LimitReached;
+use cassiopeia_collector::limit_reached::LimitReached;
 use cassiopeia_sensorthings::offered_readings::offered_reading::OfferedReading;
 
 /// The number of columns of the readings table.
@@ -28,7 +28,7 @@ pub fn render_limit_note(limit: &LimitReached) -> String {
     format!(
         "{} stopped the read of `{}` before it read every data stream, so the listing covers only the data streams read before it; {}. Select fewer data streams with `--datastreams` or `--multi-datastreams`.",
         limit.limit(),
-        limit.root(),
+        limit.source(),
         limit.unread()
     )
 }
@@ -56,12 +56,12 @@ fn listed(texts: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use crate::readings_table::{render_limit_note, render_readings};
-    use cassiopeia_collector::sensorthings::limit_reached::{CollectLimit, LimitReached};
+    use cassiopeia_collector::limit_reached::{CollectLimit, LimitReached};
+    use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
         observed_property_name::ObservedPropertyName,
         offered_readings::{offered_reading::OfferedReading, unit_resolution::UnitResolution},
-        service_root::ServiceRoot,
     };
     use cefact_units::UnitCode;
     use pretty_assertions::assert_eq;
@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn the_limit_note_names_the_limit_the_root_and_the_link_not_followed() {
-        let root: ServiceRoot = "https://h.example/v1.1".parse().unwrap();
+        let root = MaskedUrl::plain(Url::parse("https://h.example/v1.1").unwrap());
         let next = Url::parse("https://h.example/v1.1/Datastreams?$skip=1000").unwrap();
         let limit = LimitReached::new(root, CollectLimit::Pages(PageLimit::try_from(1000).unwrap()), next);
 

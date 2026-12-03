@@ -1,6 +1,6 @@
-use crate::{
-    collection_warnings::CollectionWarnings,
-    sensorthings::features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
+use crate::sensorthings::{
+    collection_findings::SensorThingsFindings,
+    features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
 };
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
@@ -65,11 +65,11 @@ impl<'a> FeatureOfInterestCheck<'a> {
         }
     }
 
-    /// Records the Observations the check counted, if it counted any, in `warnings`.
-    pub(crate) fn record(self, warnings: &mut CollectionWarnings) {
+    /// Records the Observations the check counted, if it counted any, in `findings`.
+    pub(crate) fn record(self, findings: &mut SensorThingsFindings) {
         if let Some((first, count)) = self.unserved {
             // The warning names the root, while the service keeps its own.
-            warnings.features_of_interest_unserved(FeaturesOfInterestUnserved::new(self.root.clone(), first, count));
+            findings.features_of_interest_unserved(FeaturesOfInterestUnserved::new(self.root.clone(), first, count));
         }
     }
 
@@ -105,12 +105,10 @@ fn newest(datastream: &Map<String, Value>) -> Option<&Map<String, Value>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        collection_warnings::CollectionWarnings,
-        sensorthings::{
-            feature_of_interest_check::FeatureOfInterestCheck,
-            features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
-        },
+    use crate::sensorthings::{
+        collection_findings::SensorThingsFindings,
+        feature_of_interest_check::FeatureOfInterestCheck,
+        features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
     };
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
@@ -147,10 +145,10 @@ mod tests {
     }
 
     /// What `check` recorded.
-    fn recorded(check: FeatureOfInterestCheck<'_>) -> CollectionWarnings {
-        let mut warnings = CollectionWarnings::default();
-        check.record(&mut warnings);
-        warnings
+    fn recorded(check: FeatureOfInterestCheck<'_>) -> SensorThingsFindings {
+        let mut findings = SensorThingsFindings::default();
+        check.record(&mut findings);
+        findings
     }
 
     #[test]
@@ -183,7 +181,7 @@ mod tests {
         check.observation(&datastream(7), &object(json!({"@iot.id": 70, "FeatureOfInterest": {"@iot.id": 4711}})));
         check.observation(&datastream(7), &object(json!({"@iot.id": 71, "FeatureOfInterest": {}})));
 
-        assert_eq!(recorded(check), CollectionWarnings::default());
+        assert_eq!(recorded(check), SensorThingsFindings::default());
     }
 
     #[test]
@@ -197,7 +195,7 @@ mod tests {
             &object(json!({"@iot.id": 7, "Observations": [{"@iot.id": 71, "result": 2.0}]})),
         );
 
-        assert_eq!(recorded(check), CollectionWarnings::default());
+        assert_eq!(recorded(check), SensorThingsFindings::default());
     }
 
     #[test]
@@ -227,8 +225,8 @@ mod tests {
             &object(json!({"@iot.id": 5, "Observations": [{"@iot.id": 50, "FeatureOfInterest": {"@iot.id": 4711}}]})),
         );
 
-        let warnings = recorded(check);
-        let [unserved] = warnings.unserved_features_of_interest() else {
+        let findings = recorded(check);
+        let [unserved] = findings.unserved_features_of_interest() else {
             panic!("expected one warning");
         };
         assert_eq!(unserved.first().to_string(), "Observation 40 of MultiDatastream 4");
@@ -244,6 +242,6 @@ mod tests {
         check.newest_observation(StreamKind::Datastream, &object(json!({"@iot.id": 6})));
         check.newest_observation(StreamKind::Datastream, &object(json!({"@iot.id": true, "Observations": [{"@iot.id": 70}]})));
 
-        assert_eq!(recorded(check), CollectionWarnings::default());
+        assert_eq!(recorded(check), SensorThingsFindings::default());
     }
 }

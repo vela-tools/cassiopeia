@@ -1,15 +1,17 @@
-use crate::sensorthings::{
-    datastreams_missing::DatastreamsMissing,
-    features_of_interest_unserved::FeaturesOfInterestUnserved,
+use crate::{
     limit_reached::LimitReached,
-    multi_datastreams_unread::MultiDatastreamsUnread,
-    range_empty::RangeEmpty,
+    sensorthings::{
+        datastreams_missing::DatastreamsMissing,
+        features_of_interest_unserved::FeaturesOfInterestUnserved,
+        multi_datastreams_unread::MultiDatastreamsUnread,
+        range_empty::RangeEmpty,
+    },
 };
 
-/// What collecting a lane's sources met that the run carries on past, for the run to report once
-/// collection has ended.
+/// What a read of a SensorThings API server found that the run carries on past, for the run to
+/// report once collection has ended.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct CollectionWarnings {
+pub struct SensorThingsFindings {
     /// The collection limits that stopped a read, one per server and limit.
     limits_reached: Vec<LimitReached>,
     /// The range reads whose range held no reading.
@@ -24,7 +26,7 @@ pub struct CollectionWarnings {
     unserved_features_of_interest: Vec<FeaturesOfInterestUnserved>,
 }
 
-impl CollectionWarnings {
+impl SensorThingsFindings {
     /// The collection limits that stopped a read, one per server and limit.
     #[must_use]
     pub fn limits_reached(&self) -> &[LimitReached] {
@@ -64,7 +66,7 @@ impl CollectionWarnings {
         if !self
             .limits_reached
             .iter()
-            .any(|reached| reached.root() == limit.root() && reached.limit() == limit.limit())
+            .any(|reached| reached.source() == limit.source() && reached.limit() == limit.limit())
         {
             self.limits_reached.push(limit);
         }
@@ -96,45 +98,46 @@ impl CollectionWarnings {
 #[cfg(test)]
 mod tests {
     use crate::{
-        collection_warnings::CollectionWarnings,
-        sensorthings::limit_reached::{CollectLimit, LimitReached},
+        limit_reached::{CollectLimit, LimitReached},
+        sensorthings::collection_findings::SensorThingsFindings,
     };
+    use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_paged_read::page_limit::PageLimit;
-    use cassiopeia_sensorthings::{service_root::ServiceRoot, settings::collect_limits::ObservationLimit};
+    use cassiopeia_sensorthings::settings::collect_limits::ObservationLimit;
     use pretty_assertions::assert_eq;
     use url::Url;
 
     fn reached(root: &str, limit: CollectLimit, next: &str) -> LimitReached {
-        LimitReached::new(ServiceRoot::try_from(Url::parse(root).unwrap()).unwrap(), limit, Url::parse(next).unwrap())
+        LimitReached::new(MaskedUrl::plain(Url::parse(root).unwrap()), limit, Url::parse(next).unwrap())
     }
 
     #[test]
     fn a_limit_that_stops_several_reads_of_one_server_is_recorded_once() {
         let pages = CollectLimit::Pages(PageLimit::try_from(1).unwrap());
         let observations = CollectLimit::Observations(ObservationLimit::try_from(5).unwrap());
-        let mut warnings = CollectionWarnings::default();
+        let mut findings = SensorThingsFindings::default();
 
-        warnings.limit_reached(reached(
+        findings.limit_reached(reached(
             "https://h.example/v1.1",
             pages,
             "https://h.example/v1.1/Datastreams(1)/Observations?$skip=1",
         ));
-        warnings.limit_reached(reached(
+        findings.limit_reached(reached(
             "https://h.example/v1.1",
             pages,
             "https://h.example/v1.1/Datastreams(2)/Observations?$skip=1",
         ));
-        warnings.limit_reached(reached(
+        findings.limit_reached(reached(
             "https://h.example/v1.1",
             observations,
             "https://h.example/v1.1/Datastreams(3)/Observations",
         ));
-        warnings.limit_reached(reached("https://other.example/v1.1", pages, "https://other.example/v1.1/Datastreams?$skip=1"));
+        findings.limit_reached(reached("https://other.example/v1.1", pages, "https://other.example/v1.1/Datastreams?$skip=1"));
 
-        let recorded: Vec<(&str, CollectLimit, &str)> = warnings
+        let recorded: Vec<(&str, CollectLimit, &str)> = findings
             .limits_reached()
             .iter()
-            .map(|limit| (limit.root().url().as_str(), limit.limit(), limit.next().as_str()))
+            .map(|limit| (limit.source().url().as_str(), limit.limit(), limit.next().as_str()))
             .collect();
         assert_eq!(
             recorded,

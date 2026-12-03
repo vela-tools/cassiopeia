@@ -1,7 +1,7 @@
 use crate::{
-    collection_warnings::CollectionWarnings,
     error::CollectorError,
     sensorthings::{
+        collection_findings::SensorThingsFindings,
         cursor_cycle::CursorCycle,
         datastreams_missing::DatastreamsMissing,
         historical_location_read::read_historical_locations,
@@ -30,7 +30,7 @@ use std::{io::Write, path::Path};
 
 /// Reads every reading the data streams `service` selects gained since `cursor`'s committed
 /// positions into `snapshot`, after its header, in the cycle that started at `cycle_start`, leaves
-/// the cursor's update in its slot, and returns what the read met that the cycle carries on past.
+/// the cursor's update in its slot, and returns what the read found that the cycle carries on past.
 ///
 /// The metadata discoveries come first, of the Datastreams and then of the `MultiDatastreams` the
 /// settings select, and every data stream they serve is written as it was served. Each data stream
@@ -69,7 +69,7 @@ pub(crate) fn read_incremental<W: Write>(
     cycle_start: CycleStart,
     mut snapshot: SnapshotWriter<W>,
     path: &Path,
-) -> Result<CollectionWarnings, CollectorError> {
+) -> Result<SensorThingsFindings, CollectorError> {
     let settings = service.settings();
     let start = cycle_start.instant();
     let (positions, slot) = cursor.into_parts();
@@ -89,15 +89,15 @@ pub(crate) fn read_incremental<W: Write>(
         }
         snapshot.datastream(&DatastreamLine::new(kind, served)).map_err(unwritable(path))
     })?;
-    let mut warnings = CollectionWarnings::default();
+    let mut findings = SensorThingsFindings::default();
     for (kind, end) in discoveries {
         if let TraversalEnd::LimitReached(limit) = end {
-            warnings.limit_reached(limit);
+            findings.limit_reached(*limit);
             update.listing_cut_short(kind);
         }
     }
     if let Some(missing) = DatastreamsMissing::of(service.root(), incremental.cursor(), &positions, &update, start) {
-        warnings.datastreams_missing(missing);
+        findings.datastreams_missing(missing);
     }
     let mut sink = ObservationSink::new(snapshot.into_observations(), service, path);
     let unseen = SeenEntities::default();
@@ -115,11 +115,11 @@ pub(crate) fn read_incremental<W: Write>(
             }
         })?;
         update.record(stream, written);
-        if next_stream(end, &mut warnings).is_break() {
+        if next_stream(end, &mut findings).is_break() {
             break;
         }
     }
-    let mut sink = sink.into_historical_locations(&mut warnings);
+    let mut sink = sink.into_historical_locations(&mut findings);
     for thing in things.into_ids() {
         let stream = ReadStream::Thing(thing);
         let position = positions.get(&stream);
@@ -132,7 +132,7 @@ pub(crate) fn read_incremental<W: Write>(
                 window,
                 position.map_or(&unseen, Position::seen),
                 &mut sink,
-                &mut warnings,
+                &mut findings,
             )?,
             // A Thing read from the cycle start on holds no HistoricalLocation this cycle reads.
             Err(_) => SeenEntities::default(),
@@ -141,19 +141,19 @@ pub(crate) fn read_incremental<W: Write>(
     }
     sink.finish()?;
     slot.fill(update);
-    Ok(warnings)
+    Ok(findings)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        collection_warnings::CollectionWarnings,
         error::CollectorError,
+        limit_reached::{CollectLimit, LimitReached},
         sensorthings::{
+            collection_findings::SensorThingsFindings,
             cursor_cycle::CursorCycle,
             cursor_update_slot::CursorUpdateSlot,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
-            limit_reached::{CollectLimit, LimitReached},
             test_collection::{RUNNING, collect, collector, cycle_start, resuming_collector, root, snapshot_lines},
         },
     };
@@ -396,9 +396,9 @@ mod tests {
     }
 
     /// Reads the mock server incrementally with `settings` from no position, its Datastream 1
-    /// answering every observations request with `observations`, and returns what the read met that
-    /// the cycle carries on past.
-    fn warnings_of(server: &mut ServerGuard, settings: &str, observations: &Value) -> CollectionWarnings {
+    /// answering every observations request with `observations`, and returns what the read found
+    /// that the cycle carries on past.
+    fn findings_of(server: &mut ServerGuard, settings: &str, observations: &Value) -> SensorThingsFindings {
         discovery(server, &[1]);
         let answer = server
             .mock("GET", Matcher::Regex(r"^/v1\.1/Datastreams\(1\)/Observations\?".to_owned()))
@@ -424,10 +424,10 @@ mod tests {
             {"@iot.id": 13, "phenomenonTime": "2026-11-12T09:20:00Z", "result": 13, "FeatureOfInterest": {"@iot.id": 4711}},
         ]);
 
-        let warnings = warnings_of(&mut server, &incremental(r#", "featuresOfInterest": true"#), &observations);
+        let findings = findings_of(&mut server, &incremental(r#", "featuresOfInterest": true"#), &observations);
 
         assert_eq!(
-            warnings.unserved_features_of_interest(),
+            findings.unserved_features_of_interest(),
             [FeaturesOfInterestUnserved::new(
                 root(&server),
                 UnservedObservation {
@@ -444,9 +444,9 @@ mod tests {
         let mut server = mockito::Server::new();
         let observations = json!([{"@iot.id": 11, "phenomenonTime": "2026-11-12T09:00:00Z", "result": 11, "FeatureOfInterest": {"@iot.id": 4711}}]);
 
-        let warnings = warnings_of(&mut server, &incremental(r#", "featuresOfInterest": true"#), &observations);
+        let findings = findings_of(&mut server, &incremental(r#", "featuresOfInterest": true"#), &observations);
 
-        assert_eq!(warnings, CollectionWarnings::default());
+        assert_eq!(findings, SensorThingsFindings::default());
     }
 
     #[test]
@@ -454,9 +454,9 @@ mod tests {
         let mut server = mockito::Server::new();
         let observations = json!([{"@iot.id": 11, "phenomenonTime": "2026-11-12T09:00:00Z", "result": 11}]);
 
-        let warnings = warnings_of(&mut server, &incremental(""), &observations);
+        let findings = findings_of(&mut server, &incremental(""), &observations);
 
-        assert_eq!(warnings, CollectionWarnings::default());
+        assert_eq!(findings, SensorThingsFindings::default());
     }
 
     #[test]
@@ -556,9 +556,9 @@ mod tests {
 
         untouched.assert();
         snapshot_lines(payloads);
-        let warnings = result.unwrap();
-        let [missing] = warnings.missing_datastreams() else {
-            panic!("expected one warning, got {:?}", warnings.missing_datastreams());
+        let findings = result.unwrap();
+        let [missing] = findings.missing_datastreams() else {
+            panic!("expected one warning, got {:?}", findings.missing_datastreams());
         };
         assert_eq!((missing.root(), missing.cursor().as_str()), (&root(&server), "rivm-air"));
         assert_eq!(
@@ -677,10 +677,10 @@ mod tests {
         ));
 
         snapshot_lines(payloads);
-        let warnings = result.unwrap();
-        assert_eq!(warnings.missing_datastreams(), []);
+        let findings = result.unwrap();
+        assert_eq!(findings.missing_datastreams(), []);
         assert_eq!(
-            warnings.limits_reached().iter().map(LimitReached::next).collect::<Vec<_>>(),
+            findings.limits_reached().iter().map(LimitReached::next).collect::<Vec<_>>(),
             [&Url::parse(&next).unwrap()]
         );
         assert_eq!(slot.take().unwrap().apply(held).get(&stream(2)).unwrap().missing_since(), None);
@@ -775,9 +775,9 @@ mod tests {
         ));
 
         snapshot_lines(payloads);
-        let warnings = result.unwrap();
-        let [missing] = warnings.missing_datastreams() else {
-            panic!("expected one warning, got {:?}", warnings.missing_datastreams());
+        let findings = result.unwrap();
+        let [missing] = findings.missing_datastreams() else {
+            panic!("expected one warning, got {:?}", findings.missing_datastreams());
         };
         assert_eq!(missing.named(), &[StreamId::MultiDatastream(id(4))]);
     }

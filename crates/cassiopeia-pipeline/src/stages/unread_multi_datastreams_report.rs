@@ -1,4 +1,4 @@
-use cassiopeia_collector::{collection_warnings::CollectionWarnings, sensorthings::multi_datastreams_unread::MultiDatastreamsUnread};
+use cassiopeia_collector::sensorthings::multi_datastreams_unread::MultiDatastreamsUnread;
 use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
 use cassiopeia_diagnostic::{
     code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
@@ -20,15 +20,15 @@ fn headline(unread: &MultiDatastreamsUnread) -> String {
 /// returns how many warnings that was.
 ///
 /// Each warning names its server as the source, so the servers of a run with several are told apart.
-pub(crate) fn report_unread_multi_datastreams(sink: &dyn DiagnosticSink, warnings: &CollectionWarnings) -> u64 {
-    warnings.unread_multi_datastreams().iter().fold(0, |reported, unread| {
+pub(crate) fn report_unread_multi_datastreams(sink: &dyn DiagnosticSink, findings: &[MultiDatastreamsUnread]) -> u64 {
+    findings.iter().fold(0, |reported, unread| {
         sink.report(
             &DiagnosticBuilder::new(
                 Severity::Warning,
                 DiagnosticCode::Collect(CollectCode::MultiDatastreamsUnread),
                 headline(unread),
             )
-            // The diagnostic owns its source, while the warnings keep the root they name.
+            // The diagnostic owns its source, while the finding keeps the root it names.
             .with_context(ContextField::Source(Input::Remote(MaskedUrl::plain(unread.root().url().clone()))))
             .build(),
         );
@@ -39,7 +39,7 @@ pub(crate) fn report_unread_multi_datastreams(sink: &dyn DiagnosticSink, warning
 #[cfg(test)]
 mod tests {
     use crate::{stages::unread_multi_datastreams_report::report_unread_multi_datastreams, test_reporter::RecordingReporter};
-    use cassiopeia_collector::{collection_warnings::CollectionWarnings, sensorthings::multi_datastreams_unread::MultiDatastreamsUnread};
+    use cassiopeia_collector::sensorthings::multi_datastreams_unread::MultiDatastreamsUnread;
     use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
     use cassiopeia_diagnostic::{
         code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
@@ -53,7 +53,7 @@ mod tests {
     fn a_collection_that_left_nothing_unread_says_nothing() {
         let sink = RecordingReporter::new();
 
-        assert_eq!(report_unread_multi_datastreams(&sink, &CollectionWarnings::default()), 0);
+        assert_eq!(report_unread_multi_datastreams(&sink, &[]), 0);
         assert!(sink.diagnostics().is_empty());
     }
 
@@ -61,10 +61,7 @@ mod tests {
     fn unread_multi_datastreams_are_one_warning_naming_the_server_and_the_setting() {
         let sink = RecordingReporter::new();
         let root = ServiceRoot::try_from(Url::parse("https://h.example/v1.1").unwrap()).unwrap();
-        let mut warnings = CollectionWarnings::default();
-        warnings.multi_datastreams_unread(MultiDatastreamsUnread::new(root));
-
-        let total = report_unread_multi_datastreams(&sink, &warnings);
+        let total = report_unread_multi_datastreams(&sink, &[MultiDatastreamsUnread::new(root)]);
 
         let reported = sink.diagnostics();
         assert_eq!(total, 1);

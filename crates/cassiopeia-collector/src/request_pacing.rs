@@ -33,7 +33,7 @@ impl RequestPacing {
 
 #[cfg(test)]
 mod tests {
-    use crate::sensorthings::request_pacing::RequestPacing;
+    use crate::request_pacing::RequestPacing;
     use cassiopeia_common::http_retry::backoff::BackoffSleep;
     use cassiopeia_paged_read::request_delay::RequestDelay;
     use pretty_assertions::assert_eq;

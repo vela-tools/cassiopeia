@@ -1,11 +1,11 @@
-use crate::{collection_warnings::CollectionWarnings, error::CollectorError};
+use crate::{collection_findings::CollectionFindings, error::CollectorError};
 
 /// How a collection that did not fail ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CollectionEnd {
-    /// Every source was collected and handed on, with what collection met that the run carries on
-    /// past.
-    Collected(CollectionWarnings),
+    /// Every source was collected and handed on, with what the collector found that the run carries
+    /// on past.
+    Collected(CollectionFindings),
     /// The run's stop ended collection before it was done. A stop is no failure: no source is
     /// handed on after it, and the cycle reports itself stopped.
     ///

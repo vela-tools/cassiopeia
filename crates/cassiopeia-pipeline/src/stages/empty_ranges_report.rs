@@ -1,4 +1,4 @@
-use cassiopeia_collector::{collection_warnings::CollectionWarnings, sensorthings::range_empty::RangeEmpty};
+use cassiopeia_collector::sensorthings::range_empty::RangeEmpty;
 use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
 use cassiopeia_diagnostic::{
     code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
@@ -25,11 +25,11 @@ fn headline(range: &RangeEmpty) -> String {
 ///
 /// Each warning names its server as the source, so an empty range of one server of a run with
 /// several is told apart from the rest.
-pub(crate) fn report_empty_ranges(sink: &dyn DiagnosticSink, warnings: &CollectionWarnings) -> u64 {
-    warnings.empty_ranges().iter().fold(0, |reported, range| {
+pub(crate) fn report_empty_ranges(sink: &dyn DiagnosticSink, findings: &[RangeEmpty]) -> u64 {
+    findings.iter().fold(0, |reported, range| {
         sink.report(
             &DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Collect(CollectCode::RangeEmpty), headline(range))
-                // The diagnostic owns its source, while the warnings keep the root they name.
+                // The diagnostic owns its source, while the finding keeps the root it names.
                 .with_context(ContextField::Source(Input::Remote(MaskedUrl::plain(range.root().url().clone()))))
                 .build(),
         );
@@ -40,7 +40,7 @@ pub(crate) fn report_empty_ranges(sink: &dyn DiagnosticSink, warnings: &Collecti
 #[cfg(test)]
 mod tests {
     use crate::{stages::empty_ranges_report::report_empty_ranges, test_reporter::RecordingReporter};
-    use cassiopeia_collector::{collection_warnings::CollectionWarnings, sensorthings::range_empty::RangeEmpty};
+    use cassiopeia_collector::sensorthings::range_empty::RangeEmpty;
     use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
     use cassiopeia_diagnostic::{
         code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
@@ -55,7 +55,7 @@ mod tests {
     fn a_collection_without_empty_ranges_says_nothing_and_counts_nothing() {
         let sink = RecordingReporter::new();
 
-        assert_eq!(report_empty_ranges(&sink, &CollectionWarnings::default()), 0);
+        assert_eq!(report_empty_ranges(&sink, &[]), 0);
         assert!(sink.diagnostics().is_empty());
     }
 
@@ -65,10 +65,9 @@ mod tests {
         let instant = |text: &str| -> DateTime<Utc> { DateTime::parse_from_rfc3339(text).unwrap().to_utc() };
         let root = Url::parse("https://h.example/v1.1").unwrap();
         let window = ReadWindow::new(instant("2026-11-13T00:00:00Z"), instant("2026-11-12T10:00:00Z")).unwrap_err();
-        let mut warnings = CollectionWarnings::default();
-        warnings.range_empty(RangeEmpty::new(ServiceRoot::try_from(root.clone()).unwrap(), window));
+        let range = RangeEmpty::new(ServiceRoot::try_from(root.clone()).unwrap(), window);
 
-        let total = report_empty_ranges(&sink, &warnings);
+        let total = report_empty_ranges(&sink, &[range]);
 
         let reported = sink.diagnostics();
         assert_eq!(total, 1);

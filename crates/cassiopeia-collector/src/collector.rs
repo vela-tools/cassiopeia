@@ -6,8 +6,8 @@ use cassiopeia_ir::payload::CollectedPayload;
 ///
 /// Implementations send one `Signal::Data(CollectedPayload)` per input source through the provided
 /// policy-neutral sender, so collection follows the run's channel policy, and return how collection
-/// ended: with what they met that the run carries on past, for the run to report, or stopped by the
-/// run's stop.
+/// ended: with what they found that the run carries on past, for the run to report, or stopped by
+/// the run's stop.
 pub trait Collector: Send {
     /// Collects all configured sources, writing what it downloads to `scratch` and sending each
     /// source as a `Signal::Data` on `sender`, and returns how collection ended.

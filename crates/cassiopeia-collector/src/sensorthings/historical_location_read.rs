@@ -1,7 +1,7 @@
 use crate::{
-    collection_warnings::CollectionWarnings,
     error::CollectorError,
     sensorthings::{
+        collection_findings::SensorThingsFindings,
         page_reader::PageReader,
         snapshot_failure::unwritable,
         traversal::{TraversalEnd, traverse_unseen},
@@ -51,7 +51,7 @@ impl<'a, W: Write> HistoricalLocationSink<'a, W> {
 /// past.
 ///
 /// The request is followed under the paging rules, the pacing and `limits.pages` of every request of
-/// `service`'s read, and a page limit that stops it is recorded in `warnings`.
+/// `service`'s read, and a page limit that stops it is recorded in `findings`.
 ///
 /// # Errors
 ///
@@ -64,7 +64,7 @@ pub(crate) fn read_historical_locations<W: Write>(
     window: ReadWindow,
     seen: &SeenEntities,
     sink: &mut HistoricalLocationSink<'_, W>,
-    warnings: &mut CollectionWarnings,
+    findings: &mut SensorThingsFindings,
 ) -> Result<SeenEntities, CollectorError> {
     let settings = service.settings();
     let request = historical_locations_request(service.root(), thing, window, settings.page_size());
@@ -84,7 +84,7 @@ pub(crate) fn read_historical_locations<W: Write>(
         Ok(ControlFlow::Continue(()))
     })?;
     if let TraversalEnd::LimitReached(limit) = end {
-        warnings.limit_reached(limit);
+        findings.limit_reached(*limit);
     }
     Ok(written)
 }

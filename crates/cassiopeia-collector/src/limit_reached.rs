@@ -1,27 +1,28 @@
+use cassiopeia_common::masked_url::MaskedUrl;
 use cassiopeia_paged_read::page_limit::PageLimit;
-use cassiopeia_sensorthings::{service_root::ServiceRoot, settings::collect_limits::ObservationLimit};
+use cassiopeia_sensorthings::settings::collect_limits::ObservationLimit;
 use derive_more::Display;
 use getset::{CopyGetters, Getters};
 use url::Url;
 
-/// A collection limit, with the value it is set to.
+/// A collection limit, named by what it counts, with the value it is set to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display)]
 pub enum CollectLimit {
     /// `limits.pages`, the most pages one traversal follows.
     #[display("`limits.pages: {_0}`")]
     Pages(PageLimit),
-    /// `limits.observations`, the most Observations one cycle writes.
+    /// `limits.observations`, the most Observations one cycle of a SensorThings read writes.
     #[display("`limits.observations: {_0}`")]
     Observations(ObservationLimit),
 }
 
-/// A collection limit that stopped a read before it collected all it was asked for. The cycle
-/// carries on with what the read collected.
+/// A collection limit that stopped a read made page by page before it collected all it was asked
+/// for. The cycle carries on with what the read collected.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Getters, CopyGetters)]
 pub struct LimitReached {
-    /// The service root the read was built on.
+    /// The source the read was made from, masked as every source is.
     #[getset(get = "pub")]
-    root: ServiceRoot,
+    source: MaskedUrl,
     /// The limit that stopped it.
     #[getset(get_copy = "pub")]
     limit: CollectLimit,
@@ -43,10 +44,10 @@ pub enum LeftUnread<'a> {
 }
 
 impl LimitReached {
-    /// The `limit` that stopped the read of `root` at `next`.
+    /// The `limit` that stopped the read of `source` at `next`.
     #[must_use]
-    pub const fn new(root: ServiceRoot, limit: CollectLimit, next: Url) -> LimitReached {
-        LimitReached { root, limit, next }
+    pub const fn new(source: MaskedUrl, limit: CollectLimit, next: Url) -> LimitReached {
+        LimitReached { source, limit, next }
     }
 
     /// What the limit left unread.
@@ -61,15 +62,16 @@ impl LimitReached {
 
 #[cfg(test)]
 mod tests {
-    use crate::sensorthings::limit_reached::{CollectLimit, LimitReached};
+    use crate::limit_reached::{CollectLimit, LimitReached};
+    use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_paged_read::page_limit::PageLimit;
-    use cassiopeia_sensorthings::{service_root::ServiceRoot, settings::collect_limits::ObservationLimit};
+    use cassiopeia_sensorthings::settings::collect_limits::ObservationLimit;
     use pretty_assertions::assert_eq;
     use url::Url;
 
     fn reached(limit: CollectLimit) -> LimitReached {
         LimitReached::new(
-            ServiceRoot::try_from(Url::parse("https://h.example/v1.1").unwrap()).unwrap(),
+            MaskedUrl::plain(Url::parse("https://h.example/v1.1").unwrap()),
             limit,
             Url::parse("https://h.example/v1.1/Datastreams(5)/Observations?$skip=100").unwrap(),
         )

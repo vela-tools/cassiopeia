@@ -1,10 +1,10 @@
 use crate::{
-    collection_warnings::CollectionWarnings,
     error::CollectorError,
+    limit_reached::CollectLimit,
     sensorthings::{
+        collection_findings::SensorThingsFindings,
         feature_of_interest_check::FeatureOfInterestCheck,
         historical_location_read::HistoricalLocationSink,
-        limit_reached::CollectLimit,
         observation_budget::ObservationBudget,
         page_reader::PageReader,
         snapshot_failure::unwritable,
@@ -49,9 +49,9 @@ impl<'a, W: Write> ObservationSink<'a, W> {
     }
 
     /// Ends the Observations, so the `HistoricalLocations` can follow them, and records those written
-    /// without the `FeatureOfInterest` the read asked for in `warnings`.
-    pub(crate) fn into_historical_locations(self, warnings: &mut CollectionWarnings) -> HistoricalLocationSink<'a, W> {
-        self.features.record(warnings);
+    /// without the `FeatureOfInterest` the read asked for in `findings`.
+    pub(crate) fn into_historical_locations(self, findings: &mut SensorThingsFindings) -> HistoricalLocationSink<'a, W> {
+        self.features.record(findings);
         HistoricalLocationSink::new(self.lines.into_historical_locations(), self.path)
     }
 }
@@ -93,12 +93,12 @@ pub(crate) fn read_observations<W: Write>(
 /// Records the collection limit that ended one data stream's read, if one did, and says whether the
 /// read goes on with the next data stream: a page limit ends only that data stream's read, the
 /// observation limit the whole read.
-pub(crate) fn next_stream(end: TraversalEnd, warnings: &mut CollectionWarnings) -> ControlFlow<()> {
+pub(crate) fn next_stream(end: TraversalEnd, findings: &mut SensorThingsFindings) -> ControlFlow<()> {
     let TraversalEnd::LimitReached(limit) = end else {
         return ControlFlow::Continue(());
     };
     let stopped_by = limit.limit();
-    warnings.limit_reached(limit);
+    findings.limit_reached(*limit);
     match stopped_by {
         CollectLimit::Pages(_) => ControlFlow::Continue(()),
         CollectLimit::Observations(_) => ControlFlow::Break(()),

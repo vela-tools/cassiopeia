@@ -1,4 +1,4 @@
-use cassiopeia_collector::{collection_warnings::CollectionWarnings, sensorthings::datastreams_missing::DatastreamsMissing};
+use cassiopeia_collector::sensorthings::datastreams_missing::DatastreamsMissing;
 use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
 use cassiopeia_diagnostic::{
     code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
@@ -36,11 +36,11 @@ fn headline(missing: &DatastreamsMissing) -> String {
 ///
 /// Each warning names its server as the source, so the missing data streams of one server of a run
 /// with several are told apart from the rest.
-pub(crate) fn report_missing_datastreams(sink: &dyn DiagnosticSink, warnings: &CollectionWarnings) -> u64 {
-    warnings.missing_datastreams().iter().fold(0, |reported, missing| {
+pub(crate) fn report_missing_datastreams(sink: &dyn DiagnosticSink, findings: &[DatastreamsMissing]) -> u64 {
+    findings.iter().fold(0, |reported, missing| {
         sink.report(
             &DiagnosticBuilder::new(Severity::Warning, DiagnosticCode::Collect(CollectCode::DatastreamsMissing), headline(missing))
-                // The diagnostic owns its source, while the warnings keep the root they name.
+                // The diagnostic owns its source, while the finding keeps the root it names.
                 .with_context(ContextField::Source(Input::Remote(MaskedUrl::plain(missing.root().url().clone()))))
                 .build(),
         );
@@ -51,7 +51,7 @@ pub(crate) fn report_missing_datastreams(sink: &dyn DiagnosticSink, warnings: &C
 #[cfg(test)]
 mod tests {
     use crate::{stages::missing_datastreams_report::report_missing_datastreams, test_reporter::RecordingReporter};
-    use cassiopeia_collector::{collection_warnings::CollectionWarnings, sensorthings::datastreams_missing::DatastreamsMissing};
+    use cassiopeia_collector::sensorthings::datastreams_missing::DatastreamsMissing;
     use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
     use cassiopeia_cursor_store::cursor_name::CursorName;
     use cassiopeia_diagnostic::{
@@ -69,9 +69,9 @@ mod tests {
         DateTime::parse_from_rfc3339(text).unwrap().to_utc()
     }
 
-    /// The warnings of a cycle that started at 2026-11-12T10:00:00Z and listed none of the data
+    /// The finding of a cycle that started at 2026-11-12T10:00:00Z and listed none of the data
     /// streams `datastreams`, each written once at 08:00 in a cycle that started at 09:00.
-    fn warnings_missing(datastreams: &[i64]) -> CollectionWarnings {
+    fn missing(datastreams: &[i64]) -> DatastreamsMissing {
         let mut first = CursorUpdate::new(at("2026-11-12T09:00:00Z"), Duration::from_secs(3600));
         for datastream in datastreams {
             let written = SeenEntities::from(BTreeMap::from([(EntityId::Integer(*datastream), at("2026-11-12T08:00:00Z"))]));
@@ -79,24 +79,21 @@ mod tests {
         }
         let committed = first.apply(Positions::default());
         let cycle_start = at("2026-11-12T10:00:00Z");
-        let missing = DatastreamsMissing::of(
+        DatastreamsMissing::of(
             &ServiceRoot::try_from(Url::parse("https://h.example/v1.1").unwrap()).unwrap(),
             &CursorName::try_from("rivm-air".to_owned()).unwrap(),
             &committed,
             &CursorUpdate::new(cycle_start, Duration::from_secs(3600)),
             cycle_start,
         )
-        .unwrap();
-        let mut warnings = CollectionWarnings::default();
-        warnings.datastreams_missing(missing);
-        warnings
+        .unwrap()
     }
 
     #[test]
     fn a_collection_without_missing_streams_says_nothing_and_counts_nothing() {
         let sink = RecordingReporter::new();
 
-        assert_eq!(report_missing_datastreams(&sink, &CollectionWarnings::default()), 0);
+        assert_eq!(report_missing_datastreams(&sink, &[]), 0);
         assert!(sink.diagnostics().is_empty());
     }
 
@@ -104,7 +101,7 @@ mod tests {
     fn missing_streams_are_one_warning_naming_the_server_the_cursor_and_the_first_three() {
         let sink = RecordingReporter::new();
 
-        let total = report_missing_datastreams(&sink, &warnings_missing(&[5, 7, 9, 11]));
+        let total = report_missing_datastreams(&sink, &[missing(&[5, 7, 9, 11])]);
 
         let reported = sink.diagnostics();
         assert_eq!(total, 1);
@@ -127,7 +124,7 @@ mod tests {
     fn one_missing_stream_is_named_alone() {
         let sink = RecordingReporter::new();
 
-        report_missing_datastreams(&sink, &warnings_missing(&[5]));
+        report_missing_datastreams(&sink, &[missing(&[5])]);
 
         assert_eq!(
             sink.diagnostics()[0].headline,
