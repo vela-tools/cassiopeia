@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-anstyle = "1.0.14"
+anstyle = "1.0.15"
 cassiopeia-common.workspace = true
 cassiopeia-diagnostic.workspace = true
 cassiopeia-directories.workspace = true
@@ -32,7 +32,7 @@ tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter", "lo
 [dev-dependencies]
 cassiopeia-csv-column.workspace = true
 cassiopeia-ngsi-ld.workspace = true
-http = "1.5.0"
+http = "1.6.0"
 iri-rs = "4.1.1"
 pretty_assertions = "1.4.1"
 secrecy = "0.10.3"

@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-anstyle = "1.0.14"
+anstyle = "1.0.15"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
