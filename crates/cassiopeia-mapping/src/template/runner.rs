@@ -11,6 +11,7 @@ use crate::{
         direct_form,
         filter,
         function,
+        guard_reads::with_optional_guard_reads,
         identifier_lint::ambiguous_hyphen,
         registered_template::RegisteredTemplate,
         registrar::Registrar,
@@ -86,7 +87,8 @@ impl TemplateRunner {
     }
 
     /// Classifies one template expression declared at `location` and, when it needs Tera, registers
-    /// it with the engine, to be read under `namespaces`.
+    /// it with the engine, to be read under `namespaces`, every read beneath a name in its conditions
+    /// made optional, so a condition reads a member missing at any depth as false.
     ///
     /// # Errors
     /// Returns a [`TemplateCompileError`], boxed so the `Result` every template passes through stays
@@ -117,23 +119,45 @@ impl TemplateRunner {
             namespaces,
         };
         let name = TemplateName::for_source(text);
+        let engine_text = with_optional_guard_reads(text);
         let tera = Arc::make_mut(&mut self.tera);
         // Registering the same expression twice is not an error: the name is a digest of the
         // expression, so a repeat registration replaces an identical template. The typed form is
         // derived from the source alone, so a digest of the source still names it uniquely.
-        if let Some(typed) = value_expression::typed_form(text)
+        if let Some(typed) = value_expression::typed_form(&engine_text)
             && tera.add_raw_template(name.as_str(), &typed).is_ok()
         {
             return Ok(CompiledTemplate::Expression(registered(name)));
         }
-        // A source the typed rewrite does not apply to, or whose rewrite Tera will not parse,
-        // renders as written: to text. The rewrite can fail where the source parses, since its
-        // added parentheses count against Tera's expression nesting limit, so only registering
-        // the source as written decides whether the expression is valid. A failed registration
-        // leaves the engine as it was.
-        match tera.add_raw_template(name.as_str(), text) {
+        // A source the typed rewrite does not apply to, or whose typed form Tera will not parse,
+        // renders without it: to text. The typed form can fail where the source parses, since its
+        // added parentheses count against Tera's expression nesting limit, so only registering the
+        // template without it (see `register_engine_text`) decides whether the expression is
+        // valid. A failed registration leaves the engine as it was.
+        match Self::register_engine_text(tera, &name, text, &engine_text) {
             Ok(()) => Ok(CompiledTemplate::Complex(registered(name))),
             Err(engine) => Err(Box::new(diagnose(source, engine, &self.vocabulary))),
+        }
+    }
+
+    /// Registers `engine_text`, the text the engine renders the template `source` as, under `name`,
+    /// or `source` as written when Tera refuses the engine text.
+    ///
+    /// The engine text only makes the reads of conditions optional (see
+    /// [`with_optional_guard_reads`]), which Tera parses wherever it parses the plain read. Should
+    /// Tera refuse the engine text all the same, a template it accepts as written still loads, and
+    /// renders as written.
+    ///
+    /// # Errors
+    /// Returns Tera's refusal of `source` as written, which Tera positions in the template as the
+    /// author wrote it.
+    pub(crate) fn register_engine_text(tera: &mut Tera, name: &TemplateName, source: &str, engine_text: &str) -> Result<(), tera::Error> {
+        match tera.add_raw_template(name.as_str(), engine_text) {
+            Ok(()) => Ok(()),
+            Err(refusal) if engine_text == source => Err(refusal),
+            // Tera positions a refusal in the text it was given, so the source as written is
+            // registered in its place, for a refusal to point into the author's text.
+            Err(_) => tera.add_raw_template(name.as_str(), source),
         }
     }
 
@@ -223,9 +247,11 @@ mod tests {
             TemplatePart,
             TemplateSource,
             compile_error::TemplateCompileError,
+            error::ResolutionFailure,
             input_reading::InputReading,
             runner::TemplateRunner,
             template_input::TemplateInput,
+            template_name::TemplateName,
             template_namespaces::TemplateNamespaces,
         },
         template_location::TemplateLocation,
@@ -235,6 +261,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value as JsonValue, json};
     use std::{error::Error, path::Path, sync::Arc};
+    use tera::{Context, Tera};
 
     fn location() -> TemplateLocation {
         TemplateLocation::new(Arc::from(Path::new("sensor.json5")), TemplateSite::EntityName)
@@ -350,6 +377,72 @@ mod tests {
         assert_eq!(resolve(source, &json!({"0": "Bonaire", "1": "BQ", "2": null})), JsonValue::Null);
         assert_eq!(resolve(source, &json!({"0": "Bonaire", "1": "BQ", "2": ""})), JsonValue::Null);
         assert_eq!(resolve(source, &json!({"0": "India", "1": "IN", "2": "BS IN"})), json!(["BS", "IN"]));
+    }
+
+    #[test]
+    fn a_condition_reads_a_member_missing_at_any_depth_or_beneath_a_null_as_false() {
+        for source in ["{% if a.b.c %}y{% else %}n{% endif %}", "{% if a['k-1'].c %}y{% else %}n{% endif %}"] {
+            for (record, expected) in [
+                (json!({}), "n"),
+                (json!({"a": {}}), "n"),
+                (json!({"a": {"b": null, "k-1": null}}), "n"),
+                (json!({"a": {"b": {"c": 1}, "k-1": {"c": 1}}}), "y"),
+            ] {
+                assert_eq!(resolve(source, &record), json!(expected), "{source} over {record}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_elif_condition_reading_a_missing_member_is_false_too() {
+        let source = "{% if a.x.t %}{{ a.x.t }}{% elif a.y.t %}{{ a.y.t }}{% else %}none{% endif %}";
+
+        assert_eq!(resolve(source, &json!({"a": {"y": {"t": "late"}}})), json!("late"));
+        assert_eq!(resolve(source, &json!({"a": {}})), json!("none"));
+    }
+
+    #[test]
+    fn the_one_expression_behind_a_guard_over_a_nested_member_keeps_its_type() {
+        let source = "{% if a['k-1'].v %}{{ a['k-1'].v }}{% endif %}";
+
+        assert_eq!(resolve(source, &json!({"a": {"k-1": {"v": 41.5}}})), json!(41.5));
+        assert_eq!(resolve(source, &json!({"a": {}})), JsonValue::Null);
+    }
+
+    #[test]
+    fn printing_a_member_beneath_a_missing_one_still_fails_naming_the_part_the_record_lacks() {
+        let (runner, compiled) = compile("{% if a.x %}y{% endif %}{{ a.b.c }}");
+        let record = json!({"a": {}});
+        let variables = InputReading::none();
+
+        let error = runner
+            .resolver()
+            .resolve(&compiled, TemplateInput::new(&record, &variables), &mut OmittedNulls::default())
+            .unwrap_err();
+
+        assert!(
+            matches!(error.failure.as_ref(), ResolutionFailure::MissingField { field, .. } if field.as_str() == "a.b"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_template_whose_engine_text_tera_refuses_is_registered_as_written() {
+        let mut tera = Tera::default();
+        let name = TemplateName::for_source("{{ a }}");
+        let mut context = Context::new();
+        context.insert("a", &"x");
+
+        assert!(TemplateRunner::register_engine_text(&mut tera, &name, "{{ a }}", "{{ a b }}").is_ok());
+        assert_eq!(tera.render(name.as_str(), &context).unwrap(), "x");
+    }
+
+    #[test]
+    fn a_template_refused_after_a_guard_is_refused_at_the_column_the_author_wrote() {
+        let error = compile_error("{% if a.b %}{{ x y }}{% endif %}");
+
+        assert!(matches!(error, TemplateCompileError::Syntax { .. }), "{error:?}");
+        assert!(error.to_string().contains("is not valid template syntax at column 18"), "{error}");
     }
 
     #[test]

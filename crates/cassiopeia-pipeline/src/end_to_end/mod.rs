@@ -29,6 +29,7 @@ mod mapping_v5;
 mod mapping_v5_identifiers;
 mod mapping_v5_values;
 mod multi_datastreams;
+mod ngsi_v2_record_templates;
 mod observation_ranking;
 mod percent_decoding;
 mod reading_filters;

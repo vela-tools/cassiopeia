@@ -382,6 +382,30 @@ mod tests {
     }
 
     #[test]
+    fn a_template_with_tags_guarding_a_member_missing_at_any_depth_names_nothing() {
+        let template = "{% if a.b.c %}urn:ngsi-ld:T:{{ a.b.c }}{% endif %}";
+
+        assert_eq!(rendered_v5(template, &json!({})), None);
+        assert_eq!(rendered_v5(template, &json!({"a": {}})), None);
+        assert_eq!(rendered_v5(template, &json!({"a": {"b": null}})), None);
+        assert_eq!(
+            rendered_v5(template, &json!({"a": {"b": {"c": "x y"}}})).as_deref(),
+            Some("urn:ngsi-ld:T:x%20y")
+        );
+    }
+
+    #[test]
+    fn a_template_with_tags_inserts_a_value_marked_safe_as_it_is_and_encodes_any_other() {
+        let template = "{% if x is starting_with(pat='urn:ngsi-ld:') %}{{ x | safe }}{% else %}urn:ngsi-ld:Device:{{ x }}{% endif %}";
+
+        assert_eq!(
+            rendered_v5(template, &json!({"x": "urn:ngsi-ld:Device:a%20b"})).as_deref(),
+            Some("urn:ngsi-ld:Device:a%20b")
+        );
+        assert_eq!(rendered_v5(template, &json!({"x": "a b"})).as_deref(), Some("urn:ngsi-ld:Device:a%20b"));
+    }
+
+    #[test]
     fn a_value_that_is_no_text_is_refused_naming_its_shape() {
         assert!(matches!(
             render("urn:ngsi-ld:T:{{ x }}", &json!({"x": true})),

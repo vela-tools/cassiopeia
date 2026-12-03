@@ -179,7 +179,15 @@ station: {
 },
 ~~~
 
-`scope` keeps every rule of format v4 (see [Assign scopes](mapping-v4.md#assign-scopes) there): a template that reads a list whole gives one scope per item, each scope is one or more `/`-separated levels of Unicode letters, numbers, and underscores (ETSI GS CIM 009 v1.9.1 clause 4.18), the NGSI-LD Null is refused, a template of literal text and plain references that reads a missing, null, or empty field gives no scope, a scope that is no legal scope keeps the entity from being written under `expander-scope-unreadable`, a scope template that fails to render keeps it from being written under `expander-scope-unresolvable`, and scopes from several records or mappings are merged as a union, deduplicated and sorted. A scope that keeps an entity from being written costs only that entity; the record's other entities are written.
+`scope` keeps every rule of format v4 (see [Assign scopes](mapping-v4.md#assign-scopes) there): a template that reads a list whole gives one scope per item, each scope is one or more `/`-separated levels, each a Unicode letter followed by Unicode letters, numbers, and underscores (ETSI GS CIM 009 v1.9.1 clause 4.18), the NGSI-LD Null is refused, a template of literal text and plain references that reads a missing, null, or empty field gives no scope, a scope that is no legal scope keeps the entity from being written under `expander-scope-unreadable`, a scope template that fails to render keeps it from being written under `expander-scope-unresolvable`, and scopes from several records or mappings are merged as a union, deduplicated and sorted. A scope that keeps an entity from being written costs only that entity; the record's other entities are written.
+
+A field that may hold text that is no legal scope, such as the root path `/` or a path with a level that starts with a digit, is written behind a test of its shape. Read as it is, such text keeps the entity from being written under `expander-scope-unreadable`. Behind the test, the scope template renders nothing for it, and a scope template that renders nothing gives no scope, so the entity is written without one:
+
+~~~json5
+scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+~~~
+
+This gives the scope `/Madrid/Stations` for `entity.servicePath` holding `/Madrid/Stations`, and no scope for `/`, for `/2026/Stations`, or for a record without the field. The pattern admits the levels of ASCII letters, digits, and `_` that start with a letter, which are legal scope levels; [`matching`](templates.md#additional-filters-functions-and-tests) describes the test.
 
 ## Set an expiry
 
