@@ -1,5 +1,5 @@
 use crate::template::printed_text::printed_text;
-use cassiopeia_ngsi_ld::value::reported_text::is_blank;
+use cassiopeia_ngsi_ld::{entity::attribute::language_key::LanguageKey, value::reported_text::is_blank};
 use derive_more::Display;
 use serde_json::Value as JsonValue;
 use std::borrow::Cow;
@@ -19,6 +19,13 @@ impl<'a> WrittenLanguage<'a> {
     pub fn named(text: impl Into<Cow<'a, str>>) -> Option<WrittenLanguage<'a>> {
         let text = text.into();
         (!is_blank(&text)).then_some(WrittenLanguage(text))
+    }
+
+    /// `@none`, the key of a text in no language (ETSI GS CIM 009 v1.9.1 clause 4.5.18.2). A
+    /// language written as `@none` is this language, so its texts join those that name none.
+    #[must_use]
+    pub fn none() -> WrittenLanguage<'a> {
+        WrittenLanguage(Cow::Owned(LanguageKey::None.to_string()))
     }
 
     /// The language `value` names: text as it is written, and any other value as its printed text,
@@ -85,6 +92,12 @@ mod tests {
         assert_eq!(named(json!(true)).as_deref(), Some("true"));
         assert_eq!(named(json!(null)), None);
         assert_eq!(named(json!(" ")), None);
+    }
+
+    #[test]
+    fn none_is_the_language_written_as_none() {
+        assert_eq!(WrittenLanguage::none().into_key(), "@none");
+        assert_eq!(WrittenLanguage::named("@none"), Some(WrittenLanguage::none()));
     }
 
     #[test]

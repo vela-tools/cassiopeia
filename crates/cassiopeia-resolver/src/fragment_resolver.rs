@@ -118,7 +118,7 @@ impl FragmentResolver {
                     RecordTimestamp::Unresolvable
                 }
             });
-            RecordRanking::Ranked(Observations::of(timestamps, plan.slot_templates(), instances))
+            RecordRanking::Ranked(Observations::of(timestamps, plan.slot_templates(), instances, reading))
         })
     }
 
@@ -350,6 +350,7 @@ mod tests {
         fragment::Fragment,
         instance_index::InstanceIndex,
         mapped::Mapped,
+        path_step::PathStep,
         relationship_key::RelationshipKey,
         relationship_object::RelationshipObject,
         relationship_path::RelationshipPath,
@@ -363,7 +364,10 @@ mod tests {
         template::{input_reading::InputReading, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
-    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
+    use cassiopeia_ngsi_ld::{
+        entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri},
+        value::time_reading::TimeReading,
+    };
     use pretty_assertions::{assert_eq, assert_ne};
     use serde_json::{Map, json};
     use smallvec::smallvec;
@@ -558,7 +562,7 @@ mod tests {
             attribute: name("servesAirports"),
             index: InstanceIndex::from(1),
         };
-        let character = RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter"));
+        let character = RelationshipPath::flat(name("hasLeadActor")).push_step(PathStep::new(name("playsCharacter")));
         // Each record names targets some earlier record named too, in another order.
         let served_lines = |record: usize| {
             vec![
@@ -687,7 +691,12 @@ mod tests {
                 plan,
                 Some(RenderedObservations::new(smallvec![Ok(json!("soon"))], Vec::new(), None))
             ),
-            RecordRanking::Ranked(Observations::of([RecordTimestamp::Unreadable(ObservedAt::new("soon"))], &[], Vec::new()))
+            RecordRanking::Ranked(Observations::of(
+                [RecordTimestamp::Unreadable(ObservedAt::new("soon"))],
+                &[],
+                Vec::new(),
+                TimeReading::default()
+            ))
         );
         assert!(resolver.observed_at_failures.take(mapping_id).is_none());
         assert_eq!(
@@ -696,7 +705,7 @@ mod tests {
                 plan,
                 Some(RenderedObservations::new(smallvec![Err(failure("{{ ts | trim }}"))], Vec::new(), None))
             ),
-            RecordRanking::Ranked(Observations::of([RecordTimestamp::Unresolvable], &[], Vec::new()))
+            RecordRanking::Ranked(Observations::of([RecordTimestamp::Unresolvable], &[], Vec::new(), TimeReading::default()))
         );
         assert!(resolver.observed_at_failures.take(mapping_id).is_some());
     }

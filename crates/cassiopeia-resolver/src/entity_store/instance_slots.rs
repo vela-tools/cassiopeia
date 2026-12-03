@@ -50,6 +50,14 @@ enum SlotSubject {
 }
 
 impl SlotSubject {
+    /// The instance the subject is, by the `datasetId` its records name for it.
+    fn into_key(self) -> InstanceKey {
+        match self {
+            SlotSubject::Instance { dataset, .. } => InstanceKey::Instance(dataset),
+            SlotSubject::Unwritable(_) => InstanceKey::Unwritable,
+        }
+    }
+
     /// What the declaration `keyed`, of the top-level attribute at `attribute`, naming `key` ranks a
     /// record in.
     fn of(keyed: DatasetKeyedIndex, attribute: usize, key: InstanceKey) -> SlotSubject {
@@ -64,6 +72,9 @@ impl SlotSubject {
 struct NamedInstance {
     /// The instance.
     subject: SlotSubject,
+    /// Where the record names the instance among the instances it names, which orders the instances
+    /// first named by one record as the record names them, the items of an `each` in their order.
+    order: usize,
     /// The declarations of the record naming the instance: the first gives it, and each later one
     /// names it again in the same record, which the extractor drops and reports.
     named_by: NamingDeclarations,
@@ -73,15 +84,20 @@ struct NamedInstance {
 }
 
 /// The instances one record names in `observations`, each once, in the order it first names them.
+///
+/// The items of a declaration's `each` may name one instance twice; it is named through that
+/// declaration once, and the first item naming it ranks it.
 fn named_instances(observations: Vec<InstanceObservation>) -> Vec<NamedInstance> {
     let mut named: Vec<NamedInstance> = Vec::with_capacity(observations.len());
     for observation in observations {
         let (keyed, attribute, key, instant) = observation.into_parts();
         let subject = SlotSubject::of(keyed, attribute, key);
         match named.iter_mut().find(|instance| instance.subject == subject) {
+            Some(instance) if instance.named_by.contains(&keyed) => {}
             Some(instance) => instance.named_by.push(keyed),
             None => named.push(NamedInstance {
                 subject,
+                order: named.len(),
                 named_by: smallvec![keyed],
                 instant,
             }),
@@ -97,9 +113,10 @@ struct InstanceSlot {
     subject: SlotSubject,
     /// The declarations through which the record holding the instance names it.
     named_by: NamingDeclarations,
-    /// The earliest place in the source a record named the instance at, which orders the instances
-    /// whichever order their records reach the store in.
-    first_named_at: SourcePosition,
+    /// The earliest place in the source a record named the instance at, and where that record names
+    /// it among the instances it names, which order the instances whichever order their records
+    /// reach the store in.
+    first_named_at: (SourcePosition, usize),
     /// The record holding the instance.
     ranking: SlotRanking,
 }
@@ -110,7 +127,7 @@ impl InstanceSlot {
         InstanceSlot {
             subject: named.subject,
             named_by: named.named_by,
-            first_named_at: position,
+            first_named_at: (position, named.order),
             ranking: SlotRanking::first(named.instant, position, record),
         }
     }
@@ -138,7 +155,7 @@ impl InstanceSlots {
             let taken = match self.0.binary_search_by(|slot| slot.subject.cmp(&named.subject)) {
                 Ok(found) => {
                     let slot = &mut self.0[found];
-                    slot.first_named_at = slot.first_named_at.min(position);
+                    slot.first_named_at = slot.first_named_at.min((position, named.order));
                     let taken = slot.ranking.rank(named.instant, position, record);
                     if taken == Supersession::Supersedes {
                         slot.named_by = named.named_by;
@@ -164,7 +181,7 @@ impl InstanceSlots {
 
     /// Every instance, with the record `choice_of` names for the record holding it, once for each
     /// declaration through which that record names it, in the order the source first named the
-    /// instances; two instances first named at one place are ordered by their `datasetId`s.
+    /// instances; two instances first named by one record are ordered as it names them.
     pub(crate) fn into_choices(self, choice_of: impl Fn(RecordOrdinal) -> RecordChoice) -> Vec<InstanceChoice> {
         let mut slots = self.0;
         slots.sort_unstable_by(|a, b| (a.first_named_at, &a.subject).cmp(&(b.first_named_at, &b.subject)));
@@ -172,7 +189,10 @@ impl InstanceSlots {
             .into_iter()
             .flat_map(|slot| {
                 let choice = choice_of(slot.ranking.record());
-                slot.named_by.into_iter().map(move |keyed| InstanceChoice::new(keyed, choice))
+                let key = slot.subject.into_key();
+                // Each choice owns the key of the instance it keeps, which every declaration naming it
+                // shares.
+                slot.named_by.into_iter().map(move |keyed| InstanceChoice::new(keyed, key.clone(), choice))
             })
             .collect()
     }
@@ -194,10 +214,10 @@ mod tests {
         source_position::SourcePosition,
     };
     use cassiopeia_mapping::{
-        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
+        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex, KeyedTime},
         instance_key::InstanceKey,
         observed_template::ObservedTemplateIndex,
-        rendered_observations::RenderedInstance,
+        rendered_observations::{RenderedInstance, RenderedTime},
     };
     use cassiopeia_ngsi_ld::{
         entity::{dataset_id::DatasetId, dataset_reference::DatasetReference},
@@ -223,8 +243,9 @@ mod tests {
             .map(|(keyed, key, template)| {
                 RenderedInstance::new(
                     *keyed,
-                    DatasetKeyedDeclaration::new(0, keyed.get(), ObservedTemplateIndex::new(*template)),
+                    DatasetKeyedDeclaration::new(0, keyed.get(), KeyedTime::Record(ObservedTemplateIndex::new(*template))),
                     (*key).clone(),
+                    RenderedTime::Record(ObservedTemplateIndex::new(*template)),
                 )
             })
             .collect();
@@ -232,6 +253,7 @@ mod tests {
             times.iter().map(|time| RecordTimestamp::read(json!(time), TimeReading::default())),
             &[],
             instances,
+            TimeReading::default(),
         )
         .into_parts();
         instances
@@ -284,8 +306,8 @@ mod tests {
             assert_eq!(
                 folded(&records, &order),
                 [
-                    InstanceChoice::new(FORECAST, RecordChoice::Observed(2)),
-                    InstanceChoice::new(FORECAST, RecordChoice::Observed(1)),
+                    InstanceChoice::new(FORECAST, dataset("ecmwf"), RecordChoice::Observed(2)),
+                    InstanceChoice::new(FORECAST, dataset("gfs"), RecordChoice::Observed(1)),
                 ],
                 "{order:?}"
             );
@@ -304,9 +326,9 @@ mod tests {
             assert_eq!(
                 folded_records(&records, &order),
                 [
-                    InstanceChoice::new(SECOND, RecordChoice::Observed(1)),
-                    InstanceChoice::new(FORECAST, RecordChoice::Observed(1)),
-                    InstanceChoice::new(FORECAST, RecordChoice::Observed(2)),
+                    InstanceChoice::new(SECOND, dataset("a"), RecordChoice::Observed(1)),
+                    InstanceChoice::new(FORECAST, dataset("b"), RecordChoice::Observed(1)),
+                    InstanceChoice::new(FORECAST, dataset("c"), RecordChoice::Observed(2)),
                 ],
                 "{order:?}"
             );
@@ -322,14 +344,14 @@ mod tests {
         assert_eq!(
             // The record named once is folded again below, so this fold takes a copy of it.
             folded_records(&[once.clone(), twice], &[0, 1]),
-            [InstanceChoice::new(FORECAST, RecordChoice::Observed(0))]
+            [InstanceChoice::new(FORECAST, dataset("a"), RecordChoice::Observed(0))]
         );
         let later = naming(&["2026-03-01T13:00:00Z", "2026-03-01T13:00:00Z"], &[(FORECAST, &a, 0), (SECOND, &a, 1)]);
         assert_eq!(
             folded_records(&[once, later], &[1, 0]),
             [
-                InstanceChoice::new(FORECAST, RecordChoice::Observed(1)),
-                InstanceChoice::new(SECOND, RecordChoice::Observed(1)),
+                InstanceChoice::new(FORECAST, dataset("a"), RecordChoice::Observed(1)),
+                InstanceChoice::new(SECOND, dataset("a"), RecordChoice::Observed(1)),
             ]
         );
     }
@@ -344,8 +366,8 @@ mod tests {
         assert_eq!(
             folded_records(&records, &[0, 1]),
             [
-                InstanceChoice::new(FORECAST, RecordChoice::Observed(0)),
-                InstanceChoice::new(SECOND, RecordChoice::Observed(1)),
+                InstanceChoice::new(FORECAST, InstanceKey::Unwritable, RecordChoice::Observed(0)),
+                InstanceChoice::new(SECOND, InstanceKey::Unwritable, RecordChoice::Observed(1)),
             ]
         );
     }
@@ -360,7 +382,7 @@ mod tests {
         for order in EVERY_ORDER_OF_THREE {
             assert_eq!(
                 folded(&records, &order),
-                [0, 1, 2].map(|index| InstanceChoice::new(FORECAST, RecordChoice::Observed(index))),
+                [0, 1, 2].map(|index| InstanceChoice::new(FORECAST, records[index].0.clone(), RecordChoice::Observed(index))),
                 "{order:?}"
             );
         }
@@ -381,8 +403,27 @@ mod tests {
 
         assert_eq!(
             folded(&records, &[0, 1, 2, 3, 4, 5, 6, 7]),
-            [5, 7, 4, 3].map(|index| InstanceChoice::new(FORECAST, RecordChoice::Observed(index)))
+            [5, 7, 4, 3].map(|index| InstanceChoice::new(FORECAST, records[index].0.clone(), RecordChoice::Observed(index)))
         );
+    }
+
+    #[test]
+    fn the_items_of_an_each_name_each_dataset_once_in_their_order_and_each_ranks_on_its_own() {
+        let (ebike, bike) = (dataset("ebike"), dataset("bike"));
+        let records = [
+            naming(&["2026-11-26T10:00:00Z"], &[(FORECAST, &ebike, 0), (FORECAST, &bike, 0), (FORECAST, &ebike, 0)]),
+            naming(&["2026-11-26T10:05:00Z"], &[(FORECAST, &bike, 0)]),
+        ];
+        for order in [[0, 1], [1, 0]] {
+            assert_eq!(
+                folded_records(&records, &order),
+                [
+                    InstanceChoice::new(FORECAST, ebike.clone(), RecordChoice::Observed(0)),
+                    InstanceChoice::new(FORECAST, bike.clone(), RecordChoice::Observed(1)),
+                ],
+                "{order:?}"
+            );
+        }
     }
 
     #[test]

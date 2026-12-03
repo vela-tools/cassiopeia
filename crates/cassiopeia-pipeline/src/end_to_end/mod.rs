@@ -1,3 +1,5 @@
+mod attribute_each;
+mod attribute_each_records;
 mod comprehension_variables;
 mod contrib_dates;
 mod data_models;

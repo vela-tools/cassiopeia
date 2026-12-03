@@ -106,6 +106,11 @@ mod tests {
     use std::{path::Path, sync::Arc};
     use vec1::vec1;
 
+    /// The entity every relationship of these tests belongs to.
+    fn entity() -> NgsiLdUri {
+        "urn:ngsi-ld:Station:S1".parse().unwrap()
+    }
+
     fn name(value: &str) -> NameBuf {
         NameBuf::new(value).unwrap()
     }
@@ -145,7 +150,8 @@ mod tests {
             DroppedAttributes::new(),
             InputReading::none(),
         );
-        let ctx = ResolutionContext::new(TemplateInput::new(record, &variables), &resolver, &relationships, &dropped, None, None);
+        let entity = entity();
+        let ctx = ResolutionContext::new(TemplateInput::new(record, &variables), &resolver, &relationships, &dropped, &entity, None, None);
         let (attribute, instances) = template.attributes().get_key_value(attribute).unwrap();
 
         relationship_content(&ctx, attribute, None, instances.first())
@@ -256,7 +262,8 @@ mod tests {
         .into_iter()
         .collect();
         let (record, variables, dropped) = (json!({ "model": "ecmwf" }), InputReading::none(), DroppedAttributes::new());
-        let ctx = ResolutionContext::new(TemplateInput::new(&record, &variables), &resolver, &minted, &dropped, None, None);
+        let entity = entity();
+        let ctx = ResolutionContext::new(TemplateInput::new(&record, &variables), &resolver, &minted, &dropped, &entity, None, None);
         let (link, instances) = template.attributes().get_key_value("link").unwrap();
 
         let read = |index: usize| relationship_content(&ctx, link, Some(InstanceIndex::from(index)), &instances.declarations()[index]);

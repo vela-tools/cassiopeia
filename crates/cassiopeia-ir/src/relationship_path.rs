@@ -1,5 +1,4 @@
 use crate::{
-    instance_index::InstanceIndex,
     path_step::{DATASET_CLOSE, DATASET_OPEN, PathStep},
     relationship_key_error::RelationshipKeyError,
 };
@@ -90,16 +89,12 @@ impl RelationshipPath {
         matches!(self, RelationshipPath::Flat(_))
     }
 
-    /// The path one step beneath this one, into the attribute `name` of one instance.
+    /// The path `step` beneath this one.
     #[must_use]
-    pub fn push(&self, name: NameBuf) -> RelationshipPath {
-        self.then(PathStep::new(name))
-    }
-
-    /// The path one step beneath this one, into the instance `index` of the multi-attribute `name`.
-    #[must_use]
-    pub fn push_instance(&self, name: NameBuf, index: InstanceIndex) -> RelationshipPath {
-        self.then(PathStep::of_instance(name, index))
+    pub fn push_step(&self, step: PathStep) -> RelationshipPath {
+        let mut steps = self.steps();
+        steps.push(step);
+        RelationshipPath::from_steps(steps)
     }
 
     /// The path as the mapping declares it, without the dataset a record named for the instance it
@@ -121,13 +116,6 @@ impl RelationshipPath {
             RelationshipPath::Flat(name) => Vec1::new(PathStep::new(name.clone())),
             RelationshipPath::Nested(steps) => steps.clone(),
         }
-    }
-
-    /// The path `step` beneath this one.
-    fn then(&self, step: PathStep) -> RelationshipPath {
-        let mut steps = self.steps();
-        steps.push(step);
-        RelationshipPath::from_steps(steps)
     }
 }
 
@@ -216,7 +204,7 @@ mod tests {
 
     #[test]
     fn push_extends_a_flat_path_into_a_nested_one() {
-        let path = RelationshipPath::flat(name("directedBy")).push(name("playsCharacter"));
+        let path = RelationshipPath::flat(name("directedBy")).push_step(PathStep::new(name("playsCharacter")));
 
         assert_eq!(path.to_string(), "directedBy.playsCharacter");
     }
@@ -224,15 +212,17 @@ mod tests {
     #[test]
     fn a_step_into_an_instance_is_nested_even_alone_and_names_its_index() {
         let alone = RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(1))]);
-        let beneath = alone.push(name("measuredBy")).push_instance(name("source"), InstanceIndex::from(0));
+        let beneath = alone
+            .push_step(PathStep::new(name("measuredBy")))
+            .push_step(PathStep::of_instance(name("source"), InstanceIndex::from(0)));
 
         assert!(!alone.is_flat());
         assert_eq!(beneath.root(), &name("forecast"));
         assert_eq!(beneath.clone().into_root(), name("forecast"));
         assert_eq!(beneath.to_string(), "forecast#1.measuredBy.source#0");
         assert_ne!(
-            RelationshipPath::flat(name("forecast")).push(name("measuredBy")),
-            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(0))]).push(name("measuredBy"))
+            RelationshipPath::flat(name("forecast")).push_step(PathStep::new(name("measuredBy"))),
+            RelationshipPath::from_steps(vec1![PathStep::of_instance(name("forecast"), InstanceIndex::from(0))]).push_step(PathStep::new(name("measuredBy")))
         );
     }
 
@@ -273,20 +263,20 @@ mod tests {
         assert!(!alone.is_flat());
         assert_eq!(alone.root(), &name("forecast"));
         assert_ne!(
-            alone.push(name("measuredBy")),
-            RelationshipPath::flat(name("forecast")).push(name("measuredBy"))
+            alone.push_step(PathStep::new(name("measuredBy"))),
+            RelationshipPath::flat(name("forecast")).push_step(PathStep::new(name("measuredBy")))
         );
         assert_ne!(
-            alone.push(name("measuredBy")),
-            RelationshipPath::from_steps(vec1![into_dataset("urn:ngsi-ld:Dataset:ecmwf")]).push(name("measuredBy"))
+            alone.push_step(PathStep::new(name("measuredBy"))),
+            RelationshipPath::from_steps(vec1![into_dataset("urn:ngsi-ld:Dataset:ecmwf")]).push_step(PathStep::new(name("measuredBy")))
         );
     }
 
     #[test]
     fn a_path_through_a_dataset_whose_uri_holds_dots_round_trips_through_its_string_form() {
         let path = RelationshipPath::from_steps(vec1![into_dataset("https://example.org/a.b/c#d")])
-            .push(name("measuredBy"))
-            .push_instance(name("source"), InstanceIndex::from(1));
+            .push_step(PathStep::new(name("measuredBy")))
+            .push_step(PathStep::of_instance(name("source"), InstanceIndex::from(1)));
 
         assert_eq!(path.to_string(), "forecast{https://example.org/a.b/c#d}.measuredBy.source#1");
         assert_eq!(path.to_string().parse::<RelationshipPath>().unwrap(), path);
@@ -294,9 +284,12 @@ mod tests {
 
     #[test]
     fn a_declared_path_names_no_dataset() {
-        let keyed = RelationshipPath::from_steps(vec1![into_dataset("urn:ngsi-ld:Dataset:gfs")]).push(name("measuredBy"));
+        let keyed = RelationshipPath::from_steps(vec1![into_dataset("urn:ngsi-ld:Dataset:gfs")]).push_step(PathStep::new(name("measuredBy")));
 
-        assert_eq!(keyed.declared(), RelationshipPath::flat(name("forecast")).push(name("measuredBy")));
+        assert_eq!(
+            keyed.declared(),
+            RelationshipPath::flat(name("forecast")).push_step(PathStep::new(name("measuredBy")))
+        );
         assert_eq!(
             RelationshipPath::flat(name("directedBy")).declared(),
             RelationshipPath::flat(name("directedBy"))

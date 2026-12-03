@@ -241,6 +241,7 @@ mod tests {
                 ],
                 &[ObservedTemplateIndex::new(0), ObservedTemplateIndex::new(1)],
                 Vec::new(),
+                TimeReading::default(),
             ),
             expires_at: None,
             objects: vec![RelationshipObject::new(

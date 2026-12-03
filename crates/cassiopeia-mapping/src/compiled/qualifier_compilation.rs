@@ -39,11 +39,16 @@ impl DeclarationCompiler<'_> {
         let Some(declared) = declared else {
             return Ok(None);
         };
+        let frame = DeclarationTrail::below(name, Nesting::SubAttribute, owners);
+        let site = || TemplateSite::Attribute(DeclarationTrail::path_of(Some(&frame), &NameBuf::from(AttributeQualifier::DatasetId)));
         Ok(Some(match declared {
-            DatasetIdDeclaration::Uri(template) => {
-                let frame = DeclarationTrail::below(name, Nesting::SubAttribute, owners);
-                let site = TemplateSite::Attribute(DeclarationTrail::path_of(Some(&frame), &NameBuf::from(AttributeQualifier::DatasetId)));
-                DatasetIdDeclaration::Uri(self.uri(template, site)?)
+            DatasetIdDeclaration::Uri(template) => DatasetIdDeclaration::Uri(self.uri(template, site())?),
+            DatasetIdDeclaration::Each { items, dataset_id } => {
+                let each_site = TemplateSite::AttributeEach(Box::new(DeclarationTrail::path_of(owners, name)));
+                DatasetIdDeclaration::Each {
+                    items: self.outer_items(|compiler| compiler.item_source(items, &each_site))?,
+                    dataset_id: self.uri(dataset_id, site())?,
+                }
             }
             DatasetIdDeclaration::DefaultInstance => DatasetIdDeclaration::DefaultInstance,
             DatasetIdDeclaration::V4(qualifier) => match self.qualifier(owners, name, AttributeQualifier::DatasetId, Some(qualifier))? {

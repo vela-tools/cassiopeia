@@ -45,6 +45,10 @@ impl Display for TemplateLocation {
                 formatter.write_str("attribute ")?;
                 self.root.write_named(formatter, path)?;
             }
+            (Some(_), TemplateSite::AttributeEach(path)) => {
+                formatter.write_str("`each` of attribute ")?;
+                self.root.write_named(formatter, path)?;
+            }
             (
                 Some(_),
                 site @ (TemplateSite::EntityName
@@ -98,8 +102,17 @@ mod tests {
             "attribute `station.temperature.accuracy` template in the mapping document at 'stations.json5'"
         );
         assert_eq!(
-            TemplateLocation::in_entity(document, station, TemplateSite::Id).to_string(),
+            TemplateLocation::in_entity(Arc::clone(&document), Arc::clone(&station), TemplateSite::Id).to_string(),
             "`station.id` template in the mapping document at 'stations.json5'"
+        );
+        assert_eq!(
+            TemplateLocation::in_entity(
+                document,
+                station,
+                TemplateSite::AttributeEach(Box::new(AttributePath::top_level(NameBuf::new("count").unwrap())))
+            )
+            .to_string(),
+            "`each` of attribute `station.count` template in the mapping document at 'stations.json5'"
         );
     }
 }

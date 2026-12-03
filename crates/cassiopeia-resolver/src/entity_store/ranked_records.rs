@@ -251,7 +251,7 @@ mod tests {
             record_timestamp::RecordTimestamp,
             store::{
                 AssembledFragment,
-                tests::{item_bound, ranked_naming},
+                tests::{item_bound, named, ranked_naming},
             },
             supersession::RecordOrdinal,
         },
@@ -310,6 +310,7 @@ mod tests {
                     .map(|rendered| RecordTimestamp::read(rendered, TimeReading::default())),
                 slots,
                 Vec::new(),
+                TimeReading::default(),
             ),
             expires_at: record.expires_at,
             objects: Vec::new(),
@@ -500,7 +501,7 @@ mod tests {
         ];
         let mut ranked = RankedRecords::first(arriving(&records[0], 1, &[]));
         ranked.absorb(ObservedRecord {
-            observations: Observations::of([RecordTimestamp::Unresolvable], &[], Vec::new()),
+            observations: Observations::of([RecordTimestamp::Unresolvable], &[], Vec::new(), TimeReading::default()),
             ..arriving(&records[1], 2, &[])
         });
 
@@ -541,8 +542,8 @@ mod tests {
                     vec![KeptRecord::unbound(json!({"record": 2}).into())],
                     Vec::new(),
                     vec![
-                        InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
-                        InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest),
+                        InstanceChoice::new(DatasetKeyedIndex::new(0), named("a"), RecordChoice::Observed(0)),
+                        InstanceChoice::new(DatasetKeyedIndex::new(0), named("b"), RecordChoice::Newest),
                     ],
                 )),
                 "{order:?}"

@@ -4,7 +4,6 @@ use crate::{
     expansion_losses::ExpansionLosses,
     id_error::IdError,
     identifier::render_uri,
-    item_tokens::item_tokens,
     relationship_objects::ObjectRendering,
 };
 use cassiopeia_ir::{
@@ -20,6 +19,7 @@ use cassiopeia_ir::{
 use cassiopeia_mapping::{
     compiled::{compiled_entity_template::CompiledEntityTemplate, compiled_mapping::CompiledMapping},
     document::{entity_label::EntityLabel, item_binding::ItemBinding},
+    each_items::each_items,
     template::{
         entity_ids::EntityIds,
         error::TemplateError,
@@ -255,7 +255,7 @@ impl RecordExpansion<'_> {
         let Some(each) = template.each() else {
             return self.entity(template, input, None, None).into_iter().collect();
         };
-        let items = match item_tokens(self.resolver, each.items(), input) {
+        let items = match each_items(self.resolver, each.items(), input) {
             Ok(items) => items,
             Err(error) => {
                 return vec![match each.binding() {
@@ -323,14 +323,14 @@ impl RecordExpansion<'_> {
     /// `ids` of the record's entities that are written, or why it is not written.
     fn written<'m>(&self, entity: Identified<'m>, head: EntityHead, input: TemplateInput<'_>, ids: &EntityIds) -> Result<Written<'m>, ExpanderError> {
         let site = reads_entities(entity.template).then(|| {
-            // The rendering owns its site, which a lost link or object keeps past the template.
+            // The site is kept apart from the template, since a lost link or object keeps it past it.
             EntitySite::new(entity.template.label().clone(), entity.item.as_ref().map(|(position, _)| *position))
         });
         let objects = ObjectRendering {
             resolver: self.resolver,
             input: entity.input(input).with_ids(ids),
             holder: &entity.id,
-            site,
+            site: site.as_ref(),
             losses: self.losses,
         }
         .objects(entity.template)?;

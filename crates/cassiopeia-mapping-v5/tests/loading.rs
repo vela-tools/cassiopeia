@@ -11,6 +11,7 @@ mod tests {
         conversion::{property_conversion::PropertyConversion, reading_name::ReadingName, value_reading::ValueReading},
         document::{
             attribute_declaration::AttributeDeclaration,
+            dataset_id_declaration::DatasetIdDeclaration,
             item_binding::ItemBinding,
             item_source::ItemSource,
             mapping_document::MappingDocument,
@@ -21,7 +22,14 @@ mod tests {
         error::MappingError,
         reading::required_value::RequiredValue,
         refusal::{json_shape::JsonShape, refusal_reason::RefusalReason, specification_table::SpecificationTable},
-        template::{TemplateSource, compile_error::TemplateCompileError, runner::TemplateRunner, v4_filter::V4Filter},
+        template::{
+            TemplateSource,
+            compile_error::TemplateCompileError,
+            runner::TemplateRunner,
+            template_namespaces::TemplateNamespaces,
+            uri::uri_template::UriTemplate,
+            v4_filter::V4Filter,
+        },
     };
     use cassiopeia_mapping_v5::read::{compile, read};
     use cassiopeia_ngsi_ld::{
@@ -660,7 +668,7 @@ mod tests {
         assert_eq!(path, "`s.p.value`");
         assert_eq!(
             reason.to_string(),
-            "reads `item`, which only the templates of an entity template with `each` and the `object` of an `objectList` element with `each` read; read a field of that name as `this['item']`"
+            "reads `item`, which only the templates of an entity template with `each`, the templates of an attribute declaration with `each` but the `each` itself, and the `object` of an `objectList` element with `each` read; read a field of that name as `this['item']`"
         );
     }
 
@@ -907,5 +915,119 @@ mod tests {
             error.to_string(),
             "The mapping document at 'm.json5' cannot load: `s.g.unitCode` is a `GeoProperty`, which has no `unitCode` (ETSI GS CIM 009 v1.9.1 Table 5.2.7-1)"
         );
+    }
+
+    /// The count of a station: its total, and one instance per vehicle type, each with its kind.
+    const COUNT: &str = r#"count: [
+        { value: "{{ total }}" },
+        {
+            each: "{{ types }}",
+            value: "{{ item.n }}",
+            datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}",
+            kind: { type: "Relationship", object: "urn:ngsi-ld:Kind:{{ item.t }}" },
+        },
+    ]"#;
+
+    #[test]
+    fn a_declaration_with_each_loads_as_one_instance_per_item_told_apart_by_the_dataset_id_it_renders() {
+        let document = loaded(&entity(COUNT)).unwrap();
+        let declarations = document.entities()[0].attributes()["count"].declarations();
+
+        assert_eq!(declarations[0].each(), None);
+        assert_eq!(declarations[1].each(), Some(&ItemSource::Template(TemplateSource::new("{{ types }}"))));
+        let Some(DatasetIdDeclaration::Each { dataset_id, .. }) = declarations[1].qualifiers().dataset_id() else {
+            panic!("expected the datasetId of an each, got {:?}", declarations[1].qualifiers().dataset_id());
+        };
+        assert_eq!(
+            dataset_id,
+            &UriTemplate::classify(&TemplateSource::new("urn:ngsi-ld:Dataset:{{ item.t }}"), TemplateNamespaces::Entities).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_each_without_a_dataset_id_template_reading_item_is_refused_naming_the_declaration() {
+        for dataset_id in [
+            "",
+            r#"datasetId: "urn:ngsi-ld:Dataset:bike","#,
+            r#"datasetId: "@none","#,
+            r#"datasetId: "urn:ngsi-ld:Dataset:{{ total }}","#,
+        ] {
+            let declaration = format!(r#"count: [{{ value: "{{{{ total }}}}" }}, {{ each: "{{{{ types }}}}", value: "{{{{ item.n }}}}", {dataset_id} }}]"#);
+            let error = loaded(&entity(&declaration)).unwrap_err();
+            let MappingError::Refused(refusal) = &error else {
+                panic!("expected a refusal, got {error:?}");
+            };
+
+            assert_eq!(refusal.declaration.to_string(), "`s.count[2]`", "{dataset_id}");
+            assert!(matches!(refusal.reason, RefusalReason::EachWithoutItemDatasetId), "{dataset_id}");
+            assert!(
+                error.to_string().contains("an `each` needs a `datasetId` template that reads `item`"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_each_holding_anything_but_a_template_is_refused_naming_the_declaration() {
+        for (each, found) in [
+            ("{ value: 1 }", JsonShape::Object),
+            ("7", JsonShape::Number),
+            (r#"["{{ a }}"]"#, JsonShape::Array),
+        ] {
+            let (path, reason) = refusal(&entity(&format!(r#"count: {{ value: "{{{{ total }}}}", each: {each} }}"#)));
+
+            assert_eq!(path, "`s.count`", "{each}");
+            assert!(
+                matches!(reason, RefusalReason::EachShape { found: refused } if refused == found),
+                "{each}: {reason:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_attribute_type_takes_each_as_an_element_of_instances_or_its_whole_declaration_at_any_depth() {
+        let item = r#"each: "{{ items }}", datasetId: "urn:ngsi-ld:Dataset:{{ item.d }}""#;
+        for declaration in [
+            format!(r#"a: {{ {item}, value: "{{{{ item.v }}}}" }}"#),
+            format!(r#"a: {{ {item}, type: "GeoProperty", value: "{{{{ item.g }}}}" }}"#),
+            format!(r#"a: {{ {item}, type: "LanguageProperty", languageMap: {{ en: "{{{{ item.v }}}}" }} }}"#),
+            format!(r#"a: {{ {item}, type: "VocabProperty", vocab: "{{{{ item.v }}}}" }}"#),
+            format!(r#"a: {{ {item}, type: "ListProperty", valueList: "{{{{ item.v }}}}" }}"#),
+            format!(r#"a: {{ {item}, type: "JsonProperty", json: "{{{{ item.v }}}}" }}"#),
+            format!(r#"a: {{ {item}, type: "Relationship", object: "urn:ngsi-ld:T:{{{{ item.v }}}}" }}"#),
+            format!(r#"a: {{ {item}, type: "ListRelationship", objectList: ["urn:ngsi-ld:T:{{{{ item.v }}}}"] }}"#),
+            format!(r#"a: [{{ value: 1 }}, {{ {item}, value: "{{{{ item.v }}}}" }}]"#),
+            format!(r#"a: {{ value: 1, b: {{ {item}, value: "{{{{ item.v }}}}" }} }}"#),
+            format!(r#"a: {{ value: 1, b: [{{ value: 2 }}, {{ {item}, value: "{{{{ item.v }}}}" }}] }}"#),
+        ] {
+            assert!(loaded(&entity(&declaration)).is_ok(), "{declaration}");
+        }
+    }
+
+    #[test]
+    fn the_each_of_a_declaration_reads_the_item_of_its_entity_or_of_the_declaration_holding_it_and_no_other() {
+        let (path, reason) = refusal(&entity(
+            r#"c: { each: "{{ item.types }}", value: "{{ item.n }}", datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}" }"#,
+        ));
+        assert_eq!(path, "`s.c.each`");
+        assert!(matches!(reason, RefusalReason::ItemInEach), "{reason:?}");
+
+        let per_station = r#"{ version: "v5", entities: { s: {
+            each: "{{ stations }}",
+            id: "urn:ngsi-ld:S:{{ item.id }}",
+            type: "S",
+            count: { each: "{{ item.counts }}", value: "{{ item.n }}", datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}" },
+        } } }"#;
+        assert!(loaded(per_station).is_ok());
+        let parts = r#"count: {
+            each: "{{ types }}",
+            value: "{{ item.n }}",
+            datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}",
+            parts: { each: "{{ item.parts }}", value: "{{ item.k }}", datasetId: "urn:ngsi-ld:Dataset:{{ item.p }}" },
+        }"#;
+        assert!(loaded(&entity(parts)).is_ok());
+        let (path, reason) = refusal(&entity(r#"count: { value: "{{ total }}", note: { value: "{{ item.n }}" } }"#));
+        assert_eq!(path, "`s.count.note.value`");
+        assert!(matches!(reason, RefusalReason::ItemOutsideEach), "{reason:?}");
     }
 }

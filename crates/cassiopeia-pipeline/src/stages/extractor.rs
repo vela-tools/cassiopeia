@@ -4,6 +4,7 @@ use crate::{
     pipeline_stage::PipelineStage,
     stages::{
         batch_sink_report::report_sink,
+        comma_dataset_id_report::comma_dataset_id_diagnostic,
         dropped_geometry_report::dropped_geometry_diagnostic,
         dropped_null_report::dropped_null_diagnostic,
         out_of_range_geometry_report::out_of_range_geometry_diagnostic,
@@ -83,6 +84,7 @@ impl PumpProcessor for ExtractorProcessor {
             json_payloads,
             unusable_values,
             nulls,
+            comma_dataset_ids,
         } = dropped;
         let warnings = failed
             + report_sink(self.reporter, geometries, dropped_geometry_diagnostic)
@@ -91,7 +93,8 @@ impl PumpProcessor for ExtractorProcessor {
             + report_sink(self.reporter, templates, unresolved_template_diagnostic)
             + report_sink(self.reporter, json_payloads, refused_json_payload_diagnostic)
             + report_sink(self.reporter, unusable_values, unusable_value_diagnostic)
-            + report_sink(self.reporter, nulls, dropped_null_diagnostic);
+            + report_sink(self.reporter, nulls, dropped_null_diagnostic)
+            + report_sink(self.reporter, comma_dataset_ids, comma_dataset_id_diagnostic);
         if warnings > 0 {
             stage.warn_inc_by(warnings);
             self.telemetry.add_warnings(warnings);

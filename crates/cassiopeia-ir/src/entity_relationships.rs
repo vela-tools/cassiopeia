@@ -114,6 +114,7 @@ mod tests {
     use crate::{
         entity_relationships::{EntityRelationships, EntityRelationshipsParts},
         instance_index::InstanceIndex,
+        path_step::PathStep,
         relationship_key::RelationshipKey,
         relationship_path::RelationshipPath,
         relationships::{InstanceObjects, InstanceRelationships, NestedRelationships, Relationships},
@@ -171,7 +172,7 @@ mod tests {
 
     #[test]
     fn keyed_objects_are_split_into_the_map_each_key_records_them_in() {
-        let nested_path = RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter"));
+        let nested_path = RelationshipPath::flat(name("hasLeadActor")).push_step(PathStep::new(name("playsCharacter")));
         let relationships: EntityRelationships = [
             (RelationshipKey::Path(RelationshipPath::flat(name("refRoad"))), vec![urn("urn:ngsi-ld:Road:1")]),
             (RelationshipKey::Path(nested_path.clone()), vec![urn("urn:ngsi-ld:Character:C1")]),

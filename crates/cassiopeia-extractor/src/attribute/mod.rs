@@ -6,6 +6,7 @@ mod comprehension_variables;
 mod contrib_dates;
 pub(crate) mod conversion;
 pub(crate) mod declaration_output;
+pub(crate) mod declared_instances;
 pub(crate) mod declared_value;
 pub(crate) mod earlier_instance;
 pub(crate) mod instance_selection;

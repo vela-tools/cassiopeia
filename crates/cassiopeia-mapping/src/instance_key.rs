@@ -1,5 +1,5 @@
 use crate::{
-    document::{attribute_declaration::AttributeDeclaration, dataset_id_declaration::DatasetIdDeclaration, template_form::Compiled},
+    document::{attribute_declaration::AttributeDeclaration, template_form::Compiled},
     template::{resolver::TemplateResolver, template_input::TemplateInput, uri::uri_failure::UriFailure},
 };
 use cassiopeia_ngsi_ld::entity::dataset_reference::DatasetReference;
@@ -29,6 +29,8 @@ impl InstanceKey {
     /// The instance the record read as `input` names for `declaration`, a top-level declaration
     /// keyed by the `datasetId` each record renders (see
     /// [`AttributeDeclaration::is_keyed_by_dataset_id`]), or `None` for a declaration that is not.
+    /// The instance one item of a declaration with `each` gives is named by `input` binding the
+    /// item.
     ///
     /// Every stage that tells a keyed declaration's instances apart reads the key here, so the
     /// stage ranking a record, the one minting the objects of a relationship that is the instance
@@ -39,9 +41,31 @@ impl InstanceKey {
         if !declaration.is_keyed_by_dataset_id() {
             return None;
         }
-        match declaration.qualifiers().dataset_id() {
-            Some(DatasetIdDeclaration::Uri(template)) => Some(InstanceKey::of_rendered(resolver.resolve_uri_text(template, input))),
-            Some(DatasetIdDeclaration::DefaultInstance | DatasetIdDeclaration::V4(_)) | None => None,
+        InstanceKey::rendered(declaration, resolver, input)
+    }
+
+    /// The instance the item `input` binds names for `declaration`, a sub-attribute declaration
+    /// with `each`, or `None` for a sub-attribute without one, whose instances are told apart by
+    /// the declaration alone.
+    #[must_use]
+    pub fn named_beneath(declaration: &AttributeDeclaration<Compiled>, resolver: &TemplateResolver, input: TemplateInput<'_>) -> Option<InstanceKey> {
+        declaration.each()?;
+        InstanceKey::rendered(declaration, resolver, input)
+    }
+
+    /// The instance the `datasetId` of `declaration`, rendered for `input`, names, or `None` when
+    /// it renders none.
+    fn rendered(declaration: &AttributeDeclaration<Compiled>, resolver: &TemplateResolver, input: TemplateInput<'_>) -> Option<InstanceKey> {
+        let template = declaration.qualifiers().dataset_id().as_ref()?.uri()?;
+        Some(InstanceKey::of_rendered(resolver.resolve_uri_text(template, input)))
+    }
+
+    /// The dataset the key names, or `None` when it names no instance that can be written.
+    #[must_use]
+    pub const fn dataset(&self) -> Option<&DatasetReference> {
+        match self {
+            InstanceKey::Instance(dataset) => Some(dataset),
+            InstanceKey::Unwritable => None,
         }
     }
 

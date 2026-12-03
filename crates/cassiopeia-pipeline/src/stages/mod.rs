@@ -9,6 +9,7 @@ pub(crate) mod assembler;
 pub(crate) mod batch_sink_report;
 pub(crate) mod coded_error;
 pub(crate) mod collector;
+pub(crate) mod comma_dataset_id_report;
 pub(crate) mod discarded_observation_report;
 pub(crate) mod dropped_geometry_report;
 pub(crate) mod dropped_null_report;

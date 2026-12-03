@@ -1,4 +1,5 @@
 use crate::attribute::{
+    declared_instances::is_unselectable,
     earlier_instance::EarlierInstance,
     qualifier_resolution::resolve_qualifiers,
     relationship_content::objects_value,
@@ -21,9 +22,10 @@ use cassiopeia_mapping::{
         attribute_instances::AttributeInstances,
         template_form::Compiled,
     },
+    each_items::each_items,
     instance_key::InstanceKey,
 };
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{dataset_reference::DatasetReference, name::NameBuf};
 use smallvec::SmallVec;
 use vec1::Vec1;
 
@@ -59,24 +61,32 @@ impl MetadataExtractor {
     /// the dataset they are looked up under, and an instance takes the objects of the records naming
     /// its own dataset alone (ETSI GS CIM 009 v1.9.1 clause 4.5.5). An instance whose `datasetId`
     /// names no dataset is dropped, and nothing was minted beneath it.
-    fn base_path(ctx: &ResolutionContext, attr_name: &NameBuf, instance: Option<InstanceIndex>, declaration: &AttributeDeclaration<Compiled>) -> Vec<PathStep> {
+    pub(crate) fn base_path(
+        ctx: &ResolutionContext,
+        attr_name: &NameBuf,
+        instance: Option<InstanceIndex>,
+        declaration: &AttributeDeclaration<Compiled>,
+    ) -> Vec<PathStep> {
         if ctx.relationships.nested().is_none() {
             return Vec::new();
         }
-        let step = Self::step(attr_name, instance);
-        let step = match InstanceKey::named_by(declaration, ctx.resolver, ctx.input) {
-            Some(InstanceKey::Instance(dataset)) => step.in_dataset(dataset),
-            Some(InstanceKey::Unwritable) | None => step,
-        };
-        vec![step]
+        let key = InstanceKey::named_by(declaration, ctx.resolver, ctx.input);
+        vec![Self::step(attr_name, instance, key.as_ref().and_then(InstanceKey::dataset))]
     }
 
-    /// The step into the attribute `name`, or into its `instance` when it has several.
-    fn step(name: &NameBuf, instance: Option<InstanceIndex>) -> PathStep {
+    /// The step into the attribute `name`, or into its `instance` when it has several, and into the
+    /// instance of `dataset` when the record, or the item an instance is rendered for, names one
+    /// for a declaration keyed by it.
+    fn step(name: &NameBuf, instance: Option<InstanceIndex>, dataset: Option<&DatasetReference>) -> PathStep {
         // The step owns its name, which is only borrowed from the mapping's declaration.
-        match instance {
+        let step = match instance {
             None => PathStep::new(name.clone()),
             Some(index) => PathStep::of_instance(name.clone(), index),
+        };
+        match dataset {
+            // The step owns the dataset, which the record or the item only named.
+            Some(dataset) => step.in_dataset(dataset.clone()),
+            None => step,
         }
     }
 
@@ -129,7 +139,7 @@ impl MetadataExtractor {
     /// `path` is the path to the declaration, used only to key nested relationships; it is empty
     /// when the entity has no nested relationships. `earlier` holds the instances of the same
     /// attribute already resolved, when the declaration is one of its instances.
-    fn metadata_of(
+    pub(crate) fn metadata_of(
         ctx: &ResolutionContext,
         owner: &DeclarationTrail<'_>,
         path: &[PathStep],
@@ -176,13 +186,18 @@ impl MetadataExtractor {
                 continue;
             }
             let resolved = match sub {
+                AttributeInstances::Single(declaration) if declaration.each().is_none() => {
+                    Self::resolve_sub_attribute(ctx, path, name, None, declaration, None)?.map(|sub| SubAttributeInstances::Single(Box::new(sub)))
+                }
                 AttributeInstances::Single(declaration) => {
-                    Self::resolve_sub_attribute(ctx, path, name, None, declaration)?.map(|sub| SubAttributeInstances::Single(Box::new(sub)))
+                    let mut instances = Vec::new();
+                    Self::resolve_sub_instances(ctx, path, name, None, declaration, &mut instances)?;
+                    Vec1::try_from_vec(instances).ok().map(SubAttributeInstances::Multiple)
                 }
                 AttributeInstances::Multiple(declarations) => {
                     let mut instances = Vec::with_capacity(declarations.len());
                     for (index, declaration) in declarations.iter().enumerate() {
-                        instances.extend(Self::resolve_sub_attribute(ctx, path, name, Some(InstanceIndex::from(index)), declaration)?);
+                        Self::resolve_sub_instances(ctx, path, name, Some(InstanceIndex::from(index)), declaration, &mut instances)?;
                     }
                     Vec1::try_from_vec(instances).ok().map(SubAttributeInstances::Multiple)
                 }
@@ -195,18 +210,52 @@ impl MetadataExtractor {
         Ok(sub_attributes)
     }
 
+    /// Resolves the sub-attribute `name` declared as `sub`, the `instance` of a multi-attribute
+    /// declared as a sub-attribute when it has several declarations, into `resolved`: once, or once
+    /// per item of its `each` with the item bound, in the order of the items, keeping each instance
+    /// that resolves to something.
+    ///
+    /// An item whose `datasetId` holds a comma gives no instance and is recorded as dropped (see
+    /// [`is_unselectable`]). A template that fails to render, the `each` included, costs the
+    /// top-level attribute, as any failure beneath it does.
+    fn resolve_sub_instances(
+        ctx: &ResolutionContext,
+        path: &[PathStep],
+        name: &NameBuf,
+        instance: Option<InstanceIndex>,
+        sub: &AttributeDeclaration<Compiled>,
+        resolved: &mut Vec<SubAttribute>,
+    ) -> Result<()> {
+        let Some(items) = sub.each() else {
+            resolved.extend(Self::resolve_sub_attribute(ctx, path, name, instance, sub, None)?);
+            return Ok(());
+        };
+        for (_, item) in each_items(ctx.resolver, items, ctx.input)? {
+            let item_ctx = ctx.with_item(&item);
+            let key = InstanceKey::named_beneath(sub, ctx.resolver, item_ctx.input);
+            let dataset = key.as_ref().and_then(InstanceKey::dataset);
+            if is_unselectable(ctx, name, dataset) {
+                continue;
+            }
+            resolved.extend(Self::resolve_sub_attribute(&item_ctx, path, name, instance, sub, dataset)?);
+        }
+        Ok(())
+    }
+
     /// Resolves one sub-attribute declaration, or the `instance` of a multi-attribute declared as a
-    /// sub-attribute, or `None` when it resolves to nothing.
+    /// sub-attribute, into the instance of `dataset` when an item of its `each` names one, or `None`
+    /// when it resolves to nothing.
     fn resolve_sub_attribute(
         ctx: &ResolutionContext,
         path: &[PathStep],
         name: &NameBuf,
         instance: Option<InstanceIndex>,
         sub: &AttributeDeclaration<Compiled>,
+        dataset: Option<&DatasetReference>,
     ) -> Result<Option<SubAttribute>> {
         match sub {
             AttributeDeclaration::Relationship(_) | AttributeDeclaration::ListRelationship(_) if ctx.relationships.nested().is_some() => {
-                Self::resolve_nested_relationship(ctx, path, name, instance, sub)
+                Self::resolve_nested_relationship(ctx, path, name, instance, sub, dataset)
             }
             AttributeDeclaration::Property(_)
             | AttributeDeclaration::GeoProperty(_)
@@ -215,7 +264,7 @@ impl MetadataExtractor {
             | AttributeDeclaration::ListProperty(_)
             | AttributeDeclaration::JsonProperty(_)
             | AttributeDeclaration::Relationship(_)
-            | AttributeDeclaration::ListRelationship(_) => Self::resolve_valued(ctx, path, name, instance, sub),
+            | AttributeDeclaration::ListRelationship(_) => Self::resolve_valued(ctx, path, name, instance, sub, dataset),
         }
     }
 
@@ -227,6 +276,7 @@ impl MetadataExtractor {
         name: &NameBuf,
         instance: Option<InstanceIndex>,
         sub: &AttributeDeclaration<Compiled>,
+        dataset: Option<&DatasetReference>,
     ) -> Result<Option<SubAttribute>> {
         let Some(content) = resolve_content(ctx, name, sub)? else {
             return Ok(None);
@@ -237,7 +287,7 @@ impl MetadataExtractor {
         // sub-attribute can still be keyed; otherwise recurse with an empty path.
         let metadata = if ctx.relationships.nested().is_some() {
             let mut deeper = path.to_vec();
-            deeper.push(Self::step(name, instance));
+            deeper.push(Self::step(name, instance, dataset));
             Self::metadata_of(&child, &owner, &deeper, sub, &[])?
         } else {
             Self::metadata_of(&child, &owner, &[], sub, &[])?
@@ -262,12 +312,13 @@ impl MetadataExtractor {
         name: &NameBuf,
         instance: Option<InstanceIndex>,
         sub: &AttributeDeclaration<Compiled>,
+        dataset: Option<&DatasetReference>,
     ) -> Result<Option<SubAttribute>> {
         let Some(nested_map) = ctx.relationships.nested() else {
             return Ok(None);
         };
 
-        let steps = Vec1::from_vec_push(path.to_vec(), Self::step(name, instance));
+        let steps = Vec1::from_vec_push(path.to_vec(), Self::step(name, instance, dataset));
         // The map owns its key, which is only borrowed from the mapping's declaration.
         let rel_path = RelationshipPath::from_steps(steps.clone());
 

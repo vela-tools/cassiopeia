@@ -45,8 +45,20 @@ impl RenderedObservations {
     }
 }
 
+/// What the instance one record names for a declaration keyed by `datasetId` ranks by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderedTime {
+    /// What the distinct template at this index rendered for the whole record, among
+    /// [`RenderedObservations::times`].
+    Record(ObservedTemplateIndex),
+    /// What the declaration's own `observedAt` rendered for one item of its `each`, or `None` when it
+    /// failed to render: the item then ranks as carrying no time, and the failure is reported where
+    /// the item's instance is resolved, when its record is kept for it.
+    Item(Option<JsonValue>),
+}
+
 /// The instance one record names for a declaration keyed by `datasetId`, with the attribute it is an
-/// instance of and the template it ranks by.
+/// instance of and what it ranks by.
 #[derive(Debug, Clone, PartialEq, Eq, CopyGetters, Getters)]
 pub struct RenderedInstance {
     /// The position of the declaration among those keyed by `datasetId`.
@@ -57,14 +69,17 @@ pub struct RenderedInstance {
     /// The instance the record names.
     #[getset(get = "pub")]
     key: InstanceKey,
+    /// What the instance ranks by.
+    #[getset(get = "pub")]
+    time: RenderedTime,
 }
 
 impl RenderedInstance {
     /// The instance `key` that `declaration`, at `keyed` among the declarations keyed by
-    /// `datasetId`, names.
+    /// `datasetId`, names, ranking by `time`.
     #[must_use]
-    pub const fn new(keyed: DatasetKeyedIndex, declaration: DatasetKeyedDeclaration, key: InstanceKey) -> RenderedInstance {
-        RenderedInstance { keyed, declaration, key }
+    pub const fn new(keyed: DatasetKeyedIndex, declaration: DatasetKeyedDeclaration, key: InstanceKey, time: RenderedTime) -> RenderedInstance {
+        RenderedInstance { keyed, declaration, key, time }
     }
 
     /// The position of the top-level attribute the instance belongs to among the entity template's
@@ -74,26 +89,20 @@ impl RenderedInstance {
         self.declaration.attribute()
     }
 
-    /// The `observedAt` template the instance ranks by.
+    /// The instance the record names and what it ranks by, taken out.
     #[must_use]
-    pub fn observed_at(&self) -> ObservedTemplateIndex {
-        self.declaration.observed_at()
-    }
-
-    /// The instance the record names, taken out.
-    #[must_use]
-    pub fn into_key(self) -> InstanceKey {
-        self.key
+    pub fn into_ranking(self) -> (InstanceKey, RenderedTime) {
+        (self.key, self.time)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
+        dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex, KeyedTime},
         instance_key::InstanceKey,
         observed_template::ObservedTemplateIndex,
-        rendered_observations::{RenderedInstance, RenderedObservations},
+        rendered_observations::{RenderedInstance, RenderedObservations, RenderedTime},
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -103,8 +112,9 @@ mod tests {
     fn the_parts_come_back_as_they_were_rendered() {
         let instance = RenderedInstance::new(
             DatasetKeyedIndex::new(0),
-            DatasetKeyedDeclaration::new(2, 1, ObservedTemplateIndex::new(1)),
+            DatasetKeyedDeclaration::new(2, 1, KeyedTime::Record(ObservedTemplateIndex::new(1))),
             InstanceKey::Unwritable,
+            RenderedTime::Record(ObservedTemplateIndex::new(1)),
         );
         let observations = RenderedObservations::new(smallvec![Ok(json!("2026-03-01T11:00:00Z"))], vec![instance.clone()], None);
 
@@ -114,8 +124,10 @@ mod tests {
         assert_eq!(times[0].as_ref().unwrap(), &json!("2026-03-01T11:00:00Z"));
         assert_eq!(instances, [instance]);
         assert_eq!(instances[0].keyed(), DatasetKeyedIndex::new(0));
-        assert_eq!(instances[0].observed_at(), ObservedTemplateIndex::new(1));
         assert_eq!(instances[0].attribute(), 2);
-        assert_eq!(instances[0].clone().into_key(), InstanceKey::Unwritable);
+        assert_eq!(
+            instances[0].clone().into_ranking(),
+            (InstanceKey::Unwritable, RenderedTime::Record(ObservedTemplateIndex::new(1)))
+        );
     }
 }

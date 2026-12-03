@@ -1,12 +1,12 @@
 use crate::{
+    comma_dataset_ids::CommaDatasetIds,
     dropped_geometries::DroppedGeometries,
     dropped_nulls::DroppedNulls,
     out_of_range_geometries::OutOfRangeGeometries,
     refused_json_payloads::RefusedJsonPayloads,
     unusable_values::UnusableValues,
 };
-use cassiopeia_ir::sited::Sited;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ir::{instance_name::InstanceName, sited::Sited};
 use cassiopeia_unreadable_timestamps::unreadable_timestamps::UnreadableTimestamps;
 use cassiopeia_unresolved_templates::unresolved_templates::UnresolvedTemplates;
 
@@ -24,14 +24,17 @@ pub struct DroppedAttributes {
     pub out_of_range_geometries: OutOfRangeGeometries,
     /// Attribute values that read as no supported spelling of a date-time.
     pub timestamps: UnreadableTimestamps,
-    /// Attributes whose template could not be resolved against the record.
-    pub templates: UnresolvedTemplates<Sited<NameBuf>>,
+    /// Attributes, and instances the items of a declaration's `each` gave, whose template could not
+    /// be resolved against the record.
+    pub templates: UnresolvedTemplates<Sited<InstanceName>>,
     /// `JsonProperty` values that are no JSON object or array of objects.
     pub json_payloads: RefusedJsonPayloads,
     /// `VocabProperty` and `LanguageProperty` values their kind cannot hold.
     pub unusable_values: UnusableValues,
     /// Attribute values written without the nulls their source held.
     pub nulls: DroppedNulls,
+    /// Instances the items of a declaration's `each` gave whose `datasetId` holds a comma.
+    pub comma_dataset_ids: CommaDatasetIds,
 }
 
 impl DroppedAttributes {
@@ -57,5 +60,6 @@ mod tests {
         assert!(dropped.json_payloads.is_empty());
         assert!(dropped.unusable_values.is_empty());
         assert!(dropped.nulls.is_empty());
+        assert!(dropped.comma_dataset_ids.is_empty());
     }
 }

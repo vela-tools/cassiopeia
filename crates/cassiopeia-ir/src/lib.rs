@@ -16,6 +16,7 @@ pub mod entity_site;
 pub mod error;
 pub mod fragment;
 pub mod instance_index;
+pub mod instance_name;
 pub mod kept_record;
 pub mod mapped;
 pub mod metadata;

@@ -56,13 +56,16 @@ pub(crate) fn print_instances(path: &DeclarationPath, instances: &AttributeInsta
     }
 }
 
-/// The text of one declaration at `path`, its keys in the order `type`, the value member, `as`,
-/// `geometry`, `valueType`, `objectType`, `datasetId`, `observedAt`, `expiresAt`, `unitCode`, then
-/// its sub-attributes. A `Property` writes no `type`, which v5 reads as `Property`.
+/// The text of one declaration at `path`, its keys in the order `each`, `type`, the value member,
+/// `as`, `geometry`, `valueType`, `objectType`, `datasetId`, `observedAt`, `expiresAt`, `unitCode`,
+/// then its sub-attributes. A `Property` writes no `type`, which v5 reads as `Property`.
 fn print_declaration(path: &DeclarationPath, declaration: &AttributeDeclaration<Written>) -> Result<JsonValue, PrintError> {
     let kind = declaration.kind();
     let printed = printed(path, declaration)?;
     let mut members = Map::new();
+    if let Some(items) = declaration.each() {
+        members.insert("each".to_owned(), JsonValue::String(each_text(&path.key("each"), items)?.to_owned()));
+    }
     if kind != NgsiLdAttributeKind::Property {
         members.insert("type".to_owned(), JsonValue::String(kind.to_string()));
     }
@@ -223,14 +226,20 @@ fn print_object_list(path: &DeclarationPath, object_list: &ObjectListDeclaration
         ObjectListDeclaration::Template(template) => uri_text(path, template).map(JsonValue::String),
         ObjectListDeclaration::Elements(templates) => print_uri_templates(path, templates.as_slice()),
         ObjectListDeclaration::Each { items, object } => {
-            let ItemSource::Template(items) = items else {
-                return Err(PrintError::new(path.key("each"), UnprintableConstruct::V4Tokens));
-            };
             let mut element = Map::new();
-            element.insert("each".to_owned(), JsonValue::String(items.as_str().to_owned()));
+            element.insert("each".to_owned(), JsonValue::String(each_text(&path.key("each"), items)?.to_owned()));
             element.insert("object".to_owned(), JsonValue::String(uri_text(&path.key("object"), object)?));
             Ok(JsonValue::Object(element))
         }
+    }
+}
+
+/// The text of the `each` at `path`, which gives its items from `items`: its one template, refusing
+/// the identifier tokens of a mapping format v4 list, which v5 writes no `each` for.
+fn each_text<'i>(path: &DeclarationPath, items: &'i ItemSource<Written>) -> Result<&'i str, PrintError> {
+    match items {
+        ItemSource::Template(items) => Ok(items.as_str()),
+        ItemSource::V4Tokens(_) => Err(PrintError::new(path.clone(), UnprintableConstruct::V4Tokens)),
     }
 }
 

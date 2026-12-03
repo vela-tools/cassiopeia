@@ -327,23 +327,23 @@ temperature: {
 | Class | Keys |
 | --- | --- |
 | Members | The type's value member, `datasetId`, `observedAt`, `expiresAt`, and the members of the type's table in ETSI GS CIM 009 v1.9.1 |
-| Directives | `as` and `geometry`, where the type takes them: Cassiopeia's own instructions for reading the value |
+| Directives | `as` and `geometry`, where the type takes them, and `each`, which every type takes: Cassiopeia's own instructions for reading the value, and for giving one instance per item of a list |
 | Sub-attributes | Every other key, which declares an attribute of the attribute |
 
 | `type` | Value member | Other members | Directives |
 | --- | --- | --- | --- |
-| `Property` | `value` | `valueType`, `unitCode` | `as`, `geometry` |
-| `GeoProperty` | `value` | `valueType` | `geometry` |
-| `LanguageProperty` | `languageMap` | `valueType` | none |
-| `VocabProperty` | `vocab` | `valueType` | `as` |
-| `ListProperty` | `valueList` | `valueType` | `as`, `geometry` |
-| `JsonProperty` | `json` | `valueType` | `as` |
-| `Relationship` | `object` | `objectType` | none |
-| `ListRelationship` | `objectList` | `objectType` | none |
+| `Property` | `value` | `valueType`, `unitCode` | `as`, `geometry`, `each` |
+| `GeoProperty` | `value` | `valueType` | `geometry`, `each` |
+| `LanguageProperty` | `languageMap` | `valueType` | `each` |
+| `VocabProperty` | `vocab` | `valueType` | `as`, `each` |
+| `ListProperty` | `valueList` | `valueType` | `as`, `geometry`, `each` |
+| `JsonProperty` | `json` | `valueType` | `as`, `each` |
+| `Relationship` | `object` | `objectType` | `each` |
+| `ListRelationship` | `objectList` | `objectType` | `each` |
 
 Because every key must fit a class, a misspelled key does not load. A misspelled member, such as `obsevedAt: "{{ time }}"`, is a sub-attribute whose declaration is a string, which no sub-attribute is; a member of another type, such as `unitCode` on a `GeoProperty`, is refused, naming the type's table; and a member that only the system holding the entity writes, such as `createdAt`, `modifiedAt`, `deletedAt`, or `instanceId`, a member only a broker writes, such as `previousValue`, and `ngsildproof` are refused too.
 
-Some names cannot be attribute names: `id`, `type`, `scope`, `expiresAt`, and every term the NGSI-LD core context defines as a non-reified Property, such as `observedAt`, `datasetId`, or `unitCode` (ETSI GS CIM 009 v1.9.1 clause 4.5.1). `each` and `dataModel` are reserved for the entity template. An attribute named `location`, `observationSpace`, or `operationSpace` must be a `GeoProperty` (ETSI GS CIM 009 v1.9.1 Table 5.2.4-1). `as` and `geometry` are directives only inside a declaration, so an entity can carry an attribute of either name.
+Some names cannot be attribute names: `id`, `type`, `scope`, `expiresAt`, and every term the NGSI-LD core context defines as a non-reified Property, such as `observedAt`, `datasetId`, or `unitCode` (ETSI GS CIM 009 v1.9.1 clause 4.5.1). `each` and `dataModel` are reserved for the entity template. `each` is also a directive of every declaration (see [Carry several instances under one name](#carry-several-instances-under-one-name)), so it names no sub-attribute either, whether it is the entity template's or a declaration's: a key `each` that holds anything but a template, such as `each: { value: 1 }`, stops the mapping from loading, naming the declaration. An attribute named `location`, `observationSpace`, or `operationSpace` must be a `GeoProperty` (ETSI GS CIM 009 v1.9.1 Table 5.2.4-1). `as` and `geometry` are directives only inside a declaration, so an entity can carry an attribute of either name.
 
 ### Source values
 
@@ -649,6 +649,77 @@ pressure: {
     ],
 },
 ~~~
+
+### One instance per item
+
+A record often reports a quantity once for the whole and once for each member of a list it carries, such as a station counting its vehicles in total and per vehicle type. The list is data, so a mapping cannot declare one instance per member by hand. `each` on a declaration gives one instance per item of a list, each with its own `datasetId` and its own sub-attributes:
+
+~~~json5
+count: [
+    { value: "{{ total }}" },
+    {
+        each: "{{ types }}",
+        value: "{{ item.n }}",
+        datasetId: "urn:ngsi-ld:Dataset:{{ item.t }}",
+        kind: { type: "Relationship", object: "urn:ngsi-ld:Kind:{{ item.t }}" },
+    },
+],
+~~~
+
+For the record `{ "id": "s1", "total": 7, "types": [{ "t": "bike", "n": 2 }, { "t": "ebike", "n": 5 }] }`, it writes the total, then one instance per item, in order:
+
+~~~json
+"count": [
+    { "type": "Property", "value": 7 },
+    {
+        "type": "Property",
+        "value": 2,
+        "datasetId": "urn:ngsi-ld:Dataset:bike",
+        "kind": { "type": "Relationship", "object": "urn:ngsi-ld:Kind:bike" }
+    },
+    {
+        "type": "Property",
+        "value": 5,
+        "datasetId": "urn:ngsi-ld:Dataset:ebike",
+        "kind": { "type": "Relationship", "object": "urn:ngsi-ld:Kind:ebike" }
+    }
+]
+~~~
+
+- `each` is admitted wherever a declaration is: as an element of an array of instances, as above, where it gives one instance per item beside the instances of the other elements; as the whole declaration of an attribute, where it gives one instance per item and the attribute has no default instance; and in a sub-attribute at any depth. Every attribute type takes it. Instances are written in the order of the array's elements, and the instances of one element in the order of its items.
+- `each` is a template, and gives its items by the rule of an entity template's `each` (see [Produce one entity per item](#produce-one-entity-per-item)): an array gives its items, text that reads as a JSON array gives the items it encodes, and any other present value is one item, so text is never split implicitly: split it with a filter such as [`tokens`](templates.md#tokens). A missing field, `null`, empty text, or an empty array gives no instance, with no warning, and a `null` item is skipped.
+- Every other template of the declaration reads the current item as `{{ item }}`: the value member, `datasetId`, `observedAt`, `expiresAt`, `unitCode`, `objectType`, and every sub-attribute at any depth, which are rendered once per item. An item that is an object is read by path, `{{ item.n }}`, and a pair that the `pairs` filter gives by position, `{{ item[1] }}`. `{{ this }}` is still the whole record. The `each` itself reads the record, `vars` and, inside an entity template with `each`, the entity's item, or, in a sub-attribute, the item of the declaration holding it in its own `each`; it never reads the item it gives.
+- A declaration with `each` must declare a `datasetId` that is a URI template reading `item`, since only the `datasetId` tells the instances of its items apart (ETSI GS CIM 009 v1.9.1 clause 4.5.5). A missing `datasetId`, a literal one, `@none`, and a template that reads no `item` each stop the mapping from loading, naming the declaration.
+
+A composite `datasetId`, such as `urn:ngsi-ld:Dataset:{{ item.t }}`, encodes each inserted value as every URI template does: `A/17` is inserted as `A%2F17`. The comma is not encoded, since RFC 3986 admits it in a path segment. What an item's `datasetId` renders to gives:
+
+| Rendered `datasetId` | Result |
+| --- | --- |
+| An absolute URI without a comma, such as `urn:ngsi-ld:Dataset:bike` | The instance's `datasetId`. A URN is written in its normal form. |
+| Nothing, because a field it reads is missing or blank, or `@none` | The default instance, written without `datasetId` (clause 4.5.5.1). When the record already has a default instance, from another element of the array or an earlier item, the later one is dropped as a duplicate. |
+| Text that is neither an absolute URI nor `@none`, such as `gfs model` or `datasets/gfs` | That item gives no instance, under `extractor-dataset-id-not-a-uri`. It does not become the default instance. |
+| An absolute URI that holds a comma, such as `urn:ngsi-ld:Dataset:a,b` | That item gives no instance, under `extractor-dataset-id-has-comma`, naming the value. A comma is legal in a URI, but the `datasetId` query parameter of the NGSI-LD API is a comma-separated list of URIs (clauses 6.4.3.2, 6.5.3.1 and 6.18.3.2), so no consumer could select such an instance. |
+| The `datasetId` of an earlier instance of the attribute in the record, from an earlier item or from another element of the array | The first instance is kept and the later one dropped, under `extractor-dataset-id-duplicate`, naming the `datasetId`. Two identifiers are the same after URN normalization. |
+
+What one item gives never costs the other items, the other elements of the array, or the entity:
+
+| Case | Result |
+| --- | --- |
+| The item's value resolves to nothing: a missing field, `null`, an empty array or object, or blank text under an `as` other than `"string"` | No instance, with no warning. |
+| The item's value is `0`, `false`, or blank text read with no `as` or as a string | An instance, as for any value (see [Convert values](#convert-values)). |
+| The value is there but the reading or the type cannot use it | That item's instance is dropped, with the warning of that reading, such as `extractor-number-unreadable`. |
+| A template of the item fails to render | That item's instance is dropped, under `extractor-template-unresolvable`, naming the instance by its declaration and the item's position, counted from 1: `station.count[2]` is the instance the second item gave. A failure in a sub-attribute's own `each`, or in one of its items, costs the item's instance holding it. |
+| A sub-attribute of the item cannot be built | The sub-attribute is dropped, with its warning, and the instance is written. |
+| The `each` itself fails to render | The element gives no instance, under `extractor-template-unresolvable`, naming the `each`. The other elements of the array are written. |
+
+When several records give one entity, the instances of an attribute are told apart by the `datasetId` each renders, and an item is no different from an array element:
+
+- In a mapping that declares an `observedAt`, every `datasetId` a record renders for the attribute is one instance, and of the records that render it, the one whose `observedAt` for that instance names the latest instant is kept, as for any declaration whose `datasetId` is a template (see above). The `observedAt` of a declaration with `each` reads `item`, so each item can carry its own time; an `observedAt` of one of its sub-attributes ranks nothing. A record that does not render a `datasetId` does not take part in that instance, so the instance of an earlier record stays when a later record lists fewer items. An item whose value resolves to nothing still names its `datasetId` and ranks, and when it wins, the entity has no instance of that `datasetId`. The instances are written in the order their `datasetId`s first appear in the source, the items of one record in their order.
+- In a mapping that declares no `observedAt`, the records merge as they always do: the attribute, with all its instances, comes from the first record in the source that gives it a value, and `resolver-records-merged` reports a disagreement.
+- When several mappings give one entity an attribute of the same name, the attribute is taken whole from the first mapping in the manifest whose record gives it a value, instances included. A mapping that declares the attribute without `each` adds nothing to it.
+- A run that keeps the whole series keeps every instance of every record as an observation.
+
+An attribute made of the instances of items is written exactly as the same instances declared by hand as the elements of an array: in the normalized representation as an array of attribute objects, and in the concise and simplified representations in whatever form each writes for an attribute with several instances.
 
 ## When a mapping does not load
 

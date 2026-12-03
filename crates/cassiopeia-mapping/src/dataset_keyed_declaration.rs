@@ -1,4 +1,4 @@
-use crate::observed_template::ObservedTemplateIndex;
+use crate::observed_template::{ItemTemplateIndex, ObservedTemplateIndex};
 use getset::CopyGetters;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,16 @@ impl DatasetKeyedIndex {
     }
 }
 
+/// The `observedAt` template the instances of a declaration keyed by `datasetId` rank by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyedTime {
+    /// A distinct template of the mapping, rendered once for each record.
+    Record(ObservedTemplateIndex),
+    /// The declaration's own template, rendered for each item of its `each` with the item bound,
+    /// since it may read it, so each item's instance ranks by its own time.
+    Item(ItemTemplateIndex),
+}
+
 /// A top-level declaration whose instances are told apart by the `datasetId` each record renders,
 /// rather than by the declaration itself.
 ///
@@ -38,19 +48,15 @@ pub struct DatasetKeyedDeclaration {
     /// declared once.
     declaration: usize,
     /// The `observedAt` template every instance the declaration gives is ranked by.
-    observed_at: ObservedTemplateIndex,
+    time: KeyedTime,
 }
 
 impl DatasetKeyedDeclaration {
     /// The declaration at `declaration` among those of the top-level attribute at `attribute`, whose
-    /// instances rank by the template `observed_at`.
+    /// instances rank by the template `time` names.
     #[must_use]
-    pub const fn new(attribute: usize, declaration: usize, observed_at: ObservedTemplateIndex) -> DatasetKeyedDeclaration {
-        DatasetKeyedDeclaration {
-            attribute,
-            declaration,
-            observed_at,
-        }
+    pub const fn new(attribute: usize, declaration: usize, time: KeyedTime) -> DatasetKeyedDeclaration {
+        DatasetKeyedDeclaration { attribute, declaration, time }
     }
 }
 

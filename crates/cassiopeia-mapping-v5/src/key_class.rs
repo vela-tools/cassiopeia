@@ -50,6 +50,8 @@ pub enum Directive {
     As,
     /// `geometry`, the geometry a value is built as.
     Geometry,
+    /// `each`, the list the declaration gives one instance per item of.
+    Each,
 }
 
 /// What one key of an attribute declaration is, decided by the declaration's type alone.
@@ -106,13 +108,14 @@ const fn own_members(kind: NgsiLdAttributeKind) -> &'static [&'static str] {
     }
 }
 
-/// The directives `kind` admits.
+/// The directives `kind` admits: `each` for every type, since an instance per item is an instance
+/// of any type (ETSI GS CIM 009 v1.9.1 clause 4.5.5).
 const fn directives(kind: NgsiLdAttributeKind) -> &'static [Directive] {
     match kind {
-        NgsiLdAttributeKind::Property | NgsiLdAttributeKind::ListProperty => &[Directive::As, Directive::Geometry],
-        NgsiLdAttributeKind::GeoProperty => &[Directive::Geometry],
-        NgsiLdAttributeKind::VocabProperty | NgsiLdAttributeKind::JsonProperty => &[Directive::As],
-        NgsiLdAttributeKind::LanguageProperty | NgsiLdAttributeKind::Relationship | NgsiLdAttributeKind::ListRelationship => &[],
+        NgsiLdAttributeKind::Property | NgsiLdAttributeKind::ListProperty => &[Directive::As, Directive::Geometry, Directive::Each],
+        NgsiLdAttributeKind::GeoProperty => &[Directive::Geometry, Directive::Each],
+        NgsiLdAttributeKind::VocabProperty | NgsiLdAttributeKind::JsonProperty => &[Directive::As, Directive::Each],
+        NgsiLdAttributeKind::LanguageProperty | NgsiLdAttributeKind::Relationship | NgsiLdAttributeKind::ListRelationship => &[Directive::Each],
     }
 }
 
@@ -123,6 +126,7 @@ pub fn classify(kind: NgsiLdAttributeKind, key: &str) -> KeyClass {
     let directive = match key {
         "as" => Some(Directive::As),
         "geometry" => Some(Directive::Geometry),
+        "each" => Some(Directive::Each),
         _other => None,
     };
     if key == "type" {
@@ -158,6 +162,7 @@ mod tests {
     use crate::key_class::{Directive, KeyClass, classify};
     use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
     use pretty_assertions::assert_eq;
+    use strum::IntoEnumIterator;
 
     #[test]
     fn a_property_partitions_its_keys_into_members_directives_and_sub_attributes() {
@@ -168,6 +173,7 @@ mod tests {
             ("observedAt", KeyClass::Member),
             ("as", KeyClass::Directive(Directive::As)),
             ("geometry", KeyClass::Directive(Directive::Geometry)),
+            ("each", KeyClass::Directive(Directive::Each)),
             ("objectType", KeyClass::MemberOfAnotherType),
             ("createdAt", KeyClass::SystemGenerated),
             ("previousValue", KeyClass::OutputOnly),
@@ -189,6 +195,13 @@ mod tests {
             classify(NgsiLdAttributeKind::VocabProperty, "geometry"),
             KeyClass::UnadmittedDirective(Directive::Geometry)
         );
+    }
+
+    #[test]
+    fn every_type_takes_each_as_a_directive() {
+        for kind in NgsiLdAttributeKind::iter() {
+            assert_eq!(classify(kind, "each"), KeyClass::Directive(Directive::Each), "{kind}");
+        }
     }
 
     #[test]

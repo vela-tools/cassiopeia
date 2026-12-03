@@ -4,7 +4,7 @@ use cassiopeia_mapping::{
     declaration_trail::DeclarationTrail,
     template::{resolver::TemplateResolver, template_input::TemplateInput},
 };
-use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
 use serde_json::Value as JsonValue;
 
 /// The guard depth for nested attribute resolution. A mapping nested past this is treated as
@@ -33,6 +33,9 @@ pub(crate) struct ResolutionContext<'a> {
     /// Where a refused conversion, and a null left out of a value, is recorded, shared by every
     /// context of the batch.
     pub(crate) dropped: &'a DroppedAttributes,
+    /// The entity being resolved, which a template failure that costs one item's instance is
+    /// recorded against.
+    pub(crate) entity: &'a NgsiLdUri,
     /// The entity of a mapping format v5 document the declarations resolved here belong to, which a
     /// loss names them beneath, or `None` for a mapping format v4 document.
     pub(crate) site: Option<&'a EntitySite>,
@@ -54,6 +57,7 @@ impl<'a> ResolutionContext<'a> {
         resolver: &'a TemplateResolver,
         relationships: &'a EntityRelationships,
         dropped: &'a DroppedAttributes,
+        entity: &'a NgsiLdUri,
         site: Option<&'a EntitySite>,
         metadata: Option<&'a mut EntityMetadata>,
     ) -> ResolutionContext<'a> {
@@ -62,6 +66,7 @@ impl<'a> ResolutionContext<'a> {
             resolver,
             relationships,
             dropped,
+            entity,
             site,
             depth: 0,
             owners: None,
@@ -84,6 +89,7 @@ impl<'a> ResolutionContext<'a> {
             resolver: self.resolver,
             relationships: self.relationships,
             dropped: self.dropped,
+            entity: self.entity,
             site: self.site,
             depth: self.depth + 1,
             owners: self.owners,
@@ -100,9 +106,28 @@ impl<'a> ResolutionContext<'a> {
             resolver: self.resolver,
             relationships: self.relationships,
             dropped: self.dropped,
+            entity: self.entity,
             site: self.site,
             depth: self.depth,
             owners: Some(owner),
+            instances: self.instances,
+            metadata: None,
+        }
+    }
+
+    /// Derives a context at the same depth, beneath the same declarations, whose templates read
+    /// `item` as the item of a declaration's `each` an instance is rendered for, collecting no
+    /// metadata.
+    pub(crate) const fn with_item<'b>(&'b self, item: &'b JsonValue) -> ResolutionContext<'b> {
+        ResolutionContext {
+            input: self.input.with_item(item),
+            resolver: self.resolver,
+            relationships: self.relationships,
+            dropped: self.dropped,
+            entity: self.entity,
+            site: self.site,
+            depth: self.depth,
+            owners: self.owners,
             instances: self.instances,
             metadata: None,
         }
@@ -136,7 +161,7 @@ mod tests {
         declaration_trail::{DeclarationTrail, Nesting},
         template::{input_reading::InputReading, runner::TemplateRunner, template_input::TemplateInput},
     };
-    use cassiopeia_ngsi_ld::entity::name::NameBuf;
+    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -152,9 +177,18 @@ mod tests {
         let resolver = TemplateRunner::new().resolver();
         let relationships = EntityRelationships::default();
         let dropped = DroppedAttributes::new();
+        let entity: NgsiLdUri = "urn:ngsi-ld:Station:S1".parse().unwrap();
         let context = ResolutionContext {
             owners,
-            ..ResolutionContext::new(TemplateInput::new(&record, &variables), &resolver, &relationships, &dropped, None, None)
+            ..ResolutionContext::new(
+                TemplateInput::new(&record, &variables),
+                &resolver,
+                &relationships,
+                &dropped,
+                &entity,
+                None,
+                None,
+            )
         };
 
         context.path_of(&name(leaf)).to_string()

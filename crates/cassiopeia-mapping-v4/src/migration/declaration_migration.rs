@@ -216,7 +216,8 @@ impl EntityMigration<'_> {
                     UriForm::Literal(dataset_id) => literals.push(dataset_id.clone()),
                     UriForm::Whole(_) | UriForm::Composite(_) | UriForm::Rendered(_) => {}
                 },
-                Some(DatasetIdDeclaration::V4(_)) => {}
+                // A format v4 document declares no `each`, so lowering gives none.
+                Some(DatasetIdDeclaration::V4(_) | DatasetIdDeclaration::Each { .. }) => {}
             }
             keyed |= instance.is_keyed_by_dataset_id();
             kept.push(instance);

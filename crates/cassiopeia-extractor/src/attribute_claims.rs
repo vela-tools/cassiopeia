@@ -132,6 +132,7 @@ mod tests {
         attribute_owners::CarriedDeclaration,
         entity::Entity,
         entity_relationships::EntityRelationships,
+        instance_name::InstanceName,
         metadata::MetadataStorage,
         relationships::Relationships,
         resolved_attribute::ResolvedAttribute,
@@ -376,7 +377,7 @@ mod tests {
                 .into_entries()
                 .map(|(unresolved, _)| unresolved.declaration)
                 .collect::<Vec<_>>(),
-            [Sited::new(None, name("operatedBy"))]
+            [Sited::new(None, InstanceName::whole(name("operatedBy")))]
         );
     }
 

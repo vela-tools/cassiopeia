@@ -52,6 +52,23 @@ pub(crate) struct DeclarationCompiler<'r> {
     /// What the templates compiled so far that are resolved once the entity's records are merged
     /// read of `ids` and `item`.
     bindings: BindingReads,
+    /// Whose item the templates being compiled read as `item`.
+    item: ItemOwner,
+    /// Whose item the templates of the declaration holding the one being compiled read as `item`,
+    /// which the `each` of a declaration reads.
+    outer_item: ItemOwner,
+}
+
+/// Whose item a template reads as `item`, which decides whether what it reads of the item travels
+/// with the record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ItemOwner {
+    /// The item the entity is produced for, when its entity template declares `each`, which each
+    /// record keeps for the templates resolved once the entity's records are merged.
+    Entity,
+    /// The item a declaration with `each` renders its instance for, which the declaration's own
+    /// `each` gives from the record, so no record keeps it.
+    Declaration,
 }
 
 impl<'r> DeclarationCompiler<'r> {
@@ -70,6 +87,8 @@ impl<'r> DeclarationCompiler<'r> {
             namespaces,
             reads: SourceReads::nothing(),
             bindings: BindingReads::nothing(),
+            item: ItemOwner::Entity,
+            outer_item: ItemOwner::Entity,
         }
     }
 
@@ -103,6 +122,36 @@ impl<'r> DeclarationCompiler<'r> {
         compiled
     }
 
+    /// What `compile` compiles, as the templates of a declaration with `each`, which read the item of
+    /// that `each` as `item` rather than the item of the entity or of a declaration holding it.
+    fn own_items<T>(&mut self, compile: impl FnOnce(&mut DeclarationCompiler<'r>) -> Result<T>) -> Result<T> {
+        let kept = (self.item, self.outer_item);
+        self.outer_item = self.item;
+        self.item = ItemOwner::Declaration;
+        let compiled = compile(self);
+        (self.item, self.outer_item) = kept;
+        compiled
+    }
+
+    /// What `compile` compiles, as the `each` of the declaration being compiled, which reads `item`
+    /// as the templates of the declaration holding it do.
+    pub(crate) fn outer_items<T>(&mut self, compile: impl FnOnce(&mut DeclarationCompiler<'r>) -> Result<T>) -> Result<T> {
+        let kept = self.item;
+        self.item = self.outer_item;
+        let compiled = compile(self);
+        self.item = kept;
+        compiled
+    }
+
+    /// What a template reading `reads` of `ids` and `item` reads of them that travels with the
+    /// record: nothing of an item a declaration's `each` gives.
+    fn kept_bindings(&self, reads: BindingReads) -> BindingReads {
+        match self.item {
+            ItemOwner::Entity => reads,
+            ItemOwner::Declaration => reads.without_item(),
+        }
+    }
+
     /// Where a template declared at `site` of the document is.
     pub(crate) fn location(&self, site: TemplateSite) -> TemplateLocation {
         TemplateLocation {
@@ -126,7 +175,8 @@ impl<'r> DeclarationCompiler<'r> {
             })?;
         self.reads.absorb(self.runner.source_reads(&compiled));
         if self.namespaces.reads_entities() {
-            self.bindings.absorb(BindingReads::of_source(source.as_str()));
+            let reads = self.kept_bindings(BindingReads::of_source(source.as_str()));
+            self.bindings.absorb(reads);
         }
         Ok(compiled)
     }
@@ -146,7 +196,8 @@ impl<'r> DeclarationCompiler<'r> {
                 source,
             })?;
         self.reads.absorb(self.runner.uri_source_reads(&compiled));
-        self.bindings.absorb(template.binding_reads());
+        let reads = self.kept_bindings(template.binding_reads());
+        self.bindings.absorb(reads);
         Ok(compiled)
     }
 
@@ -199,8 +250,23 @@ impl<'r> DeclarationCompiler<'r> {
     }
 
     /// Compiles the declaration `name`, held beneath the declarations `owners` frames, and
-    /// everything nested beneath it.
+    /// everything nested beneath it; every template of a declaration with `each` but the `each`
+    /// itself reads the item of that `each`.
     fn declaration(
+        &mut self,
+        owners: Option<&DeclarationTrail<'_>>,
+        name: &NameBuf,
+        declaration: &AttributeDeclaration<Written>,
+    ) -> Result<AttributeDeclaration<Compiled>> {
+        match declaration.each() {
+            None => self.typed_declaration(owners, name, declaration),
+            Some(_) => self.own_items(|compiler| compiler.typed_declaration(owners, name, declaration)),
+        }
+    }
+
+    /// Compiles the declaration `name` of its type, held beneath the declarations `owners` frames,
+    /// and everything nested beneath it.
+    fn typed_declaration(
         &mut self,
         owners: Option<&DeclarationTrail<'_>>,
         name: &NameBuf,

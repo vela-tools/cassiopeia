@@ -1,6 +1,6 @@
 use crate::{
     compiled::compiled_scope::CompiledScope,
-    dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex},
+    dataset_keyed_declaration::{DatasetKeyedDeclaration, DatasetKeyedIndex, KeyedTime},
     document::{
         attribute_declaration::AttributeDeclaration,
         attribute_instances::AttributeInstances,
@@ -9,9 +9,10 @@ use crate::{
         template_form::Compiled,
         v4_declarer::V4Declarer,
     },
+    each_items::each_items,
     instance_key::InstanceKey,
     observation_plan::ObservationPlan,
-    rendered_observations::{RenderedInstance, RenderedObservations},
+    rendered_observations::{RenderedInstance, RenderedObservations, RenderedTime},
     source_reads::SourceReads,
     template::{
         CompiledTemplate,
@@ -25,6 +26,7 @@ use cassiopeia_ngsi_ld::{
     data_models::DataModels,
     entity::{entity_types::EntityTypes, name::NameBuf},
     typing::Typing,
+    value::omitted_nulls::OmittedNulls,
 };
 use getset::Getters;
 use indexmap::IndexMap;
@@ -92,20 +94,41 @@ impl CompiledEntityTemplate {
     }
 
     /// Renders what one record of the template is ranked by, read as `input`: every distinct
-    /// `observedAt` template once, and the instance each declaration keyed by `datasetId` names, with
-    /// the zone the input states its times are written in.
+    /// `observedAt` template once, and the instance each declaration keyed by `datasetId` names, or,
+    /// for a declaration with `each`, the instance each item names, with the zone the input states
+    /// its times are written in.
     #[must_use]
     pub fn observe(&self, resolver: &TemplateResolver, input: TemplateInput<'_>) -> RenderedObservations {
-        let instances = self
-            .observation_plan
-            .keyed()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, keyed)| {
-                let key = InstanceKey::named_by(self.keyed_declaration(keyed)?, resolver, input)?;
-                Some(RenderedInstance::new(DatasetKeyedIndex::new(index), *keyed, key))
-            })
-            .collect();
+        let mut instances = Vec::new();
+        for (index, keyed) in self.observation_plan.keyed().iter().enumerate() {
+            let Some(declaration) = self.keyed_declaration(keyed) else {
+                continue;
+            };
+            let keyed_index = DatasetKeyedIndex::new(index);
+            match keyed.time() {
+                KeyedTime::Record(template) => {
+                    if let Some(key) = InstanceKey::named_by(declaration, resolver, input) {
+                        instances.push(RenderedInstance::new(keyed_index, *keyed, key, RenderedTime::Record(template)));
+                    }
+                }
+                KeyedTime::Item(template) => {
+                    let template = self.observation_plan.item_template(template);
+                    // An `each` that fails to render names no instance; the failure is reported where the
+                    // declaration's value is resolved.
+                    let items = declaration.each().and_then(|items| each_items(resolver, items, input).ok()).unwrap_or_default();
+                    for (_, item) in &items {
+                        let item_input = input.with_item(item);
+                        let Some(key) = InstanceKey::named_by(declaration, resolver, item_input) else {
+                            continue;
+                        };
+                        // A time is read as a time, which holds no null, so the nulls a reading filter
+                        // leaves out of it are not counted.
+                        let time = template.and_then(|template| resolver.resolve(template.compiled(), item_input, &mut OmittedNulls::default()).ok());
+                        instances.push(RenderedInstance::new(keyed_index, *keyed, key, RenderedTime::Item(time)));
+                    }
+                }
+            }
+        }
         RenderedObservations::new(self.observation_plan.observe(resolver, input), instances, input.reading().zone().cloned())
     }
 

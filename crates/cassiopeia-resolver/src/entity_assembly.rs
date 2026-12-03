@@ -411,6 +411,7 @@ mod tests {
         fragment::Fragment,
         instance_index::InstanceIndex,
         mapped::Mapped,
+        path_step::PathStep,
         relationship_key::RelationshipKey,
         relationship_key_error::RelationshipKeyError,
         relationship_object::RelationshipObject,
@@ -762,7 +763,7 @@ mod tests {
         let (resolver, mappings) = resolver_with(Box::new(DashMapLatestEntityStore::new()), &[SIMPLE]);
         let movie = urn("urn:ngsi-ld:Movie:1");
         let character = urn("urn:ngsi-ld:Character:JackSparrow");
-        let path = RelationshipPath::flat(name("hasLeadActor")).push(name("playsCharacter"));
+        let path = RelationshipPath::flat(name("hasLeadActor")).push_step(PathStep::new(name("playsCharacter")));
         let context = RelationshipObject::new(RelationshipKey::Path(path.clone()), character.clone());
         let fragment = Fragment::builder()
             .source_data(json!({"t": 1}))
@@ -1045,7 +1046,7 @@ mod tests {
     fn a_series_observation_takes_its_own_record_s_objects_of_an_observed_relationship_and_the_joined_ones_of_any_other_in_every_series_store() {
         let series_stores: [Box<dyn EntityStore>; 2] = [Box::new(DashMapSeriesEntityStore::new()), Box::new(RedbSeriesEntityStore::new().unwrap())];
         let flat = |attribute: &str, target: &str| RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name(attribute))), urn(target));
-        let sensor = RelationshipPath::flat(name("temperature")).push(name("measuredBy"));
+        let sensor = RelationshipPath::flat(name("temperature")).push_step(PathStep::new(name("measuredBy")));
         for store in series_stores {
             let (resolver, mappings) = resolver_with(store, &[LINKED]);
             let base = urn("urn:ngsi-ld:Station:1");
@@ -1139,7 +1140,7 @@ mod tests {
     fn a_current_state_entity_takes_each_observed_relationship_s_objects_from_the_record_its_attribute_was_kept_from_and_joins_the_others_in_every_store_and_order()
      {
         let flat = |attribute: &str, target: &str| RelationshipObject::new(RelationshipKey::Path(RelationshipPath::flat(name(attribute))), urn(target));
-        let sensor = RelationshipPath::flat(name("temperature")).push(name("measuredBy"));
+        let sensor = RelationshipPath::flat(name("temperature")).push_step(PathStep::new(name("measuredBy")));
         let measured = |target: &str| RelationshipObject::new(RelationshipKey::Path(sensor.clone()), urn(target));
         // The first record holds the latest temperature, the second the latest site and is the
         // newest over all, and the third is older in both, so it is released.

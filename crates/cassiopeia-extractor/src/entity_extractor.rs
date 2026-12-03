@@ -17,6 +17,7 @@ use cassiopeia_ir::{
     entity::{AttributeValues, Entity, TemplateSites},
     entity_relationships::EntityRelationshipsParts,
     entity_site::EntitySite,
+    instance_name::InstanceName,
     mapped::{EntityTemplates, Mapped},
     metadata::EntityMetadata,
     observed_records::RecordChoice,
@@ -87,6 +88,7 @@ impl Extractor for EntityExtractor {
             // against the record its own observation was kept from.
             let observed = fragment.observed().is_some().then_some(ObservedFragment {
                 fragment,
+                entity: &id,
                 resolver: &self.resolver,
                 relationships: &relationships,
                 dropped,
@@ -102,7 +104,7 @@ impl Extractor for EntityExtractor {
                 let resolved = match &observed {
                     Some(observed) => observed.resolve(index, name, config, &mut metadata),
                     None => resolve(
-                        &mut ResolutionContext::new(input, &self.resolver, &relationships, dropped, site.as_ref(), Some(&mut metadata)),
+                        &mut ResolutionContext::new(input, &self.resolver, &relationships, dropped, &id, site.as_ref(), Some(&mut metadata)),
                         name,
                         config,
                     ),
@@ -180,7 +182,9 @@ fn file<'m>(
         }
         Err(ResolutionError::Template { source }) => {
             // The key owns the entity and the name, which are only borrowed from the mapping.
-            dropped.templates.record(&Sited::new(site.cloned(), name.clone()), id, source);
+            dropped
+                .templates
+                .record(&Sited::new(site.cloned(), InstanceName::whole(name.clone())), id, source);
             unresolved.push(name);
         }
         Err(ResolutionError::RecursionLimitExceeded { depth }) => return Err(ExtractionError::RecursionLimitExceeded { depth }),
@@ -208,6 +212,7 @@ mod tests {
         entity::Entity,
         entity_relationships::EntityRelationships,
         instance_index::InstanceIndex,
+        instance_name::InstanceName,
         metadata::MetadataStorage,
         relationship_path::RelationshipPath,
         relationships::{InstanceObjects, InstanceRelationships, NestedRelationships, Relationships},
@@ -1466,7 +1471,7 @@ mod tests {
         assert_eq!(result.instance_relationships(), &None);
         assert_eq!(
             BatchSink::from(dropped.templates).into_entries().next().unwrap().0.declaration,
-            Sited::new(None, name("servesAirports"))
+            Sited::new(None, InstanceName::whole(name("servesAirports")))
         );
     }
 
@@ -1885,7 +1890,7 @@ mod tests {
         assert_eq!(value, None);
         let entries = BatchSink::from(dropped.templates).into_entries().collect::<Vec<_>>();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].0.declaration, Sited::new(None, name("dafifCode")));
+        assert_eq!(entries[0].0.declaration, Sited::new(None, InstanceName::whole(name("dafifCode"))));
         assert_eq!(entries[0].1.entity, urn("urn:ngsi-ld:Country:Bonaire"));
         assert_eq!(entries[0].1.occurrences.get(), 1);
     }
@@ -2024,7 +2029,7 @@ mod tests {
         assert!(result.values().as_ref().expect("values set").contains_key(&name("reference")));
         assert_eq!(
             BatchSink::from(dropped.templates).into_entries().next().unwrap().0.declaration,
-            Sited::new(None, name("owner"))
+            Sited::new(None, InstanceName::whole(name("owner")))
         );
     }
 
@@ -2595,7 +2600,7 @@ mod tests {
             .into_entries()
             .next()
             .expect("a template failure is recorded");
-        (attribute.declaration.into_declaration(), record.error)
+        (attribute.declaration.into_declaration().into_attribute(), record.error)
     }
 
     /// The site of the declaration `sub_attributes` name, outermost first, beneath `root`.

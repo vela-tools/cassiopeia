@@ -31,15 +31,16 @@ pub(crate) fn print_qualifier(path: &DeclarationPath, qualifier: &QualifierDecla
     Ok(JsonValue::String(template.as_str().to_owned()))
 }
 
-/// The text of the `datasetId` at `path`: its URI template, or `@none` for the default instance
-/// (ETSI GS CIM 009 v1.9.1 clause 4.5.5.1).
+/// The text of the `datasetId` at `path`: its URI template, rendered for each record or for each item
+/// of the declaration's `each`, or `@none` for the default instance (ETSI GS CIM 009 v1.9.1 clause
+/// 4.5.5.1).
 ///
 /// # Errors
 /// Returns [`PrintError`] for a `datasetId` read as mapping format v4 reads it, and for a URI
 /// template that cannot be printed.
 pub(crate) fn print_dataset_id(path: &DeclarationPath, dataset_id: &DatasetIdDeclaration<Written>) -> Result<JsonValue, PrintError> {
     match dataset_id {
-        DatasetIdDeclaration::Uri(template) => uri_text(path, template).map(JsonValue::String),
+        DatasetIdDeclaration::Uri(template) | DatasetIdDeclaration::Each { dataset_id: template, .. } => uri_text(path, template).map(JsonValue::String),
         DatasetIdDeclaration::DefaultInstance => Ok(JsonValue::String(DatasetReference::DEFAULT_INSTANCE.to_owned())),
         DatasetIdDeclaration::V4(_) => Err(PrintError::new(path.clone(), UnprintableConstruct::V4DatasetId)),
     }

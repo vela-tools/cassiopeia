@@ -1,7 +1,7 @@
 use crate::{
     entity::{Entity, EntityParts},
     entity_relationships::EntityRelationships,
-    observed_records::{ObservedRecords, RecordChoice},
+    observed_records::{KeptInstance, ObservedRecords, RecordChoice},
     relationship_key::RelationshipKey,
     shared_record::SharedRecord,
 };
@@ -77,22 +77,23 @@ impl AssembledFragment {
         }
     }
 
-    /// The record each instance the declaration `keyed` gives was kept from, in the order the
-    /// instances are written: its own record alone for a fragment that kept every attribute from it,
-    /// since a record names one instance of each declaration.
+    /// Each instance the declaration `keyed` gives, with the record it was kept from, in the order
+    /// the instances are written: every instance of its own record for a fragment that kept every
+    /// attribute from it.
     #[must_use]
-    pub fn instance_choices(&self, keyed: DatasetKeyedIndex) -> SmallVec<[RecordChoice; 1]> {
-        self.observed
-            .as_deref()
-            .map_or_else(|| smallvec![RecordChoice::Newest], |observed| observed.instance_choices(keyed).collect())
+    pub fn instance_choices(&self, keyed: DatasetKeyedIndex) -> SmallVec<[KeptInstance; 1]> {
+        self.observed.as_deref().map_or_else(
+            || smallvec![KeptInstance::every(RecordChoice::Newest)],
+            |observed| observed.instance_choices(keyed).collect(),
+        )
     }
 
-    /// The records the instances that the declaration at `declaration` of the top-level attribute at
-    /// `attribute` gives were kept from, in the order the instances are written: one for each
-    /// `datasetId` its records named for a declaration keyed by `datasetId`, and for any other the
-    /// record its slot kept.
+    /// The instances the declaration at `declaration` of the top-level attribute at `attribute` gives,
+    /// with the records they were kept from, in the order they are written: one for each `datasetId`
+    /// its records named for a declaration keyed by `datasetId`, and for any other every instance it
+    /// gives against the record its slot kept.
     #[must_use]
-    pub fn declaration_choices(&self, attribute: usize, declaration: usize) -> SmallVec<[RecordChoice; 1]> {
+    pub fn declaration_choices(&self, attribute: usize, declaration: usize) -> SmallVec<[KeptInstance; 1]> {
         let plan = self.template.observation_plan();
         if let Some(keyed) = plan.keyed_index(attribute, declaration) {
             return self.instance_choices(keyed);
@@ -102,26 +103,28 @@ impl AssembledFragment {
             Some((_, AttributeInstances::Multiple(_))) => slots.and_then(|slots| slots.instance(declaration)),
             Some((_, AttributeInstances::Single(_))) | None => slots.and_then(AttributeSlots::declaration),
         };
-        smallvec![self.choice(slot)]
+        smallvec![KeptInstance::every(self.choice(slot))]
     }
 
     /// Whether the entity is written with the objects the record `choice` names gave the relationship
     /// recorded under `key`: the record is one that the declaration holding the relationship, as the
     /// relationship itself or beneath it, was kept from (ETSI GS CIM 009 v1.9.1 clause 4.5.5.3).
     ///
-    /// A declaration keyed by the `datasetId` each record renders is kept from one record per
-    /// dataset its records named, and a record names one dataset for a declaration, so the objects a
-    /// record gave under a key naming its dataset are taken exactly when it is the record that
-    /// dataset's instance was kept from (clause 4.5.5), whether the relationship is the declaration
-    /// itself, a `Relationship` or a `ListRelationship` (clauses 4.5.3 and 4.5.22), or nested beneath
-    /// it.
+    /// A declaration keyed by the `datasetId` each record, or each item of its `each`, renders is
+    /// kept from one record per dataset its records named, so the objects a record gave under a key
+    /// naming a dataset are taken exactly when it is the record that dataset's instance was kept from
+    /// (clause 4.5.5), whether the relationship is the declaration itself, a `Relationship` or a
+    /// `ListRelationship` (clauses 4.5.3 and 4.5.22), or nested beneath it. Objects minted under a key
+    /// naming no dataset belong to the instance whose `datasetId` names none that can be written.
     #[must_use]
     pub fn takes_objects(&self, key: &RelationshipKey, choice: RecordChoice) -> bool {
         let (name, instance) = key.top_level();
-        self.template
-            .attributes()
-            .get_index_of(name)
-            .is_some_and(|attribute| self.declaration_choices(attribute, instance.map_or(0, usize::from)).contains(&choice))
+        let dataset = key.top_level_dataset();
+        self.template.attributes().get_index_of(name).is_some_and(|attribute| {
+            self.declaration_choices(attribute, instance.map_or(0, usize::from))
+                .iter()
+                .any(|kept| kept.choice() == choice && kept.admits(dataset))
+        })
     }
 
     /// The record `choice` names.
@@ -264,18 +267,19 @@ mod tests {
         entity::Entity,
         instance_index::InstanceIndex,
         kept_record::KeptRecord,
-        observed_records::{InstanceChoice, ObservedRecords, RecordChoice},
+        observed_records::{InstanceChoice, KeptInstance, ObservedRecords, RecordChoice},
         relationships::{InstanceObjects, InstanceRelationships},
     };
     use cassiopeia_mapping::{
         compiled::compiled_entity_template::CompiledEntityTemplate,
         dataset_keyed_declaration::DatasetKeyedIndex,
+        instance_key::InstanceKey,
         observation_slot::SlotIndex,
         template::{input_reading::InputReading, record_bindings::RecordBindings, runner::TemplateRunner},
     };
     use cassiopeia_mapping_v4::read::compile;
     use cassiopeia_mapping_v5::read::compile as compile_v5;
-    use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
+    use cassiopeia_ngsi_ld::entity::{dataset_reference::DatasetReference, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use chrono::{TimeZone, Utc};
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
@@ -292,6 +296,11 @@ mod tests {
         "urn:ngsi-ld:Sensor:1".parse::<NgsiLdUri>().unwrap()
     }
 
+    /// The instance the dataset `text` names.
+    fn dataset(text: &str) -> InstanceKey {
+        InstanceKey::Instance(DatasetReference::read(text).unwrap())
+    }
+
     #[test]
     fn a_fragment_without_observed_records_resolves_every_slot_against_its_own_record() {
         let fragment = AssembledFragment::new(json!({"v": 1}).into(), RecordBindings::none(), None, template(), InputReading::none());
@@ -299,7 +308,10 @@ mod tests {
         assert_eq!(fragment.choice(Some(SlotIndex::new(0))), RecordChoice::Newest);
         assert_eq!(fragment.choice(None), RecordChoice::Newest);
         assert_eq!(fragment.record_of(RecordChoice::Observed(0)), &json!({"v": 1}));
-        assert_eq!(fragment.instance_choices(DatasetKeyedIndex::new(0)).as_slice(), [RecordChoice::Newest]);
+        assert_eq!(
+            fragment.instance_choices(DatasetKeyedIndex::new(0)).as_slice(),
+            [KeptInstance::every(RecordChoice::Newest)]
+        );
     }
 
     #[test]
@@ -308,8 +320,8 @@ mod tests {
             vec![KeptRecord::unbound(json!({"v": 0}).into())],
             vec![RecordChoice::Observed(0), RecordChoice::Newest],
             vec![
-                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
-                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest),
+                InstanceChoice::new(DatasetKeyedIndex::new(0), dataset("urn:ngsi-ld:Dataset:ecmwf"), RecordChoice::Observed(0)),
+                InstanceChoice::new(DatasetKeyedIndex::new(0), dataset("urn:ngsi-ld:Dataset:gfs"), RecordChoice::Newest),
             ],
         );
         let fragment = AssembledFragment::new(
@@ -326,7 +338,10 @@ mod tests {
         assert_eq!(fragment.record_of(fragment.choice(None)), &json!({"v": 1}));
         assert_eq!(
             fragment.instance_choices(DatasetKeyedIndex::new(0)).as_slice(),
-            [RecordChoice::Observed(0), RecordChoice::Newest]
+            [
+                KeptInstance::keyed(dataset("urn:ngsi-ld:Dataset:ecmwf"), RecordChoice::Observed(0)),
+                KeptInstance::keyed(dataset("urn:ngsi-ld:Dataset:gfs"), RecordChoice::Newest),
+            ]
         );
     }
 
@@ -372,7 +387,7 @@ mod tests {
         assert_eq!(taken("hasSite"), [true, false]);
         assert_eq!(taken("servedBy"), [true, false]);
         assert_eq!(taken("unknown"), [false, false]);
-        assert_eq!(fragment.declaration_choices(0, 0).as_slice(), [RecordChoice::Observed(0)]);
+        assert_eq!(fragment.declaration_choices(0, 0).as_slice(), [KeptInstance::every(RecordChoice::Observed(0))]);
     }
 
     /// A sensor whose relationships are observed, each under the dataset its record names.
@@ -399,9 +414,9 @@ mod tests {
             vec![KeptRecord::unbound(json!({"v": 0}).into())],
             Vec::new(),
             vec![
-                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Observed(0)),
-                InstanceChoice::new(DatasetKeyedIndex::new(0), RecordChoice::Newest),
-                InstanceChoice::new(DatasetKeyedIndex::new(1), RecordChoice::Observed(0)),
+                InstanceChoice::new(DatasetKeyedIndex::new(0), dataset("urn:ngsi-ld:Dataset:ecmwf"), RecordChoice::Observed(0)),
+                InstanceChoice::new(DatasetKeyedIndex::new(0), dataset("urn:ngsi-ld:Dataset:gfs"), RecordChoice::Newest),
+                InstanceChoice::new(DatasetKeyedIndex::new(1), dataset("urn:ngsi-ld:Dataset:ecmwf"), RecordChoice::Observed(0)),
             ],
         );
         let fragment = AssembledFragment::new(
@@ -416,12 +431,16 @@ mod tests {
             let key = key.parse().unwrap();
             [RecordChoice::Newest, RecordChoice::Observed(0)].map(|choice| fragment.takes_objects(&key, choice))
         };
-        assert_eq!(taken("measuredBy{urn:ngsi-ld:Dataset:ecmwf}"), [true, true]);
+        assert_eq!(taken("measuredBy{urn:ngsi-ld:Dataset:ecmwf}"), [false, true]);
+        assert_eq!(taken("measuredBy{urn:ngsi-ld:Dataset:gfs}"), [true, false]);
         assert_eq!(taken("servedBy{urn:ngsi-ld:Dataset:ecmwf}"), [false, true]);
-        assert_eq!(taken("servedBy{@none}"), [false, true]);
+        assert_eq!(taken("servedBy{@none}"), [false, false]);
         assert_eq!(taken("owner"), [true, false]);
-        assert_eq!(fragment.declaration_choices(1, 0).as_slice(), [RecordChoice::Observed(0)]);
-        assert_eq!(fragment.declaration_choices(2, 0).as_slice(), [RecordChoice::Newest]);
+        assert_eq!(
+            fragment.declaration_choices(1, 0).as_slice(),
+            [KeptInstance::keyed(dataset("urn:ngsi-ld:Dataset:ecmwf"), RecordChoice::Observed(0))]
+        );
+        assert_eq!(fragment.declaration_choices(2, 0).as_slice(), [KeptInstance::every(RecordChoice::Newest)]);
     }
 
     #[test]
