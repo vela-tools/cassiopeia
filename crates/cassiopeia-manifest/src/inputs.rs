@@ -3,17 +3,16 @@ use crate::{
     input::ManifestInput,
 };
 use cassiopeia_cursor_store::cursor_name::CursorName;
-use cassiopeia_sensorthings::{service::SensorThingsService, settings::read_mode::ReadMode};
 use derive_more::Deref;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path};
 
 /// The sources a run reads, guaranteed to hold at least one, and no two through one cursor.
 ///
-/// A manifest with no inputs describes no work, and two incremental inputs that share a cursor would
-/// each move the positions the other resumes from, so both are rejected at construction rather than
-/// discovered by a later validation pass. Deserialization routes through
-/// [`TryFrom<Vec<ManifestInput>>`], so these rules run once the sequence has been read.
+/// A manifest with no inputs describes no work, and two incremental inputs that share a cursor,
+/// whatever their kind, would each move the positions the other resumes from, so both are rejected
+/// at construction rather than discovered by a later validation pass. Deserialization routes
+/// through [`TryFrom<Vec<ManifestInput>>`], so these rules run once the sequence has been read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Deref)]
 #[serde(try_from = "Vec<ManifestInput>")]
 pub struct Inputs(Vec<ManifestInput>);
@@ -29,7 +28,7 @@ impl Inputs {
             return Err(ManifestError::NoInputs);
         }
         let mut cursors: BTreeSet<&CursorName> = BTreeSet::new();
-        if let Some(repeated) = inputs.iter().filter_map(cursor).find(|name| !cursors.insert(name)) {
+        if let Some(repeated) = inputs.iter().filter_map(ManifestInput::cursor).find(|name| !cursors.insert(name)) {
             // The error names the cursor, while the input keeps its own.
             return Err(ManifestError::DuplicateCursor(repeated.clone()));
         }
@@ -44,14 +43,6 @@ impl Inputs {
     }
 }
 
-/// The cursor `input` reads incrementally through, if it reads a SensorThings server that way.
-fn cursor(input: &ManifestInput) -> Option<&CursorName> {
-    match input.sensorthings().as_ref().map(SensorThingsService::settings)?.read() {
-        ReadMode::Incremental(read) => Some(read.cursor()),
-        ReadMode::Latest | ReadMode::Range(_) => None,
-    }
-}
-
 impl TryFrom<Vec<ManifestInput>> for Inputs {
     type Error = ManifestError;
 
@@ -62,7 +53,7 @@ impl TryFrom<Vec<ManifestInput>> for Inputs {
 
 #[cfg(test)]
 mod tests {
-    use crate::{input::ManifestInput, inputs::Inputs, mapping_binding::MappingBinding};
+    use crate::{error::ManifestError, input::ManifestInput, inputs::Inputs, mapping_binding::MappingBinding};
     use cassiopeia_common::input::Input;
     use pretty_assertions::assert_eq;
     use std::path::{Path, PathBuf};
@@ -100,6 +91,26 @@ mod tests {
         let error = serde_json::from_str::<Inputs>(&json).unwrap_err();
 
         assert!(error.to_string().contains("The cursor 'rivm-air' is named by more than one input"), "{error}");
+    }
+
+    #[test]
+    fn two_inputs_that_name_one_cursor_are_refused_naming_it() {
+        let inputs = [
+            incremental("https://a.example/v1.1", "rivm-air"),
+            incremental("https://b.example/v1.1", "rivm-air"),
+        ]
+        .map(|json| serde_json::from_str::<ManifestInput>(&json).unwrap());
+
+        let error = Inputs::new(Vec::from(inputs)).unwrap_err();
+
+        assert!(
+            matches!(&error, ManifestError::DuplicateCursor(cursor) if cursor.as_str() == "rivm-air"),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "The cursor 'rivm-air' is named by more than one input; each incremental input keeps its positions in a cursor of its own"
+        );
     }
 
     #[test]

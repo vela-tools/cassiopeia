@@ -9,10 +9,14 @@
 //!
 //! A read made page by page shares the pacing between its requests, the check that ends it when
 //! the run is stopped, and the finding that a collection limit stopped it, whatever server it reads.
+//! An incremental read, of whatever kind, resumes from the position its cursor committed and leaves
+//! its update in a slot of the update's own type, for the pipeline to commit.
 
 pub mod collection_end;
 pub mod collection_findings;
 pub mod collector;
+pub mod cursor_cycle;
+pub mod cursor_update_slot;
 pub mod downloaded_file;
 pub mod downloader;
 pub mod error;

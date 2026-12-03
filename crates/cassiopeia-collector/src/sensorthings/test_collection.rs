@@ -5,10 +5,11 @@ use crate::{
     collection_end::CollectionEnd,
     collection_findings::CollectionFindings,
     collector::Collector,
+    cursor_cycle::CursorCycle,
     downloader::Downloader,
     error::CollectorError,
     scratch_files::ScratchFiles,
-    sensorthings::{collection_findings::SensorThingsFindings, collector::SensorThingsCollector, cursor_cycle::CursorCycle, unread_check::UnreadCheck},
+    sensorthings::{collection_findings::SensorThingsFindings, collector::SensorThingsCollector, unread_check::UnreadCheck},
 };
 use cassiopeia_common::{
     channel::{ChannelPolicy, channel},
@@ -20,6 +21,7 @@ use cassiopeia_common::{
 };
 use cassiopeia_ir::payload::{CollectedPayload, FilePayload};
 use cassiopeia_sensorthings::{service::SensorThingsService, service_root::ServiceRoot};
+use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions};
 use chrono::DateTime;
 use mockito::ServerGuard;
 use serde_json::Value;
@@ -71,7 +73,7 @@ pub(crate) fn checking_collector(server: &ServerGuard, settings: &str) -> Box<Se
 
 /// A collector of the mock server's root with the settings `settings`, resuming from `cursor`, that
 /// nobody stops.
-pub(crate) fn resuming_collector(server: &ServerGuard, settings: &str, cursor: CursorCycle) -> Box<SensorThingsCollector> {
+pub(crate) fn resuming_collector(server: &ServerGuard, settings: &str, cursor: CursorCycle<Positions, CursorUpdate>) -> Box<SensorThingsCollector> {
     let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING);
     let service = SensorThingsService::new(root(server), serde_json::from_str(settings).unwrap());
     Box::new(SensorThingsCollector::new(

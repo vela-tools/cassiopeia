@@ -22,7 +22,9 @@ mod factories;
 mod failure_code;
 mod first_cycle;
 mod format_deprecation_report;
+mod held_store;
 mod input_config;
+mod kind_stores;
 mod lane_failure;
 pub mod local_context_error;
 mod mapping_finding_report;
@@ -38,6 +40,7 @@ mod run_compatibility;
 mod schedule_driver;
 mod scheduled_run;
 mod schema_resolution;
+mod sensorthings_held_store;
 mod stages;
 
 #[cfg(test)]

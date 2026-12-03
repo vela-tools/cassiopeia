@@ -8,7 +8,7 @@ use crate::{
     pipeline_stage::PipelineStage,
     scheduled_run::ScheduledRun,
     stages::{
-        collector::{lane_collector, spawn_collector_thread},
+        collector::spawn_collector_thread,
         expander::spawn_expander_thread,
         ingestor::spawn_ingestor_bank,
         profiler::{create_profiler, spawn_profiler_thread},
@@ -16,11 +16,7 @@ use crate::{
         stage_env::StageEnv,
     },
 };
-use cassiopeia_collector::{
-    downloader::Downloader,
-    scratch_files::ScratchFiles,
-    sensorthings::{cursor_cycle::CursorCycle, unread_check::UnreadCheck},
-};
+use cassiopeia_collector::{collector::Collector, scratch_files::ScratchFiles};
 use cassiopeia_common::{
     signal::Signal,
     stage::Stage,
@@ -33,16 +29,15 @@ use cassiopeia_resolver::{entity_source::EntitySource, fragment_resolver::Fragme
 use std::{sync::Arc, thread::spawn};
 
 /// One input lane as a cycle runs it: its configuration, the router its records are expanded
-/// through, and, for an incremental read, the cursor it resumes from and leaves its update in.
+/// through, and the collector that reads it this cycle.
 pub(crate) struct CycleLane<'a> {
     /// The lane's configuration.
     pub(crate) input: &'a InputConfig,
     /// The router the lane's records are expanded through.
     pub(crate) router: MappingRouter,
-    /// The cursor of an incremental read; `None` for any other lane.
-    pub(crate) cursor: Option<CursorCycle>,
-    /// Whether a SensorThings lane checks its server for `MultiDatastreams` it reads none of.
-    pub(crate) unread_check: UnreadCheck,
+    /// The collector that reads the lane's source this cycle. An incremental read's collector was
+    /// built with the cursor its lane claimed, of the kind the read keeps.
+    pub(crate) collector: Box<dyn Collector>,
     /// The files in the attempt's scratch folder the lane's collector writes what it downloads to.
     pub(crate) scratch: ScratchFiles,
 }
@@ -51,8 +46,8 @@ impl Pipeline {
     /// Runs every input lane and merges its fragments into the store, returning the number of unique
     /// entities the store holds afterwards.
     ///
-    /// The lane of an incremental input resumes from the positions of its cursor and leaves its
-    /// update in the cursor's slot.
+    /// The lane of an incremental input resumes from the position its cursor committed and leaves
+    /// its update in the cursor's slot.
     ///
     /// The lanes run concurrently, so when several fail, which fails first in time depends on how
     /// their threads are scheduled. The phase reports the failure of the first lane in manifest
@@ -109,8 +104,7 @@ impl Pipeline {
             CycleLane {
                 input,
                 router,
-                cursor,
-                unread_check,
+                collector,
                 scratch,
             },
         ) in (0_u32..).zip(lanes)
@@ -127,21 +121,6 @@ impl Pipeline {
                 &env.telemetry,
             );
 
-            let downloader = Downloader::new(
-                self.config.default_user_agent.clone(),
-                // The lane configuration is borrowed and reused every cycle, so the downloader owns a copy.
-                input.headers.clone(),
-                self.context.shutdown,
-            );
-            let collector = lane_collector(
-                &input.source,
-                cursor,
-                unread_check,
-                input.format_override,
-                run.start,
-                downloader,
-                self.context.shutdown,
-            );
             let collector_rx = spawn_collector_thread(collector, scratch, channel_policy, self.context.reporter, Arc::clone(&env.telemetry));
 
             let profiler = create_profiler(

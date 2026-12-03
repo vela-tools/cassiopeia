@@ -1,4 +1,4 @@
-use crate::{input_config::LaneSource, stages::collection_findings_report::report_collection_findings};
+use crate::{cursor_stores::CycleCursors, input_config::LaneSource, stages::collection_findings_report::report_collection_findings};
 use cassiopeia_collector::{
     collection_end::CollectionEnd,
     collector::Collector,
@@ -6,7 +6,7 @@ use cassiopeia_collector::{
     error::CollectorError,
     generic::GenericCollector,
     scratch_files::ScratchFiles,
-    sensorthings::{collector::SensorThingsCollector, cursor_cycle::CursorCycle, unread_check::UnreadCheck},
+    sensorthings::{collector::SensorThingsCollector, unread_check::UnreadCheck},
 };
 use cassiopeia_common::{
     channel::{ChannelPolicy, ChannelReceiver, channel},
@@ -27,12 +27,12 @@ use std::{
 ///
 /// Files are read as they are, tagged with the lane's declared format. A SensorThings server is read
 /// into a snapshot built from `cycle_start`, so every attempt at one scheduled run asks the server for
-/// the same thing, an incremental read resumes from `cursor`, and a server is checked for
-/// `MultiDatastreams` its input reads none of when `unread_check` is due; both stop once `shutdown`
-/// is set.
+/// the same thing, an incremental read resumes from the cursor it claims among `cursors`, and a
+/// server is checked for `MultiDatastreams` its input reads none of when `unread_check` is due; both
+/// stop once `shutdown` is set.
 pub(crate) fn lane_collector(
     source: &LaneSource,
-    cursor: Option<CursorCycle>,
+    cursors: &mut CycleCursors,
     unread_check: UnreadCheck,
     format_override: Option<DataFormat>,
     cycle_start: CycleStart,
@@ -44,7 +44,7 @@ pub(crate) fn lane_collector(
         LaneSource::Files(files) => Box::new(GenericCollector::new(files.clone(), format_override, downloader)),
         LaneSource::SensorThings(service) => Box::new(SensorThingsCollector::new(
             service.clone(),
-            cursor,
+            service.settings().read().cursor().and_then(|cursor| cursors.sensorthings.claim(cursor)),
             unread_check,
             cycle_start,
             downloader,

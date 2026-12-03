@@ -12,8 +12,6 @@
 pub mod collection_findings;
 pub mod collection_listing;
 pub mod collector;
-pub mod cursor_cycle;
-pub mod cursor_update_slot;
 pub mod datastreams_missing;
 mod feature_of_interest_check;
 pub mod features_of_interest_unserved;

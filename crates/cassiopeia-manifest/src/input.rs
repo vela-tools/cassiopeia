@@ -5,6 +5,7 @@ use crate::{
 };
 use cassiopeia_common::{context::mode::AtContextMode, format::DataFormat, input::Input, request_header::RequestHeaders, schema_source::SchemaSource};
 use cassiopeia_csv_dialect::statement::DialectStatement;
+use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_sensorthings::{
     service::SensorThingsService,
     service_root::ServiceRoot,
@@ -112,6 +113,13 @@ impl ManifestInput {
             context: self.context.map(|context| context.resolved_against(directory)),
             ..self
         }
+    }
+
+    /// The cursor this input reads incrementally through, whatever kind of input it is, or `None`
+    /// when it reads otherwise. A SensorThings input names it in its `read.incremental` settings.
+    #[must_use]
+    pub fn cursor(&self) -> Option<&CursorName> {
+        self.sensorthings.as_ref().and_then(|service| service.settings().read().cursor())
     }
 }
 
@@ -301,6 +309,7 @@ mod tests {
         schema_source::SchemaSource,
     };
     use cassiopeia_csv_dialect::{dialect_byte::DialectByte, preamble::Preamble};
+    use cassiopeia_cursor_store::cursor_name::CursorName;
     use cassiopeia_sensorthings::{
         service_root::ServiceRootError,
         settings::{entity_filter::EntityFilter, historical_locations::HistoricalLocations, sensorthings_settings::SensorThingsSettings, things::Things},
@@ -525,6 +534,20 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn only_an_input_that_reads_incrementally_names_a_cursor() {
+        let incremental = parse(
+            r#"{"source": "https://h.example/v1.1", "format": "sensorthings", "mapping": "m.json5", "sensorthings": {"read": {"incremental": {"cursor": "rivm-air"}}}}"#,
+        )
+        .unwrap();
+        let latest = parse(r#"{"source": "https://h.example/v1.1", "format": "sensorthings", "mapping": "m.json5"}"#).unwrap();
+        let snapshot = parse(r#"{"source": "rivm.jsonl", "format": "sensorthings", "mapping": "m.json5"}"#).unwrap();
+
+        assert_eq!(incremental.cursor().map(CursorName::as_str), Some("rivm-air"));
+        assert_eq!(latest.cursor(), None);
+        assert_eq!(snapshot.cursor(), None);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use crate::{
     read_kind::ReadKind,
     settings::{incremental_read::IncrementalRead, time_range::TimeRange},
 };
+use cassiopeia_cursor_store::cursor_name::CursorName;
 use serde::{Deserialize, Serialize};
 use strum::Display;
 
@@ -31,11 +32,22 @@ impl ReadMode {
             ReadMode::Incremental(_) => ReadKind::Incremental,
         }
     }
+
+    /// The cursor an incremental read keeps its positions in; `None` for a latest or a range read,
+    /// which keep none.
+    #[must_use]
+    pub fn cursor(&self) -> Option<&CursorName> {
+        match self {
+            ReadMode::Incremental(read) => Some(read.cursor()),
+            ReadMode::Latest | ReadMode::Range(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{read_kind::ReadKind, settings::read_mode::ReadMode};
+    use cassiopeia_cursor_store::cursor_name::CursorName;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
 
@@ -100,6 +112,16 @@ mod tests {
         assert_eq!(incremental.cursor().as_str(), "rivm-air");
         assert_eq!(read.kind(), ReadKind::Incremental);
         assert_eq!(read.to_string(), "incremental");
+    }
+
+    #[test]
+    fn only_an_incremental_read_names_a_cursor() {
+        assert_eq!(
+            read(r#"{"incremental": {"cursor": "rivm-air"}}"#).unwrap().cursor().map(CursorName::as_str),
+            Some("rivm-air")
+        );
+        assert_eq!(read(r#""latest""#).unwrap().cursor(), None);
+        assert_eq!(read(r#"{"range": {"last": "24h"}}"#).unwrap().cursor(), None);
     }
 
     #[test]

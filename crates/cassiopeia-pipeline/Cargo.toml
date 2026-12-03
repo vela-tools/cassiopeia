@@ -41,6 +41,7 @@ cassiopeia-validator.workspace = true
 cassiopeia-value-type-expansion.workspace = true
 cassiopeia-writer.workspace = true
 chrono = "0.4.45"
+derive-where = "1.7.0"
 execution-time = "0.3.1"
 indexmap = "2.14.2"
 memory-stats = "1.2.0"
