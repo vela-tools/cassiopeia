@@ -1,8 +1,5 @@
 use crate::error::{CliError, Result};
-use cassiopeia_collector::{
-    downloader::Downloader,
-    sensorthings::{limit_reached::LimitReached, metadata_discovery::discover_metadata},
-};
+use cassiopeia_collector::{downloader::Downloader, limit_reached::LimitReached, sensorthings::metadata_discovery::discover_metadata};
 use cassiopeia_sensorthings::{
     offered_readings::{offered_reading::OfferedReading, reading_catalog::ReadingCatalog},
     service::SensorThingsService,

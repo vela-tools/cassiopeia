@@ -1,9 +1,9 @@
 use crate::{
     downloader::Downloader,
     error::CollectorError,
+    limit_reached::LimitReached,
     sensorthings::{
         collection_listing::{CollectionListing, read_listing},
-        limit_reached::LimitReached,
         page_reader::PageReader,
         traversal::{TraversalEnd, traverse},
     },
@@ -50,7 +50,7 @@ pub fn discover_metadata<E: From<CollectorError>>(
             |served| datastream(kind, served).map(|()| ControlFlow::Continue(())),
         )?;
         if let TraversalEnd::LimitReached(limit) = end {
-            limits.push(limit);
+            limits.push(*limit);
         }
     }
     Ok(limits)

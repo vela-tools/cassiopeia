@@ -5,10 +5,13 @@
 //! downloading a remote URL into the scratch folder of the cycle's attempt, or reading a SensorThings
 //! API server into a snapshot file there) and emits one
 //! [`CollectedPayload`](cassiopeia_ir::payload::CollectedPayload) per source for the profiler to
-//! read.
+//! read. It returns what the collector that ran found and did not fail on, for the run to report.
+//!
+//! A read made page by page shares the pacing between its requests, the check that ends it when
+//! the run is stopped, and the finding that a collection limit stopped it, whatever server it reads.
 
 pub mod collection_end;
-pub mod collection_warnings;
+pub mod collection_findings;
 pub mod collector;
 pub mod downloaded_file;
 pub mod downloader;
@@ -16,6 +19,9 @@ pub mod error;
 pub mod fetched_body;
 pub mod file_extension;
 pub mod generic;
+pub mod limit_reached;
+mod request_pacing;
 pub mod scratch_files;
 pub mod sensorthings;
 pub mod source;
+mod stop_check;

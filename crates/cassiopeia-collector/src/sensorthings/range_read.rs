@@ -1,7 +1,7 @@
 use crate::{
-    collection_warnings::CollectionWarnings,
     error::CollectorError,
     sensorthings::{
+        collection_findings::SensorThingsFindings,
         historical_location_read::read_historical_locations,
         observation_read::{ObservationSink, next_stream, read_observations},
         page_reader::PageReader,
@@ -24,8 +24,8 @@ use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
 use std::{io::Write, path::Path};
 
 /// Reads every reading of `range` in the cycle that started at `cycle_start` from the data streams
-/// `service` selects into `snapshot`, after its header, and returns what the read met that the cycle
-/// carries on past.
+/// `service` selects into `snapshot`, after its header, and returns what the read found that the
+/// cycle carries on past.
 ///
 /// When the range holds no reading this cycle, nothing is requested and the snapshot is its header
 /// alone. Otherwise the metadata discoveries come first, of the Datastreams and then of the
@@ -50,15 +50,15 @@ pub(crate) fn read_range<W: Write>(
     cycle_start: CycleStart,
     mut snapshot: SnapshotWriter<W>,
     path: &Path,
-) -> Result<CollectionWarnings, CollectorError> {
-    let mut warnings = CollectionWarnings::default();
+) -> Result<SensorThingsFindings, CollectorError> {
+    let mut findings = SensorThingsFindings::default();
     let window = match range.window(cycle_start.instant()) {
         Ok(window) => window,
         Err(empty) => {
             snapshot.finish().map_err(unwritable(path))?;
             // The warning names the root, while the service keeps its own.
-            warnings.range_empty(RangeEmpty::new(service.root().clone(), empty));
-            return Ok(warnings);
+            findings.range_empty(RangeEmpty::new(service.root().clone(), empty));
+            return Ok(findings);
         }
     };
     let settings = service.settings();
@@ -73,7 +73,7 @@ pub(crate) fn read_range<W: Write>(
     })?;
     for (_, end) in discoveries {
         if let TraversalEnd::LimitReached(limit) = end {
-            warnings.limit_reached(limit);
+            findings.limit_reached(*limit);
         }
     }
     let mut sink = ObservationSink::new(snapshot.into_observations(), service, path);
@@ -82,27 +82,27 @@ pub(crate) fn read_range<W: Write>(
     for datastream in datastreams.into_ids() {
         let request = observations_request(service.root(), &datastream, window, settings.page_size(), settings.features_of_interest());
         let end = read_observations(reader, request, settings.limits().pages(), &datastream, &unseen, &mut sink, |_, _| {})?;
-        if next_stream(end, &mut warnings).is_break() {
+        if next_stream(end, &mut findings).is_break() {
             break;
         }
     }
-    let mut sink = sink.into_historical_locations(&mut warnings);
+    let mut sink = sink.into_historical_locations(&mut findings);
     for thing in things.into_ids() {
-        read_historical_locations(reader, service, &thing, window, &unseen, &mut sink, &mut warnings)?;
+        read_historical_locations(reader, service, &thing, window, &unseen, &mut sink, &mut findings)?;
     }
     sink.finish()?;
-    Ok(warnings)
+    Ok(findings)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        collection_warnings::CollectionWarnings,
+        limit_reached::{CollectLimit, LimitReached},
         sensorthings::{
+            collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
-            limit_reached::{CollectLimit, LimitReached},
             range_empty::RangeEmpty,
-            test_collection::{RUNNING, collect, collector, root, snapshot_lines},
+            test_collection::{RUNNING, collect, collector, root, snapshot_lines, source},
         },
     };
     use cassiopeia_common::request_header::RequestHeaders;
@@ -267,7 +267,7 @@ mod tests {
             &RUNNING,
         ));
 
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         mocks.iter().for_each(Mock::assert);
         let lines = snapshot_lines(payloads);
         assert_eq!(lines[2], json!({"observation": observation, "datastream": 1}));
@@ -303,10 +303,10 @@ mod tests {
             &RUNNING,
         ));
 
-        let warnings = result.unwrap();
+        let findings = result.unwrap();
         mocks.iter().for_each(Mock::assert);
         assert_eq!(
-            warnings.unserved_features_of_interest(),
+            findings.unserved_features_of_interest(),
             [FeaturesOfInterestUnserved::new(
                 root(&server),
                 UnservedObservation {
@@ -339,10 +339,10 @@ mod tests {
             &RUNNING,
         ));
 
-        let warnings = result.unwrap();
+        let findings = result.unwrap();
         mocks.iter().for_each(Mock::assert);
-        let [unserved] = warnings.unserved_features_of_interest() else {
-            panic!("expected one warning: {warnings:?}");
+        let [unserved] = findings.unserved_features_of_interest() else {
+            panic!("expected one warning: {findings:?}");
         };
         assert_eq!(unserved.first().to_string(), "Observation 12 of Datastream 1");
         assert_eq!(unserved.count().get(), 1);
@@ -363,7 +363,7 @@ mod tests {
             &RUNNING,
         ));
 
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         mocks.iter().for_each(Mock::assert);
     }
 
@@ -481,7 +481,7 @@ mod tests {
         assert_eq!(
             result.unwrap().limits_reached(),
             [LimitReached::new(
-                root(&server),
+                source(&server),
                 CollectLimit::Observations(ObservationLimit::try_from(5).unwrap()),
                 Url::parse(&format!("{}{}", server.url(), observations_path(2, LAST_DAY))).unwrap(),
             )]
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(
             result.unwrap().limits_reached(),
             [LimitReached::new(
-                root(&server),
+                source(&server),
                 CollectLimit::Pages(PageLimit::try_from(1).unwrap()),
                 Url::parse(&format!("{url}/v1.1/Datastreams(1)/Observations?$skip=1")).unwrap(),
             )]
@@ -543,9 +543,9 @@ mod tests {
 
         untouched.assert();
         let empty = ReadWindow::new(instant("2026-11-13T00:00:00Z"), instant("2026-11-12T10:00:00Z")).unwrap_err();
-        let warnings = result.unwrap();
-        assert_eq!(warnings.empty_ranges(), [RangeEmpty::new(root(&server), empty)]);
-        assert_eq!(warnings.limits_reached(), []);
+        let findings = result.unwrap();
+        assert_eq!(findings.empty_ranges(), [RangeEmpty::new(root(&server), empty)]);
+        assert_eq!(findings.limits_reached(), []);
         let lines = snapshot_lines(payloads);
         assert_eq!(lines.len(), 1);
         assert_eq!(SnapshotHeader::from_line(&lines[0].to_string()).unwrap().read(), ReadKind::Range);
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(
             result.unwrap().limits_reached(),
             [LimitReached::new(
-                root(&server),
+                source(&server),
                 CollectLimit::Observations(ObservationLimit::try_from(3).unwrap()),
                 Url::parse(&format!("{}{}", server.url(), multi_observations_path(4, LAST_DAY))).unwrap(),
             )]
@@ -748,7 +748,7 @@ mod tests {
 
         let (result, payloads, _scratch) = collect(collector(&server, &history_read(""), RequestHeaders::default(), &RUNNING));
 
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         mocks.iter().for_each(Mock::assert);
         let lines = snapshot_lines(payloads);
         assert_eq!(observation_lines(&lines), [(json!(11), json!(1)), (json!(21), json!(2)), (json!(31), json!(3))]);
@@ -814,7 +814,7 @@ mod tests {
         assert_eq!(
             result.unwrap().limits_reached(),
             [LimitReached::new(
-                root(&server),
+                source(&server),
                 CollectLimit::Pages(PageLimit::try_from(1).unwrap()),
                 Url::parse(&next).unwrap(),
             )]

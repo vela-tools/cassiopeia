@@ -1,10 +1,9 @@
 use crate::{
     error::CollectorError,
-    sensorthings::{
-        limit_reached::{CollectLimit, LimitReached},
-        page_reader::PageReader,
-    },
+    limit_reached::{CollectLimit, LimitReached},
+    sensorthings::page_reader::PageReader,
 };
+use cassiopeia_common::masked_url::MaskedUrl;
 use cassiopeia_paged_read::page_limit::PageLimit;
 use cassiopeia_sensorthings::{entity_id::EntityId, paging::next_link::resolve_next_link};
 use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
@@ -18,7 +17,8 @@ pub enum TraversalEnd {
     /// The server's last page was read.
     LastPage,
     /// A collection limit stopped the traversal before it read everything; what it read is kept.
-    LimitReached(LimitReached),
+    /// Boxed so the finding, with the source it names, does not enlarge the end of every traversal.
+    LimitReached(Box<LimitReached>),
 }
 
 /// Follows the request `first` and every next link after it to its end, handing each item of every
@@ -47,23 +47,17 @@ pub(crate) fn traverse<E: From<CollectorError>>(
     let mut next = first;
     let mut read: u32 = 0;
     loop {
-        reader.ensure_running()?;
+        reader.stop().ensure_running()?;
         if visited.contains(&next) {
             return Err(CollectorError::LinkLoop { link: Box::new(next) }.into());
         }
         if read == pages.get() {
-            // The warning names the root, while the reader keeps its own.
-            return Ok(TraversalEnd::LimitReached(LimitReached::new(
-                reader.root().clone(),
-                CollectLimit::Pages(pages),
-                next,
-            )));
+            return Ok(TraversalEnd::LimitReached(limit_reached(reader, CollectLimit::Pages(pages), next)));
         }
         let (items, link) = reader.read(&next)?.into_parts();
         for served in items {
             if let ControlFlow::Break(limit) = item(served)? {
-                // The warning names the root, while the reader keeps its own.
-                return Ok(TraversalEnd::LimitReached(LimitReached::new(reader.root().clone(), limit, next)));
+                return Ok(TraversalEnd::LimitReached(limit_reached(reader, limit, next)));
             }
         }
         read += 1;
@@ -77,6 +71,13 @@ pub(crate) fn traverse<E: From<CollectorError>>(
         })?;
         visited.insert(mem::replace(&mut next, resolved));
     }
+}
+
+/// The finding that `limit` stopped the read of `reader`'s server at `next`.
+fn limit_reached(reader: &PageReader, limit: CollectLimit, next: Url) -> Box<LimitReached> {
+    // The finding names the root, while the reader keeps its own. A service root reads no secret
+    // from the environment.
+    Box::new(LimitReached::new(MaskedUrl::plain(reader.root().url().clone()), limit, next))
 }
 
 /// Follows the request `first` as [`traverse`] does, handing `item` each item none of `seen` holds

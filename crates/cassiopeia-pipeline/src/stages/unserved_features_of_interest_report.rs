@@ -1,4 +1,4 @@
-use cassiopeia_collector::{collection_warnings::CollectionWarnings, sensorthings::features_of_interest_unserved::FeaturesOfInterestUnserved};
+use cassiopeia_collector::sensorthings::features_of_interest_unserved::FeaturesOfInterestUnserved;
 use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
 use cassiopeia_diagnostic::{
     code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
@@ -28,15 +28,15 @@ fn headline(unserved: &FeaturesOfInterestUnserved) -> String {
 /// in one warning each, and returns how many warnings that was.
 ///
 /// Each warning names its server as the source, so the servers of a run with several are told apart.
-pub(crate) fn report_unserved_features_of_interest(sink: &dyn DiagnosticSink, warnings: &CollectionWarnings) -> u64 {
-    warnings.unserved_features_of_interest().iter().fold(0, |reported, unserved| {
+pub(crate) fn report_unserved_features_of_interest(sink: &dyn DiagnosticSink, findings: &[FeaturesOfInterestUnserved]) -> u64 {
+    findings.iter().fold(0, |reported, unserved| {
         sink.report(
             &DiagnosticBuilder::new(
                 Severity::Warning,
                 DiagnosticCode::Collect(CollectCode::FeaturesOfInterestUnserved),
                 headline(unserved),
             )
-            // The diagnostic owns its source, while the warnings keep the root they name.
+            // The diagnostic owns its source, while the finding keeps the root it names.
             .with_context(ContextField::Source(Input::Remote(MaskedUrl::plain(unserved.root().url().clone()))))
             .build(),
         );
@@ -47,10 +47,7 @@ pub(crate) fn report_unserved_features_of_interest(sink: &dyn DiagnosticSink, wa
 #[cfg(test)]
 mod tests {
     use crate::{stages::unserved_features_of_interest_report::report_unserved_features_of_interest, test_reporter::RecordingReporter};
-    use cassiopeia_collector::{
-        collection_warnings::CollectionWarnings,
-        sensorthings::features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
-    };
+    use cassiopeia_collector::sensorthings::features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation};
     use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
     use cassiopeia_diagnostic::{
         code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
@@ -61,26 +58,24 @@ mod tests {
     use std::num::NonZeroU64;
     use url::Url;
 
-    /// The warnings of a read of `https://h.example/v1.1` that wrote `count` Observations without
+    /// The finding of a read of `https://h.example/v1.1` that wrote `count` Observations without
     /// their `FeatureOfInterest`, the first Observation 70 of Datastream 7.
-    fn unserved(count: u64) -> CollectionWarnings {
-        let mut warnings = CollectionWarnings::default();
-        warnings.features_of_interest_unserved(FeaturesOfInterestUnserved::new(
+    fn unserved(count: u64) -> FeaturesOfInterestUnserved {
+        FeaturesOfInterestUnserved::new(
             ServiceRoot::try_from(Url::parse("https://h.example/v1.1").unwrap()).unwrap(),
             UnservedObservation {
                 observation: ObservationName::Id(EntityId::Integer(70)),
                 datastream: StreamId::Datastream(EntityId::Integer(7)),
             },
             NonZeroU64::new(count).unwrap(),
-        ));
-        warnings
+        )
     }
 
     #[test]
     fn a_collection_whose_observations_carry_their_features_of_interest_says_nothing() {
         let sink = RecordingReporter::new();
 
-        assert_eq!(report_unserved_features_of_interest(&sink, &CollectionWarnings::default()), 0);
+        assert_eq!(report_unserved_features_of_interest(&sink, &[]), 0);
         assert!(sink.diagnostics().is_empty());
     }
 
@@ -88,7 +83,7 @@ mod tests {
     fn unserved_features_of_interest_are_one_warning_naming_the_server_and_the_first_observation() {
         let sink = RecordingReporter::new();
 
-        let total = report_unserved_features_of_interest(&sink, &unserved(3));
+        let total = report_unserved_features_of_interest(&sink, &[unserved(3)]);
 
         let reported = sink.diagnostics();
         assert_eq!(total, 1);
@@ -111,7 +106,7 @@ mod tests {
     fn one_unserved_feature_of_interest_is_named_alone() {
         let sink = RecordingReporter::new();
 
-        report_unserved_features_of_interest(&sink, &unserved(1));
+        report_unserved_features_of_interest(&sink, &[unserved(1)]);
 
         assert_eq!(
             sink.diagnostics()[0].headline,

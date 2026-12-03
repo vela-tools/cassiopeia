@@ -3,16 +3,17 @@
 
 use crate::{
     collection_end::CollectionEnd,
-    collection_warnings::CollectionWarnings,
+    collection_findings::CollectionFindings,
     collector::Collector,
     downloader::Downloader,
     error::CollectorError,
     scratch_files::ScratchFiles,
-    sensorthings::{collector::SensorThingsCollector, cursor_cycle::CursorCycle, unread_check::UnreadCheck},
+    sensorthings::{collection_findings::SensorThingsFindings, collector::SensorThingsCollector, cursor_cycle::CursorCycle, unread_check::UnreadCheck},
 };
 use cassiopeia_common::{
     channel::{ChannelPolicy, channel},
     cycle_start::CycleStart,
+    masked_url::MaskedUrl,
     request_header::RequestHeaders,
     signal::Signal,
     user_agent::UserAgent,
@@ -32,6 +33,11 @@ pub(crate) static RUNNING: AtomicBool = AtomicBool::new(false);
 /// The service root of the mock server, `{server}/v1.1`.
 pub(crate) fn root(server: &ServerGuard) -> ServiceRoot {
     ServiceRoot::try_from(Url::parse(&format!("{}/v1.1", server.url())).unwrap()).unwrap()
+}
+
+/// The mock server's service root as the source a finding of its read names.
+pub(crate) fn source(server: &ServerGuard) -> MaskedUrl {
+    MaskedUrl::plain(root(server).into())
 }
 
 /// The start of the cycle every test collects in, 2026-11-12T10:00:00Z.
@@ -94,16 +100,17 @@ pub(crate) fn collect_to_end(collector: Box<SensorThingsCollector>) -> (Result<C
     (result, payloads, scratch)
 }
 
-/// Runs `collector`, which nobody stops, in a scratch folder of its own, returning the warnings it
+/// Runs `collector`, which nobody stops, in a scratch folder of its own, returning the findings it
 /// collected with, or how it failed, every payload it sent, and the scratch folder, which holds what
 /// it wrote until it is dropped.
-pub(crate) fn collect(collector: Box<SensorThingsCollector>) -> (Result<CollectionWarnings, CollectorError>, Vec<FilePayload>, TempDir) {
+pub(crate) fn collect(collector: Box<SensorThingsCollector>) -> (Result<SensorThingsFindings, CollectorError>, Vec<FilePayload>, TempDir) {
     let (result, payloads, scratch) = collect_to_end(collector);
-    let warnings = result.map(|end| match end {
-        CollectionEnd::Collected(warnings) => warnings,
+    let findings = result.map(|end| match end {
+        CollectionEnd::Collected(CollectionFindings::SensorThings(findings)) => findings,
+        CollectionEnd::Collected(CollectionFindings::Files) => panic!("a SensorThings collector collected files"),
         CollectionEnd::Stopped => panic!("a collector nobody stops was stopped"),
     });
-    (warnings, payloads, scratch)
+    (findings, payloads, scratch)
 }
 
 /// The lines of the one snapshot `payloads` holds, each read as JSON.

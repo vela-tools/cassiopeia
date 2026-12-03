@@ -1,6 +1,6 @@
 use crate::{
     collection_end::CollectionEnd,
-    collection_warnings::CollectionWarnings,
+    collection_findings::CollectionFindings,
     collector::Collector,
     downloader::Downloader,
     error::CollectorError,
@@ -48,8 +48,8 @@ impl Collector for GenericCollector {
         } = *self;
 
         match collect_source(&source, format_hint, &scratch, &mut downloader, &sender) {
-            // Files are read as they are found, so collecting them meets nothing to warn about.
-            Ok(()) => Ok(CollectionEnd::Collected(CollectionWarnings::default())),
+            // Files are read as they are found, so collecting them finds nothing to report.
+            Ok(()) => Ok(CollectionEnd::Collected(CollectionFindings::Files)),
             Err(error) => CollectionEnd::unwound_by(error),
         }
     }

@@ -1,13 +1,4 @@
-use crate::{
-    input_config::LaneSource,
-    stages::{
-        empty_ranges_report::report_empty_ranges,
-        limits_reached_report::report_limits_reached,
-        missing_datastreams_report::report_missing_datastreams,
-        unread_multi_datastreams_report::report_unread_multi_datastreams,
-        unserved_features_of_interest_report::report_unserved_features_of_interest,
-    },
-};
+use crate::{input_config::LaneSource, stages::collection_findings_report::report_collection_findings};
 use cassiopeia_collector::{
     collection_end::CollectionEnd,
     collector::Collector,
@@ -69,7 +60,7 @@ pub(crate) fn lane_collector(
 /// intermediate pump thread and inherits the run's throughput or back-pressure policy. Its own
 /// [`CollectorError`] travels on the channel; the consumer (the profiler splitter) counts each
 /// payload against the collector stage and bridges the error to the pipeline error type. What the
-/// collector met that the run carries on past is reported to `sink` once it has collected, and
+/// collector found that the run carries on past is reported to `sink` once it has collected, and
 /// counted among the run's warnings. A collection the run's stop ended counts neither: the cycle
 /// reports itself stopped.
 pub(crate) fn spawn_collector_thread(
@@ -91,13 +82,7 @@ pub(crate) fn spawn_collector_thread(
 
         let service = stage.service_span();
         match collector.collect(scratch, tx.clone()) {
-            Ok(CollectionEnd::Collected(warnings)) => telemetry.add_warnings(
-                report_limits_reached(sink, &warnings)
-                    + report_empty_ranges(sink, &warnings)
-                    + report_missing_datastreams(sink, &warnings)
-                    + report_unread_multi_datastreams(sink, &warnings)
-                    + report_unserved_features_of_interest(sink, &warnings),
-            ),
+            Ok(CollectionEnd::Collected(findings)) => telemetry.add_warnings(report_collection_findings(sink, &findings)),
             Ok(CollectionEnd::Stopped) => {}
             Err(error) => {
                 stage.failed(1);
@@ -118,7 +103,7 @@ mod tests {
     use crate::stages::collector::spawn_collector_thread;
     use cassiopeia_collector::{
         collection_end::CollectionEnd,
-        collection_warnings::CollectionWarnings,
+        collection_findings::CollectionFindings,
         collector::Collector,
         error::CollectorError,
         scratch_files::ScratchFiles,
@@ -142,7 +127,7 @@ mod tests {
             _scratch: ScratchFiles,
             _sender: ChannelSender<Signal<CollectedPayload, CollectorError>>,
         ) -> Result<CollectionEnd, CollectorError> {
-            Ok(CollectionEnd::Collected(CollectionWarnings::default()))
+            Ok(CollectionEnd::Collected(CollectionFindings::Files))
         }
     }
 

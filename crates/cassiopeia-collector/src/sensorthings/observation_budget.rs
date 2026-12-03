@@ -1,4 +1,4 @@
-use crate::sensorthings::limit_reached::CollectLimit;
+use crate::limit_reached::CollectLimit;
 use cassiopeia_sensorthings::settings::collect_limits::ObservationLimit;
 use std::ops::ControlFlow;
 
@@ -30,7 +30,7 @@ impl ObservationBudget {
 
 #[cfg(test)]
 mod tests {
-    use crate::sensorthings::{limit_reached::CollectLimit, observation_budget::ObservationBudget};
+    use crate::{limit_reached::CollectLimit, sensorthings::observation_budget::ObservationBudget};
     use cassiopeia_sensorthings::settings::collect_limits::ObservationLimit;
     use pretty_assertions::assert_eq;
     use std::ops::ControlFlow;

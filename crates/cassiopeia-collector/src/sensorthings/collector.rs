@@ -1,11 +1,12 @@
 use crate::{
     collection_end::CollectionEnd,
-    collection_warnings::CollectionWarnings,
+    collection_findings::CollectionFindings,
     collector::Collector,
     downloader::Downloader,
     error::CollectorError,
     scratch_files::ScratchFiles,
     sensorthings::{
+        collection_findings::SensorThingsFindings,
         cursor_cycle::CursorCycle,
         feature_of_interest_check::FeatureOfInterestCheck,
         incremental_read::read_incremental,
@@ -103,8 +104,8 @@ impl Collector for SensorThingsCollector {
         } = *self;
         let path = scratch.only(DataFormat::SensorThings.extension());
 
-        let warnings = match write_snapshot(&service, cursor, unread_check, cycle_start, downloader, shutdown, &path) {
-            Ok(warnings) => warnings,
+        let findings = match write_snapshot(&service, cursor, unread_check, cycle_start, downloader, shutdown, &path) {
+            Ok(findings) => findings,
             Err(error) => return CollectionEnd::unwound_by(error),
         };
 
@@ -113,12 +114,12 @@ impl Collector for SensorThingsCollector {
         sender
             .send(Signal::Data(CollectedPayload::File(payload)))
             .map_err(|_| CollectorError::ChannelClosed)?;
-        Ok(CollectionEnd::Collected(warnings))
+        Ok(CollectionEnd::Collected(CollectionFindings::SensorThings(findings)))
     }
 }
 
 /// Reads one cycle of `service` into a snapshot at `path`, recording `cycle_start` as its
-/// collection time, resuming an incremental read from `cursor`, and returns what the read met that
+/// collection time, resuming an incremental read from `cursor`, and returns what the read found that
 /// the cycle carries on past.
 ///
 /// Once the read has succeeded, a cycle whose `unread_check` is due checks whether the server holds
@@ -131,14 +132,14 @@ fn write_snapshot(
     downloader: Downloader,
     shutdown: &'static AtomicBool,
     path: &Path,
-) -> Result<CollectionWarnings, CollectorError> {
+) -> Result<SensorThingsFindings, CollectorError> {
     let settings = service.settings();
     // The header and the reader each name the root, while the service keeps its own.
     let header = SnapshotHeader::new(service.root().clone(), settings.read().kind(), cycle_start.instant());
     let mut reader = PageReader::new(service.root().clone(), downloader, settings.delay(), shutdown);
     let file = File::create(path).map_err(unwritable(path))?;
     let snapshot = SnapshotWriter::start(BufWriter::new(file), &header).map_err(unwritable(path))?;
-    let mut warnings = match (settings.read(), cursor) {
+    let mut findings = match (settings.read(), cursor) {
         (ReadMode::Latest, _) => read_latest(&mut reader, service, snapshot, path),
         (ReadMode::Range(range), _) => read_range(&mut reader, service, *range, cycle_start, snapshot, path),
         (ReadMode::Incremental(incremental), Some(cursor)) => read_incremental(&mut reader, service, incremental, cursor, cycle_start, snapshot, path),
@@ -150,14 +151,14 @@ fn write_snapshot(
     if let (UnreadCheck::Due, MultiDatastreams::None) = (unread_check, settings.multi_datastreams())
         && let Some(unread) = MultiDatastreamsUnread::check(&mut reader)
     {
-        warnings.multi_datastreams_unread(unread);
+        findings.multi_datastreams_unread(unread);
     }
-    Ok(warnings)
+    Ok(findings)
 }
 
 /// Reads the newest reading of every data stream `service` selects, its Datastreams and then its
 /// `MultiDatastreams`, into `snapshot`, after its header, then the Things it lists by themselves,
-/// and returns what the read met that the cycle carries on past: the collection limits that stopped
+/// and returns what the read found that the cycle carries on past: the collection limits that stopped
 /// a discovery, and the newest Observations served without the `FeatureOfInterest` the read asked
 /// for.
 fn read_latest<W: Write>(
@@ -165,27 +166,27 @@ fn read_latest<W: Write>(
     service: &SensorThingsService,
     mut snapshot: SnapshotWriter<W>,
     path: &Path,
-) -> Result<CollectionWarnings, CollectorError> {
+) -> Result<SensorThingsFindings, CollectorError> {
     let mut features = FeatureOfInterestCheck::new(service);
     let ends = discover_streams(reader, service, latest_discovery_request, |kind, served| {
         features.newest_observation(kind, &served);
         snapshot.datastream(&DatastreamLine::new(kind, served)).map_err(unwritable(path))
     })?;
-    let mut warnings = CollectionWarnings::default();
+    let mut findings = SensorThingsFindings::default();
     for (_, end) in ends {
         if let TraversalEnd::LimitReached(limit) = end {
-            warnings.limit_reached(limit);
+            findings.limit_reached(*limit);
         }
     }
-    features.record(&mut warnings);
+    features.record(&mut findings);
     let mut things = snapshot.into_things();
-    read_things(reader, service, &mut things, path, &mut warnings)?;
+    read_things(reader, service, &mut things, path, &mut findings)?;
     things.finish().map_err(unwritable(path))?;
-    Ok(warnings)
+    Ok(findings)
 }
 
 /// Writes every Thing `service`'s `things` setting lists into `things`, each with its Locations, in
-/// the order the server sent them, and records a page limit that stops the read in `warnings`.
+/// the order the server sent them, and records a page limit that stops the read in `findings`.
 ///
 /// The Things discovery comes after the data stream discoveries, so a snapshot keeps one order: its
 /// header, its data streams, then its Things. It is followed under the paging rules, the pacing and
@@ -195,7 +196,7 @@ fn read_things<W: Write>(
     service: &SensorThingsService,
     things: &mut ThingWriter<W>,
     path: &Path,
-    warnings: &mut CollectionWarnings,
+    findings: &mut SensorThingsFindings,
 ) -> Result<(), CollectorError> {
     let Some(request) = things_discovery_request(service.root(), service.settings()) else {
         return Ok(());
@@ -207,7 +208,7 @@ fn read_things<W: Write>(
             .map_err(unwritable(path))
     })?;
     if let TraversalEnd::LimitReached(limit) = end {
-        warnings.limit_reached(limit);
+        findings.limit_reached(*limit);
     }
     Ok(())
 }
@@ -216,13 +217,13 @@ fn read_things<W: Write>(
 mod tests {
     use crate::{
         collection_end::CollectionEnd,
-        collection_warnings::CollectionWarnings,
         error::CollectorError,
+        limit_reached::{CollectLimit, LimitReached},
         sensorthings::{
+            collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
-            limit_reached::{CollectLimit, LimitReached},
             multi_datastreams_unread::MultiDatastreamsUnread,
-            test_collection::{RUNNING, checking_collector, collect, collect_to_end, collector, cycle_start, root, snapshot_lines},
+            test_collection::{RUNNING, checking_collector, collect, collect_to_end, collector, cycle_start, root, snapshot_lines, source},
         },
     };
     use cassiopeia_common::{
@@ -300,7 +301,7 @@ mod tests {
 
         let (result, payloads, _scratch) = collect(collector(&server, "{}", RequestHeaders::default(), &RUNNING));
 
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         discovery.assert();
         let lines = snapshot_lines(payloads);
         assert_eq!(lines.len(), 3);
@@ -333,7 +334,7 @@ mod tests {
 
         let (result, payloads, _scratch) = collect(collector(&server, r#"{"featuresOfInterest": true}"#, RequestHeaders::default(), &RUNNING));
 
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         discovery.assert();
         assert_eq!(snapshot_lines(payloads)[1], json!({ "datastream": datastream }));
     }
@@ -354,10 +355,10 @@ mod tests {
 
         let (result, payloads, _scratch) = collect(collector(&server, r#"{"featuresOfInterest": true}"#, RequestHeaders::default(), &RUNNING));
 
-        let warnings = result.unwrap();
+        let findings = result.unwrap();
         discovery.assert();
         assert_eq!(
-            warnings.unserved_features_of_interest(),
+            findings.unserved_features_of_interest(),
             [FeaturesOfInterestUnserved::new(
                 root(&server),
                 UnservedObservation {
@@ -391,7 +392,7 @@ mod tests {
 
         // The newest Observation has no FeatureOfInterest, which a read that did not ask for one
         // does not report.
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         discovery.assert();
         assert_eq!(snapshot_lines(payloads)[1], json!({ "datastream": datastream }));
     }
@@ -516,7 +517,7 @@ mod tests {
         assert_eq!(
             result.unwrap().limits_reached(),
             [LimitReached::new(
-                root(&server),
+                source(&server),
                 CollectLimit::Pages(PageLimit::try_from(2).unwrap()),
                 Url::parse(&format!("{url}/v1.1/Datastreams?$skip=2")).unwrap(),
             )]
@@ -645,7 +646,7 @@ mod tests {
 
         let (result, payloads, _scratch) = collect(collector(&server, r#"{"things": true}"#, RequestHeaders::default(), &RUNNING));
 
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         mocks.iter().for_each(Mock::assert);
         let lines = snapshot_lines(payloads);
         assert_eq!(
@@ -728,7 +729,7 @@ mod tests {
         assert_eq!(
             result.unwrap().limits_reached(),
             [LimitReached::new(
-                root(&server),
+                source(&server),
                 CollectLimit::Pages(PageLimit::try_from(1).unwrap()),
                 Url::parse(&next).unwrap(),
             )]
@@ -839,7 +840,7 @@ mod tests {
 
         root_document.assert();
         untouched.assert();
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
     }
 
     #[test]
@@ -852,7 +853,7 @@ mod tests {
         let (result, _, _) = collect(checking_collector(&server, "{}"));
 
         probe.assert();
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
     }
 
     #[test]
@@ -863,7 +864,7 @@ mod tests {
 
         let (result, payloads, _scratch) = collect(checking_collector(&server, "{}"));
 
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
         assert_eq!(snapshot_lines(payloads).len(), 2);
     }
 
@@ -877,7 +878,7 @@ mod tests {
         let (result, _, _) = collect(checking_collector(&server, r#"{"multiDatastreams": true}"#));
 
         untouched.assert();
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
     }
 
     #[test]
@@ -889,6 +890,6 @@ mod tests {
         let (result, _, _) = collect(collector(&server, "{}", RequestHeaders::default(), &RUNNING));
 
         untouched.assert();
-        assert_eq!(result.unwrap(), CollectionWarnings::default());
+        assert_eq!(result.unwrap(), SensorThingsFindings::default());
     }
 }
