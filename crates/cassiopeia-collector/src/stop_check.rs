@@ -21,6 +21,11 @@ impl StopCheck {
         StopCheck { source, shutdown }
     }
 
+    /// The source the read is made from.
+    pub(crate) const fn source(&self) -> &MaskedUrl {
+        &self.source
+    }
+
     /// Fails with [`CollectorError::Interrupted`] once the run is being stopped.
     pub(crate) fn ensure_running(&self) -> Result<(), CollectorError> {
         if self.shutdown.load(Ordering::Acquire) {

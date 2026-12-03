@@ -118,7 +118,7 @@ impl ManifestInput {
     /// The cursor this input reads incrementally through, whatever kind of input it is, or `None`
     /// when it reads otherwise. A SensorThings input names it in its `read.incremental` settings.
     #[must_use]
-    pub fn cursor(&self) -> Option<&CursorName> {
+    pub(crate) fn cursor(&self) -> Option<&CursorName> {
         self.sensorthings.as_ref().and_then(|service| service.settings().read().cursor())
     }
 }

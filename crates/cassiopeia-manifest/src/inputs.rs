@@ -82,33 +82,22 @@ mod tests {
 
     #[test]
     fn two_inputs_with_one_cursor_name_are_refused() {
-        let json = format!(
-            "[{}, {}]",
-            incremental("https://a.example/v1.1", "rivm-air"),
-            incremental("https://b.example/v1.1", "rivm-air")
-        );
-
-        let error = serde_json::from_str::<Inputs>(&json).unwrap_err();
-
-        assert!(error.to_string().contains("The cursor 'rivm-air' is named by more than one input"), "{error}");
-    }
-
-    #[test]
-    fn two_inputs_that_name_one_cursor_are_refused_naming_it() {
-        let inputs = [
+        let (first, second) = (
             incremental("https://a.example/v1.1", "rivm-air"),
             incremental("https://b.example/v1.1", "rivm-air"),
-        ]
-        .map(|json| serde_json::from_str::<ManifestInput>(&json).unwrap());
+        );
+        let json = format!("[{first}, {second}]");
 
-        let error = Inputs::new(Vec::from(inputs)).unwrap_err();
+        let error = serde_json::from_str::<Inputs>(&json).unwrap_err();
+        let refusal = Inputs::new(vec![serde_json::from_str(&first).unwrap(), serde_json::from_str(&second).unwrap()]).unwrap_err();
 
+        assert!(error.to_string().contains("The cursor 'rivm-air' is named by more than one input"), "{error}");
         assert!(
-            matches!(&error, ManifestError::DuplicateCursor(cursor) if cursor.as_str() == "rivm-air"),
-            "{error:?}"
+            matches!(&refusal, ManifestError::DuplicateCursor(cursor) if cursor.as_str() == "rivm-air"),
+            "{refusal:?}"
         );
         assert_eq!(
-            error.to_string(),
+            refusal.to_string(),
             "The cursor 'rivm-air' is named by more than one input; each incremental input keeps its positions in a cursor of its own"
         );
     }

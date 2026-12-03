@@ -49,7 +49,7 @@ pub(crate) fn report_missing_datastreams(sink: &dyn DiagnosticSink, findings: &[
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::{stages::missing_datastreams_report::report_missing_datastreams, test_reporter::RecordingReporter};
     use cassiopeia_collector::sensorthings::datastreams_missing::DatastreamsMissing;
     use cassiopeia_common::{input::Input, masked_url::MaskedUrl};
@@ -71,7 +71,7 @@ mod tests {
 
     /// The finding of a cycle that started at 2026-11-12T10:00:00Z and listed none of the data
     /// streams `datastreams`, each written once at 08:00 in a cycle that started at 09:00.
-    fn missing(datastreams: &[i64]) -> DatastreamsMissing {
+    pub(crate) fn missing(datastreams: &[i64]) -> DatastreamsMissing {
         let mut first = CursorUpdate::new(at("2026-11-12T09:00:00Z"), Duration::from_secs(3600));
         for datastream in datastreams {
             let written = SeenEntities::from(BTreeMap::from([(EntityId::Integer(*datastream), at("2026-11-12T08:00:00Z"))]));

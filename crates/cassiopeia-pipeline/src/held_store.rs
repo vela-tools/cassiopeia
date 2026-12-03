@@ -4,8 +4,8 @@ use crate::error::Result;
 /// update a cycle left.
 ///
 /// Every kind of incremental input keeps its positions in a store of its own type, with a position
-/// and an update of its own. The run reads, claims and commits the cursors of every kind through
-/// this one capability.
+/// and an update of its own. The run reads and commits the cursors of every kind through this one
+/// capability.
 pub(crate) trait HeldStore {
     /// The position a cycle resumes from.
     type Position;

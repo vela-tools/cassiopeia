@@ -80,6 +80,8 @@ impl Pipeline {
         // Every lane merges into one channel governed by the selected memory policy; it is the
         // resolver's intake, fed by every lane's expander bridge.
         let (shared_tx, shared_rx) = env.channel(Some(ChannelBoundary::between(Stage::Expander, Stage::Resolver)));
+        // The run keeps its meta for its next cycle, so the signal carries a copy. The receiver is
+        // held below until the resolver takes it, so the send cannot fail.
         let _ = shared_tx.send(Signal::Meta(run.meta.clone()));
         let mut endings = LaneEndings::default();
 

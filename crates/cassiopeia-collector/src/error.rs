@@ -64,8 +64,7 @@ pub enum CollectorError {
     ChannelClosed,
 
     /// The run was being stopped, so collection from `url` ended before its next request: before the
-    /// next page of a SensorThings server, or before a download asked again after a `429` or a
-    /// `5xx`.
+    /// next page of a paged read, or before a download asked again after a `429` or a `5xx`.
     ///
     /// A read unwinds through this error once the run is being stopped. A
     /// [`Collector`](crate::collector::Collector) ends such a read with
@@ -73,8 +72,8 @@ pub enum CollectorError {
     /// this error, so only a command that reads a server outside a run fails with it.
     #[error("Collection from '{url}' stopped because the run is being stopped")]
     Interrupted {
-        /// The URL collection read from: the service root of a SensorThings server, or the URL a
-        /// download asked for, masked. Boxed so a URL does not enlarge every `Result` in the
+        /// The URL collection read from: the source of a paged read, or the URL a download asked
+        /// for, masked. Boxed so a URL does not enlarge every `Result` in the
         /// collector and every pipeline error that wraps one.
         url: Box<MaskedUrl>,
     },

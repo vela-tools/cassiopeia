@@ -3,7 +3,6 @@ use crate::{
     limit_reached::{CollectLimit, LimitReached},
     sensorthings::page_reader::PageReader,
 };
-use cassiopeia_common::masked_url::MaskedUrl;
 use cassiopeia_paged_read::page_limit::PageLimit;
 use cassiopeia_sensorthings::{entity_id::EntityId, paging::next_link::resolve_next_link};
 use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
@@ -75,9 +74,8 @@ pub(crate) fn traverse<E: From<CollectorError>>(
 
 /// The finding that `limit` stopped the read of `reader`'s server at `next`.
 fn limit_reached(reader: &PageReader, limit: CollectLimit, next: Url) -> Box<LimitReached> {
-    // The finding names the root, while the reader keeps its own. A service root reads no secret
-    // from the environment.
-    Box::new(LimitReached::new(MaskedUrl::plain(reader.root().url().clone()), limit, next))
+    // The finding names the read's source, while the reader's stop check keeps its own.
+    Box::new(LimitReached::new(reader.stop().source().clone(), limit, next))
 }
 
 /// Follows the request `first` as [`traverse`] does, handing `item` each item none of `seen` holds
