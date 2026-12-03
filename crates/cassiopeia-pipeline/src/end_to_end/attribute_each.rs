@@ -5,7 +5,7 @@
 
 use crate::{
     end_to_end::{
-        harness::RunOutcome,
+        harness::{RunOutcome, SIMPLIFIED},
         mapping_v5::{entity, run},
         mapping_v5_values::assert_silent,
     },
@@ -449,7 +449,7 @@ const M_BY_HAND: &str = station_mapping!(
 
 #[test]
 fn the_instances_of_items_are_written_as_the_same_instances_declared_by_hand_in_every_representation() {
-    for representation in [r#", representation: "concise""#, r#", representation: "simplified""#] {
+    for representation in [r#", representation: "concise""#, SIMPLIFIED] {
         let records = json!([record(json!({}))]);
         let by_items = run(M, &records, &["Station"], representation);
         let by_hand = run(M_BY_HAND, &records, &["Station"], representation);

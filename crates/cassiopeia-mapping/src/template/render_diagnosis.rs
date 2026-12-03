@@ -162,6 +162,7 @@ mod tests {
             | ResolutionFailure::Render { .. }
             | ResolutionFailure::Unreadable { .. }
             | ResolutionFailure::Unfit { .. }
+            | ResolutionFailure::NotUtf8 { .. }
             | ResolutionFailure::Decode { .. } => None,
         }
     }

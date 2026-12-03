@@ -134,33 +134,21 @@ fn json(value: &Value) -> TeraResult<JsonValue> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        template::{
-            TemplateSource,
-            error::{ResolutionFailure, TemplateError},
-            failure_kind::FailureKind,
-            filter::{
-                language_map::{language_map, register},
-                unfit_value::UnfitValue,
-                written_language::WrittenLanguage,
-            },
-            input_reading::InputReading,
-            registrar::Registrar,
-            runner::TemplateRunner,
-            template_input::TemplateInput,
-            template_namespaces::TemplateNamespaces,
+    use crate::template::{
+        error::ResolutionFailure,
+        failure_kind::FailureKind,
+        filter::{
+            language_map::{language_map, register},
+            resolution_fixture::resolved,
+            unfit_value::UnfitValue,
+            written_language::WrittenLanguage,
         },
-        template_location::TemplateLocation,
-        template_site::TemplateSite,
-    };
-    use cassiopeia_ngsi_ld::{
-        entity::{attribute_path::AttributePath, name::NameBuf},
-        value::omitted_nulls::OmittedNulls,
+        registrar::Registrar,
     };
     use cassiopeia_uri_template::non_text_shape::NonTextShape;
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
-    use std::{error::Error, path::Path, sync::Arc};
+    use std::error::Error;
     use tera::{Context, Value};
 
     /// The map `value` gives in `language`.
@@ -355,22 +343,6 @@ mod tests {
             error.contains("`language_map` could not take the value it was given: a number is no text, list of localized texts or language map"),
             "{error}"
         );
-    }
-
-    /// What `source`, the `languageMap` of a mapping format v5 `LanguageProperty`, resolves to over
-    /// `record`.
-    fn resolved(source: &str, record: &JsonValue) -> Result<JsonValue, TemplateError> {
-        let mut runner = TemplateRunner::new();
-        let location = TemplateLocation::new(
-            Arc::from(Path::new("station.json5")),
-            TemplateSite::Attribute(AttributePath::top_level(NameBuf::new("name").unwrap())),
-        );
-        let compiled = runner.compile(&TemplateSource::new(source), &location, TemplateNamespaces::Entities).unwrap();
-        let variables = InputReading::none();
-
-        runner
-            .resolver()
-            .resolve(&compiled, TemplateInput::new(record, &variables), &mut OmittedNulls::default())
     }
 
     #[test]

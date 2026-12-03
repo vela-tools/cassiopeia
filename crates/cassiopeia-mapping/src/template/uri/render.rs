@@ -30,7 +30,8 @@ impl TemplateResolver {
     /// it are not counted.
     ///
     /// # Errors
-    /// Returns [`UriFailure::Template`] when a template fails to render, [`UriFailure::NotText`]
+    /// Returns [`UriFailure::Template`] when a template fails to render or a section's filter
+    /// cannot decode the text the section joined, [`UriFailure::NotText`]
     /// when a value that is no text is inserted or is the whole URI, or a section's filter gives or
     /// is given one, [`UriFailure::SectionRefused`] when a section's reading filter refuses its
     /// text, and [`UriFailure::Invalid`] when the rendered text is no URI.
@@ -110,6 +111,7 @@ impl TemplateResolver {
                                 refusal,
                             },
                             FilterFailure::Unfit(unfit) => section_not_text(origin, unfit.shape()),
+                            failure @ FilterFailure::NotUtf8(_) => UriFailure::Template(origin.filter_failed(failure)),
                         })?;
                     let Some(text) = inserted_text(&filtered).map_err(|NotText(shape)| section_not_text(origin, shape))? else {
                         return Ok(None);
@@ -174,6 +176,7 @@ mod tests {
             TemplateSource,
             compile_error::TemplateCompileError,
             entity_ids::EntityIds,
+            error::ResolutionFailure,
             input_reading::InputReading,
             produced_identifiers::ProducedIdentifiers,
             runner::TemplateRunner,
@@ -512,6 +515,33 @@ mod tests {
             )
             .as_deref(),
             Some("urn:ngsi-ld:T:x%20y%2Fz")
+        );
+    }
+
+    #[test]
+    fn a_value_decoded_in_an_expression_is_encoded_as_every_inserted_value_is() {
+        assert_eq!(
+            rendered_v5("urn:ngsi-ld:Device:{{ x | percent_decode }}", &json!({"x": "Gate%20A%2f17"})).as_deref(),
+            Some("urn:ngsi-ld:Device:Gate%20A%2F17")
+        );
+    }
+
+    #[test]
+    fn a_percent_decode_section_decodes_the_text_it_joins_and_fails_as_its_template_over_bytes_that_are_no_utf_8() {
+        let section = "urn:ngsi-ld:Device:{% filter percent_decode %}{{ x | safe }}{% endfilter %}";
+
+        assert_eq!(rendered_v5(section, &json!({"x": "A%2D17"})).as_deref(), Some("urn:ngsi-ld:Device:A-17"));
+        assert_eq!(rendered_v5(section, &json!({})), None);
+        let failure = render_with(section, TemplateNamespaces::Entities, &json!({"x": "%FF"}), (None, None)).unwrap_err();
+        assert!(
+            matches!(
+                &failure,
+                UriFailure::Template(error) if matches!(
+                    error.failure.as_ref(),
+                    ResolutionFailure::NotUtf8 { template, .. } if template.as_str().starts_with("{% filter percent_decode %}")
+                )
+            ),
+            "{failure:?}"
         );
     }
 }

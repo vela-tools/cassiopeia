@@ -30,6 +30,7 @@ mod mapping_v5_identifiers;
 mod mapping_v5_values;
 mod multi_datastreams;
 mod observation_ranking;
+mod percent_decoding;
 mod reading_filters;
 mod reason_codes;
 mod record_merges;

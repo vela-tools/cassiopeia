@@ -48,6 +48,7 @@ fn through_filter(filter: &str, value: &JsonValue) -> Reading {
         .map_err(|error| match *error.failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
             other @ (ResolutionFailure::Unfit { .. }
+            | ResolutionFailure::NotUtf8 { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }

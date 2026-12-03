@@ -7,6 +7,7 @@ use crate::{
         filter::{
             ascii_id::ascii_id_of,
             filter_failure::FilterFailure,
+            percent_decode::percent_decode,
             reading::read_as,
             tokens::collect_tokens,
             unfit_value::UnfitValue,
@@ -26,14 +27,16 @@ use tera::{Error, Kwargs, State, TeraResult, Value};
 /// A filter Cassiopeia applies itself when it follows a plain reference, as in `{{ code | ascii_id
 /// }}` or `{{ t | as_number }}`, and that is registered with Tera for every other template.
 ///
-/// These filters exist to reproduce what a declaration does to the value it reads: `ascii_id` and
-/// `tokens` what an identity and a `ListRelationship` do, `uri_segment` what a URI template does to
-/// a value it inserts, and each reading filter what the transformation it reads like does. All of
-/// them treat a missing or null field as no value, and all but `as_string` treat empty text that way
-/// too. A filter Tera runs fails over a missing field instead, so a plain reference followed only by
-/// these filters is read without Tera and resolves to nothing over such a field, as the plain
-/// reference alone does. Both paths run [`apply`](DirectFilter::apply), so each rule exists once.
-/// None of them takes an argument.
+/// What these filters share is where their rule runs: Cassiopeia runs it itself after a plain
+/// reference, and Tera runs the same rule everywhere else, since both paths run
+/// [`apply`](DirectFilter::apply). `ascii_id` and `tokens` do what an identity and a
+/// `ListRelationship` do, `uri_segment` what a URI template does to a value it inserts, each reading
+/// filter what the transformation it reads like does, and `percent_decode` undoes the
+/// percent-encoding a source's producer applied. All of them treat a missing or null field as no
+/// value, and all but `as_string` treat empty text that way too. A filter Tera runs fails over a
+/// missing field instead, so a plain reference followed only by these filters is read without Tera
+/// and resolves to nothing over such a field, as the plain reference alone does. None of them takes
+/// an argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumIter, EnumString, IntoStaticStr)]
 // A filter is named in the snake_case every Tera filter name uses.
 #[strum(serialize_all = "snake_case")]
@@ -47,6 +50,9 @@ pub enum DirectFilter {
     /// `uri_segment`: encodes the value exactly as a URI template encodes a value it inserts into
     /// its literal text (see [`uri_segment`]).
     UriSegment,
+    /// `percent_decode`: turns percent-encoded text back into the text it encodes (see
+    /// [`percent_decode`]).
+    PercentDecode,
     /// `as_string`: reads the value as the `string` transformation does: text as it is, and any
     /// other value as its compact JSON text.
     AsString,
@@ -79,6 +85,8 @@ enum FilterWork {
     Split,
     /// Encodes the value as a URI template encodes a value it inserts.
     Encode,
+    /// Percent-decodes the value.
+    Decode,
     /// Reads the value as a `Property` declaring this reading reads its value.
     Read(PropertyConversion),
 }
@@ -90,6 +98,7 @@ impl DirectFilter {
             DirectFilter::AsciiId => FilterWork::Clean,
             DirectFilter::Tokens => FilterWork::Split,
             DirectFilter::UriSegment => FilterWork::Encode,
+            DirectFilter::PercentDecode => FilterWork::Decode,
             DirectFilter::AsString => FilterWork::Read(PropertyConversion::One(ValueReading::Text)),
             DirectFilter::AsNumber => FilterWork::Read(PropertyConversion::One(ValueReading::Float)),
             DirectFilter::AsInteger => FilterWork::Read(PropertyConversion::One(ValueReading::Integer)),
@@ -104,24 +113,26 @@ impl DirectFilter {
     }
 
     /// The reading a reading filter reads its value with, as a `Property` declaring it reads its
-    /// value, or `None` for `ascii_id`, `tokens` and `uri_segment`, which read no value that way.
+    /// value, or `None` for `ascii_id`, `tokens`, `uri_segment` and `percent_decode`, which read no
+    /// value that way.
     #[must_use]
     pub const fn reading(self) -> Option<PropertyConversion> {
         match self.work() {
             FilterWork::Read(reading) => Some(reading),
-            FilterWork::Clean | FilterWork::Split | FilterWork::Encode => None,
+            FilterWork::Clean | FilterWork::Split | FilterWork::Encode | FilterWork::Decode => None,
         }
     }
 
     /// The value this filter gives for `value`, counting in `omitted` each null a reading filter
     /// leaves out of it: text for `ascii_id`, an array of text for `tokens`, text for `uri_segment`
-    /// and null for null, and what the transformation reads for a reading filter (see [`read_as`]),
-    /// null when it reads nothing.
+    /// and `percent_decode` and null for null, and what the transformation reads for a reading
+    /// filter (see [`read_as`]), null when it reads nothing.
     ///
     /// # Errors
     /// Returns [`FilterFailure::Refused`] for a value a reading filter cannot read, as its
-    /// transformation refuses it, and [`FilterFailure::Unfit`] for a value `uri_segment` cannot
-    /// encode, as a URI template refuses to insert it.
+    /// transformation refuses it, [`FilterFailure::Unfit`] for a value `uri_segment` cannot encode,
+    /// as a URI template refuses to insert it, or that is no text `percent_decode` could decode, and
+    /// [`FilterFailure::NotUtf8`] for text `percent_decode` decodes to bytes that are no UTF-8.
     pub fn apply(self, value: Cow<'_, JsonValue>, omitted: &mut OmittedNulls) -> Result<JsonValue, FilterFailure> {
         match self.work() {
             FilterWork::Clean => Ok(JsonValue::String(ascii_id_of(&value))),
@@ -131,21 +142,23 @@ impl DirectFilter {
                 Ok(JsonValue::Array(tokens.into_iter().map(JsonValue::String).collect()))
             }
             FilterWork::Encode => Ok(uri_segment(&value).map_err(UnfitValue::from)?),
+            FilterWork::Decode => percent_decode(value),
             // A reading consumes the value it reads, and the record keeps its own.
             FilterWork::Read(reading) => Ok(read_as(reading, value.into_owned(), TimeReading::default(), omitted)?),
         }
     }
 
     /// Whether every value this filter gives can be inserted into a URI as text: `ascii_id`,
-    /// `uri_segment` and the readings that give text or a number can, while `tokens` and `as_array`
-    /// give an array, `as_object` and `as_geometry` an object, and `as_boolean` a boolean, none of
-    /// which a URI is made of. `as_json` gives whatever the text encodes, so only the value it gives
-    /// tells.
+    /// `uri_segment`, `percent_decode` and the readings that give text or a number can, while
+    /// `tokens` and `as_array` give an array, `as_object` and `as_geometry` an object, and
+    /// `as_boolean` a boolean, none of which a URI is made of. `as_json` gives whatever the text
+    /// encodes, so only the value it gives tells.
     #[must_use]
     pub const fn gives_uri_text(self) -> bool {
         match self {
             DirectFilter::AsciiId
             | DirectFilter::UriSegment
+            | DirectFilter::PercentDecode
             | DirectFilter::AsString
             | DirectFilter::AsNumber
             | DirectFilter::AsInteger
@@ -164,18 +177,19 @@ impl DirectFilter {
     pub const fn keeps_empty_text(self) -> bool {
         match self.work() {
             FilterWork::Read(reading) => matches!(reading, PropertyConversion::One(ValueReading::Text)),
-            FilterWork::Clean | FilterWork::Split | FilterWork::Encode => false,
+            FilterWork::Clean | FilterWork::Split | FilterWork::Encode | FilterWork::Decode => false,
         }
     }
 
     /// Whether this filter fails over a field the record does not have inside a template Tera
     /// renders, as Tera's own filters do, rather than reading it as null: `ascii_id`, `tokens` and
     /// `uri_segment`, whose result names identifiers, since an identifier built around a missing
-    /// value, such as `urn:ngsi-ld:Station:`, would name an entity the source never described. A
-    /// reading filter reads a missing field as nothing, as its transformation reads a missing value.
+    /// value, such as `urn:ngsi-ld:Station:`, would name an entity the source never described, and
+    /// `percent_decode`, which rewrites text as Tera's own text filters do. A reading filter reads a
+    /// missing field as nothing, as its transformation reads a missing value.
     const fn fails_over_undefined(self) -> bool {
         match self.work() {
-            FilterWork::Clean | FilterWork::Split | FilterWork::Encode => true,
+            FilterWork::Clean | FilterWork::Split | FilterWork::Encode | FilterWork::Decode => true,
             FilterWork::Read(_) => false,
         }
     }
@@ -184,15 +198,15 @@ impl DirectFilter {
     /// out, and a value a reading filter refuses, into the reading log of the render (see
     /// [`reading_log`]).
     ///
-    /// A value `uri_segment` cannot encode, and a field the record does not have that `ascii_id`,
-    /// `tokens` or `uri_segment` reads (see the private `fails_over_undefined`), are not written into
-    /// the log: each fails the render as any other failure of the template does, which the run
-    /// counts as one. The failure over a missing field names Tera's `undefined`, so the hint names
-    /// the field.
+    /// A value `uri_segment` or `percent_decode` cannot take, text `percent_decode` cannot decode,
+    /// and a field the record does not have that `ascii_id`, `tokens`, `uri_segment` or
+    /// `percent_decode` reads (see the private `fails_over_undefined`), are not written into the
+    /// log: each fails the render as any other failure of the template does, which the run counts as
+    /// one. The failure over a missing field names Tera's `undefined`, so the hint names the field.
     ///
     /// # Errors
-    /// Returns Tera's error for an argument the filter was given, since it takes none, and for a
-    /// value it cannot take.
+    /// Returns Tera's error for an argument the filter was given, since it takes none, for a value
+    /// it cannot take, and for text it cannot decode.
     fn apply_in_engine(self, value: &Value, kwargs: &Kwargs) -> TeraResult<Value> {
         if kwargs.iter().next().is_some() {
             return Err(Error::message(format!("`{self}` takes no arguments")));
@@ -213,6 +227,7 @@ impl DirectFilter {
                 Err(Error::message(message))
             }
             Err(FilterFailure::Unfit(unfit)) => Err(Error::message(format!("`{self}` could not take the value it was given: {unfit}"))),
+            Err(FilterFailure::NotUtf8(not_utf8)) => Err(Error::message(format!("`{self}` could not decode the value it was given: {not_utf8}"))),
         }
     }
 }
@@ -281,9 +296,11 @@ mod tests {
         assert_eq!("ascii_id".parse::<DirectFilter>().ok(), Some(DirectFilter::AsciiId));
         assert_eq!("tokens".parse::<DirectFilter>().ok(), Some(DirectFilter::Tokens));
         assert_eq!("uri_segment".parse::<DirectFilter>().ok(), Some(DirectFilter::UriSegment));
+        assert_eq!("percent_decode".parse::<DirectFilter>().ok(), Some(DirectFilter::PercentDecode));
         assert_eq!(<&str>::from(DirectFilter::AsciiId), "ascii_id");
         assert_eq!(DirectFilter::Tokens.to_string(), "tokens");
         assert_eq!(DirectFilter::UriSegment.to_string(), "uri_segment");
+        assert_eq!(DirectFilter::PercentDecode.to_string(), "percent_decode");
     }
 
     #[test]
@@ -294,6 +311,7 @@ mod tests {
                 "ascii_id",
                 "tokens",
                 "uri_segment",
+                "percent_decode",
                 "as_string",
                 "as_number",
                 "as_integer",
@@ -318,6 +336,8 @@ mod tests {
             " tokens",
             "uriSegment",
             "uri-segment",
+            "percentDecode",
+            "percent-decode",
             "as_float",
             "asNumber",
             "int",
@@ -383,6 +403,7 @@ mod tests {
             (DirectFilter::AsciiId, None),
             (DirectFilter::Tokens, None),
             (DirectFilter::UriSegment, None),
+            (DirectFilter::PercentDecode, None),
             (DirectFilter::AsString, Some(PropertyConversion::One(ValueReading::Text))),
             (DirectFilter::AsNumber, Some(PropertyConversion::One(ValueReading::Float))),
             (DirectFilter::AsInteger, Some(PropertyConversion::One(ValueReading::Integer))),
@@ -414,6 +435,7 @@ mod tests {
             "{{ value | tokens(sep=',') }}",
             "{{ value | ascii_id(keep='-') }}",
             "{{ value | uri_segment(keep='/') }}",
+            "{{ value | percent_decode(plus=' ') }}",
         ] {
             let error = rendered(template, Value::from("7")).unwrap_err().to_string();
             assert!(error.contains("takes no arguments"), "{template}: {error}");
@@ -464,13 +486,51 @@ mod tests {
     }
 
     #[test]
-    fn only_the_identifier_filters_fail_over_a_missing_field_inside_tera() {
+    fn only_the_identifier_filters_and_percent_decode_fail_over_a_missing_field_inside_tera() {
         for filter in DirectFilter::iter() {
             assert_eq!(
                 filter.fails_over_undefined(),
-                matches!(filter, DirectFilter::AsciiId | DirectFilter::Tokens | DirectFilter::UriSegment),
+                matches!(
+                    filter,
+                    DirectFilter::AsciiId | DirectFilter::Tokens | DirectFilter::UriSegment | DirectFilter::PercentDecode
+                ),
                 "{filter}"
             );
+        }
+    }
+
+    #[test]
+    fn percent_decode_runs_inside_a_template_tera_renders() {
+        assert_eq!(render("{{ value | percent_decode | upper }}", Value::from("Sensor%20%3CA%3E")), "SENSOR <A>");
+    }
+
+    #[test]
+    fn percent_decode_prints_nothing_for_a_null_or_empty_text_inside_tera() {
+        assert_eq!(render("[{{ value | percent_decode }}]", Value::none()), "[]");
+        assert_eq!(render("[{{ value | percent_decode }}]", Value::from("")), "[]");
+    }
+
+    #[test]
+    fn percent_decode_fails_over_a_missing_field_inside_tera_naming_it_undefined() {
+        let error = format!("{:?}", rendered("{{ 'Device ' ~ (absent | percent_decode) }}", Value::none()).unwrap_err());
+
+        assert!(error.contains("`percent_decode` was given `undefined`"), "{error}");
+    }
+
+    #[test]
+    fn a_value_percent_decode_cannot_take_or_decode_fails_the_render_and_is_not_logged() {
+        for (value, cause) in [
+            (json!(5), "could not take the value it was given: a number is no text to percent-decode"),
+            (
+                json!("%FF"),
+                "could not decode the value it was given: `%FF` decodes to bytes that are no UTF-8",
+            ),
+        ] {
+            let (rendered, log) = during(|| rendered("{{ value | percent_decode }}", Value::try_from_serializable(&value).unwrap()));
+
+            let error = format!("{:?}", rendered.unwrap_err());
+            assert!(error.contains(&format!("`percent_decode` {cause}")), "{error}");
+            assert_eq!(log.refusal, None, "{value}");
         }
     }
 

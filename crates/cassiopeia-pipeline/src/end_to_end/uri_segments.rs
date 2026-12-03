@@ -3,7 +3,7 @@
 
 use crate::{
     end_to_end::{
-        harness::RunOutcome,
+        harness::{RunOutcome, SIMPLIFIED},
         mapping_v5::{entity, run},
     },
     test_reporter::RecordedDiagnostic,
@@ -11,9 +11,6 @@ use crate::{
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode, extractor_code::ExtractorCode};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
-
-/// The representation every run here writes, which holds each attribute as its value or object.
-const SIMPLIFIED: &str = r#", representation: "simplified""#;
 
 /// A segment of type `T` per record, named by its `n`, whose `segment` is its `v` encoded.
 const SEGMENT: &str = r#"{

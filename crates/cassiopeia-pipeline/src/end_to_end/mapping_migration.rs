@@ -2,7 +2,7 @@
 //! in every representation, and the migration reports what the migration guide says it reports
 //! differently.
 
-use crate::end_to_end::harness::{RunOutcome, RunSchemas, STORES, attempt_file_end_to_end};
+use crate::end_to_end::harness::{RunOutcome, RunSchemas, SIMPLIFIED, STORES, attempt_file_end_to_end};
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode};
 use cassiopeia_mapping_v4::migration::{migrate::migrate, migrated_mapping::Migration, migration_style::MigrationStyle};
 use pretty_assertions::assert_eq;
@@ -68,7 +68,7 @@ const ASSETS: &str = r#"{
 const ID_ABSENT: DiagnosticCode = DiagnosticCode::Expander(ExpanderCode::IdAbsent);
 
 /// The representations every entity is compared in, as the members they splice into the output.
-const REPRESENTATIONS: [&str; 3] = ["", r#", representation: "concise""#, r#", representation: "simplified""#];
+const REPRESENTATIONS: [&str; 3] = ["", r#", representation: "concise""#, SIMPLIFIED];
 
 /// The v5 text `mapping` migrates to.
 fn migrated(mapping: &str) -> String {

@@ -563,3 +563,7 @@ pub(crate) fn listed_ids(entities: &[Value]) -> Vec<&str> {
 
 /// Both entity-store backends a run can select.
 pub(crate) const STORES: [StoreKind; 2] = [StoreKind::DashMap, StoreKind::Redb];
+
+/// The output setting that writes the simplified representation, which holds each attribute as its
+/// value or object.
+pub(crate) const SIMPLIFIED: &str = r#", representation: "simplified""#;

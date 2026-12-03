@@ -1,7 +1,7 @@
 //! Mapping format v5 records that describe several entities, linked by the identifiers `ids` holds,
 //! and entity templates that produce one entity per item of a list with `each`, run end to end.
 
-use crate::end_to_end::harness::{RunBinding, RunInput, RunOutcome, STORES, run_end_to_end};
+use crate::end_to_end::harness::{RunBinding, RunInput, RunOutcome, SIMPLIFIED, STORES, run_end_to_end};
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode, extractor_code::ExtractorCode};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -166,7 +166,7 @@ fn the_flight_example_derives_the_concise_and_simplified_representations() {
         assert_eq!(entity(&outcome, "urn:ngsi-ld:AircraftModel:DH4")["code"], json!("DH4"));
         assert_eq!(outcome.entities.len(), 4);
     }
-    for outcome in run(FLIGHT, &flight_record(), &FLIGHT_TYPES, r#", representation: "simplified""#) {
+    for outcome in run(FLIGHT, &flight_record(), &FLIGHT_TYPES, SIMPLIFIED) {
         let flight = entity(&outcome, "urn:ngsi-ld:Flight:ZZ%20271-2026-11-12");
         assert_eq!(flight["operator"], json!("urn:ngsi-ld:Organization:ZZ"));
         assert_eq!(
@@ -202,7 +202,7 @@ fn records_naming_one_operator_give_one_operator_that_links_back_to_every_statio
         { "station_id": "S1", "operator_id": "O1" },
         { "station_id": "S2", "operator_id": "O1" },
     ]);
-    for outcome in run(OPERATED, &records, &["Station", "Organization"], r#", representation: "simplified""#) {
+    for outcome in run(OPERATED, &records, &["Station", "Organization"], SIMPLIFIED) {
         assert_eq!(written(&outcome, "Organization").as_array().map(Vec::len), Some(1));
         assert_eq!(
             entity(&outcome, "urn:ngsi-ld:Organization:O1")["operates"],
@@ -220,7 +220,7 @@ fn an_absent_id_is_reported_once_per_entity_template_and_costs_only_its_entities
         { "station_id": "S2" },
         { "operator_id": "O1" },
     ]);
-    for outcome in run(OPERATED, &records, &["Station", "Organization"], r#", representation: "simplified""#) {
+    for outcome in run(OPERATED, &records, &["Station", "Organization"], SIMPLIFIED) {
         assert_eq!(entity(&outcome, "urn:ngsi-ld:Station:S1").get("operator"), None);
         assert_eq!(entity(&outcome, "urn:ngsi-ld:Organization:O1").get("operates"), None);
         let absent = outcome.coded(DiagnosticCode::Expander(ExpanderCode::IdAbsent));
@@ -259,7 +259,7 @@ const MODELS: &str = r#"{
 #[test]
 fn two_items_giving_one_identifier_merge_into_one_entity() {
     let records = json!([{ "flight_no": "F1", "equipment": [{ "id": "a", "code": "x" }, { "id": "a", "code": "x" }] }]);
-    for outcome in run(MODELS, &records, &["Flight", "AircraftModel"], r#", representation: "simplified""#) {
+    for outcome in run(MODELS, &records, &["Flight", "AircraftModel"], SIMPLIFIED) {
         assert_eq!(
             written(&outcome, "AircraftModel"),
             json!([{ "id": "urn:ngsi-ld:AircraftModel:a", "type": "AircraftModel", "code": "X" }])
@@ -271,7 +271,7 @@ fn two_items_giving_one_identifier_merge_into_one_entity() {
 #[test]
 fn an_item_whose_attribute_fails_is_named_by_its_label_and_position() {
     let records = json!([{ "flight_no": "F1", "equipment": [{ "id": "a", "code": "x" }, { "id": "b" }] }]);
-    for outcome in run(MODELS, &records, &["Flight", "AircraftModel"], r#", representation: "simplified""#) {
+    for outcome in run(MODELS, &records, &["Flight", "AircraftModel"], SIMPLIFIED) {
         assert_eq!(entity(&outcome, "urn:ngsi-ld:AircraftModel:b").get("code"), None);
         let failed = outcome.coded(DiagnosticCode::Extractor(ExtractorCode::TemplateUnresolvable));
         assert_eq!(failed.len(), 1, "{:?}", outcome.diagnostics);
@@ -305,7 +305,7 @@ fn every_entity_an_each_gives_reads_its_own_item_and_the_whole_record_beside_it(
             { "station_id": "S3", "name": "Park Gate", "capacity": 16 },
         ],
     }]);
-    for outcome in run(STATION_FEED, &records, &["BikeStation"], r#", representation: "simplified""#) {
+    for outcome in run(STATION_FEED, &records, &["BikeStation"], SIMPLIFIED) {
         assert_written_as(
             &written(&outcome, "BikeStation"),
             &json!([
