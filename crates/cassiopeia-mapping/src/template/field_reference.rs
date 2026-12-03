@@ -67,7 +67,8 @@ impl FieldReference {
     ///
     /// # Errors
     /// Returns the [`FilterFailure`] of a value a filter cannot take: a value a reading filter
-    /// cannot read, or one of a shape `uri_segment` or `language_map` cannot take.
+    /// cannot read, one of a shape `uri_segment`, `language_map` or `percent_decode` cannot take, or
+    /// text `percent_decode` cannot decode.
     pub fn value<'a>(&self, input: TemplateInput<'a>, omitted: &mut OmittedNulls) -> Result<Option<Cow<'a, JsonValue>>, FilterFailure> {
         let Some(found) = self.path.lookup(input) else {
             return Ok(None);

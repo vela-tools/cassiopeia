@@ -5,7 +5,7 @@
 //! target of the first record that names one.
 
 use crate::end_to_end::{
-    harness::{RunBinding, RunInput, run_csv_end_to_end, run_end_to_end},
+    harness::{RunBinding, RunInput, SIMPLIFIED, run_csv_end_to_end, run_end_to_end},
     repeated_runs::{assert_every_run_and_store_writes_the_same, only_entity},
 };
 use pretty_assertions::assert_eq;
@@ -36,9 +36,6 @@ const SENSOR_MAPPING: &str = r#"{
         building: { type: "Relationship", source: "{{ building }}", target: { entity: "Building" } },
     },
 }"#;
-
-/// The simplified representation, which writes a `ListRelationship` as the list of its targets.
-const SIMPLIFIED: &str = r#", representation: "simplified""#;
 
 #[test]
 fn a_list_relationship_lists_the_targets_of_several_records_in_source_order_on_every_run_and_store() {

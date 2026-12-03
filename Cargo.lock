@@ -1075,6 +1075,7 @@ dependencies = [
  "jiff 1.1.0",
  "lazy-regex",
  "md5",
+ "percent-encoding",
  "pretty_assertions",
  "serde",
  "serde_json",

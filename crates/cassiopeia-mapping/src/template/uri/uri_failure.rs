@@ -9,8 +9,9 @@ use thiserror::Error;
 /// Why a URI template gives no URI for one record, beyond resolving to nothing.
 #[derive(Debug, Error)]
 pub enum UriFailure {
-    /// A template the URI template is made of fails to render. The template's own error names its
-    /// declaration and mapping document, so it is the whole message.
+    /// A template the URI template is made of fails to render, or a section's filter cannot decode
+    /// the text the section joined. The template's own error names its declaration and mapping
+    /// document, so it is the whole message.
     #[error(transparent)]
     Template(#[from] TemplateError),
 

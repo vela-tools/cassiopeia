@@ -13,6 +13,10 @@ pub enum UnfitValue {
     /// texts nor a language map.
     #[error("{0} is no text, list of localized texts or language map")]
     NotLocalizable(NonTextShape),
+    /// `percent_decode` was given a number, a boolean, an array or an object, none of which is text
+    /// it could decode.
+    #[error("{0} is no text to percent-decode")]
+    NotTextToDecode(NonTextShape),
 }
 
 impl UnfitValue {
@@ -20,7 +24,7 @@ impl UnfitValue {
     #[must_use]
     pub const fn shape(self) -> NonTextShape {
         match self {
-            UnfitValue::NotUriText(NotText(shape)) | UnfitValue::NotLocalizable(shape) => shape,
+            UnfitValue::NotUriText(NotText(shape)) | UnfitValue::NotLocalizable(shape) | UnfitValue::NotTextToDecode(shape) => shape,
         }
     }
 }
@@ -41,11 +45,16 @@ mod tests {
             UnfitValue::NotLocalizable(NonTextShape::Number).to_string(),
             "a number is no text, list of localized texts or language map"
         );
+        assert_eq!(
+            UnfitValue::NotTextToDecode(NonTextShape::Object).to_string(),
+            "an object is no text to percent-decode"
+        );
     }
 
     #[test]
     fn an_unfit_value_names_the_shape_it_was_given() {
         assert_eq!(UnfitValue::from(NotText(NonTextShape::Array)).shape(), NonTextShape::Array);
         assert_eq!(UnfitValue::NotLocalizable(NonTextShape::Boolean).shape(), NonTextShape::Boolean);
+        assert_eq!(UnfitValue::NotTextToDecode(NonTextShape::Number).shape(), NonTextShape::Number);
     }
 }

@@ -12,7 +12,8 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FailureKind {
     /// The template could not be resolved: Tera could not render it, its value could not be decoded,
-    /// or a filter Cassiopeia applies itself was given a value of a shape it cannot take.
+    /// or a filter Cassiopeia applies itself was given a value of a shape it cannot take or text it
+    /// cannot decode.
     Unresolved,
     /// A reading filter refused the value it read.
     Refused(RefusalKind),
@@ -25,6 +26,7 @@ impl From<&TemplateError> for FailureKind {
         match error.failure.as_ref() {
             ResolutionFailure::Unreadable { refusal, .. } => FailureKind::Refused(RefusalKind::from(refusal)),
             ResolutionFailure::Unfit { .. }
+            | ResolutionFailure::NotUtf8 { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
@@ -41,7 +43,7 @@ mod tests {
             TemplateSource,
             error::{ResolutionFailure, TemplateError},
             failure_kind::FailureKind,
-            filter::unfit_value::UnfitValue,
+            filter::{not_utf8::NotUtf8, unfit_value::UnfitValue},
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
@@ -81,5 +83,15 @@ mod tests {
         });
 
         assert_eq!(FailureKind::from(&unfit), FailureKind::Unresolved);
+    }
+
+    #[test]
+    fn text_a_filter_cannot_decode_is_unresolved() {
+        let not_utf8 = failing(ResolutionFailure::NotUtf8 {
+            template: TemplateSource::new("{{ v | percent_decode }}"),
+            source: NotUtf8(Box::from("%FF")),
+        });
+
+        assert_eq!(FailureKind::from(&not_utf8), FailureKind::Unresolved);
     }
 }

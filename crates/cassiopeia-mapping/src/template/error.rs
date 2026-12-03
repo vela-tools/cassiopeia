@@ -1,6 +1,11 @@
 use crate::{
     reading::value_refusal::ValueRefusal,
-    template::{TemplateSource, engine_report::EngineReport, field_path::FieldPath, filter::unfit_value::UnfitValue},
+    template::{
+        TemplateSource,
+        engine_report::EngineReport,
+        field_path::FieldPath,
+        filter::{not_utf8::NotUtf8, unfit_value::UnfitValue},
+    },
     template_location::TemplateLocation,
 };
 use std::result;
@@ -78,7 +83,8 @@ pub enum ResolutionFailure {
     },
 
     /// A filter Cassiopeia applies itself was given a value of a shape it cannot take: `uri_segment`
-    /// one that is no text and no number, or `language_map` a number or a boolean.
+    /// one that is no text and no number, `language_map` a number or a boolean, or `percent_decode`
+    /// anything but text.
     ///
     /// Unlike a refused reading, this is a failure of the template, counted as any other.
     #[error("`{template}` could not take the value it was given")]
@@ -88,6 +94,19 @@ pub enum ResolutionFailure {
         /// What the filter could not take, naming the value's shape.
         #[source]
         source: UnfitValue,
+    },
+
+    /// `percent_decode` was given text whose decoded bytes are no UTF-8.
+    ///
+    /// Like a value of a shape a filter cannot take, this is a failure of the template, counted as
+    /// any other.
+    #[error("`{template}` could not decode the value it was given")]
+    NotUtf8 {
+        /// The template exactly as the mapping document wrote it.
+        template: TemplateSource,
+        /// The text that would not decode, quoted back.
+        #[source]
+        source: NotUtf8,
     },
 
     /// A template whose output is one expression rendered text that is not the JSON encoding of a
@@ -117,6 +136,7 @@ impl TemplateError {
             } => Some(text),
             ResolutionFailure::Unreadable { .. }
             | ResolutionFailure::Unfit { .. }
+            | ResolutionFailure::NotUtf8 { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
@@ -137,7 +157,7 @@ mod tests {
             engine_report::EngineReport,
             error::{ResolutionFailure, TemplateError},
             field_path::FieldPath,
-            filter::unfit_value::UnfitValue,
+            filter::{not_utf8::NotUtf8, unfit_value::UnfitValue},
             template_namespaces::TemplateNamespaces,
         },
         template_location::TemplateLocation,
@@ -241,6 +261,17 @@ mod tests {
 
         assert_eq!(failure.to_string(), "`{{ v | uri_segment }}` could not take the value it was given");
         assert_eq!(failure.source().unwrap().to_string(), "a boolean cannot be inserted into a URI");
+    }
+
+    #[test]
+    fn text_that_decodes_to_no_utf_8_names_the_template_and_chains_the_text() {
+        let failure = ResolutionFailure::NotUtf8 {
+            template: TemplateSource::new("{{ v | percent_decode }}"),
+            source: NotUtf8(Box::from("%FF")),
+        };
+
+        assert_eq!(failure.to_string(), "`{{ v | percent_decode }}` could not decode the value it was given");
+        assert_eq!(failure.source().unwrap().to_string(), "`%FF` decodes to bytes that are no UTF-8");
     }
 
     #[test]

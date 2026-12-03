@@ -23,59 +23,21 @@ pub fn uri_segment(value: &JsonValue) -> Result<JsonValue, NotText> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        template::{
-            TemplateSource,
-            error::{ResolutionFailure, TemplateError},
-            failure_kind::FailureKind,
-            filter::uri_segment::uri_segment,
-            input_reading::InputReading,
-            runner::TemplateRunner,
-            template_input::TemplateInput,
-            template_namespaces::TemplateNamespaces,
+    use crate::template::{
+        error::ResolutionFailure,
+        failure_kind::FailureKind,
+        filter::{
+            resolution_fixture::{causes, resolved},
+            uri_segment::uri_segment,
         },
-        template_location::TemplateLocation,
-        template_site::TemplateSite,
-    };
-    use cassiopeia_ngsi_ld::{
-        entity::{attribute_path::AttributePath, name::NameBuf},
-        value::omitted_nulls::OmittedNulls,
     };
     use cassiopeia_uri_template::{non_text_shape::NonTextShape, not_text::NotText};
     use pretty_assertions::assert_eq;
     use serde_json::{Value as JsonValue, json};
-    use std::{error::Error, path::Path, sync::Arc};
 
     /// The text `value` encodes to.
     fn encoded(value: &JsonValue) -> JsonValue {
         uri_segment(value).unwrap()
-    }
-
-    /// What `source`, the `value` of a mapping format v5 `Property`, resolves to over `record`.
-    fn resolved(source: &str, record: &JsonValue) -> Result<JsonValue, TemplateError> {
-        let mut runner = TemplateRunner::new();
-        let location = TemplateLocation::new(
-            Arc::from(Path::new("station.json5")),
-            TemplateSite::Attribute(AttributePath::top_level(NameBuf::new("link").unwrap())),
-        );
-        let compiled = runner.compile(&TemplateSource::new(source), &location, TemplateNamespaces::Entities).unwrap();
-        let variables = InputReading::none();
-
-        runner
-            .resolver()
-            .resolve(&compiled, TemplateInput::new(record, &variables), &mut OmittedNulls::default())
-    }
-
-    /// The causes a failure of `source` over `record` chains, from its hint on.
-    fn causes(source: &str, record: &JsonValue) -> Vec<String> {
-        let error = resolved(source, record).unwrap_err();
-        let mut causes = Vec::new();
-        let mut cause = error.source();
-        while let Some(current) = cause {
-            causes.push(current.to_string());
-            cause = current.source();
-        }
-        causes
     }
 
     #[test]
@@ -185,7 +147,7 @@ mod tests {
             );
             assert_eq!(FailureKind::from(&error), FailureKind::Unresolved, "{value}");
             assert_eq!(
-                causes("{{ v | uri_segment }}", &json!({ "v": value })),
+                causes(&error),
                 [
                     "`{{ v | uri_segment }}` could not take the value it was given".to_owned(),
                     format!("{shape} cannot be inserted into a URI"),
@@ -219,7 +181,7 @@ mod tests {
 
         assert_eq!(FailureKind::from(&error), FailureKind::Unresolved);
         assert!(
-            causes("{{ 'urn:ngsi-ld:Station:' ~ (v | uri_segment) }}", &json!({"v": true}))
+            causes(&error)
                 .iter()
                 .any(|cause| cause.contains("`uri_segment` could not take the value it was given: a boolean cannot be inserted into a URI")),
             "{error:?}"

@@ -50,9 +50,10 @@ impl TemplateResolver {
     /// Returns a [`TemplateError`](crate::template::error::TemplateError) when a Tera template fails
     /// to render, an `Expression` template's rendering is not the JSON encoding of a value, a
     /// reading filter refuses the value it reads, or a filter Cassiopeia applies itself is given a
-    /// value of a shape it cannot take; it names the template's declaration, and its [`ResolutionFailure`] names a field the
-    /// record lacks or holds as null when that is what Tera failed on, the value the reading filter
-    /// refused, or the shape a filter could not take.
+    /// value of a shape it cannot take or text it cannot decode; it names the template's declaration,
+    /// and its [`ResolutionFailure`] names a field the record lacks or holds as null when that is
+    /// what Tera failed on, the value the reading filter refused, the shape a filter could not take,
+    /// or the text it could not decode.
     pub fn resolve(&self, compiled: &CompiledTemplate, input: TemplateInput<'_>, omitted: &mut OmittedNulls) -> Result<JsonValue> {
         match compiled {
             // The return type owns its `JsonValue`, so the literal is cloned into an owned string.
@@ -1141,6 +1142,7 @@ mod tests {
         match *reading(source, record).0.unwrap_err().failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
             other @ (ResolutionFailure::Unfit { .. }
+            | ResolutionFailure::NotUtf8 { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }
@@ -1260,6 +1262,7 @@ mod tests {
         let resolved = resolved.map_err(|error| match *error.failure {
             ResolutionFailure::Unreadable { refusal, .. } => refusal,
             other @ (ResolutionFailure::Unfit { .. }
+            | ResolutionFailure::NotUtf8 { .. }
             | ResolutionFailure::MissingField { .. }
             | ResolutionFailure::NullField { .. }
             | ResolutionFailure::Render { .. }

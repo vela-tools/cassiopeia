@@ -2,7 +2,7 @@
 //! beside a v4 one, and the identifiers and instances v5 writes.
 
 use crate::end_to_end::{
-    harness::{RunBinding, RunInput, RunOutcome, STORES, attempt_inputs_end_to_end, entity_ids, run_end_to_end},
+    harness::{RunBinding, RunInput, RunOutcome, SIMPLIFIED, STORES, attempt_inputs_end_to_end, entity_ids, run_end_to_end},
     sensorthings::SERIES_OUTPUT,
 };
 use cassiopeia_diagnostic::code::{
@@ -88,7 +88,7 @@ fn the_documented_station_is_written_in_the_concise_and_simplified_representatio
         );
         assert_eq!(station["refDevice"], json!({ "object": "urn:ngsi-ld:Device:D%201", "objectType": "Device" }));
     }
-    for outcome in run(STATION, &station_record(), &["WeatherObserved"], r#", representation: "simplified""#) {
+    for outcome in run(STATION, &station_record(), &["WeatherObserved"], SIMPLIFIED) {
         let station = entity(&outcome, "urn:ngsi-ld:WeatherObserved:Station-7");
         assert_eq!(station["temperature"], json!(21.5));
         assert_eq!(station["refDevice"], json!("urn:ngsi-ld:Device:D%201"));
@@ -410,7 +410,7 @@ fn identifiers_encode_inserted_values_and_keep_whole_uris_as_written() {
         { "x": true },
         { "x": "B", "uri": "B 12" },
     ]);
-    for outcome in run(SENSOR, &records, &["Sensor"], r#", representation: "simplified""#) {
+    for outcome in run(SENSOR, &records, &["Sensor"], SIMPLIFIED) {
         assert_eq!(
             entity_ids(&outcome),
             ["urn:ngsi-ld:T:A%2017", "urn:ngsi-ld:T:B", "urn:ngsi-ld:T:M%C3%BCnchen", "urn:ngsi-ld:T:https"]
@@ -562,7 +562,7 @@ fn the_objects_of_several_records_are_joined_and_text_is_never_split_implicitly(
         { "id": "s", "lines": "U1 U2", "joined": "urn:ngsi-ld:T:1 urn:ngsi-ld:T:2" },
         { "id": "s", "lines": ["U2", "U3"] },
     ]);
-    for outcome in run(STOP, &records, &["Stop"], r#", representation: "simplified""#) {
+    for outcome in run(STOP, &records, &["Stop"], SIMPLIFIED) {
         let stop = entity(&outcome, "urn:ngsi-ld:Stop:s");
         assert_eq!(stop["servedBy"], json!(["urn:ngsi-ld:Line:U1", "urn:ngsi-ld:Line:U2", "urn:ngsi-ld:Line:U3"]));
         assert!(stop.get("splitBy").is_none(), "{stop}");

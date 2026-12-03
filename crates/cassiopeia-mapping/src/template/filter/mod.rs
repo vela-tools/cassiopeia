@@ -9,7 +9,11 @@ pub mod filter_failure;
 pub mod get;
 pub mod json_decode;
 pub mod language_map;
+pub mod not_utf8;
+pub mod percent_decode;
 pub(crate) mod reading;
+#[cfg(test)]
+mod resolution_fixture;
 pub mod rounding;
 pub mod time_filter;
 pub mod tokens;
@@ -77,6 +81,11 @@ mod tests {
         assert_eq!(render(r#"{{ "E 7/W" | ascii_id }}"#), "E7W");
         assert_eq!(render(r#"{{ "744 777, 320" | tokens | last }}"#), "320");
         assert_eq!(render(r#"{{ "A/17" | uri_segment }}"#), "A%2F17");
+    }
+
+    #[test]
+    fn the_percent_decode_filter_is_registered() {
+        assert_eq!(render(r#"{{ "a%20b" | percent_decode }}"#), "a b");
     }
 
     #[test]
