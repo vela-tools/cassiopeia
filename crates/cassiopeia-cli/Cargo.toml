@@ -12,6 +12,7 @@ anstyle = "1.0.15"
 cassiopeia-collector.workspace = true
 cassiopeia-configuration.workspace = true
 cassiopeia-csv-dialect.workspace = true
+cassiopeia-cursor-store.workspace = true
 cassiopeia-data-profiler.workspace = true
 cassiopeia-diagnostic.workspace = true
 cassiopeia-encoding-detection.workspace = true

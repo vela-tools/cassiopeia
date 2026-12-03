@@ -1,4 +1,5 @@
-use cassiopeia_sensorthings::{cursor_name::CursorName, time_point::TimePoint};
+use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_sensorthings::time_point::TimePoint;
 use cassiopeia_sensorthings_cursor::reset::{IdText, ResetScope};
 use clap::{Args, Parser, Subcommand};
 

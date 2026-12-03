@@ -14,12 +14,10 @@
 //! geometry is encoded (sections 8.2.2, 8.2.7 and 8.2.8), the instant a `phenomenonTime` stands for
 //! (section 8.2.7) and a `HistoricalLocation`'s `time` names (section 8.2.3), the read modes, the
 //! window a range read covers and the data streams it requests, the Things whose
-//! `HistoricalLocations` a read requests, the names of the cursors an incremental read keeps its
-//! positions in, the streams it keeps them for and the data streams it requests, stalest first, the
-//! points in time a read starts at or a cursor is reset to, and the snapshot file that is the
-//! boundary between transport and format.
+//! `HistoricalLocations` a read requests, the streams an incremental read keeps its positions for and
+//! the data streams it requests, stalest first, the points in time a read starts at or a cursor is
+//! reset to, and the snapshot file that is the boundary between transport and format.
 
-pub mod cursor_name;
 pub mod datastream_span;
 pub mod encoding_type;
 pub mod entity_id;

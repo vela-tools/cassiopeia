@@ -6,8 +6,9 @@ use crate::{
     error::PipelineError,
 };
 use cassiopeia_common::store_kind::StoreKind;
+use cassiopeia_cursor_store::{cursor_name::CursorName, store_error::StoreError};
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, run_code::RunCode};
-use cassiopeia_sensorthings::{cursor_name::CursorName, entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
+use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
 use cassiopeia_sensorthings_cursor::{
     cursor_store::CursorStore,
     cursor_store_error::CursorStoreError,
@@ -501,7 +502,7 @@ fn a_cursor_in_use_fails_the_run_before_any_request() {
 
     let error = result.unwrap_err();
     assert!(
-        matches!(&error, PipelineError::Cursor(CursorStoreError::InUse { cursor }) if cursor.as_str() == "rivm-air"),
+        matches!(&error, PipelineError::Cursor(CursorStoreError::Store(StoreError::InUse { cursor })) if cursor.as_str() == "rivm-air"),
         "{error:?}"
     );
     assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Run(RunCode::CursorUnusable));

@@ -4,18 +4,16 @@ use crate::{
     positions::Positions,
     positions_table::{POSITIONS, read_positions, write_positions},
     reset::{ResetScope, ResetTarget, reset},
-    store_metadata::{record, stored},
+    store_metadata::{SENSORTHINGS, record_root, recorded_root},
 };
-use cassiopeia_sensorthings::{cursor_name::CursorName, service_root::ServiceRoot};
-use redb::{Database, DatabaseError, ReadableDatabase, StorageError};
-use std::{
-    fs,
-    io,
-    path::{Path, PathBuf},
+use cassiopeia_cursor_store::{
+    cursor_name::CursorName,
+    cursors_folder::stores_of,
+    store_error::StoreError,
+    store_file::{OpenedStore, StoreFile},
 };
-
-/// The extension of a store's file.
-pub(crate) const STORE_EXTENSION: &str = "redb";
+use cassiopeia_sensorthings::service_root::ServiceRoot;
+use std::path::Path;
 
 /// The cursor store of one SensorThings input: the read positions of its data streams and Things, in
 /// one redb database, `<folder>/<cursor>.redb`.
@@ -25,14 +23,10 @@ pub(crate) const STORE_EXTENSION: &str = "redb";
 /// returns, which redb's default durability gives.
 #[derive(Debug)]
 pub struct CursorStore {
-    /// The database.
-    database: Database,
-    /// The cursor the store keeps.
-    cursor: CursorName,
+    /// The store's file, held open.
+    file: StoreFile,
     /// The service root the positions were read from.
     service_root: ServiceRoot,
-    /// The store's file.
-    path: PathBuf,
 }
 
 impl CursorStore {
@@ -41,36 +35,34 @@ impl CursorStore {
     ///
     /// # Errors
     ///
-    /// Returns [`CursorStoreError::InUse`] while another handle holds the store,
-    /// [`CursorStoreError::OtherKind`], [`CursorStoreError::UnsupportedFormat`] or
-    /// [`CursorStoreError::OtherServiceRoot`] for a store of another kind of input, another format
-    /// or another server, [`CursorStoreError::NotACursorStore`] for a file that is no cursor store,
-    /// [`CursorStoreError::CreateFolder`] when the folder cannot be created, and
-    /// [`CursorStoreError::Storage`] when the database fails.
+    /// Returns [`CursorStoreError::OtherServiceRoot`] for a store of another server, and
+    /// [`CursorStoreError::Store`] with [`StoreError::InUse`] while another handle holds the store,
+    /// with [`StoreError::OtherKind`] or [`StoreError::UnsupportedFormat`] for a store of another
+    /// kind of input or another format, with [`StoreError::NotACursorStore`] for a file that is no
+    /// cursor store, with [`StoreError::CreateFolder`] when the folder cannot be created, and with
+    /// [`StoreError::Storage`] when the database fails.
     pub fn open(folder: &Path, cursor: CursorName, root: ServiceRoot) -> Result<CursorStore, CursorStoreError> {
-        fs::create_dir_all(folder).map_err(|source| CursorStoreError::CreateFolder {
-            folder: folder.to_owned(),
-            source,
+        let opened = StoreFile::open(folder, cursor, &SENSORTHINGS, |transaction| {
+            record_root(transaction, &root)?;
+            transaction.open_table(POSITIONS)?;
+            Ok(())
         })?;
-        let path = store_path(folder, &cursor);
-        let database = Database::create(&path).map_err(|error| refusal(error, &cursor))?;
-        match recorded_root(&database, &cursor, &path)? {
-            Some(stored) if stored != root => {
-                return Err(CursorStoreError::OtherServiceRoot {
-                    cursor,
-                    stored: Box::new(stored),
-                    requested: Box::new(root),
-                });
+        let file = match opened {
+            OpenedStore::Created(file) => file,
+            OpenedStore::Found(file) => {
+                let stored = recorded_root(&file)?;
+                if stored != root {
+                    return Err(CursorStoreError::OtherServiceRoot {
+                        // The error outlives the store it names.
+                        cursor: file.cursor().clone(),
+                        stored: Box::new(stored),
+                        requested: Box::new(root),
+                    });
+                }
+                file
             }
-            Some(_) => {}
-            None => initialize(&database, &root, &cursor)?,
-        }
-        Ok(CursorStore {
-            database,
-            cursor,
-            service_root: root,
-            path,
-        })
+        };
+        Ok(CursorStore { file, service_root: root })
     }
 
     /// Opens the cursor `cursor` in `folder`, which must already exist, whatever service root it
@@ -78,36 +70,33 @@ impl CursorStore {
     ///
     /// # Errors
     ///
-    /// Returns [`CursorStoreError::NotFound`] when `folder` holds no store for `cursor`, and the
-    /// errors of [`CursorStore::open`] but [`CursorStoreError::OtherServiceRoot`] and
-    /// [`CursorStoreError::CreateFolder`].
+    /// Returns [`CursorStoreError::Store`] with [`StoreError::NotFound`] when `folder` holds no store
+    /// for `cursor`, and the errors of [`CursorStore::open`] but
+    /// [`CursorStoreError::OtherServiceRoot`] and [`StoreError::CreateFolder`].
     pub fn open_existing(folder: &Path, cursor: CursorName) -> Result<CursorStore, CursorStoreError> {
-        let path = store_path(folder, &cursor);
-        let database = match Database::open(&path) {
-            Ok(database) => database,
-            Err(DatabaseError::Storage(StorageError::Io(error))) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(CursorStoreError::NotFound {
-                    cursor,
-                    folder: folder.to_owned(),
-                });
-            }
-            Err(other) => return Err(refusal(other, &cursor)),
-        };
-        let Some(service_root) = recorded_root(&database, &cursor, &path)? else {
-            return Err(CursorStoreError::NotACursorStore { cursor, path });
-        };
-        Ok(CursorStore {
-            database,
-            cursor,
-            service_root,
-            path,
-        })
+        CursorStore::recorded(StoreFile::open_existing(folder, cursor, &SENSORTHINGS)?)
+    }
+
+    /// The SensorThings cursor stores in `folder`, by ascending cursor name, each opened as
+    /// [`CursorStore::open_existing`] opens it when the iterator reaches it, so a caller that drops
+    /// each store before the next holds one at a time.
+    ///
+    /// A store of another kind of input is left out, and so is a file whose name names no cursor. A
+    /// folder that does not exist holds no store, as before the first incremental run.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CursorStoreError::Store`] with [`StoreError::ReadFolder`] when the folder cannot be
+    /// read. Each store is then opened with the errors of [`CursorStore::open_existing`], but
+    /// [`StoreError::OtherKind`].
+    pub fn list(folder: &Path) -> Result<impl Iterator<Item = Result<CursorStore, CursorStoreError>>, CursorStoreError> {
+        Ok(stores_of(folder, &SENSORTHINGS)?.map(|file| CursorStore::recorded(file?)))
     }
 
     /// The cursor the store keeps.
     #[must_use]
     pub const fn cursor(&self) -> &CursorName {
-        &self.cursor
+        self.file.cursor()
     }
 
     /// The service root the store's positions were read from.
@@ -119,7 +108,7 @@ impl CursorStore {
     /// The store's file, `<folder>/<cursor>.redb`.
     #[must_use]
     pub fn path(&self) -> &Path {
-        &self.path
+        self.file.path()
     }
 
     /// The positions the store holds.
@@ -127,11 +116,11 @@ impl CursorStore {
     /// # Errors
     ///
     /// Returns [`CursorStoreError::UnreadablePosition`] when a position cannot be decoded, and
-    /// [`CursorStoreError::Storage`] when the database fails.
+    /// [`CursorStoreError::Store`] with [`StoreError::Storage`] when the database fails.
     pub fn positions(&self) -> Result<Positions, CursorStoreError> {
-        let transaction = self.database.begin_read().map_err(CursorStoreError::storage(&self.cursor))?;
-        let table = transaction.open_table(POSITIONS).map_err(CursorStoreError::storage(&self.cursor))?;
-        read_positions(&table, &self.cursor)
+        let transaction = self.file.read()?;
+        let table = transaction.open_table(POSITIONS).map_err(StoreError::storage(self.cursor()))?;
+        read_positions(&table, self.cursor())
     }
 
     /// Moves the positions the store holds past `update`, in one write transaction.
@@ -152,74 +141,24 @@ impl CursorStore {
     /// store holds no position for, and the errors of [`CursorStore::commit`]. The store is then left as it
     /// was.
     pub fn reset(&self, scope: &ResetScope, target: ResetTarget) -> Result<(), CursorStoreError> {
-        self.rewrite(|positions| reset(positions, scope, target, &self.cursor))
+        self.rewrite(|positions| reset(positions, scope, target, self.cursor()))
     }
 
-    /// Replaces the positions the store holds with what `change` makes of them, in one write
-    /// transaction, which is dropped, and so changes nothing, when `change` fails.
+    /// The SensorThings store `file`, of the service root it records.
+    fn recorded(file: StoreFile) -> Result<CursorStore, CursorStoreError> {
+        let service_root = recorded_root(&file)?;
+        Ok(CursorStore { file, service_root })
+    }
+
+    /// Replaces the positions the store holds with what `change` makes of them, in the one write
+    /// transaction the store is changed in, which changes nothing when `change` fails.
     fn rewrite(&self, change: impl FnOnce(Positions) -> Result<Positions, CursorStoreError>) -> Result<(), CursorStoreError> {
-        let transaction = self.database.begin_write().map_err(CursorStoreError::storage(&self.cursor))?;
-        {
-            let mut table = transaction.open_table(POSITIONS).map_err(CursorStoreError::storage(&self.cursor))?;
-            let changed = change(read_positions(&table, &self.cursor)?)?;
-            write_positions(&mut table, changed, &self.cursor)?;
-        }
-        transaction.commit().map_err(CursorStoreError::storage(&self.cursor))
+        self.file.rewrite(|transaction| {
+            let mut table = transaction.open_table(POSITIONS).map_err(StoreError::storage(self.cursor()))?;
+            let changed = change(read_positions(&table, self.cursor())?)?;
+            write_positions(&mut table, changed, self.cursor())
+        })
     }
-}
-
-/// The file of the cursor `cursor` in `folder`.
-fn store_path(folder: &Path, cursor: &CursorName) -> PathBuf {
-    folder.join(cursor.as_str()).with_extension(STORE_EXTENSION)
-}
-
-/// What an open of the store of `cursor` that `error` stopped is refused as: in use while another
-/// handle holds the file.
-fn refusal(error: DatabaseError, cursor: &CursorName) -> CursorStoreError {
-    // A handle of another redb version holds the file under a locking protocol of its own. The
-    // error enum is non-exhaustive, so every other failure, a later one included, is a database
-    // failure.
-    if matches!(error, DatabaseError::DatabaseAlreadyOpen | DatabaseError::LockProtocolMismatch) {
-        return CursorStoreError::InUse {
-            // Each error owns the name of the cursor it names, and outlives the store.
-            cursor: cursor.clone(),
-        };
-    }
-    CursorStoreError::storage(cursor)(error)
-}
-
-/// The service root `database`, the store of `cursor` at `path`, records, or `None` for a store that
-/// holds no table at all, as one created a moment ago.
-///
-/// # Errors
-///
-/// Returns the refusals a store's recorded kind, format and service root are checked with,
-/// [`CursorStoreError::NotACursorStore`] for a database that holds tables but no metadata, and
-/// [`CursorStoreError::Storage`] when the database fails.
-fn recorded_root(database: &Database, cursor: &CursorName, path: &Path) -> Result<Option<ServiceRoot>, CursorStoreError> {
-    let transaction = database.begin_read().map_err(CursorStoreError::storage(cursor))?;
-    if let Some(metadata) = stored(&transaction).map_err(CursorStoreError::storage(cursor))? {
-        return metadata.service_root(cursor, path).map(Some);
-    }
-    let holds_tables = transaction.list_tables().map_err(CursorStoreError::storage(cursor))?.next().is_some()
-        || transaction.list_multimap_tables().map_err(CursorStoreError::storage(cursor))?.next().is_some();
-    if holds_tables {
-        return Err(CursorStoreError::NotACursorStore {
-            // Each error owns the name of the cursor it names, and outlives the store.
-            cursor: cursor.clone(),
-            path: path.to_owned(),
-        });
-    }
-    Ok(None)
-}
-
-/// Records in `database`, the new store of `cursor`, its kind, its format and `root`, and creates
-/// its positions table, in one write transaction.
-fn initialize(database: &Database, root: &ServiceRoot, cursor: &CursorName) -> Result<(), CursorStoreError> {
-    let transaction = database.begin_write().map_err(CursorStoreError::storage(cursor))?;
-    record(&transaction, root).map_err(CursorStoreError::storage(cursor))?;
-    transaction.open_table(POSITIONS).map_err(CursorStoreError::storage(cursor))?;
-    transaction.commit().map_err(CursorStoreError::storage(cursor))
 }
 
 #[cfg(test)]
@@ -231,19 +170,25 @@ mod tests {
         positions::Positions,
         reset::{IdText, ResetScope, ResetTarget},
         seen_entities::SeenEntities,
-        store_metadata::{METADATA, MetadataKey},
-        test_metadata::rewrite_metadata,
+        test_stores::create_store,
     };
-    use cassiopeia_sensorthings::{cursor_name::CursorName, entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
+    use cassiopeia_cursor_store::{
+        cursor_kind::{CursorKind, StoreFormat},
+        cursor_name::CursorName,
+    };
+    use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-    use std::{collections::BTreeMap, time::Duration};
+    use std::{collections::BTreeMap, path::Path, time::Duration};
     use tempfile::TempDir;
 
     const ROOT_A: &str = "https://api-samenmeten.rivm.nl/v1.0";
     const ROOT_B: &str = "https://iot.example.org/v1.1";
     const LOOKBACK: Duration = Duration::from_secs(3600);
+
+    /// The kind of another input's store.
+    const OTHER_KIND: CursorKind = CursorKind::new("other", StoreFormat::new(1), "an input of the other kind");
 
     fn cursor(name: &str) -> CursorName {
         CursorName::try_from(name.to_owned()).unwrap()
@@ -294,13 +239,10 @@ mod tests {
 
         let database = Database::open(nested.join("rivm-air.redb")).unwrap();
         let transaction = database.begin_read().unwrap();
-        let metadata = transaction.open_table(METADATA).unwrap();
-        let recorded = |key: MetadataKey| metadata.get(<&str>::from(key)).unwrap().unwrap().value().to_owned();
+        let metadata = transaction.open_table(TableDefinition::<&str, &str>::new("metadata")).unwrap();
+        let recorded = |key: &str| metadata.get(key).unwrap().unwrap().value().to_owned();
 
-        assert_eq!(
-            [recorded(MetadataKey::Kind), recorded(MetadataKey::Format), recorded(MetadataKey::ServiceRoot)],
-            ["sensorthings", "1", ROOT_A]
-        );
+        assert_eq!([recorded("kind"), recorded("format"), recorded("service-root")], ["sensorthings", "1", ROOT_A]);
     }
 
     #[test]
@@ -508,8 +450,7 @@ mod tests {
     #[test]
     fn a_store_of_another_kind_is_refused() {
         let folder = tempfile::tempdir().unwrap();
-        drop(open(&folder).unwrap());
-        rewrite_metadata(&folder.path().join("rivm-air.redb"), MetadataKey::Kind, "other");
+        create_store(folder.path(), "rivm-air", &OTHER_KIND);
 
         assert_eq!(
             refusal(open(&folder)),
@@ -520,8 +461,11 @@ mod tests {
     #[test]
     fn an_unknown_store_format_is_refused() {
         let folder = tempfile::tempdir().unwrap();
-        drop(open(&folder).unwrap());
-        rewrite_metadata(&folder.path().join("rivm-air.redb"), MetadataKey::Format, "2");
+        create_store(
+            folder.path(),
+            "rivm-air",
+            &CursorKind::new("sensorthings", StoreFormat::new(2), "a SensorThings input"),
+        );
 
         assert_eq!(
             refusal(open(&folder)),
@@ -568,5 +512,33 @@ mod tests {
         assert_eq!(store.service_root(), &root(ROOT_A));
         assert_eq!(store.cursor(), &cursor("rivm-air"));
         assert_eq!(store.path(), folder.path().join("rivm-air.redb"));
+    }
+
+    /// The names of the stores `folder` lists, or the message the first refused store failed with.
+    fn listed(folder: &Path) -> Result<Vec<String>, String> {
+        CursorStore::list(folder)
+            .map_err(|refusal| refusal.to_string())?
+            .map(|store| store.map(|store| store.cursor().to_string()).map_err(|refusal| refusal.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn stores_are_listed_by_name_and_one_of_another_kind_is_left_out() {
+        let folder = TempDir::new().unwrap();
+        for name in ["b", "a"] {
+            drop(CursorStore::open(folder.path(), cursor(name), root(ROOT_A)).unwrap());
+        }
+        create_store(folder.path(), "other-kind", &OTHER_KIND);
+
+        assert_eq!(listed(folder.path()), Ok(vec!["a".to_owned(), "b".to_owned()]));
+    }
+
+    #[test]
+    fn a_store_in_use_is_refused_as_opening_it_is() {
+        let folder = TempDir::new().unwrap();
+        let held = CursorStore::open(folder.path(), cursor("a"), root(ROOT_A)).unwrap();
+
+        assert_eq!(listed(folder.path()), Err("cursor 'a' is in use by a running job".to_owned()));
+        drop(held);
     }
 }

@@ -5,8 +5,9 @@ use crate::end_to_end::{
     sensorthings::{SERIES_OUTPUT, entity, fixture, instant_times},
 };
 use cassiopeia_common::store_kind::StoreKind;
+use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_diagnostic::code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode};
-use cassiopeia_sensorthings::{cursor_name::CursorName, entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
+use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
 use cassiopeia_sensorthings_cursor::{
     cursor_store::CursorStore,
     position::Position,

@@ -27,10 +27,10 @@ pub fn failure_code(error: &Error) -> DiagnosticCode {
 mod tests {
     use crate::{error::Error, failure_code::failure_code};
     use cassiopeia_cli::error::CliError;
+    use cassiopeia_cursor_store::{cursor_name::CursorName, store_error::StoreError};
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, run_code::RunCode, schema_code::SchemaCode};
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_pipeline::{error::PipelineError, pipeline_stage::PipelineStage};
-    use cassiopeia_sensorthings::cursor_name::CursorName;
     use cassiopeia_sensorthings_cursor::cursor_store_error::CursorStoreError;
     use cassiopeia_validator::schema_location::SchemaLocation;
     use pretty_assertions::assert_eq;
@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn a_cursor_command_that_cannot_use_its_cursor_reports_as_a_run_s_unusable_cursor() {
         let cursor = CursorName::try_from("rivm-air".to_owned()).unwrap();
-        let error = Error::Cli(CliError::Cursor(CursorStoreError::InUse { cursor }));
+        let error = Error::Cli(CliError::Cursor(CursorStoreError::Store(StoreError::InUse { cursor })));
 
         assert_eq!(failure_code(&error), DiagnosticCode::Run(RunCode::CursorUnusable));
     }

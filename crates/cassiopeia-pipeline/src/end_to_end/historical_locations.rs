@@ -4,8 +4,9 @@ use crate::end_to_end::{
     sensorthings::{SERIES_OUTPUT, entity, fixture, instant_times},
 };
 use cassiopeia_common::store_kind::StoreKind;
+use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, ingest_code::IngestCode};
-use cassiopeia_sensorthings::{cursor_name::CursorName, entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot};
+use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot};
 use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, position::Position};
 use chrono::{DateTime, Utc};
 use mockito::{Matcher, Mock, Request, ServerGuard};
