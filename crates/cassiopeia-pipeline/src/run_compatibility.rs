@@ -72,7 +72,7 @@ fn state_read(source: &LaneSource) -> Option<(Url, StateRead)> {
         },
         // Every read of a broker reads every entity it selects. The error names the root, while the
         // lane keeps its own.
-        LaneSource::NgsiV2(broker) => Some((broker.root().url().clone(), StateRead::Current)),
+        LaneSource::NgsiV2 { broker, .. } => Some((broker.root().url().clone(), StateRead::Current)),
         LaneSource::Files(_) => None,
     }
 }
@@ -84,7 +84,7 @@ fn per_observation_read(source: &LaneSource) -> Option<&SensorThingsService> {
             SnapshotRecords::PerObservation => Some(service),
             SnapshotRecords::PerThing => None,
         },
-        LaneSource::NgsiV2(_) | LaneSource::Files(_) => None,
+        LaneSource::NgsiV2 { .. } | LaneSource::Files(_) => None,
     }
 }
 

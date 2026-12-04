@@ -64,7 +64,7 @@ pub(crate) fn lane_collector(
             shutdown,
         )),
         // The lane configuration is borrowed and reused every cycle, so each collector owns a copy.
-        LaneSource::NgsiV2(broker) => Box::new(NgsiV2Collector::new(broker.clone(), cycle_start, downloader, shutdown)),
+        LaneSource::NgsiV2 { broker, selection } => Box::new(NgsiV2Collector::new(broker.clone(), selection.clone(), cycle_start, downloader, shutdown)),
     }
 }
 

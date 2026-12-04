@@ -21,20 +21,21 @@ use cassiopeia_ngsi_v2::{
         page_position::PagePosition,
     },
     request::{entities_request::entities_request, error_answer::ErrorAnswer},
+    selection::read_selection::Selection,
     snapshot::{entity_line::EntityLine, writer::SnapshotWriter},
 };
 use http::StatusCode;
 use std::{io::Write, path::Path};
 use url::Url;
 
-/// Reads every entity of `broker`'s tenant and service paths into `snapshot`, after its header, page
-/// by page, and returns what the read found that the cycle carries on past.
+/// Reads every entity `selection` asks for of `broker`'s tenant into `snapshot`, after its header,
+/// page by page, and returns what the read found that the cycle carries on past.
 ///
 /// The read seeks by creation time rather than skipping by offset, as
 /// [`page_end`] decides after each page, and writes each entity of a page except one it remembers
 /// having written. One page is held in memory at a time. Before each request it fails once the run is
-/// being stopped, then waits its turn. The requests carry the input's headers, and the tenancy
-/// headers of the read's settings beside them.
+/// being stopped, then waits its turn. The requests carry the input's headers, and beside them the
+/// tenancy headers: the tenant of the broker's settings, and the service paths of `selection`.
 ///
 /// # Errors
 ///
@@ -46,23 +47,25 @@ use url::Url;
 /// written.
 pub(crate) fn read_current<W: Write>(
     broker: &NgsiV2Broker,
+    selection: &Selection,
     mut downloader: Downloader,
     stop: &StopCheck,
     mut snapshot: SnapshotWriter<W>,
     path: &Path,
 ) -> Result<NgsiV2Findings, CollectorError> {
     let settings = broker.settings();
-    let headers = tenancy_headers(settings)?;
+    let headers = tenancy_headers(settings.tenant(), selection.service_paths())?;
     // A current read waits nothing between its requests.
     let mut pacing = RequestPacing::new(None);
     let mut undated = UndatedCount::default();
-    let mut unreported_paths = UnreportedPathCount::of_read(settings);
+    let mut unreported_paths = UnreportedPathCount::of_read(selection);
     let mut remembered = RememberedEntities::default();
     let mut position = PagePosition::default();
     loop {
         stop.ensure_running()?;
         stop.wait_turn(&mut pacing)?;
-        let page = read_page(&mut downloader, entities_request(broker.root(), &position, settings.page_size()), &headers)?;
+        let request = entities_request(broker.root(), selection, &position, settings.page_size());
+        let page = read_page(&mut downloader, request, &headers)?;
         let end = page_end(&position, settings.page_size(), page.entities());
         for entity in page.into_entities() {
             if remembered.holds(entity.key()) {

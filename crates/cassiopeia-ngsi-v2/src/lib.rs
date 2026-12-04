@@ -4,7 +4,8 @@
 //! profiler recognizes it, and the ingestor turns it into records. Each of them speaks of the same
 //! things, so they live here, free of transport and of I/O beyond the reader and writer handed to the
 //! snapshot file: the API root a broker is addressed under and the settings it is read with, the
-//! tenant and the service paths a read names and the headers that name them, what identifies an
+//! tenant and the service paths a read names and the headers that name them, the entity types, the id
+//! pattern and the query expression it selects and the selection they form, what identifies an
 //! entity and the builtin attributes a broker serves it with, the name of an attribute and the types
 //! it holds a location under, the requests a read sends and how they are encoded, the pages a broker
 //! answers with and the rule for what follows each, and the snapshot file that is the boundary
@@ -14,9 +15,11 @@ pub mod api_root;
 pub mod attribute_name;
 pub mod broker;
 pub mod entity;
+mod first_repeat;
 pub mod location_type;
 pub mod paging;
 pub mod request;
+pub mod selection;
 pub mod served_member;
 pub mod settings;
 pub mod snapshot;

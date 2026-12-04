@@ -1,6 +1,6 @@
 [package]
 name = "cassiopeia-ngsi-v2"
-description = "The NGSI-v2 vocabulary Cassiopeia shares across its stages: API roots and read settings, tenants and service paths, entities and their builtin attributes, requests and pages, and the snapshot file that is the boundary between reading a broker and ingesting what it served"
+description = "The NGSI-v2 vocabulary Cassiopeia shares across its stages: API roots and read settings, tenants and service paths, the selection a read asks for, entities and their builtin attributes, requests and pages, and the snapshot file that is the boundary between reading a broker and ingesting what it served"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

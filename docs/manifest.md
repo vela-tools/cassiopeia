@@ -81,7 +81,7 @@ inputs: [
 
 ### One mapping or many
 
-Each input must have exactly one of `mapping` or `mappings`. Use `mapping` for the common case of one source producing one entity type. Use `mappings` when the source divides into named collections that need different mappings, such as the folders of a KML document, the layers of a Shapefile, the tables of a GeoPackage, the nested arrays of a JSON document, or the entity types of an NGSI-v2 snapshot. Only the collection-capable formats, `kml`, `kmz`, `shapefile`, `geopackage`, `json`, and `ngsi-v2`, accept `mappings`. A JSON input with `mappings` reads its nested arrays of objects as collections instead of applying the top-level record rules; see [nested collections](source-formats.md#nested-collections). A GeoPackage input with `mappings` reads only the tables it names; see [multiple tables](source-formats.md#multiple-tables). An NGSI-v2 input with `mappings` names each entity type, verbatim, as a collection; see [NGSI-v2 records](source-formats.md#ngsi-v2-records).
+Each input must have exactly one of `mapping` or `mappings`. Use `mapping` for the common case of one source producing one entity type. Use `mappings` when the source divides into named collections that need different mappings, such as the folders of a KML document, the layers of a Shapefile, the tables of a GeoPackage, the nested arrays of a JSON document, or the entity types of an NGSI-v2 snapshot. Only the collection-capable formats, `kml`, `kmz`, `shapefile`, `geopackage`, `json`, and `ngsi-v2`, accept `mappings`. A JSON input with `mappings` reads its nested arrays of objects as collections instead of applying the top-level record rules; see [nested collections](source-formats.md#nested-collections). A GeoPackage input with `mappings` reads only the tables it names; see [multiple tables](source-formats.md#multiple-tables). An NGSI-v2 input with `mappings` names each entity type, verbatim, as a collection; see [NGSI-v2 records](source-formats.md#ngsi-v2-records). A read of a broker with `mappings` asks only for those types, unless its `types` setting names others; see [Reading a broker](source-formats.md#reading-a-broker).
 
 A `mappings` list contains objects that bind collection names to mappings. Cassiopeia matches each collection name verbatim and leaves any collection that is not listed unmapped:
 
@@ -102,7 +102,7 @@ A `mappings` list contains objects that bind collection names to mappings. Cassi
 },
 ~~~
 
-For the formats that read every collection, Cassiopeia warns about a collection the list does not name under `expander-collection-unmatched`, for the folders of a KML or KMZ document, the layers of a Shapefile, and the entity types of an NGSI-v2 snapshot: one warning per such collection names it, however many records it holds, and the run summary's `Reasons` block counts every record left unmapped. A JSON input reads only the nested arrays the list names, and a GeoPackage input only the tables it names, so an unlisted collection of either is never read and gives no warning. See [Mapping problems](running.md#mapping-problems).
+For the formats that read every collection, Cassiopeia warns about a collection the list does not name under `expander-collection-unmatched`, for the folders of a KML or KMZ document, the layers of a Shapefile, and the entity types of an NGSI-v2 snapshot or of a broker read with `types` or with a collection that is no type it can select: one warning per such collection names it, however many records it holds, and the run summary's `Reasons` block counts every record left unmapped. A JSON input reads only the nested arrays the list names, and a GeoPackage input only the tables it names, so an unlisted collection of either is never read and gives no warning. See [Mapping problems](running.md#mapping-problems).
 
 ### Formats
 
@@ -344,7 +344,7 @@ A range or incremental read without `output.temporal.representation: "series"` i
 
 ### NGSI-v2 settings
 
-A remote input with `format: "ngsi-v2"` reads an NGSI-v2 context broker. Its `source` is the broker's API root, such as `https://orion.example.org/v2`, and its optional `ngsiV2` block names the tenant and the service paths it reads, and the size of a page:
+A remote input with `format: "ngsi-v2"` reads an NGSI-v2 context broker. Its `source` is the broker's API root, such as `https://orion.example.org/v2`, and its optional `ngsiV2` block names the tenant and the service paths it reads, the entities it selects in them, and the size of a page:
 
 ~~~json5
 inputs: [
@@ -359,6 +359,7 @@ inputs: [
         ngsiV2: {
             tenant: "smartcity",
             servicePaths: ["/Madrid/#"],
+            idPattern: "^Madrid-.*",
             pageSize: 500,
         },
     },
@@ -369,9 +370,12 @@ inputs: [
 | --- | --- | --- |
 | `tenant` | The tenant to read, sent as `Fiware-Service`: 1 to 50 lowercase letters, digits and underscores. The broker reads a tenant in lower case. | None: the broker's default tenant. |
 | `servicePaths` | One to ten service paths without repeats, sent as `Fiware-ServicePath` joined by commas. Each is `/`, or one to ten levels of 1 to 50 letters, digits and underscores, and may end in `/#` to include every path below it. A final `#` counts as one of the ten levels. | None: every path. |
+| `types` | The entity types to read: a non-empty list without repeats. Each is 1 to 256 characters the broker admits in an identifier, and holds no comma. | With `mappings`, the collections they name. With `mapping`, every type. |
+| `idPattern` | A regular expression an entity's id must match. A non-blank text without control characters, passed to the broker as written. | None. |
+| `q` | A Simple Query Language expression an entity must satisfy. A non-blank text without control characters that does not end in `;`, passed to the broker as written. | None. |
 | `pageSize` | The `limit` of every request, 1 to 1000. | 1000, the broker's maximum |
 
-Every member is optional, and an unknown member refuses the manifest. The tenant and the service paths are settings rather than `headers`, because the snapshot's header names them and every record carries the tenant. The input's tenant is not the output's: `output.tenant` names the tenant written to. An input without the block reads with the defaults. A local `source` is a snapshot, which is read as it was collected, so it takes no `ngsiV2` block. [Reading a broker](source-formats.md#reading-a-broker) gives the requests, the paging and the failures, and [What a read sees](source-formats.md#what-a-read-sees) what a read of a changing broker guarantees.
+Every member is optional, and an unknown member refuses the manifest. The tenant and the service paths are settings rather than `headers`, because the snapshot's header names them and every record carries the tenant. The input's tenant is not the output's: `output.tenant` names the tenant written to. `types` beside `mappings` is allowed and wins: it is what the read asks for, and the entries route what comes back. Without `types`, a collection that holds a comma, is longer than 256 characters, or holds a character the broker refuses in an identifier turns the type filter off, and every type is read. An input without the block reads with the defaults. A local `source` is a snapshot, which is read as it was collected, so it takes no `ngsiV2` block. [Reading a broker](source-formats.md#reading-a-broker) gives the requests, the paging and the failures, and [What a read sees](source-formats.md#what-a-read-sees) what a read of a changing broker guarantees.
 
 Each of these refuses the manifest before anything is fetched, and the error names the input and the field:
 
@@ -382,6 +386,10 @@ Each of these refuses the manifest before anything is fetched, and the error nam
 - `headers` that name `Fiware-Service` or `Fiware-ServicePath`, in any case. The error names the header and the setting to use;
 - a `tenant` that is empty, longer than 50 characters, or holds an upper-case letter or another character. The error names the value, and for an upper-case letter that the broker reads a tenant in lower case;
 - `servicePaths` that is empty, holds more than ten paths, repeats one, or holds a path that is not absolute, has more than ten levels with a final `#` counted, an empty level or one longer than 50 characters, another character, or `#` anywhere but as the whole last level. The error names the path;
+- `types` that is empty or names a type twice. The error names the member;
+- a type that is empty, longer than 256 characters, or holds a comma, a control character, whitespace, a character outside ASCII, or one of `& ? / # < > " ' = ; ( )`. The error names the type;
+- an `idPattern` or a `q` that is blank or holds a control character, a line break included. The error names the member;
+- a `q` whose last character is `;`: the broker drops one `;` at the end of an expression and refuses two in a row, so the expression would be refused once the read joins its own statement to it. The error names the member;
 - a `pageSize` of 0 or above 1000. The error names the value and the range;
 - service paths so long that the header line of the snapshot, which names them, would not end within the first 4 KiB of the file, as with nine paths of ten levels of 50 characters. The error names the URL and the length.
 
@@ -559,7 +567,7 @@ retry: {
 
 ## What makes a manifest invalid
 
-Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), an `ngsiV2` block sits on an input whose `format` is not `ngsi-v2` or beside a local `source`, an NGSI-v2 `source` is no API root or reads an environment variable, its `headers` name `Fiware-Service` or `Fiware-ServicePath`, its `tenant`, `servicePaths` or `pageSize` breaks a rule of [NGSI-v2 settings](#ngsi-v2-settings), its service paths are too long for the header of its snapshot, two inputs read through the same cursor, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, each input with its `sensorthings` and `ngsiV2` blocks, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
+Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), an `ngsiV2` block sits on an input whose `format` is not `ngsi-v2` or beside a local `source`, an NGSI-v2 `source` is no API root or reads an environment variable, its `headers` name `Fiware-Service` or `Fiware-ServicePath`, its `tenant`, `servicePaths` or `pageSize` breaks a rule of [NGSI-v2 settings](#ngsi-v2-settings), its `types` is empty, names a type twice, or names one that is empty, longer than 256 characters, or holds a comma or a character the broker refuses in an identifier, its `idPattern` or `q` is blank or holds a control character, its `q` ends in `;`, its service paths are too long for the header of its snapshot, two inputs read through the same cursor, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, each input with its `sensorthings` and `ngsiV2` blocks, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
 
 ## Next steps
 

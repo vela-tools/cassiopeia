@@ -7,7 +7,7 @@ use cassiopeia_manifest::{
     mapping_binding::MappingBinding,
 };
 use cassiopeia_mapping::template::input_reading::InputReading;
-use cassiopeia_ngsi_v2::broker::NgsiV2Broker;
+use cassiopeia_ngsi_v2::{broker::NgsiV2Broker, selection::read_selection::Selection, settings::ngsi_v2_settings::NgsiV2Settings};
 use cassiopeia_sensorthings::service::SensorThingsService;
 use serde_json::{Map, Value};
 
@@ -52,7 +52,13 @@ pub(crate) enum LaneSource {
     /// A SensorThings API server, read into a snapshot file every cycle.
     SensorThings(SensorThingsService),
     /// An NGSI-v2 broker, read into a snapshot file every cycle.
-    NgsiV2(NgsiV2Broker),
+    NgsiV2 {
+        /// The broker and how it is read.
+        broker: NgsiV2Broker,
+        /// What the read asks the broker for, resolved from the input's settings and the collections
+        /// its mappings route.
+        selection: Selection,
+    },
 }
 
 /// Builds a lane configuration from one manifest input.
@@ -69,8 +75,11 @@ pub(crate) fn build_input_config(input: &ManifestInput, effective_global: &Map<S
     let source = match input.remote() {
         // The lane owns its service, while the manifest keeps its own.
         Some(RemoteRead::SensorThings(service)) => LaneSource::SensorThings(service.clone()),
-        // The lane owns its broker, while the manifest keeps its own.
-        Some(RemoteRead::NgsiV2(broker)) => LaneSource::NgsiV2(broker.clone()),
+        Some(RemoteRead::NgsiV2(broker)) => LaneSource::NgsiV2 {
+            selection: selection_of(broker.settings(), input.mapping_binding()),
+            // The lane owns its broker, while the manifest keeps its own.
+            broker: broker.clone(),
+        },
         None => LaneSource::Files(CollectorSource::Single {
             // The lane owns its source, while the manifest keeps its own.
             input: input.source().clone(),
@@ -95,6 +104,16 @@ pub(crate) fn build_input_config(input: &ManifestInput, effective_global: &Map<S
     })
 }
 
+/// What a read with `settings` asks for, for an input whose records are routed by `binding`: the
+/// types its collections name when it routes collections, and none when one mapping takes every
+/// record.
+fn selection_of(settings: &NgsiV2Settings, binding: &MappingBinding) -> Selection {
+    match binding {
+        MappingBinding::Single { .. } => Selection::of_input(settings, []),
+        MappingBinding::Collections { mappings } => Selection::of_input(settings, mappings.iter().map(|entry| entry.collection().as_str())),
+    }
+}
+
 /// Overlays an input's own variables onto the effective global map, the per-input value winning on a
 /// shared name. The result is cloned since each lane owns its own map, which its records share.
 fn merge_vars(effective_global: &Map<String, Value>, per_input: Option<&Map<String, Value>>) -> Map<String, Value> {
@@ -117,6 +136,7 @@ mod tests {
     };
     use cassiopeia_csv_dialect::{dialect_byte::DialectByte, statement::DialectStatement};
     use cassiopeia_manifest::{input::ManifestInput, mapping_binding::MappingBinding};
+    use cassiopeia_ngsi_v2::selection::{entity_type_name::EntityTypeName, read_selection::Selection};
     use cassiopeia_time_zone::iana_time_zone::IanaTimeZone;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, json};
@@ -242,8 +262,47 @@ mod tests {
 
         let config = build_input_config(&input, &Map::new()).unwrap();
 
-        assert_eq!(config.source, LaneSource::NgsiV2(input.ngsi_v2().cloned().unwrap()));
+        let broker = input.ngsi_v2().cloned().unwrap();
+        let selection = Selection::of_input(broker.settings(), []);
+        assert_eq!(config.source, LaneSource::NgsiV2 { broker, selection });
         assert_eq!(config.format_override, Some(DataFormat::NgsiV2));
+    }
+
+    /// The types the lane of `input` selects, if it reads a broker and selects any.
+    fn selected_types(input: &str) -> Option<Vec<String>> {
+        let input: ManifestInput = serde_json::from_str(input).unwrap();
+        match build_input_config(&input, &Map::new()).unwrap().source {
+            LaneSource::NgsiV2 { selection, .. } => selection
+                .types()
+                .map(|types| types.as_slice().iter().map(EntityTypeName::as_str).map(str::to_owned).collect()),
+            source @ (LaneSource::Files(_) | LaneSource::SensorThings(_)) => panic!("expected a broker, not {source:?}"),
+        }
+    }
+
+    #[test]
+    fn a_broker_input_with_mappings_selects_the_types_of_its_collections() {
+        let types = selected_types(
+            r#"{"source": "https://h.example/v2", "format": "ngsi-v2", "mappings": [{"collection": "Device", "mapping": "d.json5"}, {"collection": "AirQualityObserved", "mapping": "a.json5"}]}"#,
+        );
+
+        assert_eq!(types, Some(vec!["Device".to_owned(), "AirQualityObserved".to_owned()]));
+    }
+
+    #[test]
+    fn a_broker_input_with_one_mapping_selects_no_types() {
+        assert_eq!(
+            selected_types(r#"{"source": "https://h.example/v2", "format": "ngsi-v2", "mapping": "m.json5"}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn a_broker_input_with_stated_types_selects_them_over_its_collections() {
+        let types = selected_types(
+            r#"{"source": "https://h.example/v2", "format": "ngsi-v2", "ngsiV2": {"types": ["Alert"]}, "mappings": [{"collection": "Device", "mapping": "d.json5"}]}"#,
+        );
+
+        assert_eq!(types, Some(vec!["Alert".to_owned()]));
     }
 
     #[test]

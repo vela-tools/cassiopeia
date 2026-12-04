@@ -1,10 +1,10 @@
 use crate::error::CollectorError;
 use cassiopeia_common::request_header::{RequestHeader, RequestHeaders};
-use cassiopeia_ngsi_v2::{settings::ngsi_v2_settings::NgsiV2Settings, tenancy::tenancy_header::TenancyHeader};
+use cassiopeia_ngsi_v2::tenancy::{service_paths::ServicePaths, tenancy_header::TenancyHeader, tenant::Tenant};
 
-/// The headers every request of a read with `settings` carries beside the input's own:
-/// `Fiware-Service` when the settings name a tenant, and `Fiware-ServicePath` with the paths joined
-/// by commas when they name service paths.
+/// The headers every request of a read of `tenant` and `service_paths` carries beside the input's
+/// own: `Fiware-Service` when the read names a tenant, and `Fiware-ServicePath` with the paths joined
+/// by commas when it names service paths.
 ///
 /// They belong to the read rather than to the input's fixed set, so they are given with each request.
 ///
@@ -12,9 +12,9 @@ use cassiopeia_ngsi_v2::{settings::ngsi_v2_settings::NgsiV2Settings, tenancy::te
 ///
 /// Returns [`CollectorError::TenancyHeader`] for a header whose value is no header value. A tenant and
 /// a service path hold only ASCII letters, digits and punctuation, so neither is one.
-pub(crate) fn tenancy_headers(settings: &NgsiV2Settings) -> Result<RequestHeaders, CollectorError> {
-    let tenant = settings.tenant().map(|tenant| (TenancyHeader::FiwareService, tenant.as_str().to_owned()));
-    let paths = settings.service_paths().map(|paths| (TenancyHeader::FiwareServicePath, paths.header_value()));
+pub(crate) fn tenancy_headers(tenant: Option<&Tenant>, service_paths: Option<&ServicePaths>) -> Result<RequestHeaders, CollectorError> {
+    let tenant = tenant.map(|tenant| (TenancyHeader::FiwareService, tenant.as_str().to_owned()));
+    let paths = service_paths.map(|paths| (TenancyHeader::FiwareServicePath, paths.header_value()));
     tenant
         .into_iter()
         .chain(paths)
@@ -31,7 +31,7 @@ mod tests {
 
     fn sent(json: &str) -> Vec<(String, String)> {
         let settings: NgsiV2Settings = serde_json::from_str(json).unwrap();
-        tenancy_headers(&settings)
+        tenancy_headers(settings.tenant(), settings.service_paths())
             .unwrap()
             .iter()
             .map(|header| (header.name().to_string(), header.value().to_str().unwrap().to_owned()))

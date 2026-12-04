@@ -18,8 +18,9 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use std::{fs, path::PathBuf};
 
-/// The path and query of the first request of a read with the default page size.
-const FIRST_PAGE: &str = "/v2/entities?attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=1000&options=skipForwarding";
+/// The path and query of the first request of a read with the default page size, of the types the
+/// input's mappings route, in the order they name them.
+const FIRST_PAGE: &str = "/v2/entities?type=AirQualityObserved,Device,Alert&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=1000&options=skipForwarding";
 
 /// The entities E1 to E5 of `madrid-air-current.jsonl`, as a broker serves them.
 fn madrid_air_entities() -> Vec<Value> {
@@ -36,8 +37,8 @@ fn madrid_air_page() -> String {
     Value::Array(madrid_air_entities()).to_string()
 }
 
-/// The manifest input that reads every entity of the tenant `smartcity` of the broker `server`
-/// serves, routing each entity type to its mapping fixture.
+/// The manifest input that reads the entity types the mapping fixtures route, of the tenant
+/// `smartcity` of the broker `server` serves, routing each type to its mapping fixture.
 fn broker_input(server: &ServerGuard) -> String {
     format!(
         r#"{{ source: "{}/v2", format: "ngsi-v2", ngsiV2: {{ tenant: "smartcity" }}, mappings: {} }}"#,
