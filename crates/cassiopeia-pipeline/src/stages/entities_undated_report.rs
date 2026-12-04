@@ -8,17 +8,18 @@ use cassiopeia_diagnostic::{
 };
 use cassiopeia_reporter::reporter::DiagnosticSink;
 
-/// The one-line summary: the broker, how many entities it served without a creation time a read can
-/// seek from, and the first of them that has a key.
+/// The one-line summary: the broker, how many entities it served without a time a read can seek
+/// from under its key, `dateCreated` or `dateModified`, and the first of them that has a key.
 fn headline(undated: &EntitiesUndated) -> String {
     let root = undated.root();
+    let key = undated.key().builtin();
     let count = undated.count().get();
     let what = match count {
         1 => format!(
-            "`{root}` served 1 entity without the builtin `dateCreated`, or with a user's attribute of that name in its place, so the read wrote it without seeking from it"
+            "`{root}` served 1 entity without the builtin `{key}`, or with a user's attribute of that name in its place, so the read wrote it without seeking from it"
         ),
         count => format!(
-            "`{root}` served {count} entities without the builtin `dateCreated`, or with a user's attribute of that name in its place, so the read wrote them without seeking from them"
+            "`{root}` served {count} entities without the builtin `{key}`, or with a user's attribute of that name in its place, so the read wrote them without seeking from them"
         ),
     };
     match (undated.first(), count) {
@@ -28,8 +29,8 @@ fn headline(undated: &EntitiesUndated) -> String {
     }
 }
 
-/// Names the broker that served a read entities without a creation time it can seek from, when one
-/// did, in one warning, and returns how many warnings that was.
+/// Names the broker that served a read entities without a time it can seek from, when one did, in
+/// one warning, and returns how many warnings that was.
 ///
 /// The warning names its broker as the source, so the brokers of a run with several are told apart.
 pub(crate) fn report_entities_undated(sink: &dyn DiagnosticSink, finding: Option<&EntitiesUndated>) -> u64 {
@@ -53,24 +54,31 @@ mod tests {
         code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode},
         context_field::ContextField,
     };
-    use cassiopeia_ngsi_v2::{api_root::ApiRoot, entity::entity_key::EntityKey};
+    use cassiopeia_ngsi_v2::{api_root::ApiRoot, entity::entity_key::EntityKey, request::seek_key::SeekKey};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use std::num::NonZeroU64;
     use url::Url;
 
-    /// The finding of a read of `https://h.example/v2` that wrote `count` entities without a known
-    /// creation time, the first of them `E2`.
-    fn undated(count: u64) -> EntitiesUndated {
+    /// The finding of a read of `https://h.example/v2` by `key` that wrote `count` entities without a
+    /// known time under it, the first of them `E2`.
+    fn undated_by(key: SeekKey, count: u64) -> EntitiesUndated {
         let Value::Object(served) = json!({"id": "E2", "type": "AirQualityObserved", "servicePath": {"type": "Text", "value": "/Madrid", "metadata": {}}})
         else {
             panic!("expected an object");
         };
         EntitiesUndated::new(
             ApiRoot::try_from(Url::parse("https://h.example/v2").unwrap()).unwrap(),
+            key,
             EntityKey::of(&served),
             NonZeroU64::new(count).unwrap(),
         )
+    }
+
+    /// The finding of a current read of `https://h.example/v2` that wrote `count` entities without a
+    /// known creation time, the first of them `E2`.
+    fn undated(count: u64) -> EntitiesUndated {
+        undated_by(SeekKey::DateCreated, count)
     }
 
     #[test]
@@ -113,6 +121,18 @@ mod tests {
         assert_eq!(
             sink.diagnostics()[0].headline,
             "`https://h.example/v2` served 1 entity without the builtin `dateCreated`, or with a user's attribute of that name in its place, so the read wrote it without seeking from it: `E2` of type `AirQualityObserved` in `/Madrid`"
+        );
+    }
+
+    #[test]
+    fn an_incremental_read_names_the_modification_time_it_seeks_by() {
+        let sink = RecordingReporter::new();
+
+        report_entities_undated(&sink, Some(&undated_by(SeekKey::DateModified, 1)));
+
+        assert_eq!(
+            sink.diagnostics()[0].headline,
+            "`https://h.example/v2` served 1 entity without the builtin `dateModified`, or with a user's attribute of that name in its place, so the read wrote it without seeking from it: `E2` of type `AirQualityObserved` in `/Madrid`"
         );
     }
 }

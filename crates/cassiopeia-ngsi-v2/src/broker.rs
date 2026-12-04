@@ -1,8 +1,4 @@
-use crate::{
-    api_root::ApiRoot,
-    settings::ngsi_v2_settings::NgsiV2Settings,
-    snapshot::{header::SnapshotHeader, read_kind::ReadKind},
-};
+use crate::{api_root::ApiRoot, settings::ngsi_v2_settings::NgsiV2Settings, snapshot::header::SnapshotHeader};
 use chrono::{DateTime, Utc};
 use getset::Getters;
 
@@ -23,8 +19,8 @@ impl NgsiV2Broker {
         NgsiV2Broker { root, settings }
     }
 
-    /// The header of the snapshot of a current read of the broker that started at `collected_at`: its
-    /// root, and the tenant and the service paths its settings name.
+    /// The header of the snapshot of a read of the broker that started at `collected_at`: its root,
+    /// the tenant and the service paths its settings name, and the kind of read they state.
     #[must_use]
     pub fn snapshot_header(&self, collected_at: DateTime<Utc>) -> SnapshotHeader {
         // The header names the root, the tenant and the paths, while the broker keeps its own.
@@ -32,7 +28,7 @@ impl NgsiV2Broker {
             .api_root(self.root.clone())
             .maybe_tenant(self.settings.tenant().cloned())
             .maybe_service_paths(self.settings.service_paths().cloned())
-            .read(ReadKind::Current)
+            .read(self.settings.read().kind())
             .collected_at(collected_at)
             .build()
     }
@@ -47,5 +43,31 @@ impl NgsiV2Broker {
     #[must_use]
     pub fn into_settings(self) -> NgsiV2Settings {
         self.settings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{api_root::ApiRoot, broker::NgsiV2Broker, snapshot::read_kind::ReadKind};
+    use chrono::DateTime;
+    use pretty_assertions::assert_eq;
+    use url::Url;
+
+    fn broker(settings: &str) -> NgsiV2Broker {
+        NgsiV2Broker::new(
+            ApiRoot::try_from(Url::parse("https://h.example/v2").unwrap()).unwrap(),
+            serde_json::from_str(settings).unwrap(),
+        )
+    }
+
+    #[test]
+    fn the_snapshot_header_states_the_read_the_settings_state() {
+        assert_eq!(broker("{}").snapshot_header(DateTime::UNIX_EPOCH).read(), ReadKind::Current);
+        assert_eq!(
+            broker(r#"{"read": {"incremental": {"cursor": "madrid-air"}}}"#)
+                .snapshot_header(DateTime::UNIX_EPOCH)
+                .read(),
+            ReadKind::Incremental
+        );
     }
 }

@@ -2,9 +2,16 @@ use crate::{
     collection_end::CollectionEnd,
     collection_findings::CollectionFindings,
     collector::Collector,
+    cursor_cycle::CursorCycle,
     downloader::Downloader,
     error::CollectorError,
-    ngsi_v2::{collection_findings::NgsiV2Findings, seek_traversal::read_current},
+    ngsi_v2::{
+        collection_findings::NgsiV2Findings,
+        entity_sink::EntitySink,
+        incremental_read::read_incremental,
+        position_record::NoPosition,
+        seek_traversal::read_entities,
+    },
     paced_requests::PacedRequests,
     scratch_files::ScratchFiles,
     snapshot_failure::{unstartable, unwritable},
@@ -13,7 +20,14 @@ use crate::{
 use cassiopeia_common::{channel::ChannelSender, cycle_start::CycleStart, format::DataFormat, masked_url::MaskedUrl, signal::Signal};
 use cassiopeia_encoding_detection::encoding_hint::EncodingHint;
 use cassiopeia_ir::payload::{CollectedPayload, FilePayload};
-use cassiopeia_ngsi_v2::{broker::NgsiV2Broker, selection::read_selection::Selection, snapshot::writer::SnapshotWriter};
+use cassiopeia_ngsi_v2::{
+    broker::NgsiV2Broker,
+    request::read_span::ReadSpan,
+    selection::read_selection::Selection,
+    settings::read_mode::ReadMode,
+    snapshot::writer::SnapshotWriter,
+};
+use cassiopeia_ngsi_v2_cursor::{committed_cursor::CommittedCursor, cursor_update::CursorUpdate};
 use std::{fs::File, io::BufWriter, path::Path, sync::atomic::AtomicBool};
 
 /// Collects one cycle of an NGSI-v2 broker into a snapshot file and hands the snapshot on as a
@@ -29,6 +43,9 @@ pub struct NgsiV2Collector {
     broker: NgsiV2Broker,
     /// What the read asks the broker for.
     selection: Selection,
+    /// The position an incremental read resumes and the slot it leaves its update in; `None` for a
+    /// current read.
+    cursor: Option<CursorCycle<CommittedCursor, CursorUpdate>>,
     /// The instant the cycle started, which the snapshot records as its collection time.
     cycle_start: CycleStart,
     /// The downloader every page is fetched through, with the input's headers.
@@ -39,11 +56,13 @@ pub struct NgsiV2Collector {
 
 impl NgsiV2Collector {
     /// A collector of what `selection` asks for of `broker` for the cycle that started at
-    /// `cycle_start`, fetching through `downloader` and stopping once `shutdown` is set.
+    /// `cycle_start`, resuming the position `cursor` holds when it reads incrementally, fetching
+    /// through `downloader` and stopping once `shutdown` is set.
     #[must_use]
     pub const fn new(
         broker: NgsiV2Broker,
         selection: Selection,
+        cursor: Option<CursorCycle<CommittedCursor, CursorUpdate>>,
         cycle_start: CycleStart,
         downloader: Downloader,
         shutdown: &'static AtomicBool,
@@ -51,6 +70,7 @@ impl NgsiV2Collector {
         NgsiV2Collector {
             broker,
             selection,
+            cursor,
             cycle_start,
             downloader,
             shutdown,
@@ -67,13 +87,14 @@ impl Collector for NgsiV2Collector {
         let NgsiV2Collector {
             broker,
             selection,
+            cursor,
             cycle_start,
             downloader,
             shutdown,
         } = *self;
         let path = scratch.only(DataFormat::NgsiV2.extension());
 
-        let findings = match write_snapshot(&broker, &selection, cycle_start, downloader, shutdown, &path) {
+        let findings = match write_snapshot(&broker, &selection, cursor, cycle_start, downloader, shutdown, &path) {
             Ok(findings) => findings,
             Err(error) => return CollectionEnd::unwound_by(error),
         };
@@ -89,28 +110,39 @@ impl Collector for NgsiV2Collector {
 
 /// Reads one cycle of what `selection` asks for of `broker` into a snapshot at `path`, recording
 /// `cycle_start` as its collection time, and returns what the read found that the cycle carries on
-/// past.
+/// past. A current read reads every selected entity; an incremental read resumes the position
+/// `cursor` holds.
+///
+/// # Errors
+///
+/// Returns [`CollectorError::Io`] when the snapshot cannot be created or started,
+/// [`CollectorError::CursorWithheld`] for an incremental read without its cursor, before any request,
+/// and every error the read returns.
 fn write_snapshot(
     broker: &NgsiV2Broker,
     selection: &Selection,
+    cursor: Option<CursorCycle<CommittedCursor, CursorUpdate>>,
     cycle_start: CycleStart,
     downloader: Downloader,
     shutdown: &'static AtomicBool,
     path: &Path,
 ) -> Result<NgsiV2Findings, CollectorError> {
     let header = broker.snapshot_header(cycle_start.instant());
-    // The stop check names the root, while the broker keeps its own. An API root reads no secret from
-    // the environment.
-    let stop = StopCheck::new(MaskedUrl::plain(broker.root().url().clone()), shutdown);
     let file = File::create(path).map_err(unwritable(path))?;
     let snapshot = SnapshotWriter::start(BufWriter::new(file), &header).map_err(unstartable(path))?;
-    read_current(
-        broker,
-        selection,
-        PacedRequests::new(downloader, broker.settings().delay(), stop),
-        snapshot,
-        path,
-    )
+    let sink = EntitySink::new(snapshot, path, selection);
+    // The stop check names the root, while the broker keeps its own. An API root reads no secret from
+    // the environment.
+    let source = MaskedUrl::plain(broker.root().url().clone());
+    let requests = PacedRequests::new(downloader, broker.settings().delay(), StopCheck::new(source, shutdown));
+    match (broker.settings().read(), cursor) {
+        (ReadMode::Current, _) => read_entities(broker, selection, &ReadSpan::Created, &mut NoPosition, requests, sink),
+        (ReadMode::Incremental(incremental), Some(cursor)) => read_incremental(broker, selection, incremental, cursor, cycle_start, requests, sink),
+        (ReadMode::Incremental(_), None) => Err(CollectorError::CursorWithheld {
+            // The error names the root, while the broker keeps its own.
+            url: Box::new(MaskedUrl::plain(broker.root().url().clone())),
+        }),
+    }
 }
 
 #[cfg(test)]

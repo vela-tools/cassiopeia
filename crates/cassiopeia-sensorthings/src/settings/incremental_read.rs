@@ -1,20 +1,9 @@
 use cassiopeia_cursor_store::cursor_name::CursorName;
-use cassiopeia_time_point::{
-    lookback::Lookback,
-    reach_back::reach_back,
-    time_point::{TimePoint, TimePointError},
-};
+use cassiopeia_time_point::{initial_point::InitialPoint, lookback::Lookback, reach_back::reach_back};
 use chrono::{DateTime, Utc};
-use derive_more::Display;
 use getset::{CopyGetters, Getters};
 use serde::{Deserialize, Serialize};
-use smart_default::SmartDefault;
 use std::time::Duration;
-use thiserror::Error;
-
-/// How far before the cycle start a data stream without a position starts, unless `initial` says
-/// otherwise.
-const DEFAULT_INITIAL: Duration = Duration::from_hours(24);
 
 /// An incremental read, the `incremental` of `read: { incremental: { ... } }`: every reading a data
 /// stream gained since the last successful cycle, resumed from the position its cursor keeps.
@@ -28,8 +17,9 @@ pub struct IncrementalRead {
     /// The cursor that keeps the read's positions.
     #[getset(get = "pub")]
     cursor: CursorName,
-    /// Where a data stream without a position starts.
-    #[serde(default)]
+    /// Where a data stream without a position starts: 24 hours before the cycle start, unless
+    /// `initial` says otherwise.
+    #[serde(default = "default_initial")]
     #[getset(get_copy = "pub")]
     initial: InitialPoint,
     /// How far behind its high-water mark each data stream is read again: one hour, unless
@@ -39,25 +29,10 @@ pub struct IncrementalRead {
     lookback: Lookback,
 }
 
-/// Where a data stream without a position starts: an instant, or a span longer than zero before the
-/// cycle start.
-///
-/// Written as a [`TimePoint`] is, such as `2026-01-01T00:00:00Z` or `7d`. The default is 24 hours
-/// before the cycle start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, SmartDefault, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct InitialPoint(#[default(TimePoint::Before(DEFAULT_INITIAL))] TimePoint);
-
-/// Why a text is no initial point.
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum InitialPointError {
-    /// The text is no point in time.
-    #[error("`initial` is {0}")]
-    Unreadable(#[from] TimePointError),
-
-    /// The text is a span of zero.
-    #[error("`initial` is a span longer than zero, not 0s")]
-    Empty,
+/// Where a data stream without a position starts, unless `initial` says otherwise: 24 hours before
+/// the cycle start.
+const fn default_initial() -> InitialPoint {
+    const { InitialPoint::before_secs::<{ Duration::from_hours(24).as_secs() }>() }
 }
 
 /// How far behind its high-water mark a data stream is read again, unless `lookback` says otherwise:
@@ -81,38 +56,9 @@ impl IncrementalRead {
     }
 }
 
-impl InitialPoint {
-    /// The instant this point names in the cycle that started at `cycle_start`, or the earliest
-    /// instant there is when a span reaches back further.
-    #[must_use]
-    pub fn at(self, cycle_start: DateTime<Utc>) -> DateTime<Utc> {
-        self.0.at(cycle_start)
-    }
-}
-
-impl TryFrom<String> for InitialPoint {
-    type Error = InitialPointError;
-
-    fn try_from(text: String) -> Result<InitialPoint, InitialPointError> {
-        let point: TimePoint = text.parse()?;
-        if point == TimePoint::Before(Duration::ZERO) {
-            return Err(InitialPointError::Empty);
-        }
-        Ok(InitialPoint(point))
-    }
-}
-
-// Not derivable: a point is written in the notation of its form, which `Display` writes.
-impl From<InitialPoint> for String {
-    fn from(point: InitialPoint) -> String {
-        point.to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::settings::incremental_read::{IncrementalRead, InitialPoint, InitialPointError, default_lookback};
-    use cassiopeia_time_point::time_point::TimePoint;
+    use crate::settings::incremental_read::IncrementalRead;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use std::time::Duration;
@@ -140,17 +86,6 @@ mod tests {
     }
 
     #[test]
-    fn an_rfc_3339_initial_point_is_an_instant_and_any_other_a_duration() {
-        let instant_point = read(r#"{"cursor": "a", "initial": "2026-01-01T00:00:00Z"}"#).unwrap().initial();
-        let span = read(r#"{"cursor": "a", "initial": "7d"}"#).unwrap().initial();
-
-        assert_eq!(instant_point, InitialPoint(TimePoint::Instant(instant("2026-01-01T00:00:00Z"))));
-        assert_eq!(instant_point.at(cycle_start()), instant("2026-01-01T00:00:00Z"));
-        assert_eq!(span, InitialPoint(TimePoint::Before(Duration::from_hours(7 * 24))));
-        assert_eq!(span.at(cycle_start()), instant("2026-11-05T10:00:00Z"));
-    }
-
-    #[test]
     fn a_lookback_over_seven_days_is_refused() {
         assert_eq!(
             read(r#"{"cursor": "a", "lookback": "7d"}"#).unwrap().lookback().get(),
@@ -161,21 +96,6 @@ mod tests {
         let error = read(r#"{"cursor": "a", "lookback": "8d"}"#).unwrap_err();
 
         assert!(error.to_string().contains("`lookback` is at most 7d, not 8days"), "{error}");
-    }
-
-    #[test]
-    fn an_unreadable_or_empty_initial_point_is_refused() {
-        for (text, refusal) in [
-            ("soon", InitialPointError::Unreadable("soon".parse::<TimePoint>().unwrap_err())),
-            ("2026-01-01", InitialPointError::Unreadable("2026-01-01".parse::<TimePoint>().unwrap_err())),
-            ("0s", InitialPointError::Empty),
-        ] {
-            assert_eq!(InitialPoint::try_from(text.to_owned()), Err(refusal), "{text}");
-        }
-        assert_eq!(
-            InitialPoint::try_from("soon".to_owned()).unwrap_err().to_string(),
-            "`initial` is an RFC 3339 instant or a span such as `24h`, not `soon`"
-        );
     }
 
     #[test]
@@ -221,11 +141,5 @@ mod tests {
             serde_json::to_string(&omitted).unwrap(),
             r#"{"cursor":"rivm-air","initial":"1day","lookback":"1h"}"#
         );
-    }
-
-    #[test]
-    fn the_defaults_are_a_day_back_and_an_hour_behind() {
-        assert_eq!(InitialPoint::default(), InitialPoint(TimePoint::Before(Duration::from_hours(24))));
-        assert_eq!(default_lookback().get(), Duration::from_hours(1));
     }
 }

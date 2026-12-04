@@ -7,7 +7,7 @@ use crate::{
     end_to_end::{
         harness::{RunSchemas, STORES, attempt_declared_end_to_end, attempt_scheduled_end_to_end},
         mapping_v5_values::assert_silent,
-        ngsi_v2_fixtures::{EVERY_TYPE, TYPES, assert_madrid_air, assert_written, e1_station, e2_station, e3_device, fixture, mappings},
+        ngsi_v2_fixtures::{EVERY_TYPE, TYPES, assert_madrid_air, assert_written, e1_station, e2_station, e3_device, fixture, madrid_air_entities, mappings},
     },
     error::PipelineError,
 };
@@ -72,16 +72,6 @@ fn lists_registrations(server: &mut ServerGuard, lists: Vec<String>) -> Mock {
         .with_body_from_request(move |_| lists.lock().unwrap().next().unwrap_or_default().into_bytes())
         .expect(times)
         .create()
-}
-
-/// The entities E1 to E5 of `madrid-air-current.jsonl`, as a broker serves them.
-fn madrid_air_entities() -> Vec<Value> {
-    let snapshot = fs::read_to_string(fixture("madrid-air-current.jsonl")).unwrap();
-    snapshot
-        .lines()
-        .skip(1)
-        .map(|line| serde_json::from_str::<Value>(line).unwrap()["entity"].take())
-        .collect()
 }
 
 /// The entities E1 to E5 of `madrid-air-current.jsonl`, as one page a broker answers with.

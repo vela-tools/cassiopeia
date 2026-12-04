@@ -146,7 +146,7 @@ fn write_snapshot(
         (ReadMode::Incremental(incremental), Some(cursor)) => read_incremental(&mut reader, service, incremental, cursor, cycle_start, snapshot, path),
         (ReadMode::Incremental(_), None) => Err(CollectorError::CursorWithheld {
             // The error names the root, while the service keeps its own.
-            root: Box::new(service.root().clone()),
+            url: Box::new(MaskedUrl::plain(service.root().url().clone())),
         }),
     }?;
     if let (UnreadCheck::Due, MultiDatastreams::None) = (unread_check, settings.multi_datastreams())

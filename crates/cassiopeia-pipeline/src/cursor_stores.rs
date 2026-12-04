@@ -3,6 +3,7 @@ use crate::{
     input_config::{InputConfig, LaneSource},
     kind_stores::{KindCursors, KindStores},
 };
+use cassiopeia_ngsi_v2_cursor::cursor_store::NgsiV2CursorStore;
 use cassiopeia_sensorthings_cursor::cursor_store::CursorStore;
 use std::path::Path;
 
@@ -16,6 +17,8 @@ use std::path::Path;
 pub(crate) struct CursorStores {
     /// The stores of the inputs that read a SensorThings server incrementally.
     sensorthings: KindStores<CursorStore>,
+    /// The stores of the inputs that read an NGSI-v2 broker incrementally.
+    ngsi_v2: KindStores<NgsiV2CursorStore>,
 }
 
 /// The cursors one cycle reads through, one table for each kind of input.
@@ -23,6 +26,8 @@ pub(crate) struct CursorStores {
 pub(crate) struct CycleCursors {
     /// The cursors of the inputs that read a SensorThings server incrementally.
     pub(crate) sensorthings: KindCursors<CursorStore>,
+    /// The cursors of the inputs that read an NGSI-v2 broker incrementally.
+    pub(crate) ngsi_v2: KindCursors<NgsiV2CursorStore>,
 }
 
 impl CursorStores {
@@ -31,15 +36,17 @@ impl CursorStores {
     ///
     /// # Errors
     ///
-    /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) for the first store
-    /// that cannot be opened, as when another run holds it or it keeps the positions of another
-    /// server.
+    /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) or
+    /// [`PipelineError::NgsiV2Cursor`](crate::error::PipelineError::NgsiV2Cursor) for the first store
+    /// that cannot be opened, as when another run holds it or it keeps the positions of another server
+    /// or broker.
     pub(crate) fn open(inputs: &[InputConfig], folder: &Path) -> Result<CursorStores> {
         let mut stores = CursorStores::default();
         for input in inputs {
             match &input.source {
-                LaneSource::Files(_) | LaneSource::NgsiV2 { .. } => {}
+                LaneSource::Files(_) => {}
                 LaneSource::SensorThings(service) => stores.sensorthings.open(folder, service)?,
+                LaneSource::NgsiV2 { broker, .. } => stores.ngsi_v2.open(folder, broker)?,
             }
         }
         Ok(stores)
@@ -49,27 +56,31 @@ impl CursorStores {
     ///
     /// # Errors
     ///
-    /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) when a store's
+    /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) or
+    /// [`PipelineError::NgsiV2Cursor`](crate::error::PipelineError::NgsiV2Cursor) when a store's
     /// position cannot be read.
     pub(crate) fn start_cycle(&self) -> Result<CycleCursors> {
         Ok(CycleCursors {
             sensorthings: self.sensorthings.start_cycle()?,
+            ngsi_v2: self.ngsi_v2.start_cycle()?,
         })
     }
 
     /// Commits the update every read of `cycle` left, each store in one write transaction, one kind
-    /// of input after another, and the stores of one kind in cursor-name order.
+    /// of input after another, SensorThings first, and the stores of one kind in cursor-name order.
     ///
     /// A cursor whose read left no update stays where it was.
     ///
     /// # Errors
     ///
-    /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) for the first store
+    /// Returns [`PipelineError::Cursor`](crate::error::PipelineError::Cursor) or
+    /// [`PipelineError::NgsiV2Cursor`](crate::error::PipelineError::NgsiV2Cursor) for the first store
     /// whose commit fails; the stores before it stay committed.
     pub(crate) fn commit(&self, cycle: CycleCursors) -> Result<()> {
         // Taken apart whole, so a table of another kind cannot be added without being committed.
-        let CycleCursors { sensorthings } = cycle;
-        self.sensorthings.commit(sensorthings)
+        let CycleCursors { sensorthings, ngsi_v2 } = cycle;
+        self.sensorthings.commit(sensorthings)?;
+        self.ngsi_v2.commit(ngsi_v2)
     }
 }
 
@@ -80,15 +91,10 @@ mod tests {
         error::PipelineError,
         input_config::{InputConfig, build_input_config},
     };
-    use cassiopeia_cursor_store::{cursor_name::CursorName, store_error::StoreError};
+    use cassiopeia_cursor_store::{cursor_name::CursorName, seen_entities::SeenEntities, store_error::StoreError};
     use cassiopeia_manifest::input::ManifestInput;
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
-    use cassiopeia_sensorthings_cursor::{
-        cursor_store::CursorStore,
-        cursor_store_error::CursorStoreError,
-        cursor_update::CursorUpdate,
-        seen_entities::SeenEntities,
-    };
+    use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, cursor_store_error::CursorStoreError, cursor_update::CursorUpdate};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::Map;

@@ -65,9 +65,9 @@ impl DatastreamsMissing {
 #[cfg(test)]
 mod tests {
     use crate::sensorthings::datastreams_missing::DatastreamsMissing;
-    use cassiopeia_cursor_store::cursor_name::CursorName;
+    use cassiopeia_cursor_store::{cursor_name::CursorName, seen_entities::SeenEntities};
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
-    use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions, seen_entities::SeenEntities};
+    use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
     use std::{collections::BTreeMap, time::Duration};

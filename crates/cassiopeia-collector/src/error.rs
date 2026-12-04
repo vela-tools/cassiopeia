@@ -1,10 +1,7 @@
 use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl, request_header::RequestHeaderError};
 use cassiopeia_json_lines::write_error::WriteError;
 use cassiopeia_ngsi_v2::{paging::entity_page::PageDefect, request::registrations_answer::RegistrationsDefect, tenancy::tenancy_header::TenancyHeader};
-use cassiopeia_sensorthings::{
-    paging::{next_link::NextLinkError, page::PageError},
-    service_root::ServiceRoot,
-};
+use cassiopeia_sensorthings::paging::{next_link::NextLinkError, page::PageError};
 use http::StatusCode;
 use std::{io, path::PathBuf};
 use url::Url;
@@ -93,11 +90,11 @@ pub enum CollectorError {
 
     /// An incremental read was started without the positions its cursor committed, so it could not
     /// tell where to resume or keep what it read.
-    #[error("The incremental read of '{root}' was started without the positions of its cursor")]
+    #[error("The incremental read of '{url}' was started without the positions of its cursor")]
     CursorWithheld {
-        /// The service root of the read. Boxed so a root does not enlarge every `Result` in the
-        /// collector and every pipeline error that wraps one.
-        root: Box<ServiceRoot>,
+        /// The source of the read: a SensorThings service root or an NGSI-v2 API root. Boxed so a URL
+        /// does not enlarge every `Result` in the collector and every pipeline error that wraps one.
+        url: Box<MaskedUrl>,
     },
 
     /// A page linked back to a page its traversal had already read, so following it would never end.

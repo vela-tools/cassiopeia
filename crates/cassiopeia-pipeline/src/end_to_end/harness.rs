@@ -355,8 +355,14 @@ pub(crate) fn attempt_source_end_to_end(store: StoreKind, source: &str, binding:
 /// Runs a pipeline over the one manifest input `declared`, written as a manifest writes it, on
 /// `store`, as `setup` says, and returns how the run ended with what it reported and wrote.
 pub(crate) fn attempt_setup_end_to_end(store: StoreKind, declared: &str, setup: &RunSetup<'_>) -> (Result<(), PipelineError>, RunOutcome) {
+    attempt_inputs_setup_end_to_end(store, &[declared.to_owned()], setup)
+}
+
+/// Runs a pipeline over the `declared` manifest inputs, written as a manifest writes them, on
+/// `store`, as `setup` says, and returns how the run ended with what it reported and wrote.
+pub(crate) fn attempt_inputs_setup_end_to_end(store: StoreKind, declared: &[String], setup: &RunSetup<'_>) -> (Result<(), PipelineError>, RunOutcome) {
     let directory = TempDir::new().unwrap();
-    run_declared(store, directory.path(), &[declared.to_owned()], setup)
+    run_declared(store, directory.path(), declared, setup)
 }
 
 /// Runs a one-shot pipeline over the `declared` manifest inputs, written as a manifest writes them,

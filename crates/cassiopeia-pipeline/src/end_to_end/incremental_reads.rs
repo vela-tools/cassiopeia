@@ -33,7 +33,7 @@ use temp_dir::TempDir;
 use url::Url;
 
 /// The RIVM data stream of the fixture Thing's PM10 readings.
-const PM10: i64 = 56776;
+pub(super) const PM10: i64 = 56776;
 
 /// The RIVM data stream of the fixture Thing's PM2.5 readings.
 const PM25: i64 = 56775;
@@ -51,7 +51,7 @@ static STOPPED_IN_SECOND_COLLECTION: AtomicBool = AtomicBool::new(false);
 /// A stop a mock server raises in one cycle: once it has answered that cycle's request for the
 /// Observations of PM10, the last data stream a cycle reads.
 #[derive(Clone, Copy)]
-struct StopInCycle {
+pub(super) struct StopInCycle {
     flag: &'static AtomicBool,
     cycle: usize,
 }
@@ -76,7 +76,7 @@ struct Held {
 ///
 /// Every metadata discovery starts a cycle, so an Observation held from cycle 2 on appears to the
 /// second cycle, or the second run, that reads the server.
-struct RivmServer {
+pub(super) struct RivmServer {
     server: ServerGuard,
     held: Arc<Mutex<Vec<Held>>>,
     cycles: Arc<AtomicUsize>,
@@ -86,7 +86,7 @@ struct RivmServer {
 
 impl RivmServer {
     /// The server, raising `stop` in the cycle it names, when given.
-    fn new(stop: Option<StopInCycle>) -> RivmServer {
+    pub(super) fn new(stop: Option<StopInCycle>) -> RivmServer {
         let mut server = mockito::Server::new();
         let held: Arc<Mutex<Vec<Held>>> = Arc::default();
         let cycles: Arc<AtomicUsize> = Arc::default();
@@ -153,7 +153,7 @@ impl RivmServer {
 
     /// Holds the Observation `id` of the data stream `datastream`, made at `time` on 2026-11-12 with
     /// the result `result`, from the cycle `from_cycle` on.
-    fn hold(&self, datastream: i64, from_cycle: usize, id: i64, time: &str, result: f64) {
+    pub(super) fn hold(&self, datastream: i64, from_cycle: usize, id: i64, time: &str, result: f64) {
         self.held.lock().unwrap().push(Held {
             datastream,
             from_cycle,
@@ -169,7 +169,7 @@ impl RivmServer {
 
     /// The input that reads the server incrementally through the cursor `rivm-air`, starting each
     /// data stream without a position at 2026-01-01.
-    fn declared(&self) -> String {
+    pub(super) fn declared(&self) -> String {
         format!(
             r#"{{ source: "{}/v1.0", format: "sensorthings", mapping: "{}", sensorthings: {{ read: {{ incremental: {{ cursor: "rivm-air", initial: "2026-01-01T00:00:00Z" }} }} }} }}"#,
             self.server.url(),
@@ -250,7 +250,7 @@ fn run_into_broker(
 }
 
 /// The positions the cursor `rivm-air` of `server` keeps in `cursors`, once no run holds it.
-fn committed(server: &RivmServer, cursors: &Path) -> Positions {
+pub(super) fn committed(server: &RivmServer, cursors: &Path) -> Positions {
     let name = CursorName::try_from("rivm-air".to_owned()).unwrap();
     CursorStore::open(cursors, name, server.root()).unwrap().positions().unwrap()
 }
@@ -263,7 +263,7 @@ fn reset(cursors: &Path, target: ResetTarget) {
 }
 
 /// The high-water mark of the PM10 data stream among `positions`, if it has one.
-fn pm10_high_water(positions: &Positions) -> Option<DateTime<Utc>> {
+pub(super) fn pm10_high_water(positions: &Positions) -> Option<DateTime<Utc>> {
     positions
         .get(&ReadStream::Data(StreamId::Datastream(EntityId::Integer(PM10))))
         .map(Position::high_water)

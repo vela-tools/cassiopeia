@@ -35,8 +35,9 @@ use std::{
 /// into a snapshot built from `cycle_start`, so every attempt at one scheduled run asks the server for
 /// the same thing, an incremental read resumes from the cursor it claims among `cursors`, and a
 /// server is checked for `MultiDatastreams` its input reads none of when `unread_check` is due. An
-/// NGSI-v2 broker is read into a snapshot built from `cycle_start` too. Every read of a server stops
-/// once `shutdown` is set.
+/// NGSI-v2 broker is read into a snapshot built from `cycle_start` too, and an incremental read of
+/// one resumes from the cursor it claims among `cursors` as well. Every read of a server stops once
+/// `shutdown` is set.
 pub(crate) fn lane_collector(
     input: &InputConfig,
     cursors: &mut CycleCursors,
@@ -64,7 +65,14 @@ pub(crate) fn lane_collector(
             shutdown,
         )),
         // The lane configuration is borrowed and reused every cycle, so each collector owns a copy.
-        LaneSource::NgsiV2 { broker, selection } => Box::new(NgsiV2Collector::new(broker.clone(), selection.clone(), cycle_start, downloader, shutdown)),
+        LaneSource::NgsiV2 { broker, selection } => Box::new(NgsiV2Collector::new(
+            broker.clone(),
+            selection.clone(),
+            cursors.ngsi_v2.claim_for(broker),
+            cycle_start,
+            downloader,
+            shutdown,
+        )),
     }
 }
 

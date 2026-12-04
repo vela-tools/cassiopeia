@@ -1,8 +1,8 @@
 use crate::{error::CollectorError, limit_reached::LimitReached, sensorthings::page_reader::PageReader};
 use cassiopeia_common::masked_url::MaskedUrl;
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
 use cassiopeia_paged_read::page_limit::PageLimit;
 use cassiopeia_sensorthings::{entity_id::EntityId, paging::next_link::resolve_next_link, settings::collect_limits::ObservationLimit};
-use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
 use serde_json::{Map, Value};
 use std::{collections::HashSet, mem, ops::ControlFlow};
 use url::Url;
@@ -89,7 +89,7 @@ pub(crate) fn traverse_unseen(
     reader: &mut PageReader,
     first: Url,
     pages: PageLimit,
-    seen: &SeenEntities,
+    seen: &SeenEntities<EntityId>,
     mut item: impl FnMut(Option<&EntityId>, Map<String, Value>) -> Result<ControlFlow<ObservationLimit>, CollectorError>,
 ) -> Result<TraversalEnd, CollectorError> {
     let mut handed: HashSet<EntityId> = HashSet::new();

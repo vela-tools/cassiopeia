@@ -47,7 +47,7 @@ pub fn record(transaction: &WriteTransaction, key: impl Into<&'static str>, valu
 /// # Errors
 ///
 /// Returns the database failure when the metadata cannot be read.
-pub(crate) fn recorded(transaction: &ReadTransaction, key: impl Into<&'static str>) -> Result<Option<Box<str>>, redb::Error> {
+pub fn recorded(transaction: &ReadTransaction, key: impl Into<&'static str>) -> Result<Option<Box<str>>, redb::Error> {
     Ok(transaction.open_table(METADATA)?.get(key.into())?.map(|value| Box::from(value.value())))
 }
 

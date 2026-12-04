@@ -1,0 +1,17 @@
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            pm10: {
+                value: "{{ attributes.pm10.value }}",
+                observedAt: "{% if attributes.pm10.metadata.TimeInstant %}{{ attributes.pm10.metadata.TimeInstant.value }}{% elif attributes.pm10.metadata.timestamp %}{{ attributes.pm10.metadata.timestamp.value }}{% else %}{{ attributes.pm10.metadata.dateModified.value }}{% endif %}",
+            },
+            pm25: {
+                value: "{{ attributes.pm25.value }}",
+                observedAt: "{% if attributes.pm25.metadata.TimeInstant %}{{ attributes.pm25.metadata.TimeInstant.value }}{% elif attributes.pm25.metadata.timestamp %}{{ attributes.pm25.metadata.timestamp.value }}{% else %}{{ attributes.pm25.metadata.dateModified.value }}{% endif %}",
+            },
+        },
+    },
+}

@@ -102,6 +102,32 @@ mod tests {
         );
     }
 
+    /// An input that reads the broker `root` incrementally through the cursor `cursor`.
+    fn incremental_broker(root: &str, cursor: &str) -> String {
+        format!(r#"{{"source": "{root}", "format": "ngsi-v2", "mapping": "m.json5", "ngsiV2": {{"read": {{"incremental": {{"cursor": "{cursor}"}}}}}}}}"#)
+    }
+
+    /// Asserts that a manifest of the inputs `first` and `second` is refused for the cursor `a` they
+    /// share.
+    fn assert_refused_for_sharing_a(first: &str, second: &str) {
+        let refusal = serde_json::from_str::<Inputs>(&format!("[{first}, {second}]")).unwrap_err();
+
+        assert!(refusal.to_string().contains("The cursor 'a' is named by more than one input"), "{refusal}");
+    }
+
+    #[test]
+    fn a_cursor_shared_with_a_sensorthings_input_is_refused() {
+        assert_refused_for_sharing_a(&incremental("https://a.example/v1.1", "a"), &incremental_broker("https://b.example/v2", "a"));
+    }
+
+    #[test]
+    fn two_ngsi_v2_inputs_sharing_a_cursor_are_refused() {
+        assert_refused_for_sharing_a(
+            &incremental_broker("https://a.example/v2", "a"),
+            &incremental_broker("https://b.example/v2", "a"),
+        );
+    }
+
     #[test]
     fn an_ngsi_v2_input_that_names_a_broker_is_kept() {
         let json = r#"[{"source": "https://orion.example.org/v2", "format": "ngsi-v2", "mapping": "device.json5"}]"#;

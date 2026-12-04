@@ -1,9 +1,9 @@
 //! What the cursor commands' tests share: cursor stores in a temporary cursors folder, moved by the
 //! cycles a run would commit.
 
-use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_cursor_store::{cursor_name::CursorName, seen_entities::SeenEntities};
 use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
-use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, cursor_update::CursorUpdate, seen_entities::SeenEntities};
+use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, cursor_update::CursorUpdate};
 use chrono::{DateTime, Utc};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 

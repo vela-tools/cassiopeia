@@ -18,12 +18,17 @@ pub enum CollectCode {
     /// A server served Observations without the `FeatureOfInterest` a read that asked for features
     /// of interest expanded, so their readings have no `featureOfInterest`.
     FeaturesOfInterestUnserved,
-    /// A broker served entities without a creation time a read can seek from, so the read wrote them
-    /// and remembered each until it ended.
+    /// A broker served entities without a time a read can seek from, a creation time for a current
+    /// read or a modification time for an incremental one, so the read wrote them and remembered each
+    /// until it ended.
     EntitiesUndated,
     /// A broker served entities without the service path they are stored under to a read of several
     /// paths, so the read identified each by its id and type alone.
     ServicePathsUnreported,
+    /// An incremental read's selection differs from the one its cursor recorded, so the read ignored
+    /// the cursor's position, started again at its initial point, or from nothing without one, and
+    /// replaces the position.
+    CursorSelectionChanged,
 }
 
 #[cfg(test)]
@@ -40,5 +45,6 @@ mod tests {
         assert_eq!(CollectCode::FeaturesOfInterestUnserved.to_string(), "features-of-interest-unserved");
         assert_eq!(CollectCode::EntitiesUndated.to_string(), "entities-undated");
         assert_eq!(CollectCode::ServicePathsUnreported.to_string(), "service-paths-unreported");
+        assert_eq!(CollectCode::CursorSelectionChanged.to_string(), "cursor-selection-changed");
     }
 }

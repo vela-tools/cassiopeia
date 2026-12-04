@@ -8,9 +8,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cassiopeia-cursor-store.workspace = true
 cassiopeia-json-lines.workspace = true
 cassiopeia-paged-read.workspace = true
 cassiopeia-query-value.workspace = true
+cassiopeia-time-point.workspace = true
 chrono = { version = "0.4.45", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["display", "from", "into"] }
 getset = "0.1.7"

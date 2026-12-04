@@ -7,14 +7,14 @@ use cassiopeia_common::request_header::RequestHeaders;
 use cassiopeia_ngsi_v2::{
     broker::NgsiV2Broker,
     paging::entity_page::EntityPage,
-    request::{error_answer::ErrorAnswer, forwarding_guard::ForwardingGuard, registrations_request::registrations_request},
+    request::{error_answer::ErrorAnswer, forwarding_guard::ForwardingGuard, registrations_request::registrations_request, seek_key::SeekKey},
 };
 use http::StatusCode;
 use url::Url;
 
-/// The first page of a read of `broker`, and how every later request of the read keeps to the
-/// broker's own entities. `first` is the read's first request, kept to the broker's own entities as
-/// the guard it is given says.
+/// The first page of a read of `broker` that seeks by `key`, and how every later request of the read
+/// keeps to the broker's own entities. `first` is the read's first request, kept to the broker's own
+/// entities as the guard it is given says.
 ///
 /// The first request sends `options=skipForwarding`. A broker that answers it knows the option on
 /// every later request too. A broker that refuses it as an option it does not know is older than
@@ -31,13 +31,14 @@ pub(crate) fn first_page(
     broker: &NgsiV2Broker,
     requests: &mut PacedRequests,
     headers: &RequestHeaders,
+    key: SeekKey,
     first: impl Fn(ForwardingGuard) -> Url,
 ) -> Result<(ForwardingGuard, EntityPage), CollectorError> {
-    match read_page(requests, first(ForwardingGuard::SkipForwarding), headers) {
+    match read_page(requests, first(ForwardingGuard::SkipForwarding), headers, key) {
         Ok(page) => Ok((ForwardingGuard::SkipForwarding, page)),
         Err(error) if refuses_skip_forwarding(&error) => {
             ensure_no_registrations(broker, requests).map_err(|failure| unlisted(broker, failure))?;
-            let page = read_page(requests, first(ForwardingGuard::NoRegistrations), headers)?;
+            let page = read_page(requests, first(ForwardingGuard::NoRegistrations), headers, key)?;
             Ok((ForwardingGuard::NoRegistrations, page))
         }
         Err(error) => Err(error),

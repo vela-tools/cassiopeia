@@ -24,7 +24,6 @@ pub mod position;
 pub mod positions;
 mod positions_table;
 pub mod reset;
-pub mod seen_entities;
 mod store_metadata;
 #[cfg(test)]
 mod test_stores;

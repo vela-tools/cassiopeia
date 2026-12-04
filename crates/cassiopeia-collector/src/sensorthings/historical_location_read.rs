@@ -7,6 +7,7 @@ use crate::{
     },
     snapshot_failure::unwritable,
 };
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
     historical_location_time::historical_location_time,
@@ -15,7 +16,6 @@ use cassiopeia_sensorthings::{
     service::SensorThingsService,
     snapshot::{line::HistoricalLocationLine, writer::HistoricalLocationWriter},
 };
-use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
 use std::{io::Write, ops::ControlFlow, path::Path};
 
 /// Where a read writes its `HistoricalLocations`: the snapshot, past its observation lines.
@@ -62,10 +62,10 @@ pub(crate) fn read_historical_locations<W: Write>(
     service: &SensorThingsService,
     thing: &EntityId,
     window: ReadWindow,
-    seen: &SeenEntities,
+    seen: &SeenEntities<EntityId>,
     sink: &mut HistoricalLocationSink<'_, W>,
     findings: &mut SensorThingsFindings,
-) -> Result<SeenEntities, CollectorError> {
+) -> Result<SeenEntities<EntityId>, CollectorError> {
     let settings = service.settings();
     let request = historical_locations_request(service.root(), thing, window, settings.page_size());
     let mut written = SeenEntities::default();

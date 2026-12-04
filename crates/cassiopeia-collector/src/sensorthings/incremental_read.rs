@@ -13,6 +13,7 @@ use crate::{
     snapshot_failure::unwritable,
 };
 use cassiopeia_common::cycle_start::CycleStart;
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
 use cassiopeia_sensorthings::{
     incremental_datastreams::IncrementalDatastreams,
     listed_things::ListedThings,
@@ -25,7 +26,7 @@ use cassiopeia_sensorthings::{
     snapshot::{line::DatastreamLine, writer::SnapshotWriter},
     stream_id::StreamId,
 };
-use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, position::Position, positions::Positions, seen_entities::SeenEntities};
+use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, position::Position, positions::Positions};
 use std::{io::Write, path::Path};
 
 /// Reads every reading the data streams `service` selects gained since `cursor`'s committed
@@ -159,6 +160,7 @@ mod tests {
         test_collection::{RUNNING, snapshot_lines},
     };
     use cassiopeia_common::request_header::RequestHeaders;
+    use cassiopeia_cursor_store::seen_entities::SeenEntities;
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
         observation_name::ObservationName,
@@ -168,7 +170,7 @@ mod tests {
         snapshot::header::SnapshotHeader,
         stream_id::StreamId,
     };
-    use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions, seen_entities::SeenEntities};
+    use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions};
     use chrono::{DateTime, Utc};
     use mockito::{Matcher, Mock, Request, ServerGuard};
     use pretty_assertions::assert_eq;
@@ -206,7 +208,7 @@ mod tests {
     }
 
     /// The Observations `observations`, each an id with the time it was written for.
-    fn seen(observations: &[(i64, &str)]) -> SeenEntities {
+    fn seen(observations: &[(i64, &str)]) -> SeenEntities<EntityId> {
         SeenEntities::from(
             observations
                 .iter()
@@ -713,7 +715,7 @@ mod tests {
         assert!(payloads.is_empty());
         let error = result.unwrap_err();
         assert!(
-            matches!(&error, CollectorError::CursorWithheld { root: withheld } if **withheld == root(&server)),
+            matches!(&error, CollectorError::CursorWithheld { url } if url.url() == root(&server).url()),
             "{error:?}"
         );
     }

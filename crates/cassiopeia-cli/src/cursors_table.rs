@@ -67,8 +67,9 @@ mod tests {
         sensorthings_cursors::{list_cursors, show_cursor},
         test_cursors::{RIVM, commit_cycle, cursor},
     };
+    use cassiopeia_cursor_store::seen_entities::SeenEntities;
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
-    use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, cursor_update::CursorUpdate, seen_entities::SeenEntities};
+    use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, cursor_update::CursorUpdate};
     use chrono::DateTime;
     use pretty_assertions::assert_eq;
     use std::{collections::BTreeMap, time::Duration};

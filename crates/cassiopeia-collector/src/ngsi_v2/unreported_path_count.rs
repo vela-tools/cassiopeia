@@ -47,29 +47,22 @@ impl UnreportedPathCount {
 
 #[cfg(test)]
 mod tests {
-    use crate::ngsi_v2::unreported_path_count::UnreportedPathCount;
+    use crate::ngsi_v2::{test_collection::page_entity, unreported_path_count::UnreportedPathCount};
     use cassiopeia_ngsi_v2::{api_root::ApiRoot, paging::entity_page::PageEntity, selection::read_selection::Selection};
     use pretty_assertions::assert_eq;
-    use serde_json::{Value, json};
+    use serde_json::json;
     use url::Url;
 
     fn root() -> ApiRoot {
         ApiRoot::try_from(Url::parse("https://h.example/v2").unwrap()).unwrap()
     }
 
-    fn entity(value: Value) -> PageEntity {
-        let Value::Object(served) = value else {
-            panic!("expected an object");
-        };
-        PageEntity::new(served)
-    }
-
     fn with_path(id: &str) -> PageEntity {
-        entity(json!({"id": id, "type": "T", "servicePath": {"type": "Text", "value": "/A", "metadata": {}}}))
+        page_entity(json!({"id": id, "type": "T", "servicePath": {"type": "Text", "value": "/A", "metadata": {}}}))
     }
 
     fn pathless(id: &str) -> PageEntity {
-        entity(json!({"id": id, "type": "T"}))
+        page_entity(json!({"id": id, "type": "T"}))
     }
 
     fn count_of(settings: &str) -> UnreportedPathCount {
@@ -79,7 +72,7 @@ mod tests {
     #[test]
     fn entities_without_their_path_are_counted_when_the_read_spans_several_paths() {
         let mut count = count_of("{}");
-        for served in [pathless("a"), with_path("b"), pathless("c"), entity(json!({"id": 5, "type": "T"}))] {
+        for served in [pathless("a"), with_path("b"), pathless("c"), page_entity(json!({"id": 5, "type": "T"}))] {
             count.written(&served);
         }
 

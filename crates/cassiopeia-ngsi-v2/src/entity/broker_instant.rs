@@ -1,7 +1,10 @@
+use cassiopeia_time_point::instant_text::instant_text;
 use chrono::{DateTime, ParseError, Utc};
 use derive_more::Display;
 
-/// An instant a broker served, with the text it wrote it as.
+/// An instant a read sends a broker, with the text it is written as: one the broker served, written
+/// as the broker wrote it, or one the read states itself, such as the start of an incremental read's
+/// range, written as [`instant_text`] writes it.
 ///
 /// A broker writes a `DateTime` in UTC with a fraction of a second, but two texts can name one
 /// instant, such as `2026-11-02T08:00:01.000Z` and `2026-11-02T08:00:01.00Z`. So a read compares two
@@ -13,18 +16,30 @@ use derive_more::Display;
 pub struct BrokerInstant {
     /// The instant.
     instant: DateTime<Utc>,
-    /// The text the broker wrote it as.
+    /// The text it is written as: the broker's, or [`instant_text`]'s for an instant the read
+    /// states.
     text: Box<str>,
 }
 
 impl BrokerInstant {
+    /// `instant` as the read writes it itself, as it does the start of the range an incremental read
+    /// asks for. Its text is the one [`instant_text`] writes, not one a broker wrote.
+    #[must_use]
+    pub fn stated(instant: DateTime<Utc>) -> BrokerInstant {
+        BrokerInstant {
+            instant,
+            text: instant_text(instant).into(),
+        }
+    }
+
     /// The instant, to compare with another.
     #[must_use]
     pub const fn instant(&self) -> DateTime<Utc> {
         self.instant
     }
 
-    /// The text the broker wrote the instant as.
+    /// The text the instant is written as: the broker's, or [`instant_text`]'s for an instant the
+    /// read states.
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
@@ -65,6 +80,14 @@ mod tests {
 
         assert_eq!(three_digits.instant(), two_digits.instant());
         assert!(three_digits != two_digits, "their texts differ");
+    }
+
+    #[test]
+    fn an_instant_the_read_states_is_written_as_every_instant_a_read_writes() {
+        let stated = BrokerInstant::stated(Utc.with_ymd_and_hms(2026, 12, 2, 9, 57, 10).unwrap());
+
+        assert_eq!(stated.text(), "2026-12-02T09:57:10Z");
+        assert_eq!(stated.instant(), Utc.with_ymd_and_hms(2026, 12, 2, 9, 57, 10).unwrap());
     }
 
     #[test]
