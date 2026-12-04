@@ -2,8 +2,12 @@ use crate::error::Result;
 use cassiopeia_collector::{file_extension::FileExtension, source::CollectorSource};
 use cassiopeia_common::{context::mode::AtContextMode, format::DataFormat, request_header::RequestHeaders, schema_source::SchemaSource};
 use cassiopeia_csv_dialect::statement::DialectStatement;
-use cassiopeia_manifest::{input::ManifestInput, mapping_binding::MappingBinding};
+use cassiopeia_manifest::{
+    input::{ManifestInput, remote_read::RemoteRead},
+    mapping_binding::MappingBinding,
+};
 use cassiopeia_mapping::template::input_reading::InputReading;
+use cassiopeia_ngsi_v2::broker::NgsiV2Broker;
 use cassiopeia_sensorthings::service::SensorThingsService;
 use serde_json::{Map, Value};
 
@@ -47,6 +51,8 @@ pub(crate) enum LaneSource {
     Files(CollectorSource),
     /// A SensorThings API server, read into a snapshot file every cycle.
     SensorThings(SensorThingsService),
+    /// An NGSI-v2 broker, read into a snapshot file every cycle.
+    NgsiV2(NgsiV2Broker),
 }
 
 /// Builds a lane configuration from one manifest input.
@@ -60,9 +66,11 @@ pub(crate) enum LaneSource {
 /// is invalid.
 pub(crate) fn build_input_config(input: &ManifestInput, effective_global: &Map<String, Value>) -> Result<InputConfig> {
     let format_override = (*input.format()).and_then(DataFormat::to_option);
-    let source = match input.sensorthings() {
+    let source = match input.remote() {
         // The lane owns its service, while the manifest keeps its own.
-        Some(service) => LaneSource::SensorThings(service.clone()),
+        Some(RemoteRead::SensorThings(service)) => LaneSource::SensorThings(service.clone()),
+        // The lane owns its broker, while the manifest keeps its own.
+        Some(RemoteRead::NgsiV2(broker)) => LaneSource::NgsiV2(broker.clone()),
         None => LaneSource::Files(CollectorSource::Single {
             // The lane owns its source, while the manifest keeps its own.
             input: input.source().clone(),
@@ -213,13 +221,34 @@ mod tests {
 
         let config = build_input_config(&input, &Map::new()).unwrap();
 
-        assert_eq!(config.source, LaneSource::SensorThings(input.sensorthings().clone().unwrap()));
+        assert_eq!(config.source, LaneSource::SensorThings(input.sensorthings().cloned().unwrap()));
         assert_eq!(config.format_override, Some(DataFormat::SensorThings));
     }
 
     #[test]
     fn a_local_snapshot_gives_its_lane_a_file_to_read() {
         let input: ManifestInput = serde_json::from_str(r#"{"source": "rivm.jsonl", "format": "sensorthings", "mapping": "m.json5"}"#).unwrap();
+
+        let config = build_input_config(&input, &Map::new()).unwrap();
+
+        assert!(matches!(config.source, LaneSource::Files(_)), "{:?}", config.source);
+    }
+
+    #[test]
+    fn a_remote_ngsi_v2_input_gives_its_lane_a_broker_to_read() {
+        let input: ManifestInput =
+            serde_json::from_str(r#"{"source": "https://h.example/v2", "format": "ngsi-v2", "mapping": "m.json5", "ngsiV2": {"tenant": "smartcity"}}"#)
+                .unwrap();
+
+        let config = build_input_config(&input, &Map::new()).unwrap();
+
+        assert_eq!(config.source, LaneSource::NgsiV2(input.ngsi_v2().cloned().unwrap()));
+        assert_eq!(config.format_override, Some(DataFormat::NgsiV2));
+    }
+
+    #[test]
+    fn a_local_ngsi_v2_snapshot_gives_its_lane_a_file_to_read() {
+        let input: ManifestInput = serde_json::from_str(r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "m.json5"}"#).unwrap();
 
         let config = build_input_config(&input, &Map::new()).unwrap();
 

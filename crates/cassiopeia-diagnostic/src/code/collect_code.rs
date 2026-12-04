@@ -18,6 +18,12 @@ pub enum CollectCode {
     /// A server served Observations without the `FeatureOfInterest` a read that asked for features
     /// of interest expanded, so their readings have no `featureOfInterest`.
     FeaturesOfInterestUnserved,
+    /// A broker served entities without a creation time a read can seek from, so the read wrote them
+    /// and remembered each until it ended.
+    EntitiesUndated,
+    /// A broker served entities without the service path they are stored under to a read of several
+    /// paths, so the read identified each by its id and type alone.
+    ServicePathsUnreported,
 }
 
 #[cfg(test)]
@@ -32,5 +38,7 @@ mod tests {
         assert_eq!(CollectCode::DatastreamsMissing.to_string(), "datastreams-missing");
         assert_eq!(CollectCode::MultiDatastreamsUnread.to_string(), "multi-datastreams-unread");
         assert_eq!(CollectCode::FeaturesOfInterestUnserved.to_string(), "features-of-interest-unserved");
+        assert_eq!(CollectCode::EntitiesUndated.to_string(), "entities-undated");
+        assert_eq!(CollectCode::ServicePathsUnreported.to_string(), "service-paths-unreported");
     }
 }

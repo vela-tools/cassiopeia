@@ -11,6 +11,8 @@ repository.workspace = true
 cassiopeia-common.workspace = true
 cassiopeia-csv-dialect.workspace = true
 cassiopeia-cursor-store.workspace = true
+cassiopeia-json-lines.workspace = true
+cassiopeia-ngsi-v2.workspace = true
 cassiopeia-sensorthings.workspace = true
 chrono = "0.4.45"
 cron = { version = "0.17.0", features = ["serde"] }

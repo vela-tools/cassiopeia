@@ -1,4 +1,7 @@
-use cassiopeia_common::context::{kind::ContextType, mode::AtContextMode};
+use cassiopeia_common::{
+    context::{kind::ContextType, mode::AtContextMode},
+    masked_url::MaskedUrl,
+};
 use clap::Args;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -27,6 +30,16 @@ pub enum CliValidationError {
 
     #[error("a MAPPING or --manifest is required")]
     MissingMigrationSource,
+
+    /// `cassiopeia map` was given an `ngsi-v2` input that names a URL, though it reads an NGSI-v2
+    /// snapshot file, and a broker is read through a manifest.
+    #[error(
+        "the NGSI-v2 input '{url}' is a URL, but `cassiopeia map` reads an NGSI-v2 snapshot file: give the path of one as --input, or read the broker through a manifest"
+    )]
+    NgsiV2SourceIsRemote {
+        /// The source, masked. Boxed so a URL does not enlarge every `Result` in the binary.
+        url: Box<MaskedUrl>,
+    },
 }
 
 /// Arguments controlling how the `@context` is attached to written entities.

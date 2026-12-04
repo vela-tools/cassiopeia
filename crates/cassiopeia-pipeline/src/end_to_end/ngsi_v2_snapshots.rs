@@ -8,6 +8,7 @@ use crate::{
         harness::{RunOutcome, RunSchemas, STORES, attempt_declared_end_to_end, attempt_file_end_to_end, entity_ids},
         mapping_v5::entity,
         mapping_v5_values::assert_silent,
+        ngsi_v2_fixtures::{EVERY_TYPE, TYPES, assert_madrid_air, e1_station, e2_station, e3_device, e4_device, fixture, mappings},
         sensorthings::{SERIES_OUTPUT, instant_times},
     },
     error::PipelineError,
@@ -16,34 +17,14 @@ use cassiopeia_common::store_kind::StoreKind;
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode, ingest_code::IngestCode};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
-
-/// The entity types the fixture mappings write.
-const TYPES: [&str; 3] = ["AirQualityObserved", "Device", "Alert"];
-
-/// Each entity type of the fixtures and the mapping written for it.
-const EVERY_TYPE: [(&str, &str); 3] = [
-    ("AirQualityObserved", "air-quality-observed.json5"),
-    ("Device", "device.json5"),
-    ("Alert", "alert.json5"),
-];
-
-/// The fixture `name` of the NGSI-v2 snapshot tests.
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ngsi-v2").join(name)
-}
 
 /// The manifest input that reads the snapshot fixture `snapshot` as `ngsi-v2`, routing each entity
 /// type of `routes` to its mapping fixture.
 fn routed_input(snapshot: &str, routes: &[(&str, &str)]) -> String {
-    let mappings: Vec<String> = routes
-        .iter()
-        .map(|(collection, mapping)| format!(r#"{{ collection: "{collection}", mapping: "{}" }}"#, fixture(mapping).display()))
-        .collect();
     format!(
-        r#"{{ source: "{}", format: "ngsi-v2", mappings: [{}] }}"#,
+        r#"{{ source: "{}", format: "ngsi-v2", mappings: {} }}"#,
         fixture(snapshot).display(),
-        mappings.join(", ")
+        mappings(routes)
     )
 }
 
@@ -53,80 +34,13 @@ fn run_routed(store: StoreKind, snapshot: &str, routes: &[(&str, &str)], output_
     attempt_declared_end_to_end(store, &routed_input(snapshot, routes), &RunSchemas::Permissive(&TYPES), output_extra)
 }
 
-/// What E1 of the fixtures becomes: its id wrapped, its scope its service path, its `NO2` with the
-/// time of its `TimeInstant`, its `location` the Point of its `geo:point`, its `refDevice` to the
-/// `Device` the other mapping writes for `d-17`.
-fn e1_station() -> Value {
-    json!({
-        "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
-        "type": "AirQualityObserved",
-        "scope": "/Madrid/Stations",
-        "NO2": { "type": "Property", "value": 22, "unitCode": "GQ", "observedAt": "2026-12-02T09:50:00Z" },
-        "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [-3.7122, 40.4238] } },
-        "refDevice": { "type": "Relationship", "object": "urn:ngsi-ld:Device:d-17", "objectType": "Device" },
-        "address": { "type": "Property", "value": { "streetAddress": "Plaza de España", "addressLocality": "Madrid" } },
-        "dateObserved": { "type": "Property", "value": "2026-12-02T09:50:00Z", "valueType": "DateTime" },
-    })
-}
-
-/// What E2 of the fixtures becomes: its NGSI-LD id kept, its `NO2` with the time of its `timestamp`,
-/// its `location` its `geo:json` Point.
-fn e2_station() -> Value {
-    json!({
-        "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
-        "type": "AirQualityObserved",
-        "scope": "/Madrid/Stations",
-        "NO2": { "type": "Property", "value": 31, "unitCode": "GQ", "observedAt": "2026-12-02T09:55:00Z" },
-        "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [-3.6823, 40.4215] } },
-        "refDevice": { "type": "Relationship", "object": "urn:ngsi-ld:Device:d-18", "objectType": "Device" },
-    })
-}
-
-/// What E3 of the fixtures becomes: its name decoded, its maximum read through brackets, and no
-/// `comment`, whose value is `null`.
-fn e3_device() -> Value {
-    json!({
-        "id": "urn:ngsi-ld:Device:d-17",
-        "type": "Device",
-        "scope": "/Madrid/Devices",
-        "name": { "type": "Property", "value": "Sensor <A>" },
-        "batteryLevel": { "type": "Property", "value": 0.8 },
-        "temperature_max": { "type": "Property", "value": 41.5 },
-    })
-}
-
-/// What E4 of the fixtures becomes: its NGSI-LD id kept.
-fn e4_device() -> Value {
-    json!({
-        "id": "urn:ngsi-ld:Device:d-18",
-        "type": "Device",
-        "scope": "/Madrid/Devices",
-        "name": { "type": "Property", "value": "Sensor B" },
-        "batteryLevel": { "type": "Property", "value": 0.6 },
-    })
-}
-
-/// What E5 of the fixtures becomes: its expiry, and no scope, since its service path is `/`.
-fn e5_alert() -> Value {
-    json!({
-        "id": "urn:ngsi-ld:Alert:alert-7",
-        "type": "Alert",
-        "expiresAt": "2026-12-03T09:00:00Z",
-        "description": { "type": "Property", "value": "Road closed" },
-    })
-}
-
 #[test]
 fn madrid_air_current_maps_to_entities() {
     for store in STORES {
         let (result, outcome) = run_routed(store, "madrid-air-current.jsonl", &EVERY_TYPE, "");
         result.unwrap();
 
-        assert_eq!(outcome.entities.len(), 5, "{store:?}: {:?}", outcome.entities);
-        for expected in [e1_station(), e2_station(), e3_device(), e4_device(), e5_alert()] {
-            let id = expected["id"].as_str().unwrap();
-            assert_eq!(entity(&outcome, id), &expected, "{store:?}");
-        }
+        assert_madrid_air(&outcome, store);
         assert_silent(&outcome);
     }
 }

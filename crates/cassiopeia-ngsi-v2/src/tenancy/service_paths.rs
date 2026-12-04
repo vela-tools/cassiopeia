@@ -42,6 +42,13 @@ impl ServicePaths {
     pub fn span_several(&self) -> bool {
         self.0.len() > 1 || self.0.iter().any(ServicePath::ends_in_hash)
     }
+
+    /// The paths as the value of the `Fiware-ServicePath` header: in the order they were named,
+    /// joined by commas without spaces.
+    #[must_use]
+    pub fn header_value(&self) -> String {
+        self.0.iter().map(ServicePath::as_str).collect::<Vec<_>>().join(",")
+    }
 }
 
 impl TryFrom<Vec<ServicePath>> for ServicePaths {
@@ -92,6 +99,12 @@ mod tests {
     fn several_paths_or_a_hash_span_several() {
         assert!(paths(&["/A", "/B"]).unwrap().span_several());
         assert!(paths(&["/A/#"]).unwrap().span_several());
+    }
+
+    #[test]
+    fn service_paths_are_sent_joined_by_commas() {
+        assert_eq!(paths(&["/A", "/B/#"]).unwrap().header_value(), "/A,/B/#");
+        assert_eq!(paths(&["/Madrid/#"]).unwrap().header_value(), "/Madrid/#");
     }
 
     #[test]

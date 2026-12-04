@@ -1,5 +1,5 @@
 use crate::ngsi_v2::{
-    attribute_member::{GEOMETRY_MEMBER, VALUE_MEMBER, attribute},
+    attribute_member::{GEOMETRY_MEMBER, attribute},
     entity_member::{MemberPlace, member_place},
     ingest_losses::{MisshapenEntity, NgsiV2Losses, UnreadableLocation},
     location_reading::{LocationReading, location_reading},
@@ -7,14 +7,13 @@ use crate::ngsi_v2::{
 use cassiopeia_common::collection::CollectionName;
 use cassiopeia_ir::record::Record;
 use cassiopeia_json_lines::line_number::LineNumber;
-use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType};
+use cassiopeia_ngsi_v2::{
+    attribute_name::AttributeName,
+    entity::entity_id::EntityId,
+    location_type::LocationType,
+    served_member::{ID_MEMBER, TYPE_MEMBER, VALUE_MEMBER},
+};
 use serde_json::{Map, Value};
-
-/// The member an entity is identified by within its type.
-const ID_MEMBER: &str = "id";
-
-/// The member an entity names its type by.
-const TYPE_MEMBER: &str = "type";
 
 /// The members of one entity, sorted by where its record holds them.
 #[derive(Default)]
@@ -135,7 +134,7 @@ mod tests {
     };
     use cassiopeia_common::collection::CollectionName;
     use cassiopeia_json_lines::line_number::LineNumber;
-    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType};
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::entity_id::EntityId, location_type::LocationType};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 

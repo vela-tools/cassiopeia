@@ -7,10 +7,10 @@ use crate::{
         historical_location_read::read_historical_locations,
         observation_read::{ObservationSink, next_stream, read_observations},
         page_reader::PageReader,
-        snapshot_failure::unwritable,
         stream_discovery::discover_streams,
         traversal::TraversalEnd,
     },
+    snapshot_failure::unwritable,
 };
 use cassiopeia_common::cycle_start::CycleStart;
 use cassiopeia_sensorthings::{
@@ -154,8 +154,9 @@ mod tests {
         sensorthings::{
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
-            test_collection::{RUNNING, collect, collector, cycle_start, resuming_collector, root, snapshot_lines},
+            test_collection::{collect, collector, cycle_start, resuming_collector, root},
         },
+        test_collection::{RUNNING, snapshot_lines},
     };
     use cassiopeia_common::request_header::RequestHeaders;
     use cassiopeia_sensorthings::{

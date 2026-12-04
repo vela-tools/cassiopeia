@@ -5,12 +5,12 @@ use derive_more::{Display, From, Into};
 /// A broker tells entities apart, inside a tenant, by id, type and service path together, so the id
 /// alone names an entity only beside its type. It is any text: NGSI-v2 restricts the characters a
 /// client may write in one, but an id a broker serves is kept as served.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Display, From, Into)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into)]
 pub struct EntityId(String);
 
 #[cfg(test)]
 mod tests {
-    use crate::entity_id::EntityId;
+    use crate::entity::entity_id::EntityId;
     use pretty_assertions::assert_eq;
 
     #[test]

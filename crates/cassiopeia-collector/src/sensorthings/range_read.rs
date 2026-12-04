@@ -6,10 +6,10 @@ use crate::{
         observation_read::{ObservationSink, next_stream, read_observations},
         page_reader::PageReader,
         range_empty::RangeEmpty,
-        snapshot_failure::unwritable,
         stream_discovery::discover_streams,
         traversal::TraversalEnd,
     },
+    snapshot_failure::unwritable,
 };
 use cassiopeia_common::cycle_start::CycleStart;
 use cassiopeia_sensorthings::{
@@ -102,8 +102,9 @@ mod tests {
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
             range_empty::RangeEmpty,
-            test_collection::{RUNNING, collect, collector, root, snapshot_lines, source},
+            test_collection::{collect, collector, root, source},
         },
+        test_collection::{RUNNING, snapshot_lines},
     };
     use cassiopeia_common::request_header::RequestHeaders;
     use cassiopeia_paged_read::page_limit::PageLimit;

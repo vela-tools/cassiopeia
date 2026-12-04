@@ -278,7 +278,7 @@ mod tests {
     };
     use cassiopeia_json_lines::line_number::LineNumber;
     use cassiopeia_manifest::mapping_binding::{CollectionMapping, MappingBinding};
-    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType};
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::entity_id::EntityId, location_type::LocationType};
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
 

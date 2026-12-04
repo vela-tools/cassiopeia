@@ -1,5 +1,6 @@
-use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl};
+use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl, request_header::RequestHeaderError};
 use cassiopeia_json_lines::write_error::WriteError;
+use cassiopeia_ngsi_v2::{paging::entity_page::PageDefect, tenancy::tenancy_header::TenancyHeader};
 use cassiopeia_sensorthings::{
     paging::{next_link::NextLinkError, page::PageError},
     service_root::ServiceRoot,
@@ -124,6 +125,38 @@ pub enum CollectorError {
         url: Box<Url>,
         /// What the body is not.
         source: PageError,
+    },
+
+    /// A broker answered a request of a read with a body that is no page of entities.
+    #[error("'{url}' answered with no page of entities")]
+    NgsiV2Page {
+        /// The URL the page was requested from. Boxed so a URL does not enlarge every `Result` in the
+        /// collector.
+        url: Box<Url>,
+        /// What the body is not.
+        #[source]
+        defect: PageDefect,
+    },
+
+    /// A broker refused `options=skipForwarding`, which keeps a read to its own entities, as an
+    /// option it does not know: it is older than Orion 3.1.0, which introduced the option.
+    #[error(
+        "'{url}' answered that the broker does not know `options=skipForwarding`, so it is older than Orion 3.1.0, and reading a broker needs Orion 3.1.0 or newer"
+    )]
+    SkipForwardingUnknown {
+        /// The URL the broker refused. Boxed so a URL does not enlarge every `Result` in the
+        /// collector.
+        url: Box<Url>,
+    },
+
+    /// A header that names where in a broker a read reads could not be written into its requests.
+    #[error("the `{header}` header of a read of a broker could not be written")]
+    TenancyHeader {
+        /// The header.
+        header: TenancyHeader,
+        /// Why it could not be written.
+        #[source]
+        source: RequestHeaderError,
     },
 
     /// A file extension carried path structure and could not name a downloaded source.

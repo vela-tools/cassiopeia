@@ -1,36 +1,24 @@
-//! What the SensorThings collector's tests share: a collector of a mock server, run to its end, and
-//! the snapshot it wrote.
+//! What the SensorThings collector's tests share: a collector of a mock server, and the findings it
+//! collected with.
 
 use crate::{
     collection_end::CollectionEnd,
     collection_findings::CollectionFindings,
-    collector::Collector,
     cursor_cycle::CursorCycle,
     downloader::Downloader,
     error::CollectorError,
-    scratch_files::ScratchFiles,
     sensorthings::{collection_findings::SensorThingsFindings, collector::SensorThingsCollector, unread_check::UnreadCheck},
+    test_collection::{RUNNING, collect_to_end},
 };
-use cassiopeia_common::{
-    channel::{ChannelPolicy, channel},
-    cycle_start::CycleStart,
-    masked_url::MaskedUrl,
-    request_header::RequestHeaders,
-    signal::Signal,
-    user_agent::UserAgent,
-};
-use cassiopeia_ir::payload::{CollectedPayload, FilePayload};
+use cassiopeia_common::{cycle_start::CycleStart, masked_url::MaskedUrl, request_header::RequestHeaders, user_agent::UserAgent};
+use cassiopeia_ir::payload::FilePayload;
 use cassiopeia_sensorthings::{service::SensorThingsService, service_root::ServiceRoot};
 use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions};
 use chrono::DateTime;
 use mockito::ServerGuard;
-use serde_json::Value;
-use std::{fs, sync::atomic::AtomicBool};
+use std::sync::atomic::AtomicBool;
 use tempfile::TempDir;
 use url::Url;
-
-/// A shutdown flag never set, as in a run nobody stops.
-pub(crate) static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// The service root of the mock server, `{server}/v1.1`.
 pub(crate) fn root(server: &ServerGuard) -> ServiceRoot {
@@ -86,22 +74,6 @@ pub(crate) fn resuming_collector(server: &ServerGuard, settings: &str, cursor: C
     ))
 }
 
-/// Runs `collector` in a scratch folder of its own, returning how its collection ended, every
-/// payload it sent, and the scratch folder, which holds what it wrote until it is dropped.
-pub(crate) fn collect_to_end(collector: Box<SensorThingsCollector>) -> (Result<CollectionEnd, CollectorError>, Vec<FilePayload>, TempDir) {
-    let scratch = TempDir::new().unwrap();
-    let (sender, receiver) = channel(ChannelPolicy::Unbounded);
-    let result = collector.collect(ScratchFiles::new(scratch.path().into(), 0), sender);
-    let payloads = receiver
-        .iter()
-        .filter_map(|signal| match signal {
-            Signal::Data(CollectedPayload::File(payload)) => Some(payload),
-            Signal::Data(CollectedPayload::Bytes(_)) | Signal::Start | Signal::Stop | Signal::Error(_) | Signal::Meta(_) => None,
-        })
-        .collect();
-    (result, payloads, scratch)
-}
-
 /// Runs `collector`, which nobody stops, in a scratch folder of its own, returning the findings it
 /// collected with, or how it failed, every payload it sent, and the scratch folder, which holds what
 /// it wrote until it is dropped.
@@ -109,15 +81,8 @@ pub(crate) fn collect(collector: Box<SensorThingsCollector>) -> (Result<SensorTh
     let (result, payloads, scratch) = collect_to_end(collector);
     let findings = result.map(|end| match end {
         CollectionEnd::Collected(CollectionFindings::SensorThings(findings)) => findings,
-        CollectionEnd::Collected(CollectionFindings::Files) => panic!("a SensorThings collector collected files"),
+        CollectionEnd::Collected(CollectionFindings::Files | CollectionFindings::NgsiV2(_)) => panic!("a SensorThings collector collected something else"),
         CollectionEnd::Stopped => panic!("a collector nobody stops was stopped"),
     });
     (findings, payloads, scratch)
-}
-
-/// The lines of the one snapshot `payloads` holds, each read as JSON.
-pub(crate) fn snapshot_lines(payloads: Vec<FilePayload>) -> Vec<Value> {
-    let [payload] = <[FilePayload; 1]>::try_from(payloads).unwrap();
-    let text = fs::read_to_string(payload.path()).unwrap();
-    text.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }

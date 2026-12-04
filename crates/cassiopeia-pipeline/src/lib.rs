@@ -42,6 +42,7 @@ mod scheduled_run;
 mod schema_resolution;
 mod sensorthings_held_store;
 mod stages;
+pub mod state_read;
 
 #[cfg(test)]
 mod test_engine;

@@ -24,7 +24,6 @@ mod observation_read;
 mod page_reader;
 pub mod range_empty;
 mod range_read;
-mod snapshot_failure;
 mod stream_discovery;
 #[cfg(test)]
 mod test_collection;

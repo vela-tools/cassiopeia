@@ -1,6 +1,7 @@
 use crate::{
     environment::templated,
     error::ManifestError,
+    input::{ngsi_v2_broker::ngsi_v2_broker, remote_read::RemoteRead, sensorthings_service::sensorthings_service},
     mapping_binding::{CollectionMapping, MappingBinding},
 };
 use cassiopeia_common::{
@@ -13,11 +14,8 @@ use cassiopeia_common::{
 };
 use cassiopeia_csv_dialect::statement::DialectStatement;
 use cassiopeia_cursor_store::cursor_name::CursorName;
-use cassiopeia_sensorthings::{
-    service::SensorThingsService,
-    service_root::ServiceRoot,
-    settings::{historical_locations::HistoricalLocations, read_mode::ReadMode, sensorthings_settings::SensorThingsSettings, things::Things},
-};
+use cassiopeia_ngsi_v2::{broker::NgsiV2Broker, settings::ngsi_v2_settings::NgsiV2Settings};
+use cassiopeia_sensorthings::{service::SensorThingsService, settings::sensorthings_settings::SensorThingsSettings};
 use getset::Getters;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,6 +23,10 @@ use std::{
     path::{Path, PathBuf},
 };
 use typed_builder::TypedBuilder;
+
+mod ngsi_v2_broker;
+pub mod remote_read;
+mod sensorthings_service;
 
 /// One source a run reads, together with how its records are routed to mappings.
 ///
@@ -75,11 +77,11 @@ pub struct ManifestInput {
     #[getset(get = "pub")]
     vars: Option<serde_json::Map<String, serde_json::Value>>,
 
-    /// The SensorThings API server a remote `format: "sensorthings"` input reads, and how it reads
-    /// it; `None` for every other input, a local snapshot among them.
+    /// The server a remote input of a known API reads, and how it reads it: a SensorThings API server
+    /// for a remote `format: "sensorthings"` input, an NGSI-v2 broker for a remote
+    /// `format: "ngsi-v2"` input, and `None` for every other input, a local snapshot among them.
     #[builder(default = None)]
-    #[getset(get = "pub")]
-    sensorthings: Option<SensorThingsService>,
+    remote: Option<RemoteRead>,
 
     /// Extra HTTP headers sent on every request that fetches this source, typically carrying an API
     /// key. Only a remote source may declare any, so the builder leaves the set empty and
@@ -122,16 +124,57 @@ impl ManifestInput {
         }
     }
 
+    /// Checks the input as a manifest that holds it is checked when it loads.
+    ///
+    /// An input built from its parts, as a command line builds one, is checked by nothing else, so a
+    /// manifest written from a checked input loads.
+    ///
+    /// # Errors
+    ///
+    /// Returns every error a manifest's input fails to load with.
+    pub fn check(&self) -> Result<(), ManifestError> {
+        // The check reads the input back as a manifest would, while the caller keeps it as built.
+        ManifestInput::try_from(ManifestInputRaw::from(self.clone())).map(|_| ())
+    }
+
+    // The servers are written by hand: a derived getter would return `&Option<T>`, while a reader
+    // wants `Option<&T>`.
+
+    /// The server a remote input of a known API reads, and how it reads it.
+    #[must_use]
+    pub const fn remote(&self) -> Option<&RemoteRead> {
+        self.remote.as_ref()
+    }
+
+    /// The SensorThings API server this input reads, if it reads one.
+    #[must_use]
+    pub const fn sensorthings(&self) -> Option<&SensorThingsService> {
+        match &self.remote {
+            Some(RemoteRead::SensorThings(service)) => Some(service),
+            Some(RemoteRead::NgsiV2(_)) | None => None,
+        }
+    }
+
+    /// The NGSI-v2 broker this input reads, if it reads one.
+    #[must_use]
+    pub const fn ngsi_v2(&self) -> Option<&NgsiV2Broker> {
+        match &self.remote {
+            Some(RemoteRead::NgsiV2(broker)) => Some(broker),
+            Some(RemoteRead::SensorThings(_)) | None => None,
+        }
+    }
+
     /// The cursor this input reads incrementally through, whatever kind of input it is, or `None`
     /// when it reads otherwise. A SensorThings input names it in its `read.incremental` settings.
     #[must_use]
     pub(crate) fn cursor(&self) -> Option<&CursorName> {
-        self.sensorthings.as_ref().and_then(|service| service.settings().read().cursor())
+        self.sensorthings().and_then(|service| service.settings().read().cursor())
     }
 
-    /// The URL this input names when it is declared `ngsi-v2`, which reads a snapshot file, so a
-    /// URL is no source it reads.
-    pub(crate) fn remote_ngsi_v2_source(&self) -> Option<&MaskedUrl> {
+    /// The URL this input names when it is declared `ngsi-v2`: the API root of a broker it reads,
+    /// rather than a snapshot file.
+    #[must_use]
+    pub fn remote_ngsi_v2_source(&self) -> Option<&MaskedUrl> {
         match &self.source {
             Input::Remote(url) if self.format.and_then(DataFormat::to_option) == Some(DataFormat::NgsiV2) => Some(url),
             Input::Remote(_) | Input::Local(_) => None,
@@ -165,6 +208,8 @@ struct ManifestInputRaw {
     vars: Option<serde_json::Map<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sensorthings: Option<SensorThingsSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ngsi_v2: Option<NgsiV2Settings>,
     #[serde(default, skip_serializing_if = "RequestHeaders::is_empty", deserialize_with = "templated::input_headers")]
     headers: RequestHeaders,
 }
@@ -178,6 +223,9 @@ impl TryFrom<ManifestInputRaw> for ManifestInput {
             return Err(ManifestError::DialectWithoutCsvFormat);
         }
         let sensorthings = sensorthings_service(&raw.source, raw.format, raw.sensorthings)?;
+        let ngsi_v2 = ngsi_v2_broker(&raw.source, raw.format, raw.ngsi_v2, &raw.headers)?;
+        // Each builder gives a server only for its own format, so at most one of them gives one.
+        let remote = sensorthings.map(RemoteRead::SensorThings).or(ngsi_v2.map(RemoteRead::NgsiV2));
 
         ManifestInput {
             source: raw.source,
@@ -187,7 +235,7 @@ impl TryFrom<ManifestInputRaw> for ManifestInput {
             context: raw.context,
             schema: raw.schema,
             vars: raw.vars,
-            sensorthings,
+            remote,
             headers: RequestHeaders::default(),
         }
         .with_headers(raw.headers)
@@ -200,6 +248,11 @@ impl From<ManifestInput> for ManifestInputRaw {
             MappingBinding::Single { mapping } => (Some(mapping), None),
             MappingBinding::Collections { mappings } => (None, Some(mappings)),
         };
+        let (sensorthings, ngsi_v2) = match input.remote {
+            Some(RemoteRead::SensorThings(service)) => (Some(service.into_settings()), None),
+            Some(RemoteRead::NgsiV2(broker)) => (None, Some(broker.into_settings())),
+            None => (None, None),
+        };
 
         ManifestInputRaw {
             source: input.source,
@@ -210,64 +263,9 @@ impl From<ManifestInput> for ManifestInputRaw {
             context: input.context,
             schema: input.schema,
             vars: input.vars,
-            sensorthings: input.sensorthings.map(SensorThingsService::into_settings),
+            sensorthings,
+            ngsi_v2,
             headers: input.headers,
-        }
-    }
-}
-
-/// The SensorThings server a `format: "sensorthings"` input reads, checked against its source.
-///
-/// A remote source is the server's service root, and every request is built on it, so it must be one,
-/// and it must read nothing from the environment: credentials go in `headers`, which keeps every URL
-/// a read requests, logs and writes free of them. Without settings, a remote input reads with the
-/// defaults. A latest read reads no `HistoricalLocations`, since its record's `location` already is the
-/// Thing's last known place, so settings that ask one for them are refused. A range or an incremental
-/// read lists no Thing, since it gives one record per Observation and a Thing without data streams
-/// has none, so settings that ask one to list Things are refused. A local source is a snapshot, read
-/// as it was collected, so it takes no settings; and settings on an input of another format describe
-/// nothing the source is.
-fn sensorthings_service(
-    source: &Input,
-    format: Option<DataFormat>,
-    settings: Option<SensorThingsSettings>,
-) -> Result<Option<SensorThingsService>, ManifestError> {
-    if format.and_then(DataFormat::to_option) != Some(DataFormat::SensorThings) {
-        return match settings {
-            Some(_) => Err(ManifestError::SensorThingsSettingsWithoutFormat),
-            None => Ok(None),
-        };
-    }
-    match source {
-        Input::Local(path) => match settings {
-            // The error names the path, while the input it came from is dropped.
-            Some(_) => Err(ManifestError::SensorThingsSettingsOnSnapshot { path: path.clone() }),
-            None => Ok(None),
-        },
-        Input::Remote(url) => {
-            if !url.secrets().is_empty() {
-                // The error names the URL, while the input keeps its own.
-                return Err(ManifestError::ServiceRootReadsEnvironment { url: Box::new(url.clone()) });
-            }
-            // The root owns its URL, while the input keeps the source it names.
-            let root = ServiceRoot::try_from(url.url().clone()).map_err(|source| ManifestError::NotAServiceRoot {
-                // The error names the URL, while the input keeps its own.
-                url: Box::new(url.clone()),
-                source,
-            })?;
-            let settings = settings.unwrap_or_default();
-            if let (ReadMode::Latest, HistoricalLocations::Requested) = (settings.read(), settings.historical_locations()) {
-                // The error names the URL, while the input keeps its own.
-                return Err(ManifestError::HistoricalLocationsOnLatestRead { url: Box::new(url.clone()) });
-            }
-            if let (ReadMode::Range(_) | ReadMode::Incremental(_), Things::Every | Things::Filtered(_)) = (settings.read(), settings.things()) {
-                return Err(ManifestError::ThingsOnObservationRead {
-                    // The error names the URL, while the input keeps its own.
-                    url: Box::new(url.clone()),
-                    read: settings.read().kind(),
-                });
-            }
-            Ok(Some(SensorThingsService::new(root, settings)))
         }
     }
 }
@@ -326,6 +324,7 @@ mod tests {
     };
     use cassiopeia_csv_dialect::{dialect_byte::DialectByte, preamble::Preamble};
     use cassiopeia_cursor_store::cursor_name::CursorName;
+    use cassiopeia_ngsi_v2::{api_root::ApiRootError, settings::ngsi_v2_settings::NgsiV2Settings, tenancy::tenant::Tenant};
     use cassiopeia_sensorthings::{
         service_root::ServiceRootError,
         settings::{entity_filter::EntityFilter, historical_locations::HistoricalLocations, sensorthings_settings::SensorThingsSettings, things::Things},
@@ -491,7 +490,7 @@ mod tests {
 
         assert_eq!(input.format(), &Some(DataFormat::NgsiV2));
         assert_eq!(input.source(), &Input::Local(PathBuf::from("madrid-air-current.jsonl")));
-        assert_eq!(input.sensorthings(), &None);
+        assert_eq!(input.sensorthings(), None);
     }
 
     #[test]
@@ -520,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ngsi_v2_input_names_a_url_it_cannot_read() {
+    fn an_ngsi_v2_input_names_the_url_of_the_broker_it_reads() {
         let remote = parse(r#"{"source": "https://orion.example.org/v2", "format": "ngsi-v2", "mapping": "device.json5"}"#).unwrap();
         let local = parse(r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "device.json5"}"#).unwrap();
         let json = parse(r#"{"source": "https://orion.example.org/v2/entities", "format": "json", "mapping": "device.json5"}"#).unwrap();
@@ -531,6 +530,253 @@ mod tests {
         );
         assert_eq!(local.remote_ngsi_v2_source(), None);
         assert_eq!(json.remote_ngsi_v2_source(), None);
+    }
+
+    /// The input of the NGSI-v2 broker `source`, with the members `members` beside its source, its
+    /// format and its mapping.
+    fn broker_input(source: &str, members: &str) -> Result<ManifestInput, serde_json::Error> {
+        parse(&format!(r#"{{"source": "{source}", "format": "ngsi-v2", "mapping": "m.json5"{members}}}"#))
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_of_an_api_root_reads_the_broker_with_the_default_settings() {
+        let input = broker_input("https://h.example/v2", "").unwrap();
+
+        let broker = input.ngsi_v2().unwrap();
+        assert_eq!(broker.root().to_string(), "https://h.example/v2");
+        assert_eq!(broker.settings(), &NgsiV2Settings::default());
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_reads_its_settings() {
+        let input = broker_input(
+            "https://h.example/v2",
+            r#", "ngsiV2": {"tenant": "smartcity", "servicePaths": ["/Madrid/#"], "pageSize": 200}"#,
+        )
+        .unwrap();
+
+        let settings = input.ngsi_v2().unwrap().settings();
+        assert_eq!(settings.tenant().map(Tenant::as_str), Some("smartcity"));
+        assert_eq!(settings.page_size().get(), 200);
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_with_unknown_or_out_of_range_settings_is_refused_naming_why() {
+        for (members, why) in [
+            (r#", "ngsiV2": {"paging": {}}"#, "unknown field `paging`"),
+            (r#", "ngsiV2": {"pageSize": 0}"#, "`pageSize` is 1 to 1000, not 0"),
+            (r#", "ngsiV2": {"pageSize": 1001}"#, "`pageSize` is 1 to 1000, not 1001"),
+            (r#", "ngsiV2": {"tenant": "SmartCity"}"#, "a broker reads a tenant in lower case"),
+            (
+                r#", "ngsiV2": {"servicePaths": ["/Madrid/"]}"#,
+                "the service path '/Madrid/' has an empty level",
+            ),
+        ] {
+            let error = broker_input("https://h.example/v2", members).unwrap_err();
+
+            assert!(error.to_string().contains(why), "{members}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_refused_api_root_names_why_when_the_manifest_loads() {
+        let error = broker_input("https://h.example/v2?a=1", "").unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("The NGSI-v2 input 'https://h.example/v2?a=1' is no API root: an NGSI-v2 API root carries no query"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn service_paths_too_long_for_the_snapshot_header_are_refused() {
+        let paths: Vec<String> = (0..9)
+            .map(|path| format!(r#""/{}{path}/{}""#, "a".repeat(49), vec!["a".repeat(50); 9].join("/")))
+            .collect();
+
+        let error = broker_input("https://h.example/v2", &format!(r#", "ngsiV2": {{"servicePaths": [{}]}}"#, paths.join(","))).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("The NGSI-v2 input 'https://h.example/v2' names service paths too long for the header of its snapshot"),
+            "{error}"
+        );
+    }
+
+    /// An input of the format `format` built from its parts, as a command line builds one, reading
+    /// `source`.
+    fn built(source: &str, format: DataFormat) -> ManifestInput {
+        ManifestInput::builder()
+            .source(Input::Remote(MaskedUrl::plain(Url::parse(source).unwrap())))
+            .mapping_binding(MappingBinding::Single {
+                mapping: PathBuf::from("m.json5"),
+            })
+            .format(Some(format))
+            .build()
+    }
+
+    #[test]
+    fn a_built_ngsi_v2_input_of_an_api_root_passes_its_check() {
+        built("https://h.example/v2/", DataFormat::NgsiV2).check().unwrap();
+    }
+
+    #[test]
+    fn a_built_ngsi_v2_input_that_is_no_api_root_fails_its_check() {
+        let error = built("https://orion.example.org", DataFormat::NgsiV2).check().unwrap_err();
+
+        assert!(matches!(error, ManifestError::NotAnApiRoot { .. }), "{error}");
+    }
+
+    #[test]
+    fn a_built_ngsi_v2_input_with_a_tenancy_header_fails_its_check() {
+        let input = built("https://h.example/v2", DataFormat::NgsiV2)
+            .with_headers(RequestHeaders::new(vec![RequestHeader::new("Fiware-Service", "x").unwrap()]))
+            .unwrap();
+
+        let error = input.check().unwrap_err();
+
+        assert!(matches!(error, ManifestError::TenancyInHeaders { .. }), "{error}");
+    }
+
+    #[test]
+    fn a_local_ngsi_v2_snapshot_with_settings_is_refused_naming_the_path() {
+        let error = parse(r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "m.json5", "ngsiV2": {}}"#).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("The input 'madrid-air-current.jsonl' is an NGSI-v2 snapshot file, which is read as it was collected"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn ngsi_v2_settings_on_an_input_of_another_format_or_none_are_refused() {
+        for json in [
+            r#"{"source": "https://h.example/v2/entities", "format": "json", "mapping": "m.json5", "ngsiV2": {}}"#,
+            r#"{"source": "https://h.example/v2", "mapping": "m.json5", "ngsiV2": {}}"#,
+        ] {
+            let error = parse(json).unwrap_err();
+
+            assert!(error.to_string().contains("has 'ngsiV2' settings, which describe an NGSI-v2 broker"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_that_is_no_api_root_is_refused() {
+        let error = broker_input("https://h.example/orion", "").unwrap_err();
+
+        assert!(
+            error.to_string().contains("The NGSI-v2 input 'https://h.example/orion' is no API root"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_that_is_no_api_root_names_why() {
+        for (source, reason) in [
+            ("https://h.example/v2?a=1", ApiRootError::Query),
+            ("https://u:p@h.example/v2", ApiRootError::Credentials),
+            ("https://h.example/v2#x", ApiRootError::Fragment),
+            ("ftp://h.example/v2", ApiRootError::Scheme { scheme: "ftp".into() }),
+        ] {
+            let error = ManifestInput::try_from(broker_raw(MaskedUrl::plain(Url::parse(source).unwrap()), RequestHeaders::default())).unwrap_err();
+
+            assert!(
+                matches!(&error, ManifestError::NotAnApiRoot { reason: found, .. } if *found == reason),
+                "{source}: {error}"
+            );
+        }
+    }
+
+    /// The raw input of an NGSI-v2 broker at `source`, with the request headers `headers`.
+    fn broker_raw(source: MaskedUrl, headers: RequestHeaders) -> ManifestInputRaw {
+        ManifestInputRaw {
+            source: Input::Remote(source),
+            mapping: Some(PathBuf::from("m.json5")),
+            mappings: None,
+            format: Some(DataFormat::NgsiV2),
+            dialect: None,
+            context: None,
+            schema: None,
+            vars: None,
+            sensorthings: None,
+            ngsi_v2: None,
+            headers,
+        }
+    }
+
+    /// The values read from the environment variable `name`, which holds `value`.
+    fn reading(name: &str, value: &str) -> Secrets {
+        let mut secrets = Secrets::new();
+        secrets.insert(Secret::new(VariableName::from_str(name).unwrap(), &SecretString::from(value)));
+        secrets
+    }
+
+    #[test]
+    fn an_api_root_reading_the_environment_is_refused() {
+        let source = MaskedUrl::with_secrets(Url::parse("https://h.example/k3y/v2").unwrap(), reading("KEY", "k3y"));
+
+        let error = ManifestInput::try_from(broker_raw(source, RequestHeaders::default())).unwrap_err();
+
+        assert!(matches!(error, ManifestError::ApiRootReadsEnvironment { .. }), "{error}");
+        assert!(error.to_string().contains("'https://h.example/${KEY}/v2' reads the environment"), "{error}");
+        assert!(!error.to_string().contains("k3y"), "{error}");
+    }
+
+    #[test]
+    fn tenancy_headers_are_refused_naming_the_setting_to_use() {
+        for (headers, header, setting) in [
+            (r#""Fiware-Service": "a""#, "Fiware-Service", "tenant"),
+            (r#""fiware-servicepath": "/A""#, "Fiware-ServicePath", "servicePaths"),
+        ] {
+            let error = broker_input("https://h.example/v2", &format!(r#", "headers": {{{headers}}}"#)).unwrap_err();
+
+            assert!(
+                error.to_string().contains(&format!(
+                    "names '{header}' in its 'headers', which a read sends from its 'ngsiV2' setting '{setting}'"
+                )),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_credential_read_from_the_environment_into_a_header_loads() {
+        let header = RequestHeader::new("X-Auth-Token", "t0k3n").unwrap().with_secrets(reading("TOKEN", "t0k3n"));
+        let raw = broker_raw(MaskedUrl::plain(Url::parse("https://h.example/v2").unwrap()), RequestHeaders::new(vec![header]));
+
+        let input = ManifestInput::try_from(raw).unwrap();
+
+        assert!(input.ngsi_v2().is_some());
+        assert_eq!(serde_json::to_value(input.headers()).unwrap(), serde_json::json!({"x-auth-token": "${TOKEN}"}));
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_with_sensorthings_settings_is_refused() {
+        let error = broker_input("https://h.example/v2", r#", "sensorthings": {}"#).unwrap_err();
+
+        assert!(error.to_string().contains("'sensorthings' settings describe a SensorThings server"), "{error}");
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_round_trips_through_serialization() {
+        let input = broker_input("https://h.example/v2", r#", "ngsiV2": {"tenant": "smartcity", "pageSize": 2}"#).unwrap();
+
+        let json = serde_json::to_string(&input).unwrap();
+
+        assert!(json.contains(r#""ngsiV2":{"tenant":"smartcity","pageSize":2}"#), "{json}");
+        assert_eq!(parse(&json).unwrap(), input);
+    }
+
+    #[test]
+    fn an_input_of_another_format_reads_no_broker() {
+        let input = parse(r#"{"source": "https://h.example/v2/entities", "format": "json", "mapping": "m.json5"}"#).unwrap();
+
+        assert_eq!(input.ngsi_v2(), None);
     }
 
     #[test]
@@ -554,7 +800,7 @@ mod tests {
     fn a_sensorthings_input_loads_with_defaults() {
         let input = parse(r#"{"source": "https://api-samenmeten.rivm.nl/v1.0/", "format": "sensorthings", "mapping": "m.json5"}"#).unwrap();
 
-        let service = input.sensorthings().as_ref().unwrap();
+        let service = input.sensorthings().unwrap();
         assert_eq!(service.root().url().as_str(), "https://api-samenmeten.rivm.nl/v1.0");
         assert_eq!(service.settings(), &SensorThingsSettings::default());
     }
@@ -566,7 +812,7 @@ mod tests {
         )
         .unwrap();
 
-        let settings = input.sensorthings().as_ref().unwrap().settings();
+        let settings = input.sensorthings().unwrap().settings();
         assert_eq!(settings.datastreams().as_ref().map(EntityFilter::as_str), Some("endswith(name,'-pm10')"));
         assert_eq!(settings.page_size().get(), 10);
     }
@@ -623,7 +869,7 @@ mod tests {
             .unwrap();
 
             assert_eq!(
-                input.sensorthings().as_ref().unwrap().settings().historical_locations(),
+                input.sensorthings().unwrap().settings().historical_locations(),
                 HistoricalLocations::Requested,
                 "{read}"
             );
@@ -656,7 +902,7 @@ mod tests {
     fn things_are_kept_on_a_latest_read_and_false_on_any_read() {
         let latest =
             parse(r#"{"source": "https://h.example/v1.1", "format": "sensorthings", "mapping": "m.json5", "sensorthings": {"things": true}}"#).unwrap();
-        assert_eq!(latest.sensorthings().as_ref().unwrap().settings().things(), &Things::Every);
+        assert_eq!(latest.sensorthings().unwrap().settings().things(), &Things::Every);
 
         for read in [r#"{"range": {"last": "24h"}}"#, r#"{"incremental": {"cursor": "c"}}"#] {
             let input = parse(&format!(
@@ -664,7 +910,7 @@ mod tests {
             ))
             .unwrap();
 
-            assert_eq!(input.sensorthings().as_ref().unwrap().settings().things(), &Things::OfDatastreams, "{read}");
+            assert_eq!(input.sensorthings().unwrap().settings().things(), &Things::OfDatastreams, "{read}");
         }
     }
 
@@ -694,6 +940,7 @@ mod tests {
             schema: None,
             vars: None,
             sensorthings: None,
+            ngsi_v2: None,
             headers: RequestHeaders::default(),
         };
 
@@ -708,7 +955,7 @@ mod tests {
             let error = ManifestInput::try_from(raw(source)).unwrap_err();
 
             assert!(
-                matches!(&error, ManifestError::NotAServiceRoot { source, .. } if *source == reason),
+                matches!(&error, ManifestError::NotAServiceRoot { reason: found, .. } if *found == reason),
                 "{source}: {error}"
             );
         }
@@ -728,6 +975,7 @@ mod tests {
             schema: None,
             vars: None,
             sensorthings: None,
+            ngsi_v2: None,
             headers: RequestHeaders::default(),
         };
 
@@ -755,7 +1003,7 @@ mod tests {
     fn an_input_of_another_format_reads_no_server() {
         let input = parse(r#"{"source": "https://h.example/v1.1", "format": "json", "mapping": "m.json5"}"#).unwrap();
 
-        assert_eq!(input.sensorthings(), &None);
+        assert_eq!(input.sensorthings(), None);
     }
 
     #[test]
@@ -827,6 +1075,7 @@ mod tests {
             schema: None,
             vars: None,
             sensorthings: None,
+            ngsi_v2: None,
             headers: RequestHeaders::default(),
         };
         assert!(matches!(ManifestInput::try_from(raw), Err(ManifestError::ConflictingMappingBinding)));

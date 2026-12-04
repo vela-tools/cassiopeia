@@ -7,9 +7,9 @@ use crate::{
         historical_location_read::HistoricalLocationSink,
         observation_budget::ObservationBudget,
         page_reader::PageReader,
-        snapshot_failure::unwritable,
         traversal::{TraversalEnd, traverse_unseen},
     },
+    snapshot_failure::unwritable,
 };
 use cassiopeia_paged_read::page_limit::PageLimit;
 use cassiopeia_sensorthings::{

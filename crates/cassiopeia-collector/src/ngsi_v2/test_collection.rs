@@ -1,0 +1,178 @@
+//! What the NGSI-v2 collector's tests share: a mock broker that records the requests it answers in
+//! order, the entities it serves, a collector of it, and the findings it collected with.
+
+use crate::{
+    collection_end::CollectionEnd,
+    collection_findings::CollectionFindings,
+    downloader::Downloader,
+    error::CollectorError,
+    ngsi_v2::{collection_findings::NgsiV2Findings, collector::NgsiV2Collector},
+    test_collection::{RUNNING, collect_to_end},
+};
+use cassiopeia_common::{cycle_start::CycleStart, request_header::RequestHeaders, user_agent::UserAgent};
+use cassiopeia_ir::payload::FilePayload;
+use cassiopeia_ngsi_v2::{api_root::ApiRoot, broker::NgsiV2Broker};
+use chrono::DateTime;
+use mockito::{Matcher, Mock, ServerGuard};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use tempfile::TempDir;
+use url::Url;
+
+/// The snapshot of the broker `madrid-air`: its header, then E1 to E5, created in that order.
+const MADRID_AIR: &str = include_str!("../../../cassiopeia-pipeline/tests/fixtures/ngsi-v2/madrid-air-current.jsonl");
+
+/// The parameters every request of a read carries after its seek statement.
+const TAIL: &str = "attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*";
+
+/// The entities E1 to E5 of `madrid-air`, as the broker serves them.
+pub(crate) fn madrid_air() -> [Value; 5] {
+    let entities: Vec<Value> = MADRID_AIR
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["entity"].take())
+        .collect();
+    <[Value; 5]>::try_from(entities).unwrap()
+}
+
+/// An entity `id` of the type `T` in the service path `/A`, created at `created`.
+pub(crate) fn created_at(id: &str, created: &str) -> Value {
+    json!({
+        "id": id,
+        "type": "T",
+        "servicePath": {"type": "Text", "value": "/A", "metadata": {}},
+        "dateCreated": {"type": "DateTime", "value": created, "metadata": {}}
+    })
+}
+
+/// An entity `id` of the type `T` in the service path `/A`, served without `dateCreated`.
+pub(crate) fn undated(id: &str) -> Value {
+    json!({"id": id, "type": "T", "servicePath": {"type": "Text", "value": "/A", "metadata": {}}})
+}
+
+/// `entity` with a user's attribute `dateCreated` of `value` served in the builtin's place.
+pub(crate) fn with_users_date_created(mut entity: Value, value: &str) -> Value {
+    entity["dateCreated"] = json!({
+        "type": "DateTime",
+        "value": value,
+        "metadata": {
+            "dateCreated": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z"},
+            "dateModified": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z"}
+        }
+    });
+    entity
+}
+
+/// `entity` without its `servicePath`, as a broker older than Orion 3.11.0 serves it.
+pub(crate) fn without_service_path(mut entity: Value) -> Value {
+    if let Some(members) = entity.as_object_mut() {
+        members.remove("servicePath");
+    }
+    entity
+}
+
+/// The path and query of the request for a page of at most `limit` entities, seeking from `seek`
+/// when it is given and skipping `offset` of them.
+pub(crate) fn entities_request(seek: Option<&str>, offset: u64, limit: u16) -> String {
+    let seek = seek.map(|from| format!("q=dateCreated%3E%3D{from}&")).unwrap_or_default();
+    let offset = match offset {
+        0 => String::new(),
+        offset => format!("&offset={offset}"),
+    };
+    format!("/v2/entities?{seek}{TAIL}&orderBy=dateCreated,id,type&limit={limit}{offset}&options=skipForwarding")
+}
+
+/// A mock broker that records the path and query of every request it answers, in order, and
+/// answers only a request that carries the headers it requires.
+pub(crate) struct MockBroker {
+    /// The server the broker is served from.
+    server: ServerGuard,
+    /// The headers every request must carry, or must not carry, by name.
+    required: Vec<(&'static str, Matcher)>,
+    /// The requests answered, in order.
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl MockBroker {
+    /// A broker that serves nothing yet, and answers a request whatever its headers.
+    pub(crate) fn new() -> MockBroker {
+        MockBroker::requiring(Vec::new())
+    }
+
+    /// A broker that serves nothing yet, and answers only a request whose headers match `required`.
+    pub(crate) fn requiring(required: Vec<(&'static str, Matcher)>) -> MockBroker {
+        MockBroker {
+            server: mockito::Server::new(),
+            required,
+            requests: Arc::default(),
+        }
+    }
+
+    /// The broker's API root, `{server}/v2`.
+    pub(crate) fn root(&self) -> ApiRoot {
+        ApiRoot::try_from(Url::parse(&format!("{}/v2", self.server.url())).unwrap()).unwrap()
+    }
+
+    /// The server, to serve something other than a page of entities.
+    pub(crate) const fn server(&mut self) -> &mut ServerGuard {
+        &mut self.server
+    }
+
+    /// Answers the request `request` once with `entities`, as a page.
+    pub(crate) fn serves(&mut self, request: &str, entities: &[Value]) -> Mock {
+        let body = Value::Array(entities.to_vec()).to_string();
+        let requests = Arc::clone(&self.requests);
+        let mock = self
+            .required
+            .iter()
+            // Each mock owns the matchers it requires, while the broker keeps them for the next one.
+            .fold(self.server.mock("GET", request), |mock, (name, matcher)| {
+                mock.match_header(*name, matcher.clone())
+            });
+        mock.with_header("content-type", "application/json")
+            .with_body_from_request(move |answered| {
+                requests.lock().unwrap().push(answered.path_and_query().to_owned());
+                body.clone().into_bytes()
+            })
+            .expect(1)
+            .create()
+    }
+
+    /// The path and query of every request answered with a page, in order.
+    pub(crate) fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+/// The start of the cycle every test collects in, 2026-12-02T10:00:00Z.
+pub(crate) fn cycle_start() -> CycleStart {
+    CycleStart::at(DateTime::parse_from_rfc3339("2026-12-02T10:00:00Z").unwrap().to_utc())
+}
+
+/// A collector of `broker` with the settings `settings` and the input's request headers `headers`,
+/// that stops once `shutdown` is set.
+pub(crate) fn collector(broker: &MockBroker, settings: &str, headers: RequestHeaders, shutdown: &'static AtomicBool) -> Box<NgsiV2Collector> {
+    let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, shutdown);
+    let broker = NgsiV2Broker::new(broker.root(), serde_json::from_str(settings).unwrap());
+    Box::new(NgsiV2Collector::new(broker, cycle_start(), downloader, shutdown))
+}
+
+/// A collector of `broker` with the settings `settings` and no request headers, that nobody stops.
+pub(crate) fn plain_collector(broker: &MockBroker, settings: &str) -> Box<NgsiV2Collector> {
+    collector(broker, settings, RequestHeaders::default(), &RUNNING)
+}
+
+/// Runs `collector`, which nobody stops, in a scratch folder of its own, returning the findings it
+/// collected with, or how it failed, every payload it sent, and the scratch folder, which holds what
+/// it wrote until it is dropped.
+pub(crate) fn collect(collector: Box<NgsiV2Collector>) -> (Result<NgsiV2Findings, CollectorError>, Vec<FilePayload>, TempDir) {
+    let (result, payloads, scratch) = collect_to_end(collector);
+    let findings = result.map(|end| match end {
+        CollectionEnd::Collected(CollectionFindings::NgsiV2(findings)) => *findings,
+        CollectionEnd::Collected(CollectionFindings::Files | CollectionFindings::SensorThings(_)) => {
+            panic!("an NGSI-v2 collector collected something else")
+        }
+        CollectionEnd::Stopped => panic!("a collector nobody stops was stopped"),
+    });
+    (findings, payloads, scratch)
+}
