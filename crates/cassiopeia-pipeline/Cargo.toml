@@ -55,9 +55,12 @@ thiserror = "2.0.21"
 url = "2.5.9"
 
 [dev-dependencies]
+cassiopeia-json-lines.workspace = true
+cassiopeia-ngsi-v2.workspace = true
 cassiopeia-paged-read.workspace = true
 cassiopeia-terminal-style.workspace = true
 cassiopeia-time-zone.workspace = true
+cassiopeia-uri-template.workspace = true
 insta = { version = "1.49.0", features = ["glob", "json"] }
 jsonptr = { version = "0.8.2", default-features = false }
 jsonschema = "0.64.1"

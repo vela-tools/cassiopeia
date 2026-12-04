@@ -67,7 +67,7 @@ inputs: [
 
 | Field | Required | Value |
 | --- | --- | --- |
-| `source` | Yes | A local file path or an `http`/`https` URL. A `file:` URL is read as a local path. |
+| `source` | Yes | A local file path or an `http`/`https` URL. A `file:` URL is read as a local path. An `ngsi-v2` input reads a local snapshot file, so its `source` is a path. |
 | `mapping` | One of two | The path to a single mapping file. |
 | `mappings` | One of two | A list of per-collection mappings, for a source split into named collections. |
 | `format` | No | The source format. Detected from the content when omitted. |
@@ -80,7 +80,7 @@ inputs: [
 
 ### One mapping or many
 
-Each input must have exactly one of `mapping` or `mappings`. Use `mapping` for the common case of one source producing one entity type. Use `mappings` when the source divides into named collections that need different mappings, such as the folders of a KML document, the layers of a Shapefile, the tables of a GeoPackage, or the nested arrays of a JSON document. Only the collection-capable formats, `kml`, `kmz`, `shapefile`, `geopackage`, and `json`, accept `mappings`. A JSON input with `mappings` reads its nested arrays of objects as collections instead of applying the top-level record rules; see [nested collections](source-formats.md#nested-collections). A GeoPackage input with `mappings` reads only the tables it names; see [multiple tables](source-formats.md#multiple-tables).
+Each input must have exactly one of `mapping` or `mappings`. Use `mapping` for the common case of one source producing one entity type. Use `mappings` when the source divides into named collections that need different mappings, such as the folders of a KML document, the layers of a Shapefile, the tables of a GeoPackage, the nested arrays of a JSON document, or the entity types of an NGSI-v2 snapshot. Only the collection-capable formats, `kml`, `kmz`, `shapefile`, `geopackage`, `json`, and `ngsi-v2`, accept `mappings`. A JSON input with `mappings` reads its nested arrays of objects as collections instead of applying the top-level record rules; see [nested collections](source-formats.md#nested-collections). A GeoPackage input with `mappings` reads only the tables it names; see [multiple tables](source-formats.md#multiple-tables). An NGSI-v2 input with `mappings` names each entity type, verbatim, as a collection; see [NGSI-v2 records](source-formats.md#ngsi-v2-records).
 
 A `mappings` list contains objects that bind collection names to mappings. Cassiopeia matches each collection name verbatim and leaves any collection that is not listed unmapped:
 
@@ -101,6 +101,8 @@ A `mappings` list contains objects that bind collection names to mappings. Cassi
 },
 ~~~
 
+For the formats that read every collection, Cassiopeia warns about a collection the list does not name under `expander-collection-unmatched`, for the folders of a KML or KMZ document, the layers of a Shapefile, and the entity types of an NGSI-v2 snapshot: one warning per such collection names it, however many records it holds, and the run summary's `Reasons` block counts every record left unmapped. A JSON input reads only the nested arrays the list names, and a GeoPackage input only the tables it names, so an unlisted collection of either is never read and gives no warning. See [Mapping problems](running.md#mapping-problems).
+
 ### Formats
 
 The `format` field accepts one of the following values. When omitted, it defaults to `auto`, which detects the format from the source content.
@@ -118,6 +120,7 @@ The `format` field accepts one of the following values. When omitted, it default
 | `geopackage` | OGC GeoPackage. Also spelled `geo-package`. |
 | `netcdf` | NetCDF, classic or NetCDF-4. Also spelled `net-cdf`. |
 | `sensorthings` | OGC SensorThings API: a server's service root, or a snapshot file. Also spelled `sensor-things`. See [SensorThings settings](#sensorthings-settings). |
+| `ngsi-v2` | An NGSI-v2 snapshot file: the entities of an NGSI-v2 context broker, read once and saved as JSON Lines. The `source` is the path of the snapshot, and a URL is refused. See [NGSI-v2](source-formats.md#ngsi-v2). |
 
 The [source-format guide](source-formats.md) describes the records each format produces.
 

@@ -7,25 +7,34 @@ use derive_more::Deref;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path};
 
-/// The sources a run reads, guaranteed to hold at least one, and no two through one cursor.
+/// The sources a run reads, guaranteed to hold at least one, no two through one cursor, and no
+/// `ngsi-v2` input that names a URL.
 ///
 /// A manifest with no inputs describes no work, and two incremental inputs that share a cursor,
 /// whatever their kind, would each move the positions the other resumes from, so both are rejected
-/// at construction rather than discovered by a later validation pass. Deserialization routes
-/// through [`TryFrom<Vec<ManifestInput>>`], so these rules run once the sequence has been read.
+/// at construction rather than discovered by a later validation pass. An `ngsi-v2` input reads a
+/// snapshot file, so one that names a URL is rejected here too, where both a manifest's inputs and
+/// the one input of an inline run are built. Deserialization routes through
+/// [`TryFrom<Vec<ManifestInput>>`], so these rules run once the sequence has been read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Deref)]
 #[serde(try_from = "Vec<ManifestInput>")]
 pub struct Inputs(Vec<ManifestInput>);
 
 impl Inputs {
-    /// Builds the input list, rejecting an empty one and one where two inputs name one cursor.
+    /// Builds the input list, rejecting an empty one, one where two inputs name one cursor, and one
+    /// with an `ngsi-v2` input that names a URL.
     ///
     /// # Errors
-    /// Returns [`ManifestError::NoInputs`] when `inputs` is empty, and
+    /// Returns [`ManifestError::NoInputs`] when `inputs` is empty,
+    /// [`ManifestError::NgsiV2SourceIsRemote`] naming the first `ngsi-v2` input that names a URL, and
     /// [`ManifestError::DuplicateCursor`] naming the first cursor a second input names.
     pub fn new(inputs: Vec<ManifestInput>) -> Result<Inputs> {
         if inputs.is_empty() {
             return Err(ManifestError::NoInputs);
+        }
+        if let Some(url) = inputs.iter().find_map(ManifestInput::remote_ngsi_v2_source) {
+            // The error names the URL, while the input keeps its own.
+            return Err(ManifestError::NgsiV2SourceIsRemote { url: Box::new(url.clone()) });
         }
         let mut cursors: BTreeSet<&CursorName> = BTreeSet::new();
         if let Some(repeated) = inputs.iter().filter_map(ManifestInput::cursor).find(|name| !cursors.insert(name)) {
@@ -100,6 +109,27 @@ mod tests {
             refusal.to_string(),
             "The cursor 'rivm-air' is named by more than one input; each incremental input keeps its positions in a cursor of its own"
         );
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_that_names_a_url_is_refused() {
+        let json = r#"[{"source": "https://orion.example.org/v2", "format": "ngsi-v2", "mapping": "device.json5"}]"#;
+
+        let error = serde_json::from_str::<Inputs>(json).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("The NGSI-v2 input 'https://orion.example.org/v2' is a URL, but an 'ngsi-v2' input reads a snapshot file"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_local_ngsi_v2_snapshot_is_kept() {
+        let json = r#"[{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "device.json5"}]"#;
+
+        assert_eq!(serde_json::from_str::<Inputs>(json).unwrap().len(), 1);
     }
 
     #[test]

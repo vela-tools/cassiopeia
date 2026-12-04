@@ -1,4 +1,5 @@
 use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl};
+use cassiopeia_json_lines::write_error::WriteError;
 use cassiopeia_sensorthings::{
     paging::{next_link::NextLinkError, page::PageError},
     service_root::ServiceRoot,
@@ -55,6 +56,17 @@ pub enum CollectorError {
         #[source]
         source: io::Error,
         /// The path the operation targeted.
+        path: PathBuf,
+    },
+
+    /// The header line of the snapshot at `path` is longer than a reader that tells a snapshot from
+    /// other JSON by its first line looks into a file, so the snapshot could not be read back.
+    #[error("the header line of the snapshot at '{}' is too long to be read back", path.display())]
+    SnapshotHeaderTooLong {
+        /// Why the header line was refused.
+        #[source]
+        source: WriteError,
+        /// The path of the snapshot.
         path: PathBuf,
     },
 
@@ -126,7 +138,9 @@ pub enum CollectorError {
 mod tests {
     use crate::error::CollectorError;
     use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl};
+    use cassiopeia_json_lines::write_error::WriteError;
     use http::StatusCode;
+    use std::{error::Error, path::PathBuf};
     use url::Url;
 
     #[test]
@@ -140,5 +154,19 @@ mod tests {
 
         assert!(message.contains("Sensor.json"));
         assert!(message.contains("404"));
+    }
+
+    #[test]
+    fn a_header_too_long_names_the_snapshot_and_the_lengths() {
+        let error = CollectorError::SnapshotHeaderTooLong {
+            source: WriteError::HeaderTooLong { length: 5000, limit: 4096 },
+            path: PathBuf::from("/tmp/snapshot.jsonl"),
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "the header line of the snapshot at '/tmp/snapshot.jsonl' is too long to be read back"
+        );
+        assert!(error.source().unwrap().to_string().contains("5000"));
     }
 }

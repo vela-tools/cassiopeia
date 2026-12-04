@@ -96,6 +96,7 @@ fn qualifier(field: &ContextField) -> Option<String> {
         | ContextField::UnitText(_)
         | ContextField::Entities { .. }
         | ContextField::Source(_)
+        | ContextField::Collection(_)
         | ContextField::MappingDocument(_)
         | ContextField::Attempt { .. }
         | ContextField::PayloadBytes(_)
@@ -123,6 +124,7 @@ const fn explanation(field: &ContextField) -> Option<&str> {
         | ContextField::UnitText(_)
         | ContextField::Entities { .. }
         | ContextField::Source(_)
+        | ContextField::Collection(_)
         | ContextField::MappingDocument(_)
         | ContextField::Attempt { .. }
         | ContextField::PayloadBytes(_)
@@ -197,6 +199,7 @@ fn field_row(field: &ContextField) -> (&'static str, String) {
             },
         ),
         ContextField::Source(source) => ("source", source.to_string()),
+        ContextField::Collection(collection) => ("collection", collection.to_string()),
         ContextField::MappingDocument(document) => ("mapping", document.display().to_string()),
         ContextField::Attempt { attempt, limit } => ("attempt", format!("{attempt}/{limit}")),
         ContextField::PayloadBytes(bytes) => ("payload", human_size(*bytes)),
@@ -221,12 +224,13 @@ fn body_value(body: &CapturedBody) -> String {
 #[cfg(test)]
 mod tests {
     use crate::backend::terminal::diagnostic_lines::diagnostic_lines;
-    use cassiopeia_common::masked_url::MaskedUrl;
+    use cassiopeia_common::{collection::CollectionName, masked_url::MaskedUrl};
     use cassiopeia_csv_column::{column_key::ColumnKey, column_number::ColumnNumber, renamed_column::RenamedColumn};
     use cassiopeia_diagnostic::{
         code::{
             broker_code::BrokerCode,
             diagnostic_code::DiagnosticCode,
+            expander_code::ExpanderCode,
             ingest_code::IngestCode,
             mapping_code::MappingCode,
             run_code::RunCode,
@@ -389,6 +393,23 @@ mod tests {
         assert_eq!(
             diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Plain)[1],
             "  \u{2570}\u{2500} mapping     /maps/sensors.json5"
+        );
+    }
+
+    #[test]
+    fn a_collection_is_listed_only_in_the_verbose_form() {
+        let diagnostic = DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Expander(ExpanderCode::CollectionUnmatched),
+            "A record of the collection `Citi Bike Stations` is left unmapped",
+        )
+        .with_context(ContextField::Collection(CollectionName::from("Citi Bike Stations")))
+        .build();
+
+        assert_eq!(diagnostic_lines(&diagnostic, Verbosity::Concise, Rendering::Plain).len(), 1);
+        assert_eq!(
+            diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Plain)[1],
+            "  \u{2570}\u{2500} collection  Citi Bike Stations"
         );
     }
 

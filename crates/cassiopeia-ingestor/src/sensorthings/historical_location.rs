@@ -4,10 +4,10 @@ use crate::sensorthings::{
     location::read_locations,
     served_id::optional_served_id,
 };
+use cassiopeia_json_lines::line_number::LineNumber;
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
     historical_location_time::{TIME_MEMBER, historical_location_time},
-    snapshot::line_number::LineNumber,
 };
 use cassiopeia_time_point::instant_text::instant_text;
 use serde_json::{Map, Value};
@@ -80,7 +80,8 @@ mod tests {
         historical_location::historical_location,
         ingest_losses::{GeometryEncoding, HistoricalLocationFault, HistoricalLocationName, LowestLocation, SensorThingsLosses, UnreadableHistoricalLocation},
     };
-    use cassiopeia_sensorthings::{entity_id::EntityId, snapshot::line_number::LineNumber};
+    use cassiopeia_json_lines::line_number::LineNumber;
+    use cassiopeia_sensorthings::entity_id::EntityId;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 

@@ -130,11 +130,13 @@ cassiopeia-extractor = { path = "crates/cassiopeia-extractor" }
 cassiopeia-geometry = { path = "crates/cassiopeia-geometry" }
 cassiopeia-ingestor = { path = "crates/cassiopeia-ingestor", default-features = false }
 cassiopeia-ir = { path = "crates/cassiopeia-ir" }
+cassiopeia-json-lines = { path = "crates/cassiopeia-json-lines" }
 cassiopeia-manifest = { path = "crates/cassiopeia-manifest" }
 cassiopeia-mapping = { path = "crates/cassiopeia-mapping" }
 cassiopeia-mapping-v4 = { path = "crates/cassiopeia-mapping-v4" }
 cassiopeia-mapping-v5 = { path = "crates/cassiopeia-mapping-v5" }
 cassiopeia-ngsi-ld = { path = "crates/cassiopeia-ngsi-ld" }
+cassiopeia-ngsi-v2 = { path = "crates/cassiopeia-ngsi-v2" }
 cassiopeia-paged-read = { path = "crates/cassiopeia-paged-read" }
 cassiopeia-pipeline = { path = "crates/cassiopeia-pipeline", default-features = false }
 cassiopeia-profiler = { path = "crates/cassiopeia-profiler" }

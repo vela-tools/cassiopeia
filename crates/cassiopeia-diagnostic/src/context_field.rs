@@ -6,7 +6,7 @@ use crate::{
     schema_label::SchemaLabel,
     unit_text::UnitText,
 };
-use cassiopeia_common::{captured_body::CapturedBody, input::Input, masked_url::MaskedUrl};
+use cassiopeia_common::{captured_body::CapturedBody, collection::CollectionName, input::Input, masked_url::MaskedUrl};
 use cassiopeia_csv_column::renamed_column::RenamedColumn;
 use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use http::StatusCode;
@@ -66,6 +66,10 @@ pub enum ContextField {
     /// The source involved: a local file, or the URL a downloaded one was fetched from, which stays
     /// the same across runs where the downloaded copy's path does not.
     Source(Input),
+    /// The source collection involved, named verbatim: a folder of a KML document, a layer of a
+    /// Shapefile, a table of a `GeoPackage`, or an entity type of an NGSI-v2 snapshot, so two
+    /// collections that fail alike stay two findings.
+    Collection(CollectionName),
     /// The mapping document involved, as the path it was loaded from, so two documents declaring
     /// the same attribute stay two findings.
     MappingDocument(PathBuf),

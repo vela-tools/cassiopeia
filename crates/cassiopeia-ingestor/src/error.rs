@@ -6,6 +6,7 @@ use crate::{
     json::error::JsonIngestError,
     kml::error::KmlIngestError,
     netcdf::error::NetCdfIngestError,
+    ngsi_v2::error::NgsiV2IngestError,
     sensorthings::error::SensorThingsIngestError,
     shapefile::error::ShapefileIngestError,
     xml::error::XmlIngestError,
@@ -59,6 +60,10 @@ pub enum IngestorError {
     /// A `NetCDF` ingestion error occurred.
     #[error(transparent)]
     NetCdf(#[from] NetCdfIngestError),
+
+    /// An NGSI-v2 snapshot could not be read into records.
+    #[error(transparent)]
+    NgsiV2(#[from] NgsiV2IngestError),
 
     /// A SensorThings snapshot could not be read into records.
     #[error(transparent)]

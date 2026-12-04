@@ -347,7 +347,7 @@ impl ObjectRendering<'_> {
     fn object(&self, template: &CompiledUriTemplate, input: TemplateInput<'_>, path: &dyn Fn() -> RelationshipPath) -> Result<Option<NgsiLdUri>, IdError> {
         match self.resolver.resolve_uri(template, input) {
             Ok(object) => Ok(object),
-            Err(failure) => self.lose(failure, template.namespaces(), path).map(|()| None),
+            Err(failure) => self.lose(failure, template, path).map(|()| None),
         }
     }
 
@@ -360,19 +360,19 @@ impl ObjectRendering<'_> {
     fn objects_in_list(&self, template: &CompiledUriTemplate, path: &dyn Fn() -> RelationshipPath) -> Result<Vec<NgsiLdUri>, IdError> {
         let texts = match self.resolver.resolve_uri_text_list(template, self.input) {
             Ok(texts) => texts,
-            Err(failure) => return self.lose(failure, template.namespaces(), path).map(|()| Vec::new()),
+            Err(failure) => return self.lose(failure, template, path).map(|()| Vec::new()),
         };
         texts
             .into_iter()
             .filter_map(|text| match NgsiLdUri::parse(text) {
                 Ok(object) => Some(Ok(object)),
-                Err(invalid) => self.lose(UriFailure::Invalid(invalid), template.namespaces(), path).err().map(Err),
+                Err(invalid) => self.lose(UriFailure::Invalid(invalid), template, path).err().map(Err),
             })
             .collect()
     }
 
-    /// Records `failure`, of an object rendered from a template reading `namespaces`, as a lost
-    /// object of the relationship at `path` when it costs only that object.
+    /// Records `failure`, of an object rendered from `template`, as a lost object of the
+    /// relationship at `path` when it costs only that object.
     ///
     /// A mapping format v5 object that is no URI, or into which a value that is no text is inserted,
     /// costs only itself. A mapping format v4 target's identity is minted, so its failure costs the
@@ -380,10 +380,10 @@ impl ObjectRendering<'_> {
     /// the failure of the section's template, cost the relationship (see [`keep`](Self::keep)).
     ///
     /// # Errors
-    /// Returns the [`IdError`] `failure` is under `namespaces` when it costs more than the object
-    /// (see [`IdError::rendering`]).
-    fn lose(&self, failure: UriFailure, namespaces: TemplateNamespaces, path: &dyn Fn() -> RelationshipPath) -> Result<(), IdError> {
-        match (failure, namespaces) {
+    /// Returns the [`IdError`] `failure` is for `template` when it costs more than the object (see
+    /// [`IdError::rendering`]).
+    fn lose(&self, failure: UriFailure, template: &CompiledUriTemplate, path: &dyn Fn() -> RelationshipPath) -> Result<(), IdError> {
+        match (failure, template.namespaces()) {
             (UriFailure::Invalid(invalid), TemplateNamespaces::Entities) => {
                 self.losses
                     .objects
@@ -400,7 +400,7 @@ impl ObjectRendering<'_> {
             | (
                 other @ (UriFailure::Template(_) | UriFailure::SectionRefused { .. } | UriFailure::Invalid(_) | UriFailure::NotText { .. }),
                 TemplateNamespaces::V4,
-            ) => Err(IdError::rendering(other, namespaces)),
+            ) => Err(IdError::rendering(other, template)),
         }
     }
 
@@ -413,7 +413,7 @@ impl ObjectRendering<'_> {
                 self.losses.links.record(&self.sited(path()), self.holder, error);
                 Ok(None)
             }
-            Err(other @ (IdError::Absent { .. } | IdError::Uri(_) | IdError::Unminted(_))) => Err(other.into()),
+            Err(other @ (IdError::Absent { .. } | IdError::Uri { .. } | IdError::Unminted(_))) => Err(other.into()),
         }
     }
 }
@@ -1327,9 +1327,12 @@ mod tests {
 
     #[test]
     fn a_link_that_is_no_uri_fails_the_entity_being_built_without_a_lost_link() {
-        let Kept { kept, lost } = keep(Err(IdError::Uri(UriFailure::Invalid(InvalidUri::NotAbsolute { text: Box::from("owner 1") }))));
+        let Kept { kept, lost } = keep(Err(IdError::Uri {
+            location: Box::new(TemplateLocation::new(Arc::from(Path::new("m.json5")), TemplateSite::Id)),
+            failure: UriFailure::Invalid(InvalidUri::NotAbsolute { text: Box::from("owner 1") }),
+        }));
 
-        assert!(matches!(kept, Err(ExpanderError::Id(IdError::Uri(_)))), "{kept:?}");
+        assert!(matches!(kept, Err(ExpanderError::Id(IdError::Uri { .. }))), "{kept:?}");
         assert_eq!(lost, NO_LOSS);
     }
 

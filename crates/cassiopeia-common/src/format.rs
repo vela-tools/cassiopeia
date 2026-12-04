@@ -99,6 +99,16 @@ pub enum DataFormat {
     #[value(name = "sensorthings")]
     #[strum(serialize = "SensorThings")]
     SensorThings,
+
+    /// An NGSI-v2 snapshot file: the entities one read of an NGSI-v2 context broker collected, as JSON
+    /// Lines.
+    ///
+    /// Its first line is a header that states the broker, the tenant and the service paths the
+    /// entities were read from, and how and when, so it is detected ahead of generic JSON. Each further
+    /// line is one entity, whose record is labelled with its entity type, so each type is one
+    /// collection.
+    #[strum(serialize = "NGSI-v2")]
+    NgsiV2,
 }
 
 impl DataFormat {
@@ -119,7 +129,7 @@ impl DataFormat {
             DataFormat::GeoPackage => "gpkg",
             DataFormat::NetCdf => "nc",
             DataFormat::Xml => "xml",
-            DataFormat::SensorThings => "jsonl",
+            DataFormat::SensorThings | DataFormat::NgsiV2 => "jsonl",
         }
     }
 
@@ -128,8 +138,8 @@ impl DataFormat {
     /// KML nests placemarks under sibling `<Folder>`s, a shapefile `.zip` bundle can hold several
     /// `.shp` layers (each becoming one collection), a `GeoPackage` can hold several feature and
     /// attribute tables (each becoming one collection), and a JSON document can nest arrays of objects
-    /// (each labelled by its member path), so one source can carry collections a manifest routes to
-    /// different entity types; CSV, `GeoJSON`, XML and a SensorThings snapshot are always a single collection.
+    /// (each labelled by its member path), and an NGSI-v2 snapshot labels each entity with its entity
+    /// type, so one source can carry collections a manifest routes to different entity types; CSV, `GeoJSON`, XML and a SensorThings snapshot are always a single collection.
     /// GRIB and `NetCDF` are single-collection too: their parameters are pivoted into columns of one
     /// location record (like a CSV row), not split into separate collections. This is the static, format-stated
     /// guarantee used for an early manifest check; when the format is `Auto`/omitted the runtime router
@@ -137,7 +147,7 @@ impl DataFormat {
     #[must_use]
     pub const fn supports_collections(&self) -> bool {
         match self {
-            DataFormat::Kml | DataFormat::Kmz | DataFormat::Shapefile | DataFormat::GeoPackage | DataFormat::Json => true,
+            DataFormat::Kml | DataFormat::Kmz | DataFormat::Shapefile | DataFormat::GeoPackage | DataFormat::Json | DataFormat::NgsiV2 => true,
             DataFormat::Auto | DataFormat::Csv | DataFormat::GeoJson | DataFormat::Grib | DataFormat::NetCdf | DataFormat::Xml | DataFormat::SensorThings => {
                 false
             }
@@ -162,7 +172,8 @@ impl DataFormat {
             | DataFormat::GeoPackage
             | DataFormat::NetCdf
             | DataFormat::Xml
-            | DataFormat::SensorThings => Some(self),
+            | DataFormat::SensorThings
+            | DataFormat::NgsiV2 => Some(self),
         }
     }
 }
@@ -170,6 +181,7 @@ impl DataFormat {
 #[cfg(test)]
 mod tests {
     use crate::format::DataFormat;
+    use clap::ValueEnum;
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -189,13 +201,14 @@ mod tests {
     }
 
     #[test]
-    fn only_the_kml_family_shapefile_geopackage_and_json_support_multiple_collections() {
+    fn only_the_kml_family_shapefile_geopackage_json_and_ngsi_v2_support_multiple_collections() {
         assert!(DataFormat::Kml.supports_collections());
         assert!(DataFormat::GeoPackage.supports_collections());
         assert!(DataFormat::Kmz.supports_collections());
         assert!(!DataFormat::Auto.supports_collections());
         assert!(!DataFormat::Csv.supports_collections());
         assert!(DataFormat::Json.supports_collections());
+        assert!(DataFormat::NgsiV2.supports_collections());
         assert!(!DataFormat::GeoJson.supports_collections());
         // GRIB pivots parameters into columns of one location record, so it is single-collection.
         assert!(!DataFormat::Grib.supports_collections());
@@ -274,6 +287,21 @@ mod tests {
         assert_eq!(serde_json::from_str::<DataFormat>(r#""sensorthings""#).unwrap(), DataFormat::SensorThings);
         assert_eq!(serde_json::from_str::<DataFormat>(r#""sensor-things""#).unwrap(), DataFormat::SensorThings);
         assert_eq!(DataFormat::SensorThings.to_string(), "SensorThings");
+    }
+
+    #[test]
+    fn ngsi_v2_carries_the_json_lines_extension_supports_collections_and_survives_to_option() {
+        assert_eq!(DataFormat::NgsiV2.extension(), "jsonl");
+        assert!(DataFormat::NgsiV2.supports_collections());
+        assert_eq!(DataFormat::NgsiV2.to_option(), Some(DataFormat::NgsiV2));
+    }
+
+    #[test]
+    fn the_format_is_spelled_ngsi_v2_and_displayed_ngsi_v2() {
+        assert_eq!(serde_json::from_str::<DataFormat>(r#""ngsi-v2""#).unwrap(), DataFormat::NgsiV2);
+        assert_eq!(serde_json::to_string(&DataFormat::NgsiV2).unwrap(), r#""ngsi-v2""#);
+        assert_eq!(DataFormat::from_str("ngsi-v2", false), Ok(DataFormat::NgsiV2));
+        assert_eq!(DataFormat::NgsiV2.to_string(), "NGSI-v2");
     }
 
     #[test]

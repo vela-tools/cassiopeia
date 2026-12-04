@@ -34,6 +34,10 @@ pub enum IngestCode {
     /// SensorThings `HistoricalLocations` hold a `time` that names no instant, or no Location in
     /// `GeoJSON`, so they gave no records.
     HistoricalLocationsUnreadable,
+    /// Entity lines of an NGSI-v2 snapshot lack a text `id` or `type`, so they gave no records, or
+    /// members of entities are no attribute object with a text `type`, so they were left out of
+    /// `attributes`.
+    EntitiesMisshapen,
     /// The source could not be fetched or opened.
     SourceUnavailable,
     /// The payload's format could not be determined from its content.
@@ -64,5 +68,6 @@ mod tests {
         assert_eq!(IngestCode::PhenomenonTimesUnreadable.to_string(), "phenomenon-times-unreadable");
         assert_eq!(IngestCode::MultiResultsUnreadable.to_string(), "multi-results-unreadable");
         assert_eq!(IngestCode::HistoricalLocationsUnreadable.to_string(), "historical-locations-unreadable");
+        assert_eq!(IngestCode::EntitiesMisshapen.to_string(), "entities-misshapen");
     }
 }

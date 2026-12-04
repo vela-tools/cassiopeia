@@ -32,6 +32,7 @@ impl CollectionEnd {
             | CollectorError::Http { .. }
             | CollectorError::HttpStatus { .. }
             | CollectorError::Io { .. }
+            | CollectorError::SnapshotHeaderTooLong { .. }
             | CollectorError::ChannelClosed
             | CollectorError::CursorWithheld { .. }
             | CollectorError::LinkLoop { .. }

@@ -1,7 +1,7 @@
 use crate::stages::source_warning::report_source_warning;
 use cassiopeia_common::input::Input;
 use cassiopeia_diagnostic::code::ingest_code::IngestCode;
-use cassiopeia_ingestor::sensorthings::{ingest_losses::LossTally, reading_keys::RenamedReading};
+use cassiopeia_ingestor::{loss_tally::LossTally, sensorthings::reading_keys::RenamedReading};
 use cassiopeia_reporter::reporter::DiagnosticSink;
 use std::num::NonZeroU64;
 

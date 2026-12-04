@@ -5,12 +5,9 @@ use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 /// Renders a URI template for one record into the URI it names, or `None` when it names none.
 ///
 /// # Errors
-/// Returns the [`IdError`] the failure is for a template reading the namespaces `template` reads
-/// (see [`IdError::rendering`]).
+/// Returns the [`IdError`] the failure is for `template` (see [`IdError::rendering`]).
 pub(crate) fn render_uri(resolver: &TemplateResolver, template: &CompiledUriTemplate, input: TemplateInput<'_>) -> Result<Option<NgsiLdUri>, IdError> {
-    resolver
-        .resolve_uri(template, input)
-        .map_err(|failure| IdError::rendering(failure, template.namespaces()))
+    resolver.resolve_uri(template, input).map_err(|failure| IdError::rendering(failure, template))
 }
 
 #[cfg(test)]

@@ -1,0 +1,26 @@
+[package]
+name = "cassiopeia-ngsi-v2"
+description = "The NGSI-v2 vocabulary Cassiopeia shares across its stages: API roots, tenants and service paths, and the snapshot file that is the boundary between reading a broker and ingesting what it served"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cassiopeia-json-lines.workspace = true
+chrono = { version = "0.4.45", features = ["serde"] }
+derive_more = { version = "2.1.1", features = ["display", "from", "into"] }
+getset = "0.1.7"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+strum = { version = "0.28.0", features = ["derive"] }
+thiserror = "2.0.21"
+typed-builder = "0.23.2"
+url = { version = "2.5.9", features = ["serde"] }
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+
+[lints]
+workspace = true

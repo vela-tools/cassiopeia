@@ -1,6 +1,7 @@
 use crate::{
     error::PipelineError,
     stages::{
+        misshapen_entities_report::report_misshapen_entities,
         misshapen_rows_report::report_misshapen_rows,
         nonexistent_dates_report::report_nonexistent_dates,
         renamed_columns_report::report_renamed_columns,
@@ -24,6 +25,7 @@ use cassiopeia_ingestor::{
     json::{ingestor::JsonIngestor, record_selection::JsonRecordSelection},
     kml::ingestor::KmlIngestor,
     netcdf::ingestor::NetCdfIngestor,
+    ngsi_v2::ingestor::NgsiV2Ingestor,
     sensorthings::{ingest_losses::SensorThingsLosses, ingestor::SensorThingsIngestor},
     shapefile::ingestor::ShapefileIngestor,
     xml::ingestor::XmlIngestor,
@@ -76,9 +78,9 @@ impl PreparedIngestor {
 /// `mapping_binding` is the lane's binding, which decides how a JSON source is split into records and
 /// which tables of a `GeoPackage` are read; `temporal` is the run's temporal output, which decides
 /// which SensorThings snapshots are read. A format whose ingestor gathers what it meets while it
-/// reads, such as a CSV file's misshapen rows or a `NetCDF` file's nonexistent dates, reports that once
-/// the ingestor has run.
-pub(crate) fn ingestor_factories(mapping_binding: &MappingBinding, temporal: Option<TemporalRepresentation>) -> [(DataFormat, IngestorFactory); 11] {
+/// reads, such as a CSV file's misshapen rows, a `NetCDF` file's nonexistent dates or an NGSI-v2
+/// snapshot's misshapen entities, reports that once the ingestor has run.
+pub(crate) fn ingestor_factories(mapping_binding: &MappingBinding, temporal: Option<TemporalRepresentation>) -> [(DataFormat, IngestorFactory); 12] {
     let json_selection = Arc::new(json_record_selection(mapping_binding));
     let geopackage_selection = Arc::new(geopackage_table_selection(mapping_binding));
     [
@@ -169,6 +171,7 @@ pub(crate) fn ingestor_factories(mapping_binding: &MappingBinding, temporal: Opt
             DataFormat::SensorThings,
             Box::new(move |payload, batch, _| prepare_sensorthings(payload, batch, temporal)),
         ),
+        (DataFormat::NgsiV2, Box::new(|payload, batch, _| prepare_ngsi_v2(payload, batch))),
     ]
 }
 
@@ -188,6 +191,22 @@ fn prepare_sensorthings(payload: ProfiledPayload, batch: usize, temporal: Option
         warnings: 0,
         after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
             report_sensorthings_losses(sink, &source, &losses.lock())
+        })),
+    })
+}
+
+/// Builds the ingestor of an NGSI-v2 snapshot, which reports the entity lines and members its records
+/// could not hold once it has read them all.
+fn prepare_ngsi_v2(payload: ProfiledPayload, batch: usize) -> Result<PreparedIngestor, PipelineError> {
+    let ingestor = NgsiV2Ingestor::from_payload(payload, batch)?;
+    let misshapen = ingestor.misshapen_entities();
+    // The ingestor is given up when it runs, while the report names its source after.
+    let source = ingestor.source().clone();
+    Ok(PreparedIngestor {
+        ingestor: Box::new(ingestor),
+        warnings: 0,
+        after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
+            report_misshapen_entities(sink, &source, &misshapen.lock())
         })),
     })
 }

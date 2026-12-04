@@ -36,7 +36,8 @@ impl TemplateRunner {
             UriForm::Composite(parts) => CompiledUriForm::Composite(parts.try_mapped_ref(|part| self.compile_uri_part(part, location, namespaces))?),
             UriForm::Rendered(source) => CompiledUriForm::Rendered(self.register_uri(source, location, namespaces)?),
         };
-        Ok(CompiledUriTemplate::new(form, namespaces))
+        // The compiled template owns where it is declared, held apart from the document.
+        Ok(CompiledUriTemplate::new(form, namespaces, location.clone()))
     }
 
     /// Compiles one part of a composite URI template.
@@ -178,7 +179,10 @@ mod tests {
         let (runner, compiled) = compile(UriForm::Literal(uri.clone()), TemplateNamespaces::Entities);
         let compiled = compiled.unwrap();
 
-        assert_eq!(compiled, CompiledUriTemplate::new(CompiledUriForm::Literal(uri), TemplateNamespaces::Entities));
+        assert_eq!(
+            compiled,
+            CompiledUriTemplate::new(CompiledUriForm::Literal(uri), TemplateNamespaces::Entities, location())
+        );
         assert_eq!(runner.uri_source_reads(&compiled), SourceReads::nothing());
     }
 
@@ -191,7 +195,8 @@ mod tests {
             compiled,
             CompiledUriTemplate::new(
                 CompiledUriForm::Whole(compiled_template("{{ uri }}", TemplateNamespaces::Entities)),
-                TemplateNamespaces::Entities
+                TemplateNamespaces::Entities,
+                location()
             )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["uri"]));
@@ -230,7 +235,8 @@ mod tests {
                         insertion: Insertion::Raw,
                     },
                 ]),
-                TemplateNamespaces::Entities
+                TemplateNamespaces::Entities,
+                location()
             )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["x", "y"]));
@@ -258,7 +264,8 @@ mod tests {
                         origin: TemplateOrigin::new(source("{% filter ascii_id %}Station-{{ x | safe }}{{ y | safe }}{% endfilter %}"), location()),
                     },
                 ]),
-                TemplateNamespaces::Entities
+                TemplateNamespaces::Entities,
+                location()
             )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["x", "y"]));
@@ -279,7 +286,8 @@ mod tests {
                     origin: TemplateOrigin::new(source(text), location()),
                     namespaces: TemplateNamespaces::Entities,
                 }),
-                TemplateNamespaces::Entities
+                TemplateNamespaces::Entities,
+                location()
             )
         );
         assert_eq!(runner.uri_source_reads(&compiled), keys(&["a"]));

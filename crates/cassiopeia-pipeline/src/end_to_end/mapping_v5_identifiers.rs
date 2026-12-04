@@ -8,7 +8,11 @@ use crate::{
     },
     test_reporter::RecordedDiagnostic,
 };
-use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode};
+use cassiopeia_diagnostic::{
+    code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
+    context_field::ContextField,
+    entity_template_name::EntityTemplateName,
+};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -26,6 +30,18 @@ fn run_refused(mapping: &'static str, kept: &Value, refused: &Value) -> Vec<RunO
     run(mapping, &json!([kept, refused]), &["T"], "")
 }
 
+/// Asserts that `refused` names the `id` template of the entity template `sensor` in its headline
+/// and its defining context, and that its first cause holds `cause`.
+fn assert_names_the_id_template(refused: &RecordedDiagnostic, cause: &str) {
+    assert!(
+        refused.headline.starts_with("The `sensor.id` template in the mapping document at ") && refused.headline.ends_with(" names no URI"),
+        "{}",
+        refused.headline
+    );
+    assert_eq!(refused.defining, [ContextField::EntityTemplate(EntityTemplateName::new("sensor"))]);
+    assert!(refused.causes.first().is_some_and(|first| first.contains(cause)), "{refused:?}");
+}
+
 /// The one diagnostic `outcome` reported for the refused record, checked to be the only one, to be
 /// a warning counted once and to carry `code`, and to have left the entity `kept_id` the only one
 /// written.
@@ -40,14 +56,14 @@ fn the_only_warning_of_a_refused_id<'outcome>(outcome: &'outcome RunOutcome, kep
 }
 
 #[test]
-fn an_id_inserting_a_boolean_or_an_array_names_no_entity_and_the_warning_names_what_it_inserted() {
+fn an_id_inserting_a_boolean_or_an_array_names_no_entity_and_the_warning_names_the_template_and_what_it_inserted() {
     const MAPPING: &str = sensor_mapping!("urn:ngsi-ld:T:{{ x }}");
 
     for (inserted, shape) in [(json!(true), "a boolean"), (json!([1]), "an array")] {
         for outcome in run_refused(MAPPING, &json!({ "x": "ok" }), &json!({ "x": inserted })) {
             let refused = the_only_warning_of_a_refused_id(&outcome, "urn:ngsi-ld:T:ok", ExpanderCode::UriValueNotText);
 
-            assert!(refused.headline.contains(&format!("inserts {shape}, which is no text")), "{}", refused.headline);
+            assert_names_the_id_template(refused, &format!("inserts {shape}, which is no text"));
         }
     }
 }
@@ -80,7 +96,7 @@ fn an_id_with_an_expression_rendering_nothing_names_no_entity_and_only_the_absen
 }
 
 #[test]
-fn an_id_that_is_no_absolute_uri_names_no_entity_and_the_warning_quotes_it() {
+fn an_id_that_is_no_absolute_uri_names_no_entity_and_the_warning_names_the_template_and_quotes_it() {
     for (mapping, kept, refused, kept_id, text) in [
         (
             sensor_mapping!("{{ uri }}"),
@@ -100,7 +116,7 @@ fn an_id_that_is_no_absolute_uri_names_no_entity_and_the_warning_quotes_it() {
         for outcome in run_refused(mapping, &kept, &refused) {
             let malformed = the_only_warning_of_a_refused_id(&outcome, kept_id, ExpanderCode::IdNotAUri);
 
-            assert_eq!(malformed.headline, format!("`{text}` is not an absolute URI"));
+            assert_names_the_id_template(malformed, &format!("`{text}` is not an absolute URI"));
         }
     }
 }

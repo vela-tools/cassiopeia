@@ -17,7 +17,6 @@ mod historical_location;
 pub mod ingest_losses;
 pub mod ingestor;
 mod location;
-mod null_members;
 mod observation_readings;
 pub mod reading_keys;
 mod record_builder;

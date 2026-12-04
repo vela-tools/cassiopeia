@@ -1,4 +1,4 @@
-use crate::sensorthings::{ingest_losses::GeometryEncoding, null_members::present};
+use crate::{null_members::present, sensorthings::ingest_losses::GeometryEncoding};
 use cassiopeia_sensorthings::encoding_type::ENCODING_TYPE_MEMBER;
 use serde_json::{Map, Value};
 

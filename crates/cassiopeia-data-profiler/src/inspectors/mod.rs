@@ -1,15 +1,17 @@
 use crate::{
     content::Content,
     error::Result,
-    inspectors::{csv::CsvInspector, grib::GribInspector, sensorthings::SensorThingsInspector},
+    inspectors::{csv::CsvInspector, grib::GribInspector, header_line::read_header},
     metadata::{CsvMetadata, FormatMetadata},
 };
 use cassiopeia_common::format::DataFormat;
 use cassiopeia_csv_dialect::statement::DialectStatement;
+use cassiopeia_ngsi_v2::snapshot::{error::SnapshotError as NgsiV2SnapshotError, header::SnapshotHeader as NgsiV2Header};
+use cassiopeia_sensorthings::snapshot::{error::SnapshotError as SensorThingsSnapshotError, header::SnapshotHeader as SensorThingsHeader};
 
 pub mod csv;
 pub mod grib;
-pub mod sensorthings;
+pub(crate) mod header_line;
 
 /// Runs the structural inspector for `format` over `content`, extracting the format-specific metadata.
 ///
@@ -17,8 +19,8 @@ pub mod sensorthings;
 /// declared-format path (through the passthrough profiler) route to, so a format's inspector runs the
 /// same way regardless of how the format was chosen: a declared CSV keeps its real dialect and a
 /// declared GRIB keeps its edition, exactly as the detected paths attach them. A CSV yields its
-/// dialect and a GRIB its edition; a SensorThings snapshot is checked for its header line and yields
-/// nothing, since its ingestor reads the header it needs; a self-describing or schemaless format (JSON, `GeoJSON`, KML, KMZ,
+/// dialect and a GRIB its edition; a SensorThings or NGSI-v2 snapshot is checked for its header line
+/// and yields nothing, since its ingestor reads the header it needs; a self-describing or schemaless format (JSON, `GeoJSON`, KML, KMZ,
 /// Shapefile, `GeoPackage`, `NetCDF`, XML) has no structural inspector and yields `None`, its record shape
 /// deferred to the ingestor.
 ///
@@ -28,7 +30,7 @@ pub mod sensorthings;
 /// # Errors
 ///
 /// Returns [`crate::error::DataProfilerError`] when the CSV dialect cannot be inspected, or when a
-/// SensorThings snapshot has no header line Cassiopeia reads.
+/// SensorThings or NGSI-v2 snapshot has no header line Cassiopeia reads.
 pub fn inspect(format: DataFormat, content: &Content<'_>, statement: &DialectStatement) -> Result<Option<FormatMetadata>> {
     match format {
         DataFormat::Csv => {
@@ -37,7 +39,11 @@ pub fn inspect(format: DataFormat, content: &Content<'_>, statement: &DialectSta
         }
         DataFormat::Grib => Ok(GribInspector::inspect(content.bytes()).map(FormatMetadata::Grib)),
         DataFormat::SensorThings => {
-            SensorThingsInspector::inspect(content.bytes())?;
+            read_header(content.bytes(), SensorThingsHeader::from_line, SensorThingsSnapshotError::MissingHeader)?;
+            Ok(None)
+        }
+        DataFormat::NgsiV2 => {
+            read_header(content.bytes(), NgsiV2Header::from_line, NgsiV2SnapshotError::MissingHeader)?;
             Ok(None)
         }
         DataFormat::Auto
@@ -108,6 +114,24 @@ mod tests {
         let error = inspect(DataFormat::SensorThings, &Content::new(br#"{"value":[]}"#), &DialectStatement::NOTHING).unwrap_err();
 
         assert!(error.to_string().contains(r#"{"sensorthingsSnapshot":1,"#), "{error}");
+    }
+
+    #[test]
+    fn a_declared_ngsi_v2_file_without_header_is_refused() {
+        let error = inspect(DataFormat::NgsiV2, &Content::new(br#"[{"id":"a","type":"T"}]"#), &DialectStatement::NOTHING).unwrap_err();
+
+        assert!(error.to_string().contains(r#"{"ngsiV2Snapshot":1,"#), "{error}");
+    }
+
+    #[test]
+    fn a_declared_ngsi_v2_snapshot_with_its_header_is_accepted() {
+        let snapshot = br#"{"ngsiV2Snapshot":1,"apiRoot":"https://h.example/v2","read":"current","collectedAt":"2026-12-02T10:00:00Z"}"#;
+
+        assert!(
+            inspect(DataFormat::NgsiV2, &Content::new(snapshot), &DialectStatement::NOTHING)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

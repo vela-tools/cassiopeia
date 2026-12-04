@@ -250,6 +250,8 @@ Generate a manifest file from command-line arguments
     Generic XML
   - `sensorthings`:
     An OGC SensorThings API snapshot file: the readings one SensorThings read collected, as JSON Lines
+  - `ngsi-v2`:
+    An NGSI-v2 snapshot file: the entities one read of an NGSI-v2 context broker collected, as JSON Lines
 
 * `--on-failure <MODE>` — How the run reacts to a failed cycle and what it exits with: abort (stop and exit non-zero), continue (run the rest, still exit non-zero), or ignore (run the rest, exit zero). Defaults to abort. Recorded on the generated manifest as `onFailure`
 * `-M`, `--manifest-output <FILE>` — Output path for the generated manifest
@@ -441,6 +443,8 @@ Map data to a Smart Data Model
     Generic XML
   - `sensorthings`:
     An OGC SensorThings API snapshot file: the readings one SensorThings read collected, as JSON Lines
+  - `ngsi-v2`:
+    An NGSI-v2 snapshot file: the entities one read of an NGSI-v2 context broker collected, as JSON Lines
 
 * `--var <KEY=VALUE>` — A run-level variable, written as `KEY=VALUE`; repeat for several. Every mapping in the run can read it as `{{ vars.KEY }}`. Valid alongside `--manifest`, where it overrides a manifest global `vars` of the same name (a per-input `vars` still wins). A repeated key keeps the last value
 * `--on-failure <MODE>` — How the run reacts to a failed cycle and what it exits with: abort (stop and exit non-zero), continue (run the rest, still exit non-zero), or ignore (run the rest, exit zero). Defaults to abort
@@ -651,7 +655,7 @@ SensorThings API server operations
 
 List the readings a SensorThings API server offers.
 
-Prints one row per ObservedProperty name, the name a mapping reads as `readings.<name>`, with the units of its readings, the UN/CEFACT codes `cefact_unit` resolves them to (`unknown` for one it does not resolve), the number of its Datastreams, the number of MultiDatastreams with an element of the name, and the number of Things that hold more than one reading of the name. MultiDatastreams are listed when the server's service root lists them.
+Prints one row per `ObservedProperty` name, the name a mapping reads as `readings.<name>`, with the units of its readings, the UN/CEFACT codes `cefact_unit` resolves them to (`unknown` for one it does not resolve), the number of its Datastreams, the number of `MultiDatastreams` with an element of the name, and the number of Things that hold more than one reading of the name. `MultiDatastreams` are listed when the server's service root lists them.
 
 **Usage:** `cassiopeia sensorthings readings [OPTIONS] <SERVICE_ROOT>`
 
@@ -661,8 +665,8 @@ Prints one row per ObservedProperty name, the name a mapping reads as `readings.
 
 ###### **Options:**
 
-* `--datastreams <EXPRESSION>` — An OData `$filter` over Datastreams that selects the Datastreams listed, such as `ObservedProperty/name eq 'pm10'`; every Datastream when absent
-* `--multi-datastreams <EXPRESSION>` — An OData `$filter` over MultiDatastreams that selects the MultiDatastreams listed, such as `startswith(name,'ws-')`; every MultiDatastream when absent
+* `--datastreams <EXPRESSION>` — An `OData` `$filter` over Datastreams that selects the Datastreams listed, such as `ObservedProperty/name eq 'pm10'`; every Datastream when absent
+* `--multi-datastreams <EXPRESSION>` — An `OData` `$filter` over `MultiDatastreams` that selects the `MultiDatastreams` listed, such as `startswith(name,'ws-')`; every `MultiDatastream` when absent
 * `--input-header <NAME: VALUE>` — Extra HTTP header sent when fetching a remote input, written as `Name: Value`; repeat for several. Typically carries an API key, e.g. `--input-header "X-Api-Key: <key>"`. Refused for a local input
 
 
@@ -695,7 +699,7 @@ Prints one row per cursor: its name, the service root its positions were read fr
 
 Show the position a cursor keeps for each data stream and each Thing.
 
-Prints the service root, then one row per position, Datastreams first, then MultiDatastreams, then Things: its kind, `datastream`, `multi-datastream` or `thing`, its id, its high-water mark, the number of Observations or HistoricalLocations it has seen within the lookback, the start of the last cycle that listed it, and the start of the first cycle that no longer listed it, `-` while it is listed.
+Prints the service root, then one row per position, Datastreams first, then `MultiDatastreams`, then Things: its kind, `datastream`, `multi-datastream` or `thing`, its id, its high-water mark, the number of Observations or `HistoricalLocations` it has seen within the lookback, the start of the last cycle that listed it, and the start of the first cycle that no longer listed it, `-` while it is listed.
 
 **Usage:** `cassiopeia sensorthings cursor show <CURSOR>`
 
@@ -709,7 +713,7 @@ Prints the service root, then one row per position, Datastreams first, then Mult
 
 Reset a cursor, so the next cycle reads its data streams and Things again from a chosen point.
 
-Without `--to`, removes the positions, so the next cycle starts each data stream and Thing at the input's `initial` point. With `--to`, sets their high-water marks to the target and forgets the Observations and HistoricalLocations they have seen, so the next cycle reads each from the target minus the lookback.
+Without `--to`, removes the positions, so the next cycle starts each data stream and Thing at the input's `initial` point. With `--to`, sets their high-water marks to the target and forgets the Observations and `HistoricalLocations` they have seen, so the next cycle reads each from the target minus the lookback.
 
 **Usage:** `cassiopeia sensorthings cursor reset [OPTIONS] <CURSOR>`
 
@@ -720,8 +724,8 @@ Without `--to`, removes the positions, so the next cycle starts each data stream
 ###### **Options:**
 
 * `--datastream <ID>` — Reset only the Datastream with this id, as `cursor show` prints it; every data stream and Thing when none of this, `--multi-datastream` and `--thing` is given
-* `--multi-datastream <ID>` — Reset only the MultiDatastream with this id, as `cursor show` prints it. A Datastream with the same id keeps its position
-* `--thing <ID>` — Reset only the position of the HistoricalLocations of the Thing with this id, as `cursor show` prints it. The data streams of the Thing keep theirs
+* `--multi-datastream <ID>` — Reset only the `MultiDatastream` with this id, as `cursor show` prints it. A Datastream with the same id keeps its position
+* `--thing <ID>` — Reset only the position of the `HistoricalLocations` of the Thing with this id, as `cursor show` prints it. The data streams of the Thing keep theirs
 * `--to <INSTANT|DURATION>` — Set the high-water marks to this RFC 3339 instant, or to this span before now, such as `1h`; remove the positions when absent. A target after now is refused
 
 

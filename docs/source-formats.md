@@ -4,7 +4,7 @@ Cassiopeia converts each supported source format into a sequence of records befo
 
 Most inputs can use automatic format detection. Cassiopeia inspects the source and selects the most specific supported format it recognizes. Declare the format when the source has no useful extension, its content is ambiguous, or you want the run configuration to make the choice explicit.
 
-The format can be set on a manifest input with `format`, or through the equivalent command-line option. The accepted values are `csv`, `json`, `geojson`, `kml`, `kmz`, `xml`, `shapefile`, `geopackage`, `grib`, `netcdf`, and `sensorthings`.
+The format can be set on a manifest input with `format`, or through the equivalent command-line option. The accepted values are `csv`, `json`, `geojson`, `kml`, `kmz`, `xml`, `shapefile`, `geopackage`, `grib`, `netcdf`, `sensorthings`, and `ngsi-v2`.
 
 ## At a glance
 
@@ -13,6 +13,7 @@ The format can be set on a manifest input with `format`, or through the equivale
 | CSV | One record per data row | Column names become fields | No |
 | JSON | One record per object in a top-level array, or per item of a listed nested array | The object is used as-is | Nested arrays of objects become collections |
 | SensorThings API | One record per Thing of a latest read, or per Observation, and per HistoricalLocation when they are read, of a range or incremental read | `server`, `thing`, `location`, `locations`, and `readings` or `historicalLocation` | No |
+| NGSI-v2 | One record per entity of a snapshot | `broker`, `entity`, and `attributes` | Entity types become collections |
 | GeoJSON | One record per feature | `id`, `properties`, `geometry`, `bbox`, and `featureCollection` | No |
 | KML or KMZ | One record per placemark | `properties` and `geometry` | Folders become collections |
 | XML | Determined by the repeated-child convention | Folded element tree with `@` and `#` keys | No |
@@ -21,11 +22,11 @@ The format can be set on a manifest input with `format`, or through the equivale
 | GRIB | One record per unmasked grid cell | Coordinates, times, level, and parameter columns | No |
 | NetCDF | One record per unmasked grid cell, or per station observation | Coordinates, time, level, other coordinates, and data variable columns | No |
 
-The collection column matters when a source contains several logical groups that need different mappings. KML folders, multi-layer Shapefile archives, multi-table GeoPackages, and nested JSON arrays are currently the only formats that provide collections.
+The collection column matters when a source contains several logical groups that need different mappings. KML folders, multi-layer Shapefile archives, multi-table GeoPackages, nested JSON arrays, and NGSI-v2 snapshots are currently the only formats that provide collections.
 
 ## Automatic detection and explicit format
 
-Automatic detection uses the source content. A JSON document that is also valid GeoJSON is classified as GeoJSON rather than generic JSON, and a SensorThings snapshot is recognized by its header line before the JSON check runs. Cassiopeia checks for KML before generic XML and distinguishes a Shapefile archive from other ZIP files by its contents. It identifies GRIB from its binary marker and reads the edition from the header. It identifies NetCDF from the classic `CDF` marker and version byte, or from the HDF5 signature of a NetCDF-4 file, including one placed behind an HDF5 user block. It recognizes a GeoPackage from its SQLite header and the `application_id` it declares, including the `GP10` and `GP11` identifiers of GeoPackage 1.0 and 1.1, so a plain SQLite database is not mistaken for one.
+Automatic detection uses the source content. A JSON document that is also valid GeoJSON is classified as GeoJSON rather than generic JSON, and a SensorThings or NGSI-v2 snapshot is recognized by its header line before the JSON check runs. Cassiopeia checks for KML before generic XML and distinguishes a Shapefile archive from other ZIP files by its contents. It identifies GRIB from its binary marker and reads the edition from the header. It identifies NetCDF from the classic `CDF` marker and version byte, or from the HDF5 signature of a NetCDF-4 file, including one placed behind an HDF5 user block. It recognizes a GeoPackage from its SQLite header and the `application_id` it declares, including the `GP10` and `GP11` identifiers of GeoPackage 1.0 and 1.1, so a plain SQLite database is not mistaken for one.
 
 Use an explicit format when detection does not have enough context. For example, a small or unusual delimited file may need to be declared as CSV. A source downloaded without a meaningful filename may also need an explicit format in the run configuration.
 
@@ -45,7 +46,7 @@ CSV · text/csv · 90% confidence
 delimiter "," · quote "\"" · skipRows 0 · headerRows 1 · terminator "crlf" · encoding "UTF-8"
 ~~~
 
-The report has at most three lines. The first names the file and gives its size. The second shows the detection result: the format, its media type, and a confidence score. The third appears only when the format has detectable parsing details. For CSV, it shows the dialect above: the delimiter, the quoting, the preamble, the header, the line terminator, and the character encoding. It uses the member names and value syntax of a manifest input's [`dialect`](manifest.md#csv-dialect), so a member that detection got wrong can be copied into a manifest and corrected there. For GRIB, it shows the edition. Formats that need no such parameters, including JSON, GeoJSON, KML, XML, Shapefile, GeoPackage, NetCDF, and a SensorThings snapshot, print only the first two lines.
+The report has at most three lines. The first names the file and gives its size. The second shows the detection result: the format, its media type, and a confidence score. The third appears only when the format has detectable parsing details. For CSV, it shows the dialect above: the delimiter, the quoting, the preamble, the header, the line terminator, and the character encoding. It uses the member names and value syntax of a manifest input's [`dialect`](manifest.md#csv-dialect), so a member that detection got wrong can be copied into a manifest and corrected there. For GRIB, it shows the edition. Formats that need no such parameters, including JSON, GeoJSON, KML, XML, Shapefile, GeoPackage, NetCDF, a SensorThings snapshot, and an NGSI-v2 snapshot, print only the first two lines.
 
 ~~~text
 stations.geojson · 4.2 KiB
@@ -1079,6 +1080,185 @@ The same mapping serves every read:
 
 On a record without `readings.pm10`, the plain references resolve to nothing, so `pm10` is left out without a warning. Every [`cefact_unit`](templates.md#unit-codes) is guarded by an `if`, because a filter fails on a missing field and qualifiers are resolved even when their attribute's value is not. The filter turns RIVM's `ug/m3` into the UN/CEFACT code `GQ`. A reading's `result` is a JSON number, which the value keeps, so it needs no `as`. A host name holds only characters an identifier keeps as they are, so the identifier becomes `urn:ngsi-ld:AirQualityObserved:sta-api-samenmeten.rivm.nl-12512` (see [URI templates](templates.md#uri-templates)).
 
+## NGSI-v2
+
+Cassiopeia reads the entities of an NGSI-v2 context broker, such as [Orion Context Broker](https://fiware-orion.readthedocs.io/), from a **snapshot file**: the entities one read of the broker collected, written as JSON Lines. Cassiopeia does not read a broker over HTTP: a `source` that is a URL is refused. A snapshot written by hand or by a test holds a broker's entities as a fixture, a golden output, or an offline example.
+
+An entities response saved to a file reads as [JSON](#json), and that loses what makes an entity NGSI-v2. An attribute named `type` or `id` collides with the entity's own members, a user's attribute called `dateModified` cannot be told from the broker's, and the tenant and service path an entity belongs to are nowhere in the file. A snapshot keeps all of them, and the ingestor builds one record per entity from it, so a mapping reads one record shape whichever read produced the file.
+
+A snapshot holds the entities a read found. No read delivers an entity deleted at the source, an entity's earlier values, or the notifications a broker sends. Cassiopeia removes nothing from a destination, so an entity deleted at the source stays where it was written.
+
+### The NGSI-v2 snapshot file
+
+A snapshot is UTF-8 JSON Lines: one JSON object per line. The format is Cassiopeia's, so its own keys are camelCase, and everything under `entity` is the broker's JSON as served. Line 1 is the header:
+
+~~~json
+{"ngsiV2Snapshot":1,"apiRoot":"https://orion.example.org/v2","tenant":"smartcity","servicePaths":["/Madrid/#"],"read":"current","collectedAt":"2026-12-02T10:00:00Z"}
+~~~
+
+| Member | Content |
+| --- | --- |
+| `ngsiV2Snapshot` | The version of the snapshot format, `1`. |
+| `apiRoot` | The API root the entities were read from: an `http` or `https` URL that ends in `/v2`. |
+| `tenant` | The tenant they were read from, 1 to 50 lowercase letters, digits, or underscores. Absent when the read named none. |
+| `servicePaths` | The service paths the read named. Absent when it named none. |
+| `read` | `current`, for a read of every selected entity, or `incremental`, for a read of what changed. |
+| `collectedAt` | When the read started, in UTC. |
+
+Every further line is one entity, in the order it was read, as the broker serves it to a request that asks for the builtin attributes `dateCreated`, `dateModified`, `dateExpires` and `servicePath` and the builtin metadata `dateCreated` and `dateModified` beside everything else:
+
+~~~json
+{"entity":{"id":"Madrid-28079004","type":"AirQualityObserved","servicePath":{"type":"Text","value":"/Madrid/Stations","metadata":{}},"dateCreated":{"type":"DateTime","value":"2026-11-02T08:00:00.000Z","metadata":{}},"dateModified":{"type":"DateTime","value":"2026-12-02T09:59:41.512Z","metadata":{}},"NO2":{"type":"Number","value":22,"metadata":{"unitCode":{"type":"Text","value":"GQ"}}}}}
+~~~
+
+A file must follow three rules:
+
+- Line 1 is a header.
+- `ngsiV2Snapshot` is `1`.
+- Every further line is a JSON object with one member, `entity`, that is an object, and the entity names each of its members once.
+
+A file that breaks one of them fails the source, and the error names the rule and, for a line, its number. A header with another version fails naming that version. A header whose members do not read fails at line 1, as with an `apiRoot` that does not end in `/v2`, a `tenant` that is not 1 to 50 lowercase letters, digits, or underscores, or a member the table does not list, or a format member named twice. A snapshot holds no request header and no credential, so it can be shared or kept as a test fixture.
+
+A snapshot is detected from its header line, which must end within the file's first 4 KiB, so it needs no declared format, and Cassiopeia refuses to write a snapshot whose header line is longer, as with many long service paths. The snapshot check runs before the JSON check, and an entities response saved as it came, such as `[{"id":"a","type":"T"}]`, has no header, so it is still read as JSON. A file declared `ngsi-v2` whose first line is no header fails, with an error that quotes a header. `cassiopeia profile` reports a snapshot as an NGSI-v2 snapshot:
+
+~~~text
+madrid-air-current.jsonl · 2.9 KiB
+NGSI-v2 · application/x-ndjson · 100% confidence
+~~~
+
+In a manifest the format is `ngsi-v2`, and on the command line it is `-t ngsi-v2`. Messages display it as `NGSI-v2`. The `source` of an input is the path of a snapshot file. A `source` that is a URL with `format: "ngsi-v2"` is refused when the manifest loads, naming the input, and so is `cassiopeia map -t ngsi-v2 -i <url>`. An input's `headers`, `dialect`, and `sensorthings` are refused, as on any other local input.
+
+### NGSI-v2 records
+
+Every entity line gives one record, in the file's order, whichever `read` the header names, `current` or `incremental`, so the same entity read either way gives equal records. A record has this shape:
+
+~~~json
+{
+    "broker": {
+        "url": "https://orion.example.org/v2",
+        "host": "orion.example.org",
+        "tenant": "smartcity"
+    },
+    "entity": {
+        "id": "Madrid-28079004",
+        "type": "AirQualityObserved",
+        "servicePath": "/Madrid/Stations",
+        "dateCreated": "2026-11-02T08:00:00.000Z",
+        "dateModified": "2026-12-02T09:59:41.512Z"
+    },
+    "attributes": {
+        "NO2": {
+            "type": "Number",
+            "value": 22,
+            "metadata": {
+                "unitCode": { "type": "Text", "value": "GQ" },
+                "TimeInstant": { "type": "DateTime", "value": "2026-12-02T09:50:00.000Z" }
+            }
+        },
+        "refDevice": { "type": "Relationship", "value": "d-17" }
+    }
+}
+~~~
+
+| Member | Content |
+| --- | --- |
+| `broker.url`, `broker.host`, `broker.tenant` | The header's API root, its host without the port, and the header's tenant. `tenant` is absent when the header has none. |
+| `entity.id`, `entity.type` | The entity's id and type, as text. |
+| `entity.servicePath` | The value of the builtin attribute `servicePath`. Absent when the entity line has none, as from a broker older than Orion 3.11.0. |
+| `entity.dateCreated`, `entity.dateModified`, `entity.dateExpires` | The values of those builtin attributes, as the broker wrote them. Each is absent when the entity line has none. |
+| `attributes.<name>` | One attribute, under the name the broker serves it by. |
+| `attributes.<name>.type` | The attribute's type, as text. |
+| `attributes.<name>.value` | The attribute's value, of whatever JSON type it is. Absent when it is `null`. |
+| `attributes.<name>.metadata.<name>` | One metadata as served, an object with `type` and `value`, the builtin `dateCreated` and `dateModified` among them when the broker served them. `metadata` is absent when the attribute has none, and a metadata's `value` when it is `null`. |
+
+- **An entity's own members are kept apart from its attributes**, so no attribute name can shadow them.
+- **A builtin is told from a user's attribute of the same name.** The broker serves a user's own attribute named `dateCreated`, `dateModified`, or `servicePath` in the builtin's place. A stored attribute carries the builtin metadata `dateCreated` and `dateModified`, and a builtin carries none. So a member of one of those three names whose `metadata` is empty or absent is the builtin, and goes to `entity`. One with metadata is the user's attribute, a member of `attributes` like any other, and `entity` then has no member of that name. `dateExpires` is one thing either way, since the broker keeps it as an attribute the user sets, and is always a member of `entity`.
+- **Nothing is `null`.** A member the broker omits or sends as `null` is absent, in an attribute's value and in each metadata as well, because NGSI-LD allows no `null` (ETSI GS CIM 009 v1.9.1 clause 4.5.0) and an absent field gives no attribute. A `null` inside a value is removed too, except that an array item that is `null` keeps its place. An attribute whose value is `null` is still a member of `attributes`, with its `type` and `metadata`, so a mapping can tell an attribute without a value from one the entity does not have.
+- **Values keep their JSON type.** A number is a number, and a structured value is an object or an array. Nothing is renamed.
+- **Nothing is decoded.** A value a producer percent-encoded reaches the mapping encoded, and the mapping applies `percent_decode` where it wants the text. See [Mapping an NGSI-v2 record](#mapping-an-ngsi-v2-record).
+- **A name that is no plain name is read by brackets, behind a guard**: `{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}`. The template engine evaluates such a read, and printing a member a record lacks fails the template. See [Read the record](templates.md#read-the-record).
+
+**Collections.** A record's collection is its `entity.type`, matched verbatim, so `mappings` routes each entity type to the mapping written for it (see [One mapping or many](manifest.md#one-mapping-or-many)):
+
+~~~json5
+{
+    source: "madrid-air.jsonl",
+    format: "ngsi-v2",
+    mappings: [
+        { collection: "AirQualityObserved", mapping: "air-quality-observed.json5" },
+        { collection: "Device", mapping: "device.json5" },
+    ],
+}
+~~~
+
+An entity whose type no entry names is left unmapped, and the run warns once for each such type under `expander-collection-unmatched`, naming it, and the `Reasons` block counts every entity left unmapped. With `mapping`, every record goes to the one mapping, whatever its type. `format` may be left out, since the snapshot is detected by its header.
+
+**Losses.** Each loss is reported once per source, under `ingest-entities-misshapen`:
+
+| Loss | Effect |
+| --- | --- |
+| An entity line whose `id` or `type` is missing or is no text | The entity gives no record. |
+| A member of an entity that is no object, or has no text `type` | The member is left out of `attributes`. |
+
+The warning counts every occurrence of both kinds and names the first with its line. The run's warning count adds one for each entity line or member the warning counts (see [Mapping problems](running.md#mapping-problems)).
+
+### Identity
+
+A broker tells entities apart, inside a tenant, by id, type and service path together. A mapping gives each its own NGSI-LD id: an id built from `entity.type` and `entity.id` covers types that reuse ids, and a mapping that expects two entities to differ only in their service path adds the path.
+
+### Mapping an NGSI-v2 record
+
+A mapping in format v5 says what a record becomes, as for any input. This one maps the entity of the record above:
+
+~~~json5
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:AirQualityObserved:{{ entity.id }}{% endif %}",
+            type: "AirQualityObserved",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            NO2: {
+                value: "{{ attributes.NO2.value }}",
+                unitCode: "{{ attributes.NO2.metadata.unitCode.value }}",
+                observedAt: "{% if attributes.NO2.metadata.TimeInstant %}{{ attributes.NO2.metadata.TimeInstant.value }}{% elif attributes.NO2.metadata.timestamp %}{{ attributes.NO2.metadata.timestamp.value }}{% endif %}",
+            },
+            refDevice: {
+                type: "Relationship",
+                object: "{% if attributes.refDevice.value %}{% if attributes.refDevice.value is starting_with(pat='urn:ngsi-ld:') %}{{ attributes.refDevice.value | safe }}{% else %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}{% endif %}",
+                objectType: "Device",
+            },
+        },
+    },
+}
+~~~
+
+A mapping of NGSI-v2 records follows these rules:
+
+| What | Rule | Clause of ETSI GS CIM 009 v1.9.1 |
+| --- | --- | --- |
+| The `id` | An id that starts with `urn:ngsi-ld:` is kept. Any other becomes `urn:ngsi-ld:<type>:<id>`, the id encoded as a [URI template](templates.md#uri-templates) encodes a value. When every id of a type is of one kind, the plain form is enough: `{{ entity.id }}`, or `urn:ngsi-ld:Device:{{ entity.id }}`. | 4.5.1: an id is a URI. Annex A.3 recommends this namespace. |
+| A Relationship's `object` | The same rule, with the type of the entity it points at, so that it names the entity the other mapping writes. | 4.5.3.2 |
+| The `scope` | The service path, when every level starts with a letter. `/`, and a path with a level that starts with a digit, give no scope. Never `scope: "{{ entity.servicePath }}"`: a scope that is no legal scope keeps its entity from being written. | 4.18 |
+| `observedAt` | The metadata `TimeInstant`, else the metadata `timestamp`. | 4.8 |
+| `unitCode` | The metadata `unitCode`, on a Property. A value that is no UN/CEFACT common code is reported by the `transform-unit-code-unknown` warning, and the attribute is written without it. The `cefact_unit` filter translates a unit notation into a code. | 4.5.2.2 |
+| `expiresAt` | `expiresAt: "{{ entity.dateExpires }}"` | 4.22 |
+| `createdAt`, `modifiedAt` | Not written. They are generated by the system that stores the entity. | 4.5.2.2 |
+| A time value | A `Property` with `valueType: "DateTime"`. | 4.6.3 |
+| An attribute whose name is no plain name | Read by the guarded bracket read: `{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}`. | |
+| The NGSI-v2 attribute type | Not written. A mapping that wants it reads `attributes.<name>.type`. | |
+
+A plain reference keeps the type the broker served, and a record without the attribute resolves it to nothing, so the attribute is left out without a warning, as for any source (see [Read the record](templates.md#read-the-record)).
+
+An NGSI-v2 entity has no `@context`. The entities written get theirs as those of any mapping do, by the `context` the input or the output sets: `default` takes it from the Smart Data Model an entity template binds with `dataModel` (see [Attach `@context`](running.md#attach-context) and [Deliver `@context`](output.md#deliver-context)). Validation is as for any other source (see [Validation](validation.md)).
+
+**Percent-encoded values.** Orion refuses characters such as `<` and `>` in an attribute's value, so a producer may store a device called `Sensor <A>` as `Sensor%20%3CA%3E`. The value reaches the mapping encoded, and the mapping reads it with the [`percent_decode`](templates.md#percent-decoding) filter, as `name: { value: "{{ attributes.name.value | percent_decode }}" }`, which writes `Sensor <A>`.
+
+**Values lost without a failure.** Two values are lost without a failure:
+
+- A whole-expression value that reads `[]` or `{}` leaves the attribute out without a warning, such as `{{ attributes.tags.value }}` over an attribute whose value is an empty array. Under `upsert` with `upsertMode: "replace"` the destination then loses that attribute, since the entity is replaced wholesale (see [Send to a broker](running.md#send-to-a-broker)).
+- A `TimeInstant` metadata holding a time with no zone, such as `2026-12-02T09:50:00`, cannot be read, so the attribute is written without `observedAt`, under `transform-observed-at-unreadable` (see [Time filters](templates.md#time-filters)).
+
 ## GeoJSON
 
 Cassiopeia supports GeoJSON `FeatureCollection` documents and single GeoJSON `Feature` documents. Each feature becomes one record. When the corresponding source members are present, the record has this shape:
@@ -1566,11 +1746,11 @@ An observation whose time is masked is padding and is skipped. A masked data val
 
 Start by looking at one profiled record, not at the original file alone. Then build the mapping around the fields Cassiopeia actually exposes:
 
-1. Identify the record boundary: row, JSON object, GeoJSON feature, placemark, XML repeated child, Shapefile feature, GeoPackage table row, grid cell, station observation, or SensorThings Thing or Observation.
+1. Identify the record boundary: row, JSON object, GeoJSON feature, placemark, XML repeated child, Shapefile feature, GeoPackage table row, grid cell, station observation, SensorThings Thing or Observation, or NGSI-v2 entity.
 2. Locate the values in the record shape, including containers such as `properties`, `geometry`, and XML `@` or `#` fields.
 3. Decide whether the source value already has the required JSON type or needs a reading with `as`, or a time `valueType`.
 4. For geometry, select `GeoProperty`. A complete GeoJSON geometry is read as it is; coordinates are written into a GeoJSON geometry object of the type to build, such as `{ type: "Point", coordinates: ["{{ lon }}", "{{ lat }}"] }`.
-5. For KML folders, multi-layer Shapefiles, or multi-table GeoPackages, decide whether collection-specific mappings are needed.
+5. For KML folders, multi-layer Shapefiles, multi-table GeoPackages, or the entity types of an NGSI-v2 snapshot, decide whether collection-specific mappings are needed.
 
 The [mapping guide](mapping.md) explains the mapping language in detail. The format page tells you what the source record looks like; it does not replace the mapping's responsibility to choose the target entity identity and attribute model.
 

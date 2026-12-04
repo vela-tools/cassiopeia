@@ -1,0 +1,12 @@
+{
+    version: "v5",
+    entities: {
+        alert: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Alert:{{ entity.id }}{% endif %}",
+            type: "Alert",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            expiresAt: "{{ entity.dateExpires }}",
+            description: { value: "{{ attributes.description.value }}" },
+        },
+    },
+}

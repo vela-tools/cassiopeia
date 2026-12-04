@@ -3,7 +3,14 @@ use crate::{
     error::ManifestError,
     mapping_binding::{CollectionMapping, MappingBinding},
 };
-use cassiopeia_common::{context::mode::AtContextMode, format::DataFormat, input::Input, request_header::RequestHeaders, schema_source::SchemaSource};
+use cassiopeia_common::{
+    context::mode::AtContextMode,
+    format::DataFormat,
+    input::Input,
+    masked_url::MaskedUrl,
+    request_header::RequestHeaders,
+    schema_source::SchemaSource,
+};
 use cassiopeia_csv_dialect::statement::DialectStatement;
 use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_sensorthings::{
@@ -120,6 +127,15 @@ impl ManifestInput {
     #[must_use]
     pub(crate) fn cursor(&self) -> Option<&CursorName> {
         self.sensorthings.as_ref().and_then(|service| service.settings().read().cursor())
+    }
+
+    /// The URL this input names when it is declared `ngsi-v2`, which reads a snapshot file, so a
+    /// URL is no source it reads.
+    pub(crate) fn remote_ngsi_v2_source(&self) -> Option<&MaskedUrl> {
+        match &self.source {
+            Input::Remote(url) if self.format.and_then(DataFormat::to_option) == Some(DataFormat::NgsiV2) => Some(url),
+            Input::Remote(_) | Input::Local(_) => None,
+        }
     }
 }
 
@@ -467,6 +483,54 @@ mod tests {
 
         assert_eq!(input.format(), &Some(DataFormat::SensorThings));
         assert_eq!(input.source(), &Input::Local(PathBuf::from("rivm.jsonl")));
+    }
+
+    #[test]
+    fn a_local_ngsi_v2_snapshot_loads_without_settings() {
+        let input = parse(r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "device.json5"}"#).unwrap();
+
+        assert_eq!(input.format(), &Some(DataFormat::NgsiV2));
+        assert_eq!(input.source(), &Input::Local(PathBuf::from("madrid-air-current.jsonl")));
+        assert_eq!(input.sensorthings(), &None);
+    }
+
+    #[test]
+    fn a_local_ngsi_v2_snapshot_loads_without_a_format() {
+        let input = parse(r#"{"source": "madrid-air-current.jsonl", "mapping": "device.json5"}"#).unwrap();
+
+        assert_eq!(input.format(), &None);
+    }
+
+    #[test]
+    fn a_local_ngsi_v2_snapshot_routes_its_entity_types_to_their_mappings() {
+        let input = parse(
+            r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mappings": [{"collection": "AirQualityObserved", "mapping": "air-quality-observed.json5"}, {"collection": "Device", "mapping": "device.json5"}]}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            input.mapping_binding(),
+            &MappingBinding::Collections {
+                mappings: vec![
+                    CollectionMapping::new(CollectionName::from("AirQualityObserved"), PathBuf::from("air-quality-observed.json5")),
+                    CollectionMapping::new(CollectionName::from("Device"), PathBuf::from("device.json5")),
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_names_a_url_it_cannot_read() {
+        let remote = parse(r#"{"source": "https://orion.example.org/v2", "format": "ngsi-v2", "mapping": "device.json5"}"#).unwrap();
+        let local = parse(r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "device.json5"}"#).unwrap();
+        let json = parse(r#"{"source": "https://orion.example.org/v2/entities", "format": "json", "mapping": "device.json5"}"#).unwrap();
+
+        assert_eq!(
+            remote.remote_ngsi_v2_source().map(ToString::to_string),
+            Some("https://orion.example.org/v2".to_owned())
+        );
+        assert_eq!(local.remote_ngsi_v2_source(), None);
+        assert_eq!(json.remote_ngsi_v2_source(), None);
     }
 
     #[test]

@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        device: {
+            id: "urn:ngsi-ld:Device:{{ entity.servicePath | split(pat='/') | last }}:{{ entity.id }}",
+            type: "Device",
+            name: { value: "{{ attributes.name.value }}" },
+        },
+    },
+}

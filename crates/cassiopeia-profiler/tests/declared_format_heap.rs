@@ -64,6 +64,16 @@ fn a_declared_format_never_copies_its_file_onto_the_heap() {
     writer.flush().unwrap();
     drop(writer);
     File::options().write(true).open(&snapshot).unwrap().set_len(SPARSE_LENGTH).unwrap();
+    let ngsi_v2_snapshot = directory.path().join("madrid-air-current.jsonl");
+    let mut writer = BufWriter::new(File::create(&ngsi_v2_snapshot).unwrap());
+    writeln!(
+        writer,
+        r#"{{"ngsiV2Snapshot":1,"apiRoot":"https://orion.example.org/v2","read":"current","collectedAt":"2026-12-02T10:00:00Z"}}"#
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    File::options().write(true).open(&ngsi_v2_snapshot).unwrap().set_len(SPARSE_LENGTH).unwrap();
 
     let declarations = [
         (DataFormat::Csv, &csv),
@@ -77,6 +87,7 @@ fn a_declared_format_never_copies_its_file_onto_the_heap() {
         (DataFormat::GeoPackage, &sparse),
         (DataFormat::NetCdf, &sparse),
         (DataFormat::SensorThings, &snapshot),
+        (DataFormat::NgsiV2, &ngsi_v2_snapshot),
     ];
 
     let baseline = ALLOCATOR.current_usage();

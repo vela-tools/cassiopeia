@@ -3,7 +3,7 @@ use crate::sensorthings::{
     record_builder::record_members,
     served_id::optional_served_id,
 };
-use cassiopeia_sensorthings::snapshot::line_number::LineNumber;
+use cassiopeia_json_lines::line_number::LineNumber;
 use serde_json::{Map, Value};
 
 /// The member a discovery expands a Datastream's `Sensor` into.
@@ -36,7 +36,7 @@ mod tests {
         error::{SensorThingsIngestError, StaEntity},
         sensor::sensor,
     };
-    use cassiopeia_sensorthings::snapshot::line_number::LineNumber;
+    use cassiopeia_json_lines::line_number::LineNumber;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 

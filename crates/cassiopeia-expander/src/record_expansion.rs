@@ -314,7 +314,7 @@ impl RecordExpansion<'_> {
                 entity: declarer.entity(),
                 error,
             },
-            (None, error) | (Some(_), error @ (IdError::Absent { .. } | IdError::Uri(_) | IdError::Unminted(_))) => Outcome::Failed(error.into()),
+            (None, error) | (Some(_), error @ (IdError::Absent { .. } | IdError::Uri { .. } | IdError::Unminted(_))) => Outcome::Failed(error.into()),
         }
     }
 

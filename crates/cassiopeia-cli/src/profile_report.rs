@@ -221,6 +221,21 @@ mod tests {
     }
 
     #[test]
+    fn an_ngsi_v2_snapshot_is_reported_as_one() {
+        let snapshot = concat!(
+            r#"{"ngsiV2Snapshot":1,"apiRoot":"https://orion.example.org/v2","tenant":"smartcity","read":"current","collectedAt":"2026-12-02T10:00:00Z"}"#,
+            "\n",
+            r#"{"entity":{"id":"d-17","type":"Device"}}"#,
+            "\n"
+        );
+        let profile = profile_bytes(snapshot.as_bytes(), &EncodingHint::NONE).unwrap();
+
+        let report = render_profile("madrid-air-current.jsonl", None, &profile, Rendering::Plain).unwrap();
+
+        assert_eq!(report, "madrid-air-current.jsonl\nNGSI-v2 \u{b7} application/x-ndjson \u{b7} 100% confidence");
+    }
+
+    #[test]
     fn a_report_omits_the_size_when_it_is_unknown() {
         let profile = profile_bytes(b"id,name,value\nA-17,Main,21.5\nA-18,North,20.9\n", &EncodingHint::NONE).unwrap();
         let report = render_profile("energy.csv", None, &profile, Rendering::Plain).unwrap();
