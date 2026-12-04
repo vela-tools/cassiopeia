@@ -953,6 +953,7 @@ dependencies = [
  "cassiopeia-csv-dialect",
  "cassiopeia-data-profiler",
  "cassiopeia-encoding-detection",
+ "cassiopeia-geometry",
  "cassiopeia-ir",
  "cassiopeia-json-lines",
  "cassiopeia-ngsi-v2",

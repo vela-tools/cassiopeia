@@ -37,7 +37,7 @@ mod tests {
         code::{diagnostic_code::DiagnosticCode, ingest_code::IngestCode},
         context_field::ContextField,
     };
-    use cassiopeia_ingestor::ngsi_v2::ingest_losses::{MisshapenEntities, MisshapenEntity};
+    use cassiopeia_ingestor::ngsi_v2::ingest_losses::{MisshapenEntity, NgsiV2Losses};
     use cassiopeia_json_lines::line_number::LineNumber;
     use cassiopeia_ngsi_v2::attribute_name::AttributeName;
     use pretty_assertions::assert_eq;
@@ -51,21 +51,21 @@ mod tests {
     fn a_snapshot_without_misshapen_entities_says_nothing() {
         let sink = RecordingReporter::new();
 
-        assert_eq!(report_misshapen_entities(&sink, &source(), &MisshapenEntities::default()), 0);
+        assert_eq!(report_misshapen_entities(&sink, &source(), NgsiV2Losses::default().misshapen_entities()), 0);
         assert!(sink.diagnostics().is_empty());
     }
 
     #[test]
     fn misshapen_entity_lines_are_one_warning_naming_the_first_line() {
         let sink = RecordingReporter::new();
-        let mut misshapen = MisshapenEntities::default();
+        let mut losses = NgsiV2Losses::default();
         let mut line = LineNumber::FIRST;
         for _ in 0..3 {
             line = line.next();
-            misshapen.record(MisshapenEntity::Unidentified { line });
+            losses.misshapen_entity(MisshapenEntity::Unidentified { line });
         }
 
-        let total = report_misshapen_entities(&sink, &source(), &misshapen);
+        let total = report_misshapen_entities(&sink, &source(), losses.misshapen_entities());
 
         let reported = sink.diagnostics();
         assert_eq!(total, 3);
@@ -83,13 +83,13 @@ mod tests {
     #[test]
     fn one_member_that_is_no_attribute_is_named() {
         let sink = RecordingReporter::new();
-        let mut misshapen = MisshapenEntities::default();
-        misshapen.record(MisshapenEntity::NoAttribute {
+        let mut losses = NgsiV2Losses::default();
+        losses.misshapen_entity(MisshapenEntity::NoAttribute {
             line: LineNumber::FIRST.next(),
             member: AttributeName::from("x".to_owned()),
         });
 
-        report_misshapen_entities(&sink, &source(), &misshapen);
+        report_misshapen_entities(&sink, &source(), losses.misshapen_entities());
 
         assert_eq!(
             sink.diagnostics()[0].headline,

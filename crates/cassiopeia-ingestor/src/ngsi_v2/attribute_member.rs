@@ -2,13 +2,17 @@ use crate::null_members::present;
 use serde_json::{Map, Value};
 
 /// The member an attribute names its type by.
-const TYPE_MEMBER: &str = "type";
+pub(super) const TYPE_MEMBER: &str = "type";
 
 /// The member an attribute holds its value in.
 pub(super) const VALUE_MEMBER: &str = "value";
 
 /// The member an attribute holds its metadata in.
 pub(super) const METADATA_MEMBER: &str = "metadata";
+
+/// The member an attribute of a location type holds its value in as a `GeoJSON` geometry, when the
+/// value gives one.
+pub(super) const GEOMETRY_MEMBER: &str = "geometry";
 
 /// A member of an entity as the record's `attributes` holds it, or `None` for a member that is no
 /// attribute, since it is no object or has no text `type`.

@@ -1,0 +1,25 @@
+{"ngsiV2Snapshot":1,"apiRoot":"https://orion.example.org/v2","tenant":"smartcity","read":"current","collectedAt":"2026-12-02T10:00:00Z"}
+{"entity":{"id":"Zone-1","type":"Zone","location":{"type":"geo:json","value":{"type":"Point","coordinates":[-3.6823,40.4215]},"metadata":{}}}}
+{"entity":{"id":"Zone-2","type":"Zone","location":{"type":"geo:point","value":"40.4238, -3.7122","metadata":{}}}}
+{"entity":{"id":"Zone-3","type":"Zone","location":{"type":"geo:point","value":" 40.4238 ,  -3.7122 ","metadata":{}}}}
+{"entity":{"id":"Zone-4","type":"Zone","location":{"type":"geo:point","value":"40.4238,-3.7122","metadata":{}}}}
+{"entity":{"id":"Zone-5","type":"Zone","location":{"type":"geo:line","value":["40.0, -3.0","41.0, -4.0","42.0, -5.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-6","type":"Zone","location":{"type":"geo:polygon","value":["40.0, -3.0","41.0, -3.0","41.0, -4.0","40.0, -3.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-7","type":"Zone","location":{"type":"geo:box","value":["41.0, -3.0","40.0, -4.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-8","type":"Zone","location":{"type":"geo:json","value":{"type":"Point","coordinates":[-3.6823,40.4215]},"metadata":{"ignoreType":{"type":"Boolean","value":true}}}}}
+{"entity":{"id":"Zone-9","type":"Zone","location":{"type":"geo:json","value":{"type":"Feature","geometry":{"type":"Point","coordinates":[-3.6823,40.4215]},"properties":{}},"metadata":{"ignoreType":{"type":"Boolean","value":true}}}}}
+{"entity":{"id":"Zone-10","type":"Zone","location":{"type":"geo:json","value":{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-3.6823,40.4215]},"properties":{}}]},"metadata":{"ignoreType":{"type":"Boolean","value":true}}}}}
+{"entity":{"id":"Zone-11","type":"Zone","location":{"type":"geo:point","value":"40.4238","metadata":{}}}}
+{"entity":{"id":"Zone-12","type":"Zone","location":{"type":"geo:point","value":"abc, def","metadata":{}}}}
+{"entity":{"id":"Zone-13","type":"Zone","location":{"type":"geo:point","value":"91, 0","metadata":{}}}}
+{"entity":{"id":"Zone-14","type":"Zone","location":{"type":"geo:point","value":"0, 181","metadata":{}}}}
+{"entity":{"id":"Zone-15","type":"Zone","location":{"type":"geo:point","value":5,"metadata":{}}}}
+{"entity":{"id":"Zone-16","type":"Zone","location":{"type":"geo:line","value":["40.0, -3.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-17","type":"Zone","location":{"type":"geo:polygon","value":["40.0, -3.0","41.0, -3.0","40.0, -3.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-18","type":"Zone","location":{"type":"geo:polygon","value":["40.0, -3.0","41.0, -3.0","41.0, -4.0","40.0, -4.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-19","type":"Zone","location":{"type":"geo:box","value":["40.0, -3.0","41.0, -4.0","42.0, -5.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-20","type":"Zone","location":{"type":"geo:box","value":["40.0, -3.0","40.0, -4.0"],"metadata":{}}}}
+{"entity":{"id":"Zone-21","type":"Zone","location":{"type":"geo:json","value":{"type":"GeometryCollection","geometries":[]},"metadata":{}}}}
+{"entity":{"id":"Zone-22","type":"Zone","location":{"type":"geo:json","value":{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-3.6823,40.4215]},"properties":{}},{"type":"Feature","geometry":{"type":"Point","coordinates":[-3.6823,40.4215]},"properties":{}}]},"metadata":{}}}}
+{"entity":{"id":"Zone-23","type":"Zone","location":{"type":"geo:json","value":"text","metadata":{}}}}
+{"entity":{"id":"Zone-24","type":"Zone","location":{"type":"geo:json","value":null,"metadata":{}}}}

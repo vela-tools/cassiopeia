@@ -81,6 +81,14 @@ pub(super) const MISSHAPEN_MEMBERS: Fixture = Fixture::new(
     include_str!("../../../cassiopeia-pipeline/tests/fixtures/ngsi-v2/misshapen-members.jsonl"),
 );
 
+/// `legacy-locations.jsonl`, whole: the `Zone` entities `Zone-1` to `Zone-24`, each with one
+/// attribute `location`, whose values `Zone-1` to `Zone-10` give a geometry and `Zone-11` to
+/// `Zone-24` give none.
+pub(super) const LEGACY_LOCATIONS: Fixture = Fixture::new(
+    "legacy-locations.jsonl",
+    include_str!("../../../cassiopeia-pipeline/tests/fixtures/ngsi-v2/legacy-locations.jsonl"),
+);
+
 /// The header of `madrid-air-current.jsonl`.
 pub(super) fn current_header() -> &'static str {
     CURRENT.line(1)

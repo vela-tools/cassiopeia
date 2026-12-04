@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        zone: {
+            id: "urn:ngsi-ld:Zone:{{ entity.id }}",
+            type: "Zone",
+            location: { type: "GeoProperty", value: "{{ attributes.location.geometry }}" },
+        },
+    },
+}

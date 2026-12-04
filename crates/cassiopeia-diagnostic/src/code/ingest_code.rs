@@ -20,7 +20,9 @@ pub enum IngestCode {
     /// before `MultiDatastream` elements and each by ascending id, is read by a generated reading key
     /// instead of the property's name.
     ReadingsRenamed,
-    /// SensorThings Things have Locations and none in `GeoJSON`, so their records have no `location`.
+    /// SensorThings Things have Locations and none in `GeoJSON`, so their records have no `location`,
+    /// or attributes of an NGSI-v2 location type hold values that give no `GeoJSON` geometry, so their
+    /// members have no `geometry`.
     LocationsUnreadable,
     /// SensorThings Observations hold a `FeatureOfInterest` that is no `GeoJSON`, so their readings'
     /// `featureOfInterest` has no `feature`.

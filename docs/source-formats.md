@@ -1155,6 +1155,11 @@ Every entity line gives one record, in the file's order, whichever `read` the he
                 "TimeInstant": { "type": "DateTime", "value": "2026-12-02T09:50:00.000Z" }
             }
         },
+        "location": {
+            "type": "geo:point",
+            "value": "40.4238, -3.7122",
+            "geometry": { "type": "Point", "coordinates": [-3.7122, 40.4238] }
+        },
         "refDevice": { "type": "Relationship", "value": "d-17" }
     }
 }
@@ -1170,6 +1175,7 @@ Every entity line gives one record, in the file's order, whichever `read` the he
 | `attributes.<name>.type` | The attribute's type, as text. |
 | `attributes.<name>.value` | The attribute's value, of whatever JSON type it is. Absent when it is `null`. |
 | `attributes.<name>.metadata.<name>` | One metadata as served, an object with `type` and `value`, the builtin `dateCreated` and `dateModified` among them when the broker served them. `metadata` is absent when the attribute has none, and a metadata's `value` when it is `null`. |
+| `attributes.<name>.geometry` | The attribute's value as a GeoJSON geometry, for an attribute of a location type whose value gives one. Absent for every other attribute. See [NGSI-v2 locations](#ngsi-v2-locations). |
 
 - **An entity's own members are kept apart from its attributes**, so no attribute name can shadow them.
 - **A builtin is told from a user's attribute of the same name.** The broker serves a user's own attribute named `dateCreated`, `dateModified`, or `servicePath` in the builtin's place. A stored attribute carries the builtin metadata `dateCreated` and `dateModified`, and a builtin carries none. So a member of one of those three names whose `metadata` is empty or absent is the builtin, and goes to `entity`. One with metadata is the user's attribute, a member of `attributes` like any other, and `entity` then has no member of that name. `dateExpires` is one thing either way, since the broker keeps it as an attribute the user sets, and is always a member of `entity`.
@@ -1193,14 +1199,56 @@ Every entity line gives one record, in the file's order, whichever `read` the he
 
 An entity whose type no entry names is left unmapped, and the run warns once for each such type under `expander-collection-unmatched`, naming it, and the `Reasons` block counts every entity left unmapped. With `mapping`, every record goes to the one mapping, whatever its type. `format` may be left out, since the snapshot is detected by its header.
 
-**Losses.** Each loss is reported once per source, under `ingest-entities-misshapen`:
+**Losses.** Each loss of this table is reported once per source, under `ingest-entities-misshapen`:
 
 | Loss | Effect |
 | --- | --- |
 | An entity line whose `id` or `type` is missing or is no text | The entity gives no record. |
 | A member of an entity that is no object, or has no text `type` | The member is left out of `attributes`. |
 
-The warning counts every occurrence of both kinds and names the first with its line. The run's warning count adds one for each entity line or member the warning counts (see [Mapping problems](running.md#mapping-problems)).
+The warning counts every occurrence of both kinds and names the first with its line. The run's warning count adds one for each entity line or member the warning counts (see [Mapping problems](running.md#mapping-problems)). A location whose value gives no geometry is a loss of its own, reported under `ingest-locations-unreadable` (see [NGSI-v2 locations](#ngsi-v2-locations)).
+
+### NGSI-v2 locations
+
+An attribute is a location when its type is one of five, written exactly as the table writes it. The broker compares types by their text, so an attribute of type `Geo:Point` or `GEO:JSON` is no location, and its member has no `geometry`. A location's member in `attributes` gains `geometry`, its value as a GeoJSON geometry, and keeps its `type` and `value` as served:
+
+~~~json
+"location": {
+    "type": "geo:point",
+    "value": "40.4238, -3.7122",
+    "geometry": { "type": "Point", "coordinates": [-3.7122, 40.4238] }
+}
+~~~
+
+| Type | Value | `geometry` |
+| --- | --- | --- |
+| `geo:json` | A GeoJSON geometry object other than a `GeometryCollection` | The value, as served. |
+| `geo:json` | A GeoJSON `Feature` | Its `geometry`. |
+| `geo:json` | A GeoJSON `FeatureCollection` holding exactly one feature | That feature's `geometry`. |
+| `geo:point` | The coordinate text `"<latitude>, <longitude>"` | A `Point` of `[longitude, latitude]`. |
+| `geo:line` | An array of two or more coordinate texts | A `LineString` of the points, in order. |
+| `geo:polygon` | An array of four or more coordinate texts, the first and the last the same point | A `Polygon` of one ring, the points in order. |
+| `geo:box` | An array of exactly two coordinate texts, opposite corners that share neither a latitude nor a longitude | A `Polygon` of one ring through the four corners: the lesser longitude and latitude, the lesser longitude and greater latitude, the greater of both, the greater longitude and lesser latitude, and the first again. |
+
+- **A coordinate text** is a latitude from -90 to 90, a comma, and a longitude from -180 to 180, with whitespace allowed around each number, as `"40.4238, -3.7122"` or `" 40.4238 ,  -3.7122 "`. It gives the latitude first, and a GeoJSON position the longitude first, so the geometry swaps them. Two texts are the same point when their numbers are equal, so `"40.0, -3.0"` and `"40, -3"` close a ring.
+- **The four coordinate types are deprecated.** Orion has deprecated `geo:point`, `geo:line`, `geo:box` and `geo:polygon` since 3.10.0, still accepts them, and serves their values as they were written, so a broker filled over the years holds many of them. The geometries are the ones the broker itself makes of them for its geographical queries, so a mapping gets the geometry the broker searches by. The coordinates are WGS 84 and are not reprojected.
+- **The record does not rewind a ring.** A `geo:polygon` ring keeps the order served, and a `geo:box` ring the order of the table. A `GeoProperty` winds its rings by the right-hand rule when it is written (RFC 7946 section 3.1.6) unless its `geometry` directive sets `winding: "keep"` (see [Convert between geometry types](mapping.md#convert-between-geometry-types)), so a `geo:box` of `["41.0, -3.0", "40.0, -4.0"]` is written as `[[[-4.0,40.0],[-3.0,40.0],[-3.0,41.0],[-4.0,41.0],[-4.0,40.0]]]`.
+- **A `Feature` or a `FeatureCollection` is held only under `ignoreType`.** The broker serves a `geo:json` `Feature` as its `geometry`, and a `FeatureCollection` of one feature as that feature's `geometry`, except when the attribute carries the metadata `ignoreType`, which serves the value as stored. So a snapshot holds one only under `ignoreType`, and the record reads it as the broker serves it everywhere else. The feature's own `geometry` follows the rule of the first row.
+- **`ignoreType` changes nothing else.** It tells the broker not to index the attribute as the entity's location, and the broker does not check the value of such an attribute, so the value is read by the same rules: a value the table reads gives `geometry`, and anything else is a value that gives none.
+- **A metadata of a location type has no `geometry`.** The record offers one for attributes only.
+
+**A value that gives no geometry.** A `geo:point` that is not two numbers in range, a `geo:line` with one point, a `geo:polygon` with fewer than four points or one that is not closed, a `geo:box` that is not two corners differing in both coordinates, a `geo:json` whose value is a `GeometryCollection`, a `FeatureCollection` of more or fewer than one feature, a `Feature` without a geometry, or no geometry object, such as a `LineString` of one position or a ring that is not closed, a `null`, and any other value the table does not read, such as a `geo:line` with an item that is no coordinate text, leave `geometry` out. The attribute keeps its `type` and, unless it is `null`, its `value`, so a mapping still reads what the broker served. The run warns once per source under `ingest-locations-unreadable`, counting every such attribute and naming the first with its type, its entity and its line, and the run's warning count adds one for each attribute the warning counts (see [Mapping problems](running.md#mapping-problems)).
+
+**In a mapping.** What the geometry becomes is the mapping's choice. A `GeoProperty` reads it whole:
+
+~~~json5
+location: {
+    type: "GeoProperty",
+    value: "{{ attributes.location.geometry }}",
+},
+~~~
+
+A record whose location gave no geometry resolves the reference to nothing, so the entity is written without `location`.
 
 ### Identity
 
@@ -1223,6 +1271,7 @@ A mapping in format v5 says what a record becomes, as for any input. This one ma
                 unitCode: "{{ attributes.NO2.metadata.unitCode.value }}",
                 observedAt: "{% if attributes.NO2.metadata.TimeInstant %}{{ attributes.NO2.metadata.TimeInstant.value }}{% elif attributes.NO2.metadata.timestamp %}{{ attributes.NO2.metadata.timestamp.value }}{% endif %}",
             },
+            location: { type: "GeoProperty", value: "{{ attributes.location.geometry }}" },
             refDevice: {
                 type: "Relationship",
                 object: "{% if attributes.refDevice.value %}{% if attributes.refDevice.value is starting_with(pat='urn:ngsi-ld:') %}{{ attributes.refDevice.value | safe }}{% else %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}{% endif %}",
@@ -1243,6 +1292,7 @@ A mapping of NGSI-v2 records follows these rules:
 | `observedAt` | The metadata `TimeInstant`, else the metadata `timestamp`. | 4.8 |
 | `unitCode` | The metadata `unitCode`, on a Property. A value that is no UN/CEFACT common code is reported by the `transform-unit-code-unknown` warning, and the attribute is written without it. The `cefact_unit` filter translates a unit notation into a code. | 4.5.2.2 |
 | `expiresAt` | `expiresAt: "{{ entity.dateExpires }}"` | 4.22 |
+| A location | A `GeoProperty` whose `value` reads `attributes.<name>.geometry`. See [NGSI-v2 locations](#ngsi-v2-locations). | 4.7.1: a GeoProperty's value is a GeoJSON geometry. |
 | `createdAt`, `modifiedAt` | Not written. They are generated by the system that stores the entity. | 4.5.2.2 |
 | A time value | A `Property` with `valueType: "DateTime"`. | 4.6.3 |
 | An attribute whose name is no plain name | Read by the guarded bracket read: `{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}`. | |
