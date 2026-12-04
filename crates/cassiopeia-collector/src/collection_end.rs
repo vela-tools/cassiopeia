@@ -39,7 +39,9 @@ impl CollectionEnd {
             | CollectorError::NextLink { .. }
             | CollectorError::PageUnreadable { .. }
             | CollectorError::NgsiV2Page { .. }
-            | CollectorError::SkipForwardingUnknown { .. }
+            | CollectorError::BrokerForwards { .. }
+            | CollectorError::RegistrationsUnlisted { .. }
+            | CollectorError::RegistrationsUnreadable { .. }
             | CollectorError::TenancyHeader { .. }
             | CollectorError::InvalidFileExtension { .. }) => Err(failure),
         }

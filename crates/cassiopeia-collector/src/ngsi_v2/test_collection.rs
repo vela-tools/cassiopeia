@@ -1,5 +1,6 @@
 //! What the NGSI-v2 collector's tests share: a mock broker that records the requests it answers in
-//! order, the entities it serves, a collector of it, and the findings it collected with.
+//! order, the entities it serves and the registrations it lists, the requests of a read, a collector
+//! of it, and what it collected.
 
 use crate::{
     collection_end::CollectionEnd,
@@ -7,7 +8,7 @@ use crate::{
     downloader::Downloader,
     error::CollectorError,
     ngsi_v2::{collection_findings::NgsiV2Findings, collector::NgsiV2Collector},
-    test_collection::{RUNNING, collect_to_end},
+    test_collection::{RUNNING, collect_to_end, snapshot_lines},
 };
 use cassiopeia_common::{cycle_start::CycleStart, request_header::RequestHeaders, user_agent::UserAgent};
 use cassiopeia_ir::payload::FilePayload;
@@ -15,7 +16,11 @@ use cassiopeia_ngsi_v2::{api_root::ApiRoot, broker::NgsiV2Broker, selection::rea
 use chrono::DateTime;
 use mockito::{Matcher, Mock, ServerGuard};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
 use tempfile::TempDir;
 use url::Url;
 
@@ -24,6 +29,32 @@ const MADRID_AIR: &str = include_str!("../../../cassiopeia-pipeline/tests/fixtur
 
 /// The parameters every request of a read carries after its selection.
 const TAIL: &str = "attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*";
+
+/// The option every request of a read of a broker that knows it ends with.
+const OPTION: &str = "&options=skipForwarding";
+
+/// The path and query of the request that asks a broker for its registrations.
+pub(crate) const REGISTRATIONS: &str = "/v2/registrations?limit=1";
+
+/// What a broker older than Orion 3.1.0 answers a request that sends `options=skipForwarding` with.
+pub(crate) const OPTION_REFUSED: &str = include_str!("../../../cassiopeia-pipeline/tests/fixtures/ngsi-v2/skip-forwarding-refused.json");
+
+/// An answer to the registrations request that lists no registration.
+pub(crate) const NO_REGISTRATION: &str = "[]";
+
+/// An answer to the registrations request that lists one registration, as Orion 2.4.0 answered it.
+pub(crate) const ONE_REGISTRATION: &str = include_str!("../../../cassiopeia-pipeline/tests/fixtures/ngsi-v2/one-registration.json");
+
+/// When E1 of `madrid-air` was created.
+pub(crate) const T0: &str = "2026-11-02T08:00:00.000Z";
+/// When E2 of `madrid-air` was created.
+pub(crate) const T1: &str = "2026-11-02T08:00:01.000Z";
+/// When E3 of `madrid-air` was created.
+pub(crate) const T2: &str = "2026-11-02T08:00:02.000Z";
+/// When E4 of `madrid-air` was created.
+pub(crate) const T3: &str = "2026-11-02T08:00:03.000Z";
+/// When E5 of `madrid-air` was created.
+pub(crate) const E5_CREATED: &str = "2026-12-02T09:00:00.000Z";
 
 /// The entities E1 to E5 of `madrid-air`, as the broker serves them.
 pub(crate) fn madrid_air() -> [Value; 5] {
@@ -56,8 +87,8 @@ pub(crate) fn with_users_date_created(mut entity: Value, value: &str) -> Value {
         "type": "DateTime",
         "value": value,
         "metadata": {
-            "dateCreated": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z"},
-            "dateModified": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z"}
+            "dateCreated": {"type": "DateTime", "value": T0},
+            "dateModified": {"type": "DateTime", "value": T0}
         }
     });
     entity
@@ -95,7 +126,49 @@ pub(crate) fn selected_request(leading: &str, expression: Option<&str>, seek: Op
         0 => String::new(),
         offset => format!("&offset={offset}"),
     };
-    format!("/v2/entities?{leading}{q}{TAIL}&orderBy=dateCreated,id,type&limit={limit}{offset}&options=skipForwarding")
+    format!("/v2/entities?{leading}{q}{TAIL}&orderBy=dateCreated,id,type&limit={limit}{offset}{OPTION}")
+}
+
+/// `request`, a request that sends `options=skipForwarding`, as a read of a broker without
+/// registrations sends it: without the option, and otherwise the same.
+pub(crate) fn without_the_option(request: &str) -> String {
+    request.strip_suffix(OPTION).unwrap().to_owned()
+}
+
+/// The requests of a read of `madrid-air` in pages of two, each seeking from the last creation time
+/// of the page before it, in order.
+pub(crate) fn five_seeks() -> Vec<String> {
+    vec![
+        entities_request(None, 0, 2),
+        entities_request(Some(T1), 0, 2),
+        entities_request(Some(T2), 0, 2),
+        entities_request(Some(T3), 0, 2),
+        entities_request(Some(E5_CREATED), 0, 2),
+    ]
+}
+
+/// Serves E1 to E5 of `madrid-air` in pages of two, answering the five `requests` of a read that
+/// seeks from the last creation time of the page before it, such as those of [`five_seeks`].
+pub(crate) fn serve_five_seeks(broker: &mut MockBroker, requests: &[String]) {
+    let [e1, e2, e3, e4, e5] = madrid_air();
+    let [first, second, third, fourth, fifth] = requests else {
+        panic!("a read of madrid-air in pages of two makes five requests");
+    };
+    broker.serves(first, &[e1, e2.clone()]);
+    broker.serves(second, &[e2, e3.clone()]);
+    broker.serves(third, &[e3, e4.clone()]);
+    broker.serves(fourth, &[e4, e5.clone()]);
+    broker.serves(fifth, &[e5]);
+}
+
+/// The entities of the one snapshot `payloads` holds, after its header, each as served.
+pub(crate) fn written(payloads: Vec<FilePayload>) -> Vec<Value> {
+    snapshot_lines(payloads).into_iter().skip(1).map(|mut line| line["entity"].take()).collect()
+}
+
+/// The ids of `entities`, in order.
+pub(crate) fn ids(entities: &[Value]) -> Vec<&str> {
+    entities.iter().filter_map(|entity| entity["id"].as_str()).collect()
 }
 
 /// A mock broker that records the path and query of every request it answers, in order, and
@@ -103,19 +176,20 @@ pub(crate) fn selected_request(leading: &str, expression: Option<&str>, seek: Op
 pub(crate) struct MockBroker {
     /// The server the broker is served from.
     server: ServerGuard,
-    /// The headers every request must carry, or must not carry, by name.
+    /// The headers every entities request must carry, or must not carry, by name.
     required: Vec<(&'static str, Matcher)>,
     /// The requests answered, in order.
     requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl MockBroker {
-    /// A broker that serves nothing yet, and answers a request whatever its headers.
+    /// A broker that serves nothing yet, and answers an entities request whatever its headers.
     pub(crate) fn new() -> MockBroker {
         MockBroker::requiring(Vec::new())
     }
 
-    /// A broker that serves nothing yet, and answers only a request whose headers match `required`.
+    /// A broker that serves nothing yet, and answers only an entities request whose headers match
+    /// `required`.
     pub(crate) fn requiring(required: Vec<(&'static str, Matcher)>) -> MockBroker {
         MockBroker {
             server: mockito::Server::new(),
@@ -136,25 +210,86 @@ impl MockBroker {
 
     /// Answers the request `request` once with `entities`, as a page.
     pub(crate) fn serves(&mut self, request: &str, entities: &[Value]) -> Mock {
-        let body = Value::Array(entities.to_vec()).to_string();
-        let requests = Arc::clone(&self.requests);
-        let mock = self
-            .required
-            .iter()
-            // Each mock owns the matchers it requires, while the broker keeps them for the next one.
-            .fold(self.server.mock("GET", request), |mock, (name, matcher)| {
-                mock.match_header(*name, matcher.clone())
-            });
-        mock.with_header("content-type", "application/json")
-            .with_body_from_request(move |answered| {
+        self.serves_text(request, &Value::Array(entities.to_vec()).to_string())
+    }
+
+    /// Answers the request `request` once with the page `page`, written as the broker writes it.
+    pub(crate) fn serves_text(&mut self, request: &str, page: &str) -> Mock {
+        self.answers_in_turn(request, &[(200, page)])
+    }
+
+    /// Answers the request `request` once with `400` and the description a broker older than Orion
+    /// 3.1.0 refuses `options=skipForwarding` with.
+    pub(crate) fn refuses_the_option(&mut self, request: &str) -> Mock {
+        self.answers_in_turn(request, &[(400, OPTION_REFUSED)])
+    }
+
+    /// Answers the request `request` with each of `answers` in turn, a status and a body, once each.
+    pub(crate) fn answers_in_turn(&mut self, request: &str, answers: &[(usize, &str)]) -> Mock {
+        // Each mock owns the matchers it requires, while the broker keeps them for the next one.
+        self.answers(request, self.required.clone(), answers)
+    }
+
+    /// Answers the registrations request with each of `lists` in turn, once each, when it carries no
+    /// `Fiware-ServicePath`.
+    pub(crate) fn lists_registrations(&mut self, lists: &[&str]) -> Mock {
+        self.lists_registrations_carrying(Vec::new(), lists)
+    }
+
+    /// Answers the registrations request with each of `lists` in turn, once each, when it carries the
+    /// headers `carried` asks for and no `Fiware-ServicePath`.
+    pub(crate) fn lists_registrations_carrying(&mut self, carried: Vec<(&'static str, Matcher)>, lists: &[&str]) -> Mock {
+        let answers: Vec<(usize, &str)> = lists.iter().map(|&list| (200, list)).collect();
+        self.answers_registrations_carrying(carried, &answers)
+    }
+
+    /// Answers the registrations request with each of `answers` in turn, a status and a body, once
+    /// each, when it carries no `Fiware-ServicePath`.
+    pub(crate) fn answers_registrations(&mut self, answers: &[(usize, &str)]) -> Mock {
+        self.answers_registrations_carrying(Vec::new(), answers)
+    }
+
+    /// Expects no registrations request: the mock answers none, and asserts that none was made.
+    pub(crate) fn asks_no_registrations(&mut self) -> Mock {
+        self.answers_registrations(&[])
+    }
+
+    /// Answers the registrations request with each of `answers` in turn, once each, when it carries
+    /// the headers `carried` asks for and no `Fiware-ServicePath`.
+    fn answers_registrations_carrying(&mut self, mut carried: Vec<(&'static str, Matcher)>, answers: &[(usize, &str)]) -> Mock {
+        carried.push(("fiware-servicepath", Matcher::Missing));
+        self.answers(REGISTRATIONS, carried, answers)
+    }
+
+    /// Answers the request `request`, when it carries the headers `required` asks for, with each of
+    /// `answers` in turn, a status and a body, once each, and records every request it answers. A
+    /// request beyond the answers is answered `501`, as one no mock answers is.
+    fn answers(&mut self, request: &str, required: Vec<(&'static str, Matcher)>, answers: &[(usize, &str)]) -> Mock {
+        let times = answers.len();
+        let answers: Arc<Vec<(usize, String)>> = Arc::new(answers.iter().map(|&(status, body)| (status, body.to_owned())).collect());
+        let turns = Arc::new(AtomicUsize::new(0));
+        let (requests, statuses, status_turns) = (Arc::clone(&self.requests), Arc::clone(&answers), Arc::clone(&turns));
+        required
+            .into_iter()
+            .fold(self.server.mock("GET", request), |mock, (name, matcher)| mock.match_header(name, matcher))
+            // A read sends its requests one at a time, and mockito decides an answer's status before
+            // its body, so the status takes the request's turn and the body reads the turn taken.
+            .with_status_code_from_request(move |answered| {
                 requests.lock().unwrap().push(answered.path_and_query().to_owned());
-                body.clone().into_bytes()
+                let turn = status_turns.fetch_add(1, Ordering::SeqCst);
+                statuses.get(turn).map_or(501, |(status, _)| *status)
             })
-            .expect(1)
+            .with_header("content-type", "application/json")
+            .with_body_from_request(move |_| {
+                let turn = turns.load(Ordering::SeqCst) - 1;
+                answers.get(turn).map(|(_, body)| body.clone()).unwrap_or_default().into_bytes()
+            })
+            .expect(times)
             .create()
     }
 
-    /// The path and query of every request answered with a page, in order.
+    /// The path and query of every request a mock of the broker's own answered, in order: a mock made
+    /// on [`MockBroker::server`] records none.
     pub(crate) fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
     }

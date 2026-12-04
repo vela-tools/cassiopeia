@@ -133,20 +133,6 @@ fn datastream(id: u64, thing: &str, result: f64) -> Value {
     })
 }
 
-/// The line of every cycle the run reported, without its time and duration, such as
-/// `#00001 stopped`.
-fn cycle_lines(outcome: &RunOutcome) -> Vec<String> {
-    outcome
-        .messages
-        .iter()
-        .filter_map(|message| {
-            let (_, line) = message.strip_prefix('[')?.split_once("] ")?;
-            let (line, _) = line.rsplit_once(" (")?;
-            Some(line.to_owned())
-        })
-        .collect()
-}
-
 /// Whether the run ended its schedule, which it says last.
 fn finished_its_schedule(outcome: &RunOutcome) -> bool {
     outcome.messages.last().is_some_and(|message| message.starts_with("Schedule finished"))
@@ -168,7 +154,7 @@ fn a_scheduled_cycle_stopped_between_two_pages_is_reported_stopped_and_counts_no
 
     result.unwrap();
     server.second.assert();
-    assert_eq!(cycle_lines(&outcome), ["#00001 stopped"]);
+    assert_eq!(outcome.cycle_lines(), ["#00001 stopped"]);
     assert_eq!(outcome.errors, 0);
     assert!(outcome.coded(DiagnosticCode::Run(RunCode::CycleFailed)).is_empty());
     assert_eq!(outcome.entities, Vec::<Value>::new());
@@ -204,7 +190,7 @@ fn a_scheduled_csv_cycle_stopped_while_its_download_is_in_flight_is_reported_sto
     let (result, outcome) = attempt_setup_end_to_end(StoreKind::DashMap, &declared, &setup);
 
     result.unwrap();
-    assert_eq!(cycle_lines(&outcome), ["#00001 stopped"]);
+    assert_eq!(outcome.cycle_lines(), ["#00001 stopped"]);
     assert_eq!(outcome.errors, 0);
     assert_eq!(outcome.entities, Vec::<Value>::new());
     assert!(finished_its_schedule(&outcome), "{:?}", outcome.messages);
@@ -231,7 +217,7 @@ fn a_stop_between_two_cycles_reports_no_stopped_cycle_and_every_cycle_before_it_
     let (result, outcome) = attempt_setup_end_to_end(StoreKind::DashMap, &declared, &setup);
 
     result.unwrap();
-    assert_eq!(cycle_lines(&outcome), ["#00001 completed", "#00002 completed"]);
+    assert_eq!(outcome.cycle_lines(), ["#00001 completed", "#00002 completed"]);
     assert_eq!(outcome.errors, 0);
     assert!(finished_its_schedule(&outcome), "{:?}", outcome.messages);
 }
@@ -253,7 +239,7 @@ fn a_one_shot_run_stopped_while_collecting_says_it_was_stopped_and_counts_no_err
     server.second.assert();
     let stopped = outcome.messages.iter().filter(|message| message.starts_with("Run stopped (")).count();
     assert_eq!(stopped, 1, "{:?}", outcome.messages);
-    assert_eq!(cycle_lines(&outcome), Vec::<String>::new());
+    assert_eq!(outcome.cycle_lines(), Vec::<String>::new());
     assert_eq!(outcome.errors, 0);
     assert_eq!(outcome.temporary_entries_after_cycles, [Vec::<PathBuf>::new()]);
     assert_eq!(outcome.temporary_entries_after_run, Vec::<PathBuf>::new());
@@ -289,6 +275,6 @@ fn a_scheduled_cycle_that_fails_is_still_reported_failed_with_its_error() {
     };
     assert!(failed.headline.ends_with("] #00001 failed"), "{}", failed.headline);
     assert!(failed.causes.iter().any(|cause| cause.contains("Attribute `id`")), "{:?}", failed.causes);
-    assert_eq!(cycle_lines(&outcome), Vec::<String>::new());
+    assert_eq!(outcome.cycle_lines(), Vec::<String>::new());
     assert!(finished_its_schedule(&outcome), "{:?}", outcome.messages);
 }

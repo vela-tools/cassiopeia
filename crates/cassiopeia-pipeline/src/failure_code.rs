@@ -55,9 +55,9 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
     match error {
         CollectorError::ChannelClosed => IngestCode::StreamClosed,
         // A stopped run, an incremental read without its cursor, a link that loops or leaves the
-        // server, a page that is no collection or no page of entities, a broker older than its reader
-        // needs, and a tenancy header that cannot be written all leave the source as unread as a
-        // refused download does.
+        // server, a page that is no collection or no page of entities, a broker that forwards queries
+        // or cannot list its registrations, and a tenancy header that cannot be written all leave the
+        // source as unread as a refused download does.
         CollectorError::ClientInit { .. }
         | CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
@@ -69,7 +69,9 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
         | CollectorError::NextLink { .. }
         | CollectorError::PageUnreadable { .. }
         | CollectorError::NgsiV2Page { .. }
-        | CollectorError::SkipForwardingUnknown { .. }
+        | CollectorError::BrokerForwards { .. }
+        | CollectorError::RegistrationsUnlisted { .. }
+        | CollectorError::RegistrationsUnreadable { .. }
         | CollectorError::TenancyHeader { .. }
         | CollectorError::InvalidFileExtension { .. } => IngestCode::SourceUnavailable,
     }
@@ -158,6 +160,7 @@ const fn validator_code(error: &ValidatorError) -> SchemaCode {
 #[cfg(test)]
 mod tests {
     use crate::{error::PipelineError, pipeline_stage::PipelineStage};
+    use cassiopeia_collector::error::CollectorError;
     use cassiopeia_common::{collection::CollectionName, format::DataFormat};
     use cassiopeia_diagnostic::code::{
         diagnostic_code::DiagnosticCode,
@@ -169,10 +172,35 @@ mod tests {
     use cassiopeia_expander::error::ExpanderError;
     use cassiopeia_ir::payload_origin::PayloadOrigin;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
+    use cassiopeia_ngsi_v2::{json_kind::JsonKind, request::registrations_answer::RegistrationsDefect};
     use cassiopeia_profiler::error::ProfilerError;
     use cassiopeia_validator::schema_location::SchemaLocation;
     use pretty_assertions::assert_eq;
     use std::{path::PathBuf, sync::Arc};
+    use url::Url;
+
+    #[test]
+    fn a_broker_that_forwards_or_whose_registrations_cannot_be_read_is_an_unavailable_source() {
+        let registrations = || Box::new(Url::parse("https://h.example/v2/registrations?limit=1").unwrap());
+        let unreadable = || CollectorError::RegistrationsUnreadable {
+            url: registrations(),
+            defect: RegistrationsDefect::NotAnArray { found: JsonKind::Object },
+        };
+        let failures = [
+            CollectorError::BrokerForwards { url: registrations() },
+            CollectorError::RegistrationsUnlisted {
+                url: registrations(),
+                reason: Box::new(unreadable()),
+            },
+            unreadable(),
+        ];
+
+        for failure in failures {
+            let error = PipelineError::Collector(failure);
+
+            assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Ingest(IngestCode::SourceUnavailable), "{error}");
+        }
+    }
 
     #[test]
     fn a_stage_panic_is_a_run_failure() {

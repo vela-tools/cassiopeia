@@ -7,15 +7,18 @@
 //! tenant and the service paths a read names and the headers that name them, the entity types, the id
 //! pattern and the query expression it selects and the selection they form, what identifies an
 //! entity and the builtin attributes a broker serves it with, the name of an attribute and the types
-//! it holds a location under, the requests a read sends and how they are encoded, the pages a broker
-//! answers with and the rule for what follows each, and the snapshot file that is the boundary
-//! between transport and format.
+//! it holds a location under, the requests a read sends and how they are encoded, whether a read
+//! keeps to the broker's own entities with an option or because the broker holds no registration, the
+//! pages and the registrations a broker answers with and the rule for what follows each page, and the
+//! snapshot file that is the boundary between transport and format.
 
 pub mod api_root;
 pub mod attribute_name;
 pub mod broker;
 pub mod entity;
 mod first_repeat;
+mod json_array;
+pub mod json_kind;
 pub mod location_type;
 pub mod paging;
 pub mod request;

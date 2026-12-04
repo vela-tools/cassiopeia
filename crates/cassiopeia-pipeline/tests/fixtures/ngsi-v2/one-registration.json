@@ -1,0 +1,1 @@
+[{"id":"6b11555c40cf9b1ab29421e9","description":"checks","dataProvided":{"entities":[{"id":"r-1","type":"Room"}],"attrs":["temperature"]},"provider":{"http":{"url":"http://127.0.0.1:9/v2"},"supportedForwardingMode":"all","legacyForwarding":true},"status":"active"}]
