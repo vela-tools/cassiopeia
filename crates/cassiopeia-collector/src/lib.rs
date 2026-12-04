@@ -8,7 +8,8 @@
 //! read. It returns what the collector that ran found and did not fail on, for the run to report.
 //!
 //! A read made page by page shares the pacing between its requests, the check that ends it when
-//! the run is stopped, and the finding that a collection limit stopped it, whatever server it reads.
+//! the run is stopped, the count of the items a cycle writes up to their limit, and the finding that
+//! a collection limit stopped it, whatever server it reads.
 //! An incremental read, of whatever kind, resumes from the position its cursor committed and leaves
 //! its update in a slot of the update's own type, for the pipeline to commit.
 
@@ -17,6 +18,7 @@ pub mod collection_findings;
 pub mod collector;
 pub mod cursor_cycle;
 pub mod cursor_update_slot;
+mod cycle_budget;
 pub mod downloaded_file;
 pub mod downloader;
 pub mod error;

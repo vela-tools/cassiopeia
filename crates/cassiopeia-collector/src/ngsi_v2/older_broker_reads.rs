@@ -21,7 +21,7 @@ use crate::{
         ids,
         madrid_air,
         plain_collector,
-        serve_five_seeks,
+        serve_seeks,
         without_the_option,
         written,
     },
@@ -96,7 +96,7 @@ fn a_broker_without_registrations_is_read_without_the_option() {
     let refused = entities_request(None, 0, 2);
     broker.refuses_the_option(&refused);
     let registrations = broker.lists_registrations(&[NO_REGISTRATION, NO_REGISTRATION]);
-    serve_five_seeks(&mut broker, &five_seeks_without_the_option());
+    serve_seeks(&mut broker, &five_seeks_without_the_option());
 
     let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
@@ -114,7 +114,7 @@ fn a_registration_found_after_the_last_page_fails_the_read() {
     let refused = entities_request(None, 0, 2);
     broker.refuses_the_option(&refused);
     let registrations = broker.lists_registrations(&[NO_REGISTRATION, ONE_REGISTRATION]);
-    serve_five_seeks(&mut broker, &five_seeks_without_the_option());
+    serve_seeks(&mut broker, &five_seeks_without_the_option());
 
     let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
@@ -182,7 +182,7 @@ fn a_check_after_the_last_page_that_fails_fails_as_any_request_of_the_read() {
     let refused = entities_request(None, 0, 2);
     broker.refuses_the_option(&refused);
     let registrations = broker.answers_registrations(&[(200, NO_REGISTRATION), (404, "")]);
-    serve_five_seeks(&mut broker, &five_seeks_without_the_option());
+    serve_seeks(&mut broker, &five_seeks_without_the_option());
 
     let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
@@ -213,7 +213,7 @@ fn the_registrations_request_carries_the_tenant_and_no_service_path() {
         ],
         &[NO_REGISTRATION, NO_REGISTRATION],
     );
-    serve_five_seeks(&mut broker, &five_seeks_without_the_option());
+    serve_seeks(&mut broker, &five_seeks_without_the_option());
     let headers = RequestHeaders::new(vec![RequestHeader::new("X-Auth-Token", "t").unwrap()]);
 
     let (result, _payloads, _scratch) = collect(collector(
@@ -231,7 +231,7 @@ fn the_registrations_request_carries_the_tenant_and_no_service_path() {
 #[test]
 fn a_broker_that_knows_the_option_is_not_asked() {
     let mut broker = MockBroker::new();
-    serve_five_seeks(&mut broker, &five_seeks());
+    serve_seeks(&mut broker, &five_seeks());
     let registrations = broker.asks_no_registrations();
 
     let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));

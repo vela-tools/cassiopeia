@@ -1,5 +1,5 @@
 use cassiopeia_paged_read::page_limit::PageLimit;
-use derive_more::Display;
+use derive_more::{Display, Into};
 use getset::CopyGetters;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
@@ -20,7 +20,7 @@ pub struct CollectLimits {
 }
 
 /// The most Observations one cycle collects, at least 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, SmartDefault, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Display, Into, SmartDefault, Serialize, Deserialize)]
 #[serde(try_from = "u64")]
 pub struct ObservationLimit(#[default(500_000)] u64);
 

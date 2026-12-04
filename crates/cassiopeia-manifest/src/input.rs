@@ -576,6 +576,12 @@ mod tests {
                 r#", "ngsiV2": {"servicePaths": ["/Madrid/"]}"#,
                 "the service path '/Madrid/' has an empty level",
             ),
+            (
+                r#", "ngsiV2": {"limits": {"pages": 0}}"#,
+                "`limits.pages` is at least 1 and at most 4294967295, not 0",
+            ),
+            (r#", "ngsiV2": {"limits": {"entities": 0}}"#, "`limits.entities` is at least 1, not 0"),
+            (r#", "ngsiV2": {"delay": "61s"}"#, "`delay` is at most 60s, not 1m 1s"),
         ] {
             let error = broker_input("https://h.example/v2", members).unwrap_err();
 
@@ -824,14 +830,16 @@ mod tests {
     fn an_ngsi_v2_input_round_trips_through_serialization() {
         let input = broker_input(
             "https://h.example/v2",
-            r#", "ngsiV2": {"tenant": "smartcity", "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 2}"#,
+            r#", "ngsiV2": {"tenant": "smartcity", "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 2, "limits": {"pages": 3, "entities": 4}, "delay": "50ms"}"#,
         )
         .unwrap();
 
         let json = serde_json::to_string(&input).unwrap();
 
         assert!(
-            json.contains(r#""ngsiV2":{"tenant":"smartcity","types":["Device"],"idPattern":"^d-","q":"batteryLevel<0.5","pageSize":2}"#),
+            json.contains(
+                r#""ngsiV2":{"tenant":"smartcity","types":["Device"],"idPattern":"^d-","q":"batteryLevel<0.5","pageSize":2,"limits":{"pages":3,"entities":4},"delay":"50ms"}"#
+            ),
             "{json}"
         );
         assert_eq!(parse(&json).unwrap(), input);

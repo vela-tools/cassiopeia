@@ -1,10 +1,7 @@
-use crate::{
-    error::CollectorError,
-    limit_reached::{CollectLimit, LimitReached},
-    sensorthings::page_reader::PageReader,
-};
+use crate::{error::CollectorError, limit_reached::LimitReached, sensorthings::page_reader::PageReader};
+use cassiopeia_common::masked_url::MaskedUrl;
 use cassiopeia_paged_read::page_limit::PageLimit;
-use cassiopeia_sensorthings::{entity_id::EntityId, paging::next_link::resolve_next_link};
+use cassiopeia_sensorthings::{entity_id::EntityId, paging::next_link::resolve_next_link, settings::collect_limits::ObservationLimit};
 use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
 use serde_json::{Map, Value};
 use std::{collections::HashSet, mem, ops::ControlFlow};
@@ -27,7 +24,7 @@ pub enum TraversalEnd {
 /// it already read, and stops, keeping what it read, once it has read `pages` pages. Each next link
 /// is resolved against the URL of the page it came from and must stay on the service root's origin
 /// (OGC 18-088 section 9.3.3.6, Req 32), so the input's headers never reach another server. `item`
-/// may stop the traversal with the collection limit it reached, which then names the page the item
+/// may stop the traversal with the Observation limit it reached, which then names the page the item
 /// came from.
 ///
 /// # Errors
@@ -40,7 +37,7 @@ pub(crate) fn traverse<E: From<CollectorError>>(
     reader: &mut PageReader,
     first: Url,
     pages: PageLimit,
-    mut item: impl FnMut(Map<String, Value>) -> Result<ControlFlow<CollectLimit>, E>,
+    mut item: impl FnMut(Map<String, Value>) -> Result<ControlFlow<ObservationLimit>, E>,
 ) -> Result<TraversalEnd, E> {
     let mut visited: HashSet<Url> = HashSet::new();
     let mut next = first;
@@ -51,12 +48,12 @@ pub(crate) fn traverse<E: From<CollectorError>>(
             return Err(CollectorError::LinkLoop { link: Box::new(next) }.into());
         }
         if read == pages.get() {
-            return Ok(TraversalEnd::LimitReached(limit_reached(reader, CollectLimit::Pages(pages), next)));
+            return Ok(TraversalEnd::LimitReached(Box::new(LimitReached::at_next_link(source(reader), pages, next))));
         }
         let (items, link) = reader.read(&next)?.into_parts();
         for served in items {
-            if let ControlFlow::Break(limit) = item(served)? {
-                return Ok(TraversalEnd::LimitReached(limit_reached(reader, limit, next)));
+            if let ControlFlow::Break(observations) = item(served)? {
+                return Ok(TraversalEnd::LimitReached(Box::new(LimitReached::in_page(source(reader), observations, next))));
             }
         }
         read += 1;
@@ -72,10 +69,10 @@ pub(crate) fn traverse<E: From<CollectorError>>(
     }
 }
 
-/// The finding that `limit` stopped the read of `reader`'s server at `next`.
-fn limit_reached(reader: &PageReader, limit: CollectLimit, next: Url) -> Box<LimitReached> {
+/// The source a finding of `reader`'s read names.
+fn source(reader: &PageReader) -> MaskedUrl {
     // The finding names the read's source, while the reader's stop check keeps its own.
-    Box::new(LimitReached::new(reader.stop().source().clone(), limit, next))
+    reader.stop().source().clone()
 }
 
 /// Follows the request `first` as [`traverse`] does, handing `item` each item none of `seen` holds
@@ -93,7 +90,7 @@ pub(crate) fn traverse_unseen(
     first: Url,
     pages: PageLimit,
     seen: &SeenEntities,
-    mut item: impl FnMut(Option<&EntityId>, Map<String, Value>) -> Result<ControlFlow<CollectLimit>, CollectorError>,
+    mut item: impl FnMut(Option<&EntityId>, Map<String, Value>) -> Result<ControlFlow<ObservationLimit>, CollectorError>,
 ) -> Result<TraversalEnd, CollectorError> {
     let mut handed: HashSet<EntityId> = HashSet::new();
     traverse(reader, first, pages, |served| {

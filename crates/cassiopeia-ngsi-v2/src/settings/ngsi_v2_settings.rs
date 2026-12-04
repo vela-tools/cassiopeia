@@ -1,13 +1,15 @@
 use crate::{
     selection::{id_pattern::IdPattern, query_expression::QueryExpression, selected_types::SelectedTypes},
-    settings::page_size::PageSize,
+    settings::{collect_limits::CollectLimits, page_size::PageSize},
     tenancy::{service_paths::ServicePaths, tenant::Tenant},
 };
+use cassiopeia_paged_read::request_delay::RequestDelay;
 use getset::CopyGetters;
 use serde::{Deserialize, Serialize};
 
 /// How an input reads a broker: the `ngsiV2` settings of a manifest input. Every member is optional,
-/// and a member the settings do not know refuses them.
+/// and a member the settings do not know refuses them. Without the limits, a read stops at their
+/// defaults; without a delay, it waits nothing between its requests.
 ///
 /// The tenant and the service paths are settings rather than request headers of the input, because
 /// the reader is not the only thing that needs them: the snapshot's header names them, and every
@@ -35,6 +37,14 @@ pub struct NgsiV2Settings {
     #[serde(default)]
     #[getset(get_copy = "pub")]
     page_size: PageSize,
+    /// The most pages one read reads and the most entities one cycle collects.
+    #[serde(default)]
+    #[getset(get_copy = "pub")]
+    limits: CollectLimits,
+    /// The wait between two consecutive requests of a read; none when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[getset(get_copy = "pub")]
+    delay: Option<RequestDelay>,
 }
 
 impl NgsiV2Settings {
@@ -79,7 +89,9 @@ mod tests {
         settings::ngsi_v2_settings::NgsiV2Settings,
         tenancy::{service_path::ServicePath, tenant::Tenant},
     };
+    use cassiopeia_paged_read::request_delay::RequestDelay;
     use pretty_assertions::assert_eq;
+    use std::time::Duration;
 
     fn settings(json: &str) -> Result<NgsiV2Settings, serde_json::Error> {
         serde_json::from_str(json)
@@ -95,13 +107,16 @@ mod tests {
         assert_eq!(settings.id_pattern(), None);
         assert_eq!(settings.q(), None);
         assert_eq!(settings.page_size().get(), 1000);
+        assert_eq!(settings.limits().pages().get(), 1000);
+        assert_eq!(settings.limits().entities().get(), 500_000);
+        assert_eq!(settings.delay(), None);
         assert_eq!(settings, NgsiV2Settings::default());
     }
 
     #[test]
     fn stated_settings_are_read() {
         let settings = settings(
-            r#"{"tenant": "smartcity", "servicePaths": ["/Madrid/#"], "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 200}"#,
+            r#"{"tenant": "smartcity", "servicePaths": ["/Madrid/#"], "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 200, "limits": {"pages": 10, "entities": 1000}, "delay": "200ms"}"#,
         )
         .unwrap();
 
@@ -121,6 +136,9 @@ mod tests {
         assert_eq!(settings.id_pattern().map(IdPattern::as_str), Some("^d-"));
         assert_eq!(settings.q().map(QueryExpression::as_str), Some("batteryLevel<0.5"));
         assert_eq!(settings.page_size().get(), 200);
+        assert_eq!(settings.limits().pages().get(), 10);
+        assert_eq!(settings.limits().entities().get(), 1000);
+        assert_eq!(settings.delay().map(RequestDelay::get), Some(Duration::from_millis(200)));
     }
 
     #[test]
@@ -134,8 +152,22 @@ mod tests {
             r#"{"servicePaths": ["/A", "/A"]}"#,
             r#"{"types": []}"#,
             r#"{"types": ["A", "A"]}"#,
+            r#"{"limits": {"observations": 10}}"#,
         ] {
             assert!(settings(json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_limit_of_zero_or_a_delay_past_a_minute_is_refused_naming_the_value_and_the_range() {
+        for (json, why) in [
+            (r#"{"limits": {"pages": 0}}"#, "`limits.pages` is at least 1 and at most 4294967295, not 0"),
+            (r#"{"limits": {"entities": 0}}"#, "`limits.entities` is at least 1, not 0"),
+            (r#"{"delay": "61s"}"#, "`delay` is at most 60s, not 1m 1s"),
+        ] {
+            let error = settings(json).unwrap_err();
+
+            assert!(error.to_string().contains(why), "{json}: {error}");
         }
     }
 
@@ -187,7 +219,7 @@ mod tests {
     #[test]
     fn settings_are_written_back_as_they_read() {
         let read = settings(
-            r#"{"tenant": "smartcity", "servicePaths": ["/A", "/B/#"], "types": ["Device", "Alert"], "idPattern": "^d-", "q": "a==1", "pageSize": 2}"#,
+            r#"{"tenant": "smartcity", "servicePaths": ["/A", "/B/#"], "types": ["Device", "Alert"], "idPattern": "^d-", "q": "a==1", "pageSize": 2, "limits": {"pages": 3, "entities": 4}, "delay": "50ms"}"#,
         )
         .unwrap();
 
@@ -195,7 +227,7 @@ mod tests {
 
         assert_eq!(
             written,
-            r#"{"tenant":"smartcity","servicePaths":["/A","/B/#"],"types":["Device","Alert"],"idPattern":"^d-","q":"a==1","pageSize":2}"#
+            r#"{"tenant":"smartcity","servicePaths":["/A","/B/#"],"types":["Device","Alert"],"idPattern":"^d-","q":"a==1","pageSize":2,"limits":{"pages":3,"entities":4},"delay":"50ms"}"#
         );
         assert_eq!(settings(&written).unwrap(), read);
     }

@@ -1,11 +1,11 @@
 use crate::{
+    cycle_budget::CycleBudget,
     error::CollectorError,
     limit_reached::CollectLimit,
     sensorthings::{
         collection_findings::SensorThingsFindings,
         feature_of_interest_check::FeatureOfInterestCheck,
         historical_location_read::HistoricalLocationSink,
-        observation_budget::ObservationBudget,
         page_reader::PageReader,
         traversal::{TraversalEnd, traverse_unseen},
     },
@@ -15,6 +15,7 @@ use cassiopeia_paged_read::page_limit::PageLimit;
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
     service::SensorThingsService,
+    settings::collect_limits::ObservationLimit,
     snapshot::{line::ObservationLine, writer::ObservationWriter},
     stream_id::StreamId,
 };
@@ -29,7 +30,7 @@ pub(crate) struct ObservationSink<'a, W> {
     /// The snapshot, past its data stream lines.
     lines: ObservationWriter<W>,
     /// How many more Observations the cycle may write.
-    budget: ObservationBudget,
+    budget: CycleBudget<ObservationLimit>,
     /// The count of the Observations written without the `FeatureOfInterest` the read asked for.
     features: FeatureOfInterestCheck<'a>,
     /// Where the snapshot is written, which a write failure names.
@@ -42,7 +43,7 @@ impl<'a, W: Write> ObservationSink<'a, W> {
     pub(crate) fn new(lines: ObservationWriter<W>, service: &'a SensorThingsService, path: &'a Path) -> ObservationSink<'a, W> {
         ObservationSink {
             lines,
-            budget: ObservationBudget::new(service.settings().limits().observations()),
+            budget: CycleBudget::new(service.settings().limits().observations()),
             features: FeatureOfInterestCheck::new(service),
             path,
         }
@@ -91,8 +92,8 @@ pub(crate) fn read_observations<W: Write>(
 }
 
 /// Records the collection limit that ended one data stream's read, if one did, and says whether the
-/// read goes on with the next data stream: a page limit ends only that data stream's read, the
-/// observation limit the whole read.
+/// read goes on with the next data stream: a page limit ends only that data stream's read, a limit on
+/// what the cycle writes the whole read.
 pub(crate) fn next_stream(end: TraversalEnd, findings: &mut SensorThingsFindings) -> ControlFlow<()> {
     let TraversalEnd::LimitReached(limit) = end else {
         return ControlFlow::Continue(());
@@ -101,6 +102,6 @@ pub(crate) fn next_stream(end: TraversalEnd, findings: &mut SensorThingsFindings
     findings.limit_reached(*limit);
     match stopped_by {
         CollectLimit::Pages(_) => ControlFlow::Continue(()),
-        CollectLimit::Observations(_) => ControlFlow::Break(()),
+        CollectLimit::Observations(_) | CollectLimit::Entities(_) => ControlFlow::Break(()),
     }
 }

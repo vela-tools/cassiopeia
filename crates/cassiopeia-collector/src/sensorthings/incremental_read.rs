@@ -150,7 +150,7 @@ mod tests {
         cursor_cycle::CursorCycle,
         cursor_update_slot::CursorUpdateSlot,
         error::CollectorError,
-        limit_reached::{CollectLimit, LimitReached},
+        limit_reached::{CollectLimit, LeftUnread, LimitReached},
         sensorthings::{
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
@@ -681,8 +681,8 @@ mod tests {
         let findings = result.unwrap();
         assert_eq!(findings.missing_datastreams(), []);
         assert_eq!(
-            findings.limits_reached().iter().map(LimitReached::next).collect::<Vec<_>>(),
-            [&Url::parse(&next).unwrap()]
+            findings.limits_reached().iter().map(LimitReached::unread).collect::<Vec<_>>(),
+            [&LeftUnread::NextLink(Url::parse(&next).unwrap())]
         );
         assert_eq!(slot.take().unwrap().apply(held).get(&stream(2)).unwrap().missing_since(), None);
     }

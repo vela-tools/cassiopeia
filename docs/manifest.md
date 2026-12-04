@@ -344,7 +344,7 @@ A range or incremental read without `output.temporal.representation: "series"` i
 
 ### NGSI-v2 settings
 
-A remote input with `format: "ngsi-v2"` reads an NGSI-v2 context broker. Its `source` is the broker's API root, such as `https://orion.example.org/v2`, and its optional `ngsiV2` block names the tenant and the service paths it reads, the entities it selects in them, and the size of a page:
+A remote input with `format: "ngsi-v2"` reads an NGSI-v2 context broker. Its `source` is the broker's API root, such as `https://orion.example.org/v2`, and its optional `ngsiV2` block names the tenant and the service paths it reads, the entities it selects in them, the size of a page, how far one cycle reads, and the wait between two requests:
 
 ~~~json5
 inputs: [
@@ -361,6 +361,8 @@ inputs: [
             servicePaths: ["/Madrid/#"],
             idPattern: "^Madrid-.*",
             pageSize: 500,
+            limits: { pages: 1000, entities: 500000 },
+            delay: "200ms",
         },
     },
 ],
@@ -374,8 +376,11 @@ inputs: [
 | `idPattern` | A regular expression an entity's id must match. A non-blank text without control characters, passed to the broker as written. | None. |
 | `q` | A Simple Query Language expression an entity must satisfy. A non-blank text without control characters that does not end in `;`, passed to the broker as written. | None. |
 | `pageSize` | The `limit` of every request, 1 to 1000. | 1000, the broker's maximum |
+| `limits.pages` | The most pages one read reads: 1 or more. A page is a request answered with entities. | 1000 |
+| `limits.entities` | The most entities one cycle collects: 1 or more. | 500000 |
+| `delay` | A wait between two consecutive requests of a read, such as `"200ms"`, at most `"60s"`. Nothing waits before the first. | None. |
 
-Every member is optional, and an unknown member refuses the manifest. The tenant and the service paths are settings rather than `headers`, because the snapshot's header names them and every record carries the tenant. The input's tenant is not the output's: `output.tenant` names the tenant written to. `types` beside `mappings` is allowed and wins: it is what the read asks for, and the entries route what comes back. Without `types`, a collection that holds a comma, is longer than 256 characters, or holds a character the broker refuses in an identifier turns the type filter off, and every type is read. An input without the block reads with the defaults. A local `source` is a snapshot, which is read as it was collected, so it takes no `ngsiV2` block. [Reading a broker](source-formats.md#reading-a-broker) gives the requests, the paging and the failures, and [What a read sees](source-formats.md#what-a-read-sees) what a read of a changing broker guarantees.
+Every member is optional, and an unknown member refuses the manifest. The tenant and the service paths are settings rather than `headers`, because the snapshot's header names them and every record carries the tenant. The input's tenant is not the output's: `output.tenant` names the tenant written to. `types` beside `mappings` is allowed and wins: it is what the read asks for, and the entries route what comes back. Without `types`, a collection that holds a comma, is longer than 256 characters, or holds a character the broker refuses in an identifier turns the type filter off, and every type is read. An input without the block reads with the defaults. A local `source` is a snapshot, which is read as it was collected, so it takes no `ngsiV2` block. A limit that is reached stops the read, and the cycle goes on with what it collected, with one `collect-limit-reached` warning. [Reading a broker](source-formats.md#reading-a-broker) gives the requests, the paging, the limits and the failures, and [What a read sees](source-formats.md#what-a-read-sees) what a read of a changing broker guarantees.
 
 Each of these refuses the manifest before anything is fetched, and the error names the input and the field:
 
@@ -391,9 +396,11 @@ Each of these refuses the manifest before anything is fetched, and the error nam
 - an `idPattern` or a `q` that is blank or holds a control character, a line break included. The error names the member;
 - a `q` whose last character is `;`: the broker drops one `;` at the end of an expression and refuses two in a row, so the expression would be refused once the read joins its own statement to it. The error names the member;
 - a `pageSize` of 0 or above 1000. The error names the value and the range;
+- a `limits.pages` or a `limits.entities` of 0, or a member of `limits` other than these two. The error names the value and the range, or the member;
+- a `delay` above 60 seconds. The error names the value and the range;
 - service paths so long that the header line of the snapshot, which names them, would not end within the first 4 KiB of the file, as with nine paths of ten levels of 50 characters. The error names the URL and the length.
 
-Every cycle reads and sends every entity the input selects, so a scheduled read into a broker with `operation: "temporal"` is refused when the run is built, and the error names the `current` read. A run without a schedule, and a scheduled run with any other operation, are allowed.
+Every cycle reads and sends every entity the input selects, up to its limits, so a scheduled read into a broker with `operation: "temporal"` is refused when the run is built, and the error names the `current` read. A run without a schedule, and a scheduled run with any other operation, are allowed.
 
 ## Output
 
@@ -567,7 +574,7 @@ retry: {
 
 ## What makes a manifest invalid
 
-Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), an `ngsiV2` block sits on an input whose `format` is not `ngsi-v2` or beside a local `source`, an NGSI-v2 `source` is no API root or reads an environment variable, its `headers` name `Fiware-Service` or `Fiware-ServicePath`, its `tenant`, `servicePaths` or `pageSize` breaks a rule of [NGSI-v2 settings](#ngsi-v2-settings), its `types` is empty, names a type twice, or names one that is empty, longer than 256 characters, or holds a comma or a character the broker refuses in an identifier, its `idPattern` or `q` is blank or holds a control character, its `q` ends in `;`, its service paths are too long for the header of its snapshot, two inputs read through the same cursor, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, each input with its `sensorthings` and `ngsiV2` blocks, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
+Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), an `ngsiV2` block sits on an input whose `format` is not `ngsi-v2` or beside a local `source`, an NGSI-v2 `source` is no API root or reads an environment variable, its `headers` name `Fiware-Service` or `Fiware-ServicePath`, its `tenant`, `servicePaths`, `pageSize`, `limits` or `delay` breaks a rule of [NGSI-v2 settings](#ngsi-v2-settings), its `types` is empty, names a type twice, or names one that is empty, longer than 256 characters, or holds a comma or a character the broker refuses in an identifier, its `idPattern` or `q` is blank or holds a control character, its `q` ends in `;`, its service paths are too long for the header of its snapshot, two inputs read through the same cursor, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, each input with its `sensorthings` and `ngsiV2` blocks, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
 
 ## Next steps
 

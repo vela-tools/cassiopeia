@@ -1,6 +1,6 @@
 //! What the NGSI-v2 collector's tests share: a mock broker that records the requests it answers in
 //! order, the entities it serves and the registrations it lists, the requests of a read, a collector
-//! of it, and what it collected.
+//! of it, what it collected, and a read the run stops after its first page.
 
 use crate::{
     collection_end::CollectionEnd,
@@ -15,6 +15,7 @@ use cassiopeia_ir::payload::FilePayload;
 use cassiopeia_ngsi_v2::{api_root::ApiRoot, broker::NgsiV2Broker, selection::read_selection::Selection};
 use chrono::DateTime;
 use mockito::{Matcher, Mock, ServerGuard};
+use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -147,18 +148,42 @@ pub(crate) fn five_seeks() -> Vec<String> {
     ]
 }
 
-/// Serves E1 to E5 of `madrid-air` in pages of two, answering the five `requests` of a read that
-/// seeks from the last creation time of the page before it, such as those of [`five_seeks`].
-pub(crate) fn serve_five_seeks(broker: &mut MockBroker, requests: &[String]) {
-    let [e1, e2, e3, e4, e5] = madrid_air();
-    let [first, second, third, fourth, fifth] = requests else {
-        panic!("a read of madrid-air in pages of two makes five requests");
-    };
-    broker.serves(first, &[e1, e2.clone()]);
-    broker.serves(second, &[e2, e3.clone()]);
-    broker.serves(third, &[e3, e4.clone()]);
-    broker.serves(fourth, &[e4, e5.clone()]);
-    broker.serves(fifth, &[e5]);
+/// Serves E1 to E5 of `madrid-air` in pages of two, answering each of `requests` with the page a
+/// read that seeks from the last creation time of the page before it gets in its turn: E1 and E2, E2
+/// and E3, E3 and E4, E4 and E5, then E5. `requests` are those of such a read, such as the five of
+/// [`five_seeks`] or the first of them.
+pub(crate) fn serve_seeks(broker: &mut MockBroker, requests: &[String]) {
+    let entities = madrid_air();
+    for (page, request) in requests.iter().enumerate() {
+        broker.serves(request, &entities[page..entities.len().min(page + 2)]);
+    }
+}
+
+/// Collects with `settings`, with a collector that stops once `shutdown` is set, from a broker that
+/// answers the first request of [`five_seeks`] with E1 and E2, running `stop` as it answers, and that
+/// expects no second request. Asserts that the collection ends as stopped, without the second request
+/// and without a payload.
+pub(crate) fn assert_stopped_after_the_first_page(settings: &str, shutdown: &'static AtomicBool, stop: impl Fn() + Send + Sync + 'static) {
+    let mut broker = MockBroker::new();
+    let requests = five_seeks();
+    let [e1, e2, ..] = madrid_air();
+    let body = Value::Array(vec![e1, e2]).to_string();
+    broker
+        .server()
+        .mock("GET", requests[0].as_str())
+        .with_body_from_request(move |_| {
+            stop();
+            body.clone().into_bytes()
+        })
+        .expect(1)
+        .create();
+    let second = broker.server().mock("GET", requests[1].as_str()).expect(0).create();
+
+    let (result, payloads, _scratch) = collect_to_end(collector(&broker, settings, RequestHeaders::default(), shutdown));
+
+    second.assert();
+    assert_eq!(result.unwrap(), CollectionEnd::Stopped);
+    assert_eq!(payloads.len(), 0);
 }
 
 /// The entities of the one snapshot `payloads` holds, after its header, each as served.
