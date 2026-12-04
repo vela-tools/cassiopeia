@@ -1,6 +1,7 @@
 use crate::{
     entity::{broker_instant::BrokerInstant, builtin_attribute::BuiltinAttribute, entity_key::EntityKey},
-    paging::json_kind::JsonKind,
+    json_array::json_array,
+    json_kind::JsonKind,
 };
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -97,13 +98,7 @@ impl EntityPage {
     /// that is no array, and [`PageDefect::ItemNotAnObject`] for an array with an item that is no
     /// object.
     pub fn from_body(body: &[u8]) -> Result<EntityPage, PageDefect> {
-        let items = match serde_json::from_slice(body).map_err(|source| PageDefect::NotJson { source })? {
-            Value::Array(items) => items,
-            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => {
-                return Err(PageDefect::NotAnArray { found: JsonKind::from(&other) });
-            }
-        };
-        items
+        json_array(body, |source| PageDefect::NotJson { source }, |found| PageDefect::NotAnArray { found })?
             .into_iter()
             .enumerate()
             .map(|(index, item)| match item {
@@ -134,10 +129,8 @@ impl EntityPage {
 mod tests {
     use crate::{
         entity::broker_instant::BrokerInstant,
-        paging::{
-            entity_page::{EntityPage, PageDefect, PageEntity},
-            json_kind::JsonKind,
-        },
+        json_kind::JsonKind,
+        paging::entity_page::{EntityPage, PageDefect, PageEntity},
     };
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;

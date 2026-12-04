@@ -25,6 +25,7 @@ pub mod file_extension;
 pub mod generic;
 pub mod limit_reached;
 pub mod ngsi_v2;
+mod paced_requests;
 mod request_pacing;
 pub mod scratch_files;
 pub mod sensorthings;

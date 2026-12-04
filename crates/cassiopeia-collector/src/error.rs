@@ -1,6 +1,6 @@
 use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl, request_header::RequestHeaderError};
 use cassiopeia_json_lines::write_error::WriteError;
-use cassiopeia_ngsi_v2::{paging::entity_page::PageDefect, tenancy::tenancy_header::TenancyHeader};
+use cassiopeia_ngsi_v2::{paging::entity_page::PageDefect, request::registrations_answer::RegistrationsDefect, tenancy::tenancy_header::TenancyHeader};
 use cassiopeia_sensorthings::{
     paging::{next_link::NextLinkError, page::PageError},
     service_root::ServiceRoot,
@@ -138,15 +138,43 @@ pub enum CollectorError {
         defect: PageDefect,
     },
 
-    /// A broker refused `options=skipForwarding`, which keeps a read to its own entities, as an
-    /// option it does not know: it is older than Orion 3.1.0, which introduced the option.
+    /// A broker that does not know `options=skipForwarding`, which keeps a read to its own entities,
+    /// holds a registration of a context provider, so every query of a read would be forwarded.
     #[error(
-        "'{url}' answered that the broker does not know `options=skipForwarding`, so it is older than Orion 3.1.0, and reading a broker needs Orion 3.1.0 or newer"
+        "'{url}' lists a registration of a context provider, and the broker is older than Orion 3.1.0, as it does not know `options=skipForwarding`, so its queries are forwarded to the providers and a read cannot be kept to the broker's own entities"
     )]
-    SkipForwardingUnknown {
-        /// The URL the broker refused. Boxed so a URL does not enlarge every `Result` in the
-        /// collector.
+    BrokerForwards {
+        /// The URL of the registrations request. Boxed so a URL does not enlarge every `Result` in
+        /// the collector.
         url: Box<Url>,
+    },
+
+    /// A broker that does not know `options=skipForwarding` could not list its registrations before
+    /// a read's first page, so the read cannot tell whether its queries would be forwarded.
+    #[error(
+        "the broker is older than Orion 3.1.0, as it does not know `options=skipForwarding`, and '{url}' did not list its registrations of context providers, so a read cannot tell whether its queries are forwarded to them: a broker older than Orion 1.13.0, the oldest Cassiopeia reads, cannot list them, and neither can one behind a proxy that does not let the request through"
+    )]
+    RegistrationsUnlisted {
+        /// The URL of the registrations request. Boxed so a URL does not enlarge every `Result` in
+        /// the collector.
+        url: Box<Url>,
+        /// How the registrations request failed: the status or the transport failure it ended
+        /// with, or the body it was answered with that is no list of registrations. Boxed, since it
+        /// is an error of this kind.
+        #[source]
+        reason: Box<CollectorError>,
+    },
+
+    /// A broker answered the request for its registrations with a body that is no list of
+    /// registrations.
+    #[error("'{url}' answered with no list of registrations")]
+    RegistrationsUnreadable {
+        /// The URL of the registrations request. Boxed so a URL does not enlarge every `Result` in
+        /// the collector.
+        url: Box<Url>,
+        /// What the body is not.
+        #[source]
+        defect: RegistrationsDefect,
     },
 
     /// A header that names where in a broker a read reads could not be written into its requests.

@@ -160,6 +160,19 @@ impl RunOutcome {
     pub(crate) fn coded(&self, code: DiagnosticCode) -> Vec<&RecordedDiagnostic> {
         self.diagnostics.iter().filter(|diagnostic| diagnostic.code == code).collect()
     }
+
+    /// The line of every cycle the run reported, without its time and duration, such as
+    /// `#00001 stopped`.
+    pub(crate) fn cycle_lines(&self) -> Vec<String> {
+        self.messages
+            .iter()
+            .filter_map(|message| {
+                let (_, line) = message.strip_prefix('[')?.split_once("] ")?;
+                let (line, _) = line.rsplit_once(" (")?;
+                Some(line.to_owned())
+            })
+            .collect()
+    }
 }
 
 /// An observer that adds up the warnings and errors of every cycle that ends, reads back what the

@@ -1,7 +1,8 @@
 use serde_json::Value;
 use strum::Display;
 
-/// What a JSON value is, as a page that is no page of entities is described by.
+/// What a JSON value is, as a body a broker answered with is described by when it is not what was
+/// asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 #[strum(serialize_all = "lowercase")]
 pub enum JsonKind {
@@ -35,7 +36,7 @@ impl From<&Value> for JsonKind {
 
 #[cfg(test)]
 mod tests {
-    use crate::paging::json_kind::JsonKind;
+    use crate::json_kind::JsonKind;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 

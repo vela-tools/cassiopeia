@@ -5,6 +5,7 @@ use crate::{
     downloader::Downloader,
     error::CollectorError,
     ngsi_v2::{collection_findings::NgsiV2Findings, seek_traversal::read_current},
+    paced_requests::PacedRequests,
     scratch_files::ScratchFiles,
     snapshot_failure::{unstartable, unwritable},
     stop_check::StopCheck,
@@ -103,7 +104,8 @@ fn write_snapshot(
     let stop = StopCheck::new(MaskedUrl::plain(broker.root().url().clone()), shutdown);
     let file = File::create(path).map_err(unwritable(path))?;
     let snapshot = SnapshotWriter::start(BufWriter::new(file), &header).map_err(unstartable(path))?;
-    read_current(broker, selection, downloader, &stop, snapshot, path)
+    // A current read waits nothing between its requests.
+    read_current(broker, selection, PacedRequests::new(downloader, None, stop), snapshot, path)
 }
 
 #[cfg(test)]
@@ -113,21 +115,30 @@ mod tests {
         collector::Collector,
         error::CollectorError,
         ngsi_v2::test_collection::{
+            E5_CREATED,
             MockBroker,
+            T0,
+            T1,
+            T2,
+            T3,
             collect,
             collector,
             created_at,
             entities_request,
+            five_seeks,
+            ids,
             madrid_air,
             plain_collector,
             routing_collector,
             selected_request,
+            serve_five_seeks,
             undated,
             with_users_date_created,
             without_service_path,
+            written,
         },
         scratch_files::ScratchFiles,
-        test_collection::{RUNNING, collect_to_end, rendered, snapshot_lines},
+        test_collection::{RUNNING, collect_to_end, rendered},
     };
     use cassiopeia_common::{
         channel::{ChannelPolicy, channel},
@@ -146,34 +157,7 @@ mod tests {
     };
     use tempfile::TempDir;
 
-    const T0: &str = "2026-11-02T08:00:00.000Z";
-    const T1: &str = "2026-11-02T08:00:01.000Z";
-    const T2: &str = "2026-11-02T08:00:02.000Z";
-    const T3: &str = "2026-11-02T08:00:03.000Z";
     const T5: &str = "2026-11-02T08:00:05.000Z";
-    /// When E5 was created.
-    const E5_CREATED: &str = "2026-12-02T09:00:00.000Z";
-
-    /// The entities of the one snapshot `payloads` holds, after its header, each as served.
-    fn written(payloads: Vec<FilePayload>) -> Vec<Value> {
-        snapshot_lines(payloads).into_iter().skip(1).map(|mut line| line["entity"].take()).collect()
-    }
-
-    /// The ids of `entities`, in order.
-    fn ids(entities: &[Value]) -> Vec<&str> {
-        entities.iter().filter_map(|entity| entity["id"].as_str()).collect()
-    }
-
-    /// Serves E1 to E5 in five requests of two entities each, every request seeking from the last
-    /// creation time of the page before it.
-    fn serve_five_seeks(broker: &mut MockBroker) {
-        let [e1, e2, e3, e4, e5] = madrid_air();
-        broker.serves(&entities_request(None, 0, 2), &[e1, e2.clone()]);
-        broker.serves(&entities_request(Some(T1), 0, 2), &[e2, e3.clone()]);
-        broker.serves(&entities_request(Some(T2), 0, 2), &[e3, e4.clone()]);
-        broker.serves(&entities_request(Some(T3), 0, 2), &[e4, e5.clone()]);
-        broker.serves(&entities_request(Some(E5_CREATED), 0, 2), &[e5]);
-    }
 
     /// Serves E1 and E2 in two requests of a read whose selection leads the query with `leading` and
     /// starts its `q` with `expression`, the second seeking from E2's creation time, and returns the
@@ -185,17 +169,6 @@ mod tests {
         broker.serves(&first, &[e1, e2.clone()]);
         broker.serves(&second, &[e2]);
         vec![first, second]
-    }
-
-    /// The requests of [`serve_five_seeks`], in order.
-    fn five_seeks() -> Vec<String> {
-        vec![
-            entities_request(None, 0, 2),
-            entities_request(Some(T1), 0, 2),
-            entities_request(Some(T2), 0, 2),
-            entities_request(Some(T3), 0, 2),
-            entities_request(Some(E5_CREATED), 0, 2),
-        ]
     }
 
     #[test]
@@ -213,7 +186,7 @@ mod tests {
     #[test]
     fn each_request_seeks_from_the_last_creation_time_of_the_page_before() {
         let mut broker = MockBroker::new();
-        serve_five_seeks(&mut broker);
+        serve_five_seeks(&mut broker, &five_seeks());
 
         let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
@@ -404,7 +377,7 @@ mod tests {
             ("fiware-servicepath", Matcher::Exact("/Madrid/#,/Lisbon".to_owned())),
             ("x-auth-token", Matcher::Exact("t".to_owned())),
         ]);
-        serve_five_seeks(&mut broker);
+        serve_five_seeks(&mut broker, &five_seeks());
         let headers = RequestHeaders::new(vec![RequestHeader::new("X-Auth-Token", "t").unwrap()]);
 
         let (result, _payloads, _scratch) = collect(collector(
@@ -421,7 +394,7 @@ mod tests {
     #[test]
     fn default_settings_send_no_tenancy_header() {
         let mut broker = MockBroker::requiring(vec![("fiware-service", Matcher::Missing), ("fiware-servicepath", Matcher::Missing)]);
-        serve_five_seeks(&mut broker);
+        serve_five_seeks(&mut broker, &five_seeks());
 
         let (result, _payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
@@ -429,31 +402,9 @@ mod tests {
         assert_eq!(broker.requests(), five_seeks());
     }
 
-    #[test]
-    fn a_broker_that_does_not_know_skip_forwarding_fails_the_input_naming_orion_3_1_0() {
-        let mut broker = MockBroker::new();
-        let request = entities_request(None, 0, 1000);
-        broker
-            .server()
-            .mock("GET", request.as_str())
-            .with_status(400)
-            .with_body(r#"{"error":"BadRequest","description":"Invalid value for URI param /options/"}"#)
-            .create();
-
-        let (result, payloads, _scratch) = collect(plain_collector(&broker, "{}"));
-
-        let error = result.unwrap_err();
-        assert!(
-            matches!(&error, CollectorError::SkipForwardingUnknown { url } if url.as_str() == format!("{}{request}", broker.server().url())),
-            "{error:?}"
-        );
-        assert!(error.to_string().contains("older than Orion 3.1.0"), "{error}");
-        assert_eq!(payloads.len(), 0);
-    }
-
     /// Collects with `settings` from a broker that answers `request` with `400` and the description
-    /// `description`, and asserts that the request is asked once and the input fails naming the
-    /// request, the status and the description.
+    /// `description`, and asserts that the request is asked once, the broker is not asked for its
+    /// registrations, and the input fails naming the request, the status and the description.
     fn assert_a_bad_request_fails_naming_it(request: &str, settings: &str, description: &str) {
         let mut broker = MockBroker::new();
         let refusal = broker
@@ -463,10 +414,12 @@ mod tests {
             .with_body(format!(r#"{{"error":"BadRequest","description":"{description}"}}"#))
             .expect(1)
             .create();
+        let registrations = broker.asks_no_registrations();
 
         let (result, _payloads, _scratch) = collect(plain_collector(&broker, settings));
 
         refusal.assert();
+        registrations.assert();
         let error = result.unwrap_err();
         let CollectorError::HttpStatus { url, status, body } = &error else {
             panic!("expected a status failure, not {error:?}");
@@ -477,8 +430,8 @@ mod tests {
     }
 
     #[test]
-    fn another_bad_request_fails_with_the_brokers_description_and_the_url() {
-        assert_a_bad_request_fails_naming_it(&entities_request(None, 0, 1000), "{}", "bad request");
+    fn another_bad_request_is_not_an_old_broker() {
+        assert_a_bad_request_fails_naming_it(&entities_request(None, 0, 1000), "{}", "invalid query expression");
     }
 
     #[test]
@@ -568,18 +521,21 @@ mod tests {
     #[test]
     fn a_page_that_fails_once_is_asked_again() {
         let mut broker = MockBroker::new();
-        let busy = broker
-            .server()
-            .mock("GET", entities_request(Some(T1), 0, 2).as_str())
-            .with_status(503)
-            .expect(1)
-            .create();
-        serve_five_seeks(&mut broker);
+        let [e1, e2, e3, e4, e5] = madrid_air();
+        let requests = five_seeks();
+        let second_page = Value::Array(vec![e2.clone(), e3.clone()]).to_string();
+        broker.serves(&requests[0], &[e1, e2]);
+        let busy = broker.answers_in_turn(&requests[1], &[(503, ""), (200, &second_page)]);
+        broker.serves(&requests[2], &[e3, e4.clone()]);
+        broker.serves(&requests[3], &[e4, e5.clone()]);
+        broker.serves(&requests[4], &[e5]);
 
         let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
         result.unwrap();
         busy.assert();
+        let asked_twice = [&requests[..2], &requests[1..]].concat();
+        assert_eq!(broker.requests(), asked_twice);
         assert_eq!(written(payloads), madrid_air());
     }
 
