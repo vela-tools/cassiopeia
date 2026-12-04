@@ -56,7 +56,7 @@ fn listed(texts: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use crate::readings_table::{render_limit_note, render_readings};
-    use cassiopeia_collector::limit_reached::{CollectLimit, LimitReached};
+    use cassiopeia_collector::limit_reached::LimitReached;
     use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
@@ -131,7 +131,7 @@ mod tests {
     fn the_limit_note_names_the_limit_the_root_and_the_link_not_followed() {
         let root = MaskedUrl::plain(Url::parse("https://h.example/v1.1").unwrap());
         let next = Url::parse("https://h.example/v1.1/Datastreams?$skip=1000").unwrap();
-        let limit = LimitReached::new(root, CollectLimit::Pages(PageLimit::try_from(1000).unwrap()), next);
+        let limit = LimitReached::at_next_link(root, PageLimit::try_from(1000).unwrap(), next);
 
         assert_eq!(
             render_limit_note(&limit),

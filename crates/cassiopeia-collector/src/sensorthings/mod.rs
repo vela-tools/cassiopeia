@@ -19,7 +19,6 @@ mod historical_location_read;
 mod incremental_read;
 pub mod metadata_discovery;
 pub mod multi_datastreams_unread;
-mod observation_budget;
 mod observation_read;
 mod page_reader;
 pub mod range_empty;

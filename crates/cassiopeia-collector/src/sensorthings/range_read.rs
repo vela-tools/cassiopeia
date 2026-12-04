@@ -481,9 +481,9 @@ mod tests {
         mocks.iter().for_each(Mock::assert);
         assert_eq!(
             result.unwrap().limits_reached(),
-            [LimitReached::new(
+            [LimitReached::in_page(
                 source(&server),
-                CollectLimit::Observations(ObservationLimit::try_from(5).unwrap()),
+                ObservationLimit::try_from(5).unwrap(),
                 Url::parse(&format!("{}{}", server.url(), observations_path(2, LAST_DAY))).unwrap(),
             )]
         );
@@ -521,9 +521,9 @@ mod tests {
         unfollowed.assert();
         assert_eq!(
             result.unwrap().limits_reached(),
-            [LimitReached::new(
+            [LimitReached::at_next_link(
                 source(&server),
-                CollectLimit::Pages(PageLimit::try_from(1).unwrap()),
+                PageLimit::try_from(1).unwrap(),
                 Url::parse(&format!("{url}/v1.1/Datastreams(1)/Observations?$skip=1")).unwrap(),
             )]
         );
@@ -665,9 +665,9 @@ mod tests {
         mocks.iter().for_each(Mock::assert);
         assert_eq!(
             result.unwrap().limits_reached(),
-            [LimitReached::new(
+            [LimitReached::in_page(
                 source(&server),
-                CollectLimit::Observations(ObservationLimit::try_from(3).unwrap()),
+                ObservationLimit::try_from(3).unwrap(),
                 Url::parse(&format!("{}{}", server.url(), multi_observations_path(4, LAST_DAY))).unwrap(),
             )]
         );
@@ -814,9 +814,9 @@ mod tests {
         unfollowed.assert();
         assert_eq!(
             result.unwrap().limits_reached(),
-            [LimitReached::new(
+            [LimitReached::at_next_link(
                 source(&server),
-                CollectLimit::Pages(PageLimit::try_from(1).unwrap()),
+                PageLimit::try_from(1).unwrap(),
                 Url::parse(&next).unwrap(),
             )]
         );

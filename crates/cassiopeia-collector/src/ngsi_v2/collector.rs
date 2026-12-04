@@ -104,14 +104,18 @@ fn write_snapshot(
     let stop = StopCheck::new(MaskedUrl::plain(broker.root().url().clone()), shutdown);
     let file = File::create(path).map_err(unwritable(path))?;
     let snapshot = SnapshotWriter::start(BufWriter::new(file), &header).map_err(unstartable(path))?;
-    // A current read waits nothing between its requests.
-    read_current(broker, selection, PacedRequests::new(downloader, None, stop), snapshot, path)
+    read_current(
+        broker,
+        selection,
+        PacedRequests::new(downloader, broker.settings().delay(), stop),
+        snapshot,
+        path,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        collection_end::CollectionEnd,
         collector::Collector,
         error::CollectorError,
         ngsi_v2::test_collection::{
@@ -121,6 +125,7 @@ mod tests {
             T1,
             T2,
             T3,
+            assert_stopped_after_the_first_page,
             collect,
             collector,
             created_at,
@@ -131,14 +136,14 @@ mod tests {
             plain_collector,
             routing_collector,
             selected_request,
-            serve_five_seeks,
+            serve_seeks,
             undated,
             with_users_date_created,
             without_service_path,
             written,
         },
         scratch_files::ScratchFiles,
-        test_collection::{RUNNING, collect_to_end, rendered},
+        test_collection::{RUNNING, rendered},
     };
     use cassiopeia_common::{
         channel::{ChannelPolicy, channel},
@@ -186,7 +191,7 @@ mod tests {
     #[test]
     fn each_request_seeks_from_the_last_creation_time_of_the_page_before() {
         let mut broker = MockBroker::new();
-        serve_five_seeks(&mut broker, &five_seeks());
+        serve_seeks(&mut broker, &five_seeks());
 
         let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
@@ -377,7 +382,7 @@ mod tests {
             ("fiware-servicepath", Matcher::Exact("/Madrid/#,/Lisbon".to_owned())),
             ("x-auth-token", Matcher::Exact("t".to_owned())),
         ]);
-        serve_five_seeks(&mut broker, &five_seeks());
+        serve_seeks(&mut broker, &five_seeks());
         let headers = RequestHeaders::new(vec![RequestHeader::new("X-Auth-Token", "t").unwrap()]);
 
         let (result, _payloads, _scratch) = collect(collector(
@@ -394,7 +399,7 @@ mod tests {
     #[test]
     fn default_settings_send_no_tenancy_header() {
         let mut broker = MockBroker::requiring(vec![("fiware-service", Matcher::Missing), ("fiware-servicepath", Matcher::Missing)]);
-        serve_five_seeks(&mut broker, &five_seeks());
+        serve_seeks(&mut broker, &five_seeks());
 
         let (result, _payloads, _scratch) = collect(plain_collector(&broker, r#"{"pageSize": 2}"#));
 
@@ -561,25 +566,9 @@ mod tests {
 
     #[test]
     fn a_stop_after_the_first_page_ends_collection_as_stopped_and_requests_no_other() {
-        let mut broker = MockBroker::new();
-        let [e1, e2, ..] = madrid_air();
-        let body = Value::Array(vec![e1, e2]).to_string();
-        broker
-            .server()
-            .mock("GET", entities_request(None, 0, 2).as_str())
-            .with_body_from_request(move |_| {
-                STOPPED_AFTER_PAGE_ONE.store(true, Ordering::Release);
-                body.clone().into_bytes()
-            })
-            .expect(1)
-            .create();
-        let second = broker.server().mock("GET", entities_request(Some(T1), 0, 2).as_str()).expect(0).create();
-
-        let (result, payloads, _scratch) = collect_to_end(collector(&broker, r#"{"pageSize": 2}"#, RequestHeaders::default(), &STOPPED_AFTER_PAGE_ONE));
-
-        second.assert();
-        assert_eq!(result.unwrap(), CollectionEnd::Stopped);
-        assert_eq!(payloads.len(), 0);
+        assert_stopped_after_the_first_page(r#"{"pageSize": 2}"#, &STOPPED_AFTER_PAGE_ONE, || {
+            STOPPED_AFTER_PAGE_ONE.store(true, Ordering::Release);
+        });
     }
 
     #[test]

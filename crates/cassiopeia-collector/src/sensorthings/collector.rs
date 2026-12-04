@@ -219,7 +219,7 @@ mod tests {
     use crate::{
         collection_end::CollectionEnd,
         error::CollectorError,
-        limit_reached::{CollectLimit, LimitReached},
+        limit_reached::LimitReached,
         sensorthings::{
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
@@ -518,9 +518,9 @@ mod tests {
         third.assert();
         assert_eq!(
             result.unwrap().limits_reached(),
-            [LimitReached::new(
+            [LimitReached::at_next_link(
                 source(&server),
-                CollectLimit::Pages(PageLimit::try_from(2).unwrap()),
+                PageLimit::try_from(2).unwrap(),
                 Url::parse(&format!("{url}/v1.1/Datastreams?$skip=2")).unwrap(),
             )]
         );
@@ -730,9 +730,9 @@ mod tests {
         untouched.assert();
         assert_eq!(
             result.unwrap().limits_reached(),
-            [LimitReached::new(
+            [LimitReached::at_next_link(
                 source(&server),
-                CollectLimit::Pages(PageLimit::try_from(1).unwrap()),
+                PageLimit::try_from(1).unwrap(),
                 Url::parse(&next).unwrap(),
             )]
         );

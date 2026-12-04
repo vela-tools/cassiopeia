@@ -97,55 +97,51 @@ impl SensorThingsFindings {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        limit_reached::{CollectLimit, LimitReached},
-        sensorthings::collection_findings::SensorThingsFindings,
-    };
+    use crate::{limit_reached::LimitReached, sensorthings::collection_findings::SensorThingsFindings};
     use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::settings::collect_limits::ObservationLimit;
     use pretty_assertions::assert_eq;
     use url::Url;
 
-    fn reached(root: &str, limit: CollectLimit, next: &str) -> LimitReached {
-        LimitReached::new(MaskedUrl::plain(Url::parse(root).unwrap()), limit, Url::parse(next).unwrap())
+    fn source(root: &str) -> MaskedUrl {
+        MaskedUrl::plain(Url::parse(root).unwrap())
+    }
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).unwrap()
     }
 
     #[test]
     fn a_limit_that_stops_several_reads_of_one_server_is_recorded_once() {
-        let pages = CollectLimit::Pages(PageLimit::try_from(1).unwrap());
-        let observations = CollectLimit::Observations(ObservationLimit::try_from(5).unwrap());
+        let pages = PageLimit::try_from(1).unwrap();
+        let first = LimitReached::at_next_link(
+            source("https://h.example/v1.1"),
+            pages,
+            url("https://h.example/v1.1/Datastreams(1)/Observations?$skip=1"),
+        );
+        let observations = LimitReached::in_page(
+            source("https://h.example/v1.1"),
+            ObservationLimit::try_from(5).unwrap(),
+            url("https://h.example/v1.1/Datastreams(3)/Observations"),
+        );
+        let other = LimitReached::at_next_link(
+            source("https://other.example/v1.1"),
+            pages,
+            url("https://other.example/v1.1/Datastreams?$skip=1"),
+        );
         let mut findings = SensorThingsFindings::default();
 
-        findings.limit_reached(reached(
-            "https://h.example/v1.1",
+        // Each finding is handed over, while the test keeps its own to compare the recorded ones with.
+        findings.limit_reached(first.clone());
+        findings.limit_reached(LimitReached::at_next_link(
+            source("https://h.example/v1.1"),
             pages,
-            "https://h.example/v1.1/Datastreams(1)/Observations?$skip=1",
+            url("https://h.example/v1.1/Datastreams(2)/Observations?$skip=1"),
         ));
-        findings.limit_reached(reached(
-            "https://h.example/v1.1",
-            pages,
-            "https://h.example/v1.1/Datastreams(2)/Observations?$skip=1",
-        ));
-        findings.limit_reached(reached(
-            "https://h.example/v1.1",
-            observations,
-            "https://h.example/v1.1/Datastreams(3)/Observations",
-        ));
-        findings.limit_reached(reached("https://other.example/v1.1", pages, "https://other.example/v1.1/Datastreams?$skip=1"));
+        findings.limit_reached(observations.clone());
+        findings.limit_reached(other.clone());
 
-        let recorded: Vec<(&str, CollectLimit, &str)> = findings
-            .limits_reached()
-            .iter()
-            .map(|limit| (limit.source().url().as_str(), limit.limit(), limit.next().as_str()))
-            .collect();
-        assert_eq!(
-            recorded,
-            [
-                ("https://h.example/v1.1", pages, "https://h.example/v1.1/Datastreams(1)/Observations?$skip=1"),
-                ("https://h.example/v1.1", observations, "https://h.example/v1.1/Datastreams(3)/Observations"),
-                ("https://other.example/v1.1", pages, "https://other.example/v1.1/Datastreams?$skip=1"),
-            ]
-        );
+        assert_eq!(findings.limits_reached(), [first, observations, other]);
     }
 }

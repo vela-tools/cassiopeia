@@ -20,7 +20,7 @@ const SLEEP_SLICE: Duration = Duration::from_millis(100);
 pub enum BackoffSleep {
     /// The full backoff elapsed.
     Completed,
-    /// Shutdown was observed before the backoff elapsed.
+    /// Shutdown was observed before the backoff elapsed, or as it elapsed.
     ShutdownRequested,
 }
 
@@ -42,17 +42,22 @@ pub fn retry_delay(attempt: u32, retry_after: Option<RetryAfter>) -> Duration {
 }
 
 /// Sleeps in short increments, returning early if shutdown is observed mid-sleep.
+///
+/// Shutdown is checked once more as the sleep ends, so one requested during the last increment is
+/// observed too, and what the caller does after the sleep is not done.
 pub fn sleep_or_shutdown(duration: Duration, shutdown: &AtomicBool) -> BackoffSleep {
     let mut remaining = duration;
-    while remaining > Duration::ZERO {
+    loop {
         if shutdown.load(Ordering::Acquire) {
             return BackoffSleep::ShutdownRequested;
+        }
+        if remaining.is_zero() {
+            return BackoffSleep::Completed;
         }
         let slice = remaining.min(SLEEP_SLICE);
         sleep(slice);
         remaining = remaining.saturating_sub(slice);
     }
-    BackoffSleep::Completed
 }
 
 #[cfg(test)]
@@ -62,7 +67,11 @@ mod tests {
         retry_after::RetryAfter,
     };
     use pretty_assertions::assert_eq;
-    use std::{sync::atomic::AtomicBool, time::Duration};
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        thread::{self, sleep},
+        time::Duration,
+    };
 
     #[test]
     fn backoff_grows_then_caps_at_thirty_seconds() {
@@ -92,6 +101,21 @@ mod tests {
         let shutdown = AtomicBool::new(true);
 
         assert_eq!(sleep_or_shutdown(Duration::from_secs(30), &shutdown), BackoffSleep::ShutdownRequested);
+    }
+
+    #[test]
+    fn a_shutdown_requested_during_the_last_increment_is_observed() {
+        let shutdown = AtomicBool::new(false);
+
+        let slept = thread::scope(|scope| {
+            scope.spawn(|| {
+                sleep(Duration::from_millis(10));
+                shutdown.store(true, Ordering::Release);
+            });
+            sleep_or_shutdown(Duration::from_millis(100), &shutdown)
+        });
+
+        assert_eq!(slept, BackoffSleep::ShutdownRequested);
     }
 
     #[test]

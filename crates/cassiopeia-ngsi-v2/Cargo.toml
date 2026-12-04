@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 cassiopeia-json-lines.workspace = true
+cassiopeia-paged-read.workspace = true
 cassiopeia-query-value.workspace = true
 chrono = { version = "0.4.45", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["display", "from", "into"] }

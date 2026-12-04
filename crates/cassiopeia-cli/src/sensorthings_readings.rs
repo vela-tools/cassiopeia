@@ -41,7 +41,11 @@ pub fn list_readings(service: &SensorThingsService, downloader: Downloader, shut
 #[cfg(test)]
 mod tests {
     use crate::{error::CliError, sensorthings_readings::list_readings};
-    use cassiopeia_collector::{downloader::Downloader, error::CollectorError};
+    use cassiopeia_collector::{
+        downloader::Downloader,
+        error::CollectorError,
+        limit_reached::{LeftUnread, LimitReached},
+    };
     use cassiopeia_common::{request_header::RequestHeaders, user_agent::UserAgent};
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
@@ -54,6 +58,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::sync::atomic::AtomicBool;
+    use url::Url;
 
     /// The path and query of the metadata discovery request with the default settings.
     const METADATA: &str = "/v1.1/Datastreams?$top=1000&$expand=Thing/Locations,ObservedProperty,Sensor&$orderby=id%20asc";
@@ -90,8 +95,8 @@ mod tests {
         assert_eq!(listing.readings().len(), 1);
         assert_eq!(listing.readings()[0].datastreams(), 1);
         assert_eq!(
-            listing.limits_reached().iter().map(|limit| limit.next().as_str()).collect::<Vec<_>>(),
-            [second.as_str()]
+            listing.limits_reached().iter().map(LimitReached::unread).collect::<Vec<_>>(),
+            [&LeftUnread::NextLink(Url::parse(&second).unwrap())]
         );
     }
 

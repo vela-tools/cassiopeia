@@ -13,6 +13,7 @@ use cassiopeia_collector::{
     sensorthings::collection_findings::SensorThingsFindings,
 };
 use cassiopeia_reporter::reporter::DiagnosticSink;
+use std::slice;
 
 /// Reports what the collector that ran found and did not fail on, one warning per finding, and
 /// returns how many warnings that was.
@@ -36,10 +37,13 @@ fn report_sensorthings_findings(sink: &dyn DiagnosticSink, findings: &SensorThin
         + report_unserved_features_of_interest(sink, findings.unserved_features_of_interest())
 }
 
-/// Reports what a read of an NGSI-v2 broker found, always in the same order: the entities it wrote
-/// without a creation time it can seek from, then those it wrote without their service path.
+/// Reports what a read of an NGSI-v2 broker found, always in the same order: the collection limit
+/// that stopped it, the entities it wrote without a creation time it can seek from, then those it
+/// wrote without their service path.
 fn report_ngsi_v2_findings(sink: &dyn DiagnosticSink, findings: &NgsiV2Findings) -> u64 {
-    report_entities_undated(sink, findings.entities_undated()) + report_service_paths_unreported(sink, findings.service_paths_unreported())
+    report_limits_reached(sink, findings.limit_reached().map_or(&[], slice::from_ref))
+        + report_entities_undated(sink, findings.entities_undated())
+        + report_service_paths_unreported(sink, findings.service_paths_unreported())
 }
 
 #[cfg(test)]
@@ -50,7 +54,7 @@ mod tests {
     };
     use cassiopeia_collector::{
         collection_findings::CollectionFindings,
-        limit_reached::{CollectLimit, LimitReached},
+        limit_reached::LimitReached,
         ngsi_v2::{collection_findings::NgsiV2Findings, entities_undated::EntitiesUndated, service_paths_unreported::ServicePathsUnreported},
         sensorthings::{
             collection_findings::SensorThingsFindings,
@@ -61,7 +65,7 @@ mod tests {
     };
     use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_diagnostic::code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode};
-    use cassiopeia_ngsi_v2::api_root::ApiRoot;
+    use cassiopeia_ngsi_v2::{api_root::ApiRoot, settings::entity_limit::EntityLimit};
     use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
@@ -92,10 +96,14 @@ mod tests {
     }
 
     #[test]
-    fn an_ngsi_v2_read_reports_its_undated_entities_before_its_unreported_paths() {
+    fn an_ngsi_v2_read_reports_its_limit_then_its_undated_entities_then_its_unreported_paths() {
         let sink = RecordingReporter::new();
         let broker = ApiRoot::try_from(Url::parse("https://h.example/v2").unwrap()).unwrap();
         let findings = NgsiV2Findings::new(
+            Some(LimitReached::after_entity(
+                MaskedUrl::plain(broker.url().clone()),
+                EntityLimit::try_from(3).unwrap(),
+            )),
             Some(EntitiesUndated::new(broker.clone(), None, NonZeroU64::MIN)),
             Some(ServicePathsUnreported::new(broker, NonZeroU64::MIN)),
         );
@@ -103,10 +111,11 @@ mod tests {
         let total = report_collection_findings(&sink, &CollectionFindings::NgsiV2(Box::new(findings)));
 
         let codes: Vec<DiagnosticCode> = sink.diagnostics().iter().map(|diagnostic| diagnostic.code).collect();
-        assert_eq!(total, 2);
+        assert_eq!(total, 3);
         assert_eq!(
             codes,
             [
+                DiagnosticCode::Collect(CollectCode::LimitReached),
                 DiagnosticCode::Collect(CollectCode::EntitiesUndated),
                 DiagnosticCode::Collect(CollectCode::ServicePathsUnreported),
             ]
@@ -137,9 +146,9 @@ mod tests {
         findings.datastreams_missing(missing(&[5]));
         let empty = ReadWindow::new(instant("2026-11-13T00:00:00Z"), instant("2026-11-12T10:00:00Z")).unwrap_err();
         findings.range_empty(RangeEmpty::new(root(), empty));
-        findings.limit_reached(LimitReached::new(
+        findings.limit_reached(LimitReached::at_next_link(
             MaskedUrl::plain(Url::parse("https://h.example/v1.1").unwrap()),
-            CollectLimit::Pages(PageLimit::try_from(2).unwrap()),
+            PageLimit::try_from(2).unwrap(),
             Url::parse("https://h.example/v1.1/Datastreams?$skip=2000").unwrap(),
         ));
 

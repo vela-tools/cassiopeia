@@ -99,9 +99,15 @@ pub(super) fn e5_alert() -> Value {
 /// Asserts that `outcome`, of a run on `store`, wrote exactly the five entities E1 to E5 of
 /// `madrid-air-current.jsonl` become, each routed to the mapping of its type.
 pub(super) fn assert_madrid_air(outcome: &RunOutcome, store: StoreKind) {
-    assert_eq!(outcome.entities.len(), 5, "{store:?}: {:?}", outcome.entities);
-    for expected in [e1_station(), e2_station(), e3_device(), e4_device(), e5_alert()] {
+    assert_written(outcome, store, &[e1_station(), e2_station(), e3_device(), e4_device(), e5_alert()]);
+}
+
+/// Asserts that `outcome`, of a run on `store`, wrote exactly the entities `expected`, each equal to
+/// the one written under its id.
+pub(super) fn assert_written(outcome: &RunOutcome, store: StoreKind, expected: &[Value]) {
+    assert_eq!(outcome.entities.len(), expected.len(), "{store:?}: {:?}", outcome.entities);
+    for expected in expected {
         let id = expected["id"].as_str().unwrap();
-        assert_eq!(entity(outcome, id), &expected, "{store:?}");
+        assert_eq!(entity(outcome, id), expected, "{store:?}");
     }
 }
