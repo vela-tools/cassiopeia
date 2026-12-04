@@ -1,4 +1,5 @@
 use crate::stages::{
+    cursor_selection_changed_report::report_cursor_selection_changed,
     empty_ranges_report::report_empty_ranges,
     entities_undated_report::report_entities_undated,
     limits_reached_report::report_limits_reached,
@@ -38,10 +39,11 @@ fn report_sensorthings_findings(sink: &dyn DiagnosticSink, findings: &SensorThin
 }
 
 /// Reports what a read of an NGSI-v2 broker found, always in the same order: the collection limit
-/// that stopped it, the entities it wrote without a creation time it can seek from, then those it
-/// wrote without their service path.
+/// that stopped it, the selection that differs from the one its cursor recorded, the entities it
+/// wrote without a time it can seek from, then those it wrote without their service path.
 fn report_ngsi_v2_findings(sink: &dyn DiagnosticSink, findings: &NgsiV2Findings) -> u64 {
     report_limits_reached(sink, findings.limit_reached().map_or(&[], slice::from_ref))
+        + report_cursor_selection_changed(sink, findings.cursor_selection_changed())
         + report_entities_undated(sink, findings.entities_undated())
         + report_service_paths_unreported(sink, findings.service_paths_unreported())
 }
@@ -55,7 +57,12 @@ mod tests {
     use cassiopeia_collector::{
         collection_findings::CollectionFindings,
         limit_reached::LimitReached,
-        ngsi_v2::{collection_findings::NgsiV2Findings, entities_undated::EntitiesUndated, service_paths_unreported::ServicePathsUnreported},
+        ngsi_v2::{
+            collection_findings::NgsiV2Findings,
+            cursor_selection_changed::CursorSelectionChanged,
+            entities_undated::EntitiesUndated,
+            service_paths_unreported::ServicePathsUnreported,
+        },
         sensorthings::{
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
@@ -65,7 +72,7 @@ mod tests {
     };
     use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_diagnostic::code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode};
-    use cassiopeia_ngsi_v2::{api_root::ApiRoot, settings::entity_limit::EntityLimit};
+    use cassiopeia_ngsi_v2::{api_root::ApiRoot, request::seek_key::SeekKey, settings::entity_limit::EntityLimit};
     use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
@@ -96,26 +103,28 @@ mod tests {
     }
 
     #[test]
-    fn an_ngsi_v2_read_reports_its_limit_then_its_undated_entities_then_its_unreported_paths() {
+    fn an_ngsi_v2_read_reports_its_limit_its_changed_selection_its_undated_entities_then_its_unreported_paths() {
         let sink = RecordingReporter::new();
         let broker = ApiRoot::try_from(Url::parse("https://h.example/v2").unwrap()).unwrap();
-        let findings = NgsiV2Findings::new(
-            Some(LimitReached::after_entity(
+        let findings = NgsiV2Findings::builder()
+            .limit_reached(LimitReached::after_entity(
                 MaskedUrl::plain(broker.url().clone()),
                 EntityLimit::try_from(3).unwrap(),
-            )),
-            Some(EntitiesUndated::new(broker.clone(), None, NonZeroU64::MIN)),
-            Some(ServicePathsUnreported::new(broker, NonZeroU64::MIN)),
-        );
+            ))
+            .cursor_selection_changed(CursorSelectionChanged::new(broker.clone(), "madrid-air".parse().unwrap()))
+            .entities_undated(EntitiesUndated::new(broker.clone(), SeekKey::DateModified, None, NonZeroU64::MIN))
+            .service_paths_unreported(ServicePathsUnreported::new(broker, NonZeroU64::MIN))
+            .build();
 
         let total = report_collection_findings(&sink, &CollectionFindings::NgsiV2(Box::new(findings)));
 
         let codes: Vec<DiagnosticCode> = sink.diagnostics().iter().map(|diagnostic| diagnostic.code).collect();
-        assert_eq!(total, 3);
+        assert_eq!(total, 4);
         assert_eq!(
             codes,
             [
                 DiagnosticCode::Collect(CollectCode::LimitReached),
+                DiagnosticCode::Collect(CollectCode::CursorSelectionChanged),
                 DiagnosticCode::Collect(CollectCode::EntitiesUndated),
                 DiagnosticCode::Collect(CollectCode::ServicePathsUnreported),
             ]

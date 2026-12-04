@@ -1,4 +1,5 @@
 use derive_more::{Display, From, Into};
+use serde::{Deserialize, Serialize};
 
 /// The service path an entity is stored under, as the broker serves it in the entity's builtin
 /// attribute `servicePath`.
@@ -6,7 +7,7 @@ use derive_more::{Display, From, Into};
 /// It is kept as served, so an entity is identified without a parse that could fail. It is no
 /// [`ServicePath`](crate::tenancy::service_path::ServicePath) a read names: an entity is stored under
 /// one path, which never ends in `#`, while a read may name a path that takes in every path below it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into, Serialize, Deserialize)]
 pub struct EntityServicePath(String);
 
 #[cfg(test)]

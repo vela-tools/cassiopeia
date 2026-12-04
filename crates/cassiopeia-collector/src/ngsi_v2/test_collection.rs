@@ -1,18 +1,30 @@
 //! What the NGSI-v2 collector's tests share: a mock broker that records the requests it answers in
-//! order, the entities it serves and the registrations it lists, the requests of a read, a collector
-//! of it, what it collected, and a read the run stops after its first page.
+//! order, the entities it serves and the registrations it lists, the requests of a current and of an
+//! incremental read, a collector of either, what it collected, and a read the run stops after its
+//! first page.
 
 use crate::{
     collection_end::CollectionEnd,
     collection_findings::CollectionFindings,
+    cursor_cycle::CursorCycle,
+    cursor_update_slot::CursorUpdateSlot,
     downloader::Downloader,
     error::CollectorError,
     ngsi_v2::{collection_findings::NgsiV2Findings, collector::NgsiV2Collector},
     test_collection::{RUNNING, collect_to_end, snapshot_lines},
 };
 use cassiopeia_common::{cycle_start::CycleStart, request_header::RequestHeaders, user_agent::UserAgent};
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
 use cassiopeia_ir::payload::FilePayload;
-use cassiopeia_ngsi_v2::{api_root::ApiRoot, broker::NgsiV2Broker, selection::read_selection::Selection};
+use cassiopeia_ngsi_v2::{
+    api_root::ApiRoot,
+    broker::NgsiV2Broker,
+    entity::entity_key::EntityKey,
+    paging::entity_page::PageEntity,
+    request::seek_key::SeekKey,
+    selection::read_selection::Selection,
+};
+use cassiopeia_ngsi_v2_cursor::{committed_cursor::CommittedCursor, cursor_update::CursorUpdate};
 use chrono::DateTime;
 use mockito::{Matcher, Mock, ServerGuard};
 use pretty_assertions::assert_eq;
@@ -67,6 +79,19 @@ pub(crate) fn madrid_air() -> [Value; 5] {
     <[Value; 5]>::try_from(entities).unwrap()
 }
 
+/// The entity a broker served as `value` to a current read.
+pub(crate) fn page_entity(value: Value) -> PageEntity {
+    keyed_page_entity(value, SeekKey::DateCreated)
+}
+
+/// The entity a broker served as `value` to a read that seeks by `key`.
+pub(crate) fn keyed_page_entity(value: Value, key: SeekKey) -> PageEntity {
+    let Value::Object(served) = value else {
+        panic!("expected an object");
+    };
+    PageEntity::new(served, key)
+}
+
 /// An entity `id` of the type `T` in the service path `/A`, created at `created`.
 pub(crate) fn created_at(id: &str, created: &str) -> Value {
     json!({
@@ -103,18 +128,40 @@ pub(crate) fn without_service_path(mut entity: Value) -> Value {
     entity
 }
 
-/// The path and query of the request for a page of at most `limit` entities of a read that selects
-/// nothing, seeking from `seek` when it is given and skipping `offset` of them.
+/// The path and query of the request for a page of at most `limit` entities of a current read that
+/// selects nothing, seeking from `seek` when it is given and skipping `offset` of them.
 pub(crate) fn entities_request(seek: Option<&str>, offset: u64, limit: u16) -> String {
     selected_request("", None, seek, offset, limit)
 }
 
-/// The path and query of the request for a page of at most `limit` entities of a read whose
+/// The path and query of the request for a page of at most `limit` entities of an incremental read
+/// that selects nothing and ends at the start of the cycle every test collects in, seeking from
+/// `seek` when it is given, the start of its range or a modification time, and skipping `offset` of
+/// them.
+pub(crate) fn modified_request(seek: Option<&str>, offset: u64, limit: u16) -> String {
+    keyed_request(SeekKey::DateModified, "", None, seek, offset, limit)
+}
+
+/// The path and query of the request for a page of at most `limit` entities of a current read whose
 /// selection leads the query with `leading`, its `type` and `idPattern` encoded and each followed by
 /// `&`, and starts its `q` with the encoded `expression` when it is given, seeking from `seek` when it
 /// is given and skipping `offset` of them.
 pub(crate) fn selected_request(leading: &str, expression: Option<&str>, seek: Option<&str>, offset: u64, limit: u16) -> String {
-    let statements = [expression.map(str::to_owned), seek.map(|from| format!("dateCreated%3E%3D{from}"))]
+    keyed_request(SeekKey::DateCreated, leading, expression, seek, offset, limit)
+}
+
+/// The path and query of the request for a page of at most `limit` entities of a read by `key`, a
+/// current read by `dateCreated` or an incremental read by `dateModified` that ends at the start of
+/// the cycle every test collects in, whose selection leads the query with `leading` and starts its
+/// `q` with the encoded `expression` when it is given, seeking from `seek` when it is given and
+/// skipping `offset` of them.
+pub(crate) fn keyed_request(key: SeekKey, leading: &str, expression: Option<&str>, seek: Option<&str>, offset: u64, limit: u16) -> String {
+    let end = match key {
+        SeekKey::DateModified => Some(format!("{}%3C{CYCLE_START}", key.builtin())),
+        SeekKey::DateCreated => None,
+    };
+    let key = key.builtin();
+    let statements = [expression.map(str::to_owned), seek.map(|from| format!("{key}%3E%3D{from}")), end]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -127,13 +174,25 @@ pub(crate) fn selected_request(leading: &str, expression: Option<&str>, seek: Op
         0 => String::new(),
         offset => format!("&offset={offset}"),
     };
-    format!("/v2/entities?{leading}{q}{TAIL}&orderBy=dateCreated,id,type&limit={limit}{offset}{OPTION}")
+    format!("/v2/entities?{leading}{q}{TAIL}&orderBy={key},id,type&limit={limit}{offset}{OPTION}")
 }
 
 /// `request`, a request that sends `options=skipForwarding`, as a read of a broker without
 /// registrations sends it: without the option, and otherwise the same.
 pub(crate) fn without_the_option(request: &str) -> String {
     request.strip_suffix(OPTION).unwrap().to_owned()
+}
+
+/// Every request of a read of a broker that refuses the option, in order: `refused`, the first
+/// request with the option; the registrations request; the requests `read` makes without the option;
+/// and the registrations request again.
+pub(crate) fn checked_read(refused: &str, read: &[String]) -> Vec<String> {
+    [
+        vec![refused.to_owned(), REGISTRATIONS.to_owned()],
+        read.to_vec(),
+        vec![REGISTRATIONS.to_owned()],
+    ]
+    .concat()
 }
 
 /// The requests of a read of `madrid-air` in pages of two, each seeking from the last creation time
@@ -320,25 +379,64 @@ impl MockBroker {
     }
 }
 
+/// The start of the cycle every test collects in, as a request writes it.
+const CYCLE_START: &str = "2026-12-02T10:00:00Z";
+
 /// The start of the cycle every test collects in, 2026-12-02T10:00:00Z.
 pub(crate) fn cycle_start() -> CycleStart {
-    CycleStart::at(DateTime::parse_from_rfc3339("2026-12-02T10:00:00Z").unwrap().to_utc())
+    CycleStart::at(DateTime::parse_from_rfc3339(CYCLE_START).unwrap().to_utc())
 }
 
 /// A collector of `broker` with the settings `settings`, for an input whose mappings route the
-/// collections `collections`, with the input's request headers `headers`, that stops once
-/// `shutdown` is set.
-fn collector_of(broker: &MockBroker, settings: &str, collections: &[&str], headers: RequestHeaders, shutdown: &'static AtomicBool) -> Box<NgsiV2Collector> {
+/// collections `collections`, with the input's request headers `headers`, resuming `cursor` when it is
+/// given, that stops once `shutdown` is set.
+fn collector_of(
+    broker: &MockBroker,
+    settings: &str,
+    collections: &[&str],
+    cursor: Option<CursorCycle<CommittedCursor, CursorUpdate>>,
+    headers: RequestHeaders,
+    shutdown: &'static AtomicBool,
+) -> Box<NgsiV2Collector> {
     let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, shutdown);
     let broker = NgsiV2Broker::new(broker.root(), serde_json::from_str(settings).unwrap());
     let selection = Selection::of_input(broker.settings(), collections.iter().copied());
-    Box::new(NgsiV2Collector::new(broker, selection, cycle_start(), downloader, shutdown))
+    Box::new(NgsiV2Collector::new(broker, selection, cursor, cycle_start(), downloader, shutdown))
+}
+
+/// A collector of `broker` with the settings `settings`, an incremental read, for an input whose
+/// mappings route the collections `collections`, resuming `committed`, with no request headers, that
+/// nobody stops, and the slot it leaves its update in.
+pub(crate) fn incremental_collector(
+    broker: &MockBroker,
+    settings: &str,
+    collections: &[&str],
+    committed: CommittedCursor,
+) -> (Box<NgsiV2Collector>, CursorUpdateSlot<CursorUpdate>) {
+    let slot = CursorUpdateSlot::default();
+    let cursor = CursorCycle::new(committed, slot.clone());
+    let collector = collector_of(broker, settings, collections, Some(cursor), RequestHeaders::default(), &RUNNING);
+    (collector, slot)
+}
+
+/// The key of the entity `entity`, as the broker served it.
+pub(crate) fn key_of(entity: &Value) -> EntityKey {
+    EntityKey::of(entity.as_object().unwrap()).unwrap()
+}
+
+/// `entities`, each seen at the modification time given for it.
+pub(crate) fn seen_at(entities: &[(&Value, &str)]) -> SeenEntities<EntityKey> {
+    let mut seen = SeenEntities::default();
+    for (entity, time) in entities {
+        seen.insert(key_of(entity), DateTime::parse_from_rfc3339(time).unwrap().to_utc());
+    }
+    seen
 }
 
 /// A collector of `broker` with the settings `settings`, for an input of one mapping, with the
 /// input's request headers `headers`, that stops once `shutdown` is set.
 pub(crate) fn collector(broker: &MockBroker, settings: &str, headers: RequestHeaders, shutdown: &'static AtomicBool) -> Box<NgsiV2Collector> {
-    collector_of(broker, settings, &[], headers, shutdown)
+    collector_of(broker, settings, &[], None, headers, shutdown)
 }
 
 /// A collector of `broker` with the settings `settings`, for an input of one mapping, with no
@@ -350,7 +448,7 @@ pub(crate) fn plain_collector(broker: &MockBroker, settings: &str) -> Box<NgsiV2
 /// A collector of `broker` with the settings `settings`, for an input whose mappings route the
 /// collections `collections`, with no request headers, that nobody stops.
 pub(crate) fn routing_collector(broker: &MockBroker, settings: &str, collections: &[&str]) -> Box<NgsiV2Collector> {
-    collector_of(broker, settings, collections, RequestHeaders::default(), &RUNNING)
+    collector_of(broker, settings, collections, None, RequestHeaders::default(), &RUNNING)
 }
 
 /// Runs `collector`, which nobody stops, in a scratch folder of its own, returning the findings it

@@ -15,9 +15,8 @@ use crate::{
     cursor_update::CursorUpdate,
     positions::Positions,
     reset::{IdText, ResetScope, ResetTarget},
-    seen_entities::SeenEntities,
 };
-use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_cursor_store::{cursor_name::CursorName, seen_entities::SeenEntities};
 use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
 use chrono::{DateTime, Utc};
 use pretty_assertions::assert_eq;
@@ -32,7 +31,7 @@ const RIVM: &str = "https://api-samenmeten.rivm.nl/v1.0";
 
 /// The high-water mark, the entities seen, the start of the last cycle that listed the stream and the
 /// start of the first cycle that no longer listed it, of a position.
-type Held = (DateTime<Utc>, SeenEntities, DateTime<Utc>, Option<DateTime<Utc>>);
+type Held = (DateTime<Utc>, SeenEntities<EntityId>, DateTime<Utc>, Option<DateTime<Utc>>);
 
 /// A cursors folder holding a copy of the store, so a test that changes it leaves the fixture as it
 /// was.
@@ -56,7 +55,7 @@ fn at(time: &str) -> DateTime<Utc> {
 }
 
 /// The entities `entities`, each with the time it was written for.
-fn seen(entities: &[(EntityId, &str)]) -> SeenEntities {
+fn seen(entities: &[(EntityId, &str)]) -> SeenEntities<EntityId> {
     SeenEntities::from(entities.iter().map(|(id, time)| (id.clone(), at(time))).collect::<BTreeMap<_, _>>())
 }
 

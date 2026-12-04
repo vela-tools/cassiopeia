@@ -38,7 +38,8 @@ impl Positions {
 
 #[cfg(test)]
 mod tests {
-    use crate::{position::Position, positions::Positions, seen_entities::SeenEntities};
+    use crate::{position::Position, positions::Positions};
+    use cassiopeia_cursor_store::seen_entities::SeenEntities;
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId};
     use chrono::DateTime;
     use pretty_assertions::assert_eq;

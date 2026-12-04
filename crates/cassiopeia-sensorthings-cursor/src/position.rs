@@ -1,4 +1,5 @@
-use crate::seen_entities::SeenEntities;
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
+use cassiopeia_sensorthings::entity_id::EntityId;
 use cassiopeia_time_point::reach_back::reach_back;
 use chrono::{DateTime, Utc};
 use getset::{CopyGetters, Getters};
@@ -15,7 +16,7 @@ pub struct Position {
     /// The entities written for the stream whose time is at or after the high-water mark minus the
     /// lookback.
     #[getset(get = "pub")]
-    seen: SeenEntities,
+    seen: SeenEntities<EntityId>,
     /// The start of the last cycle that listed the stream.
     #[getset(get_copy = "pub")]
     last_listed: DateTime<Utc>,
@@ -28,7 +29,7 @@ impl Position {
     /// The first position of a stream that the cycle that started at `cycle_start` listed, and for
     /// which it wrote `written`: its high-water mark is the latest of them. `None` when the cycle
     /// wrote none, so the stream starts at the initial point again next cycle.
-    pub(crate) fn first(written: SeenEntities, cycle_start: DateTime<Utc>, lookback: Duration) -> Option<Position> {
+    pub(crate) fn first(written: SeenEntities<EntityId>, cycle_start: DateTime<Utc>, lookback: Duration) -> Option<Position> {
         let mut position = Position {
             high_water: written.latest()?,
             seen: SeenEntities::default(),
@@ -43,12 +44,8 @@ impl Position {
     /// for the stream, which it listed.
     ///
     /// The high-water mark never moves back: a late upload is remembered as seen, behind it.
-    pub(crate) fn list(&mut self, written: SeenEntities, cycle_start: DateTime<Utc>, lookback: Duration) {
-        if let Some(latest) = written.latest() {
-            self.high_water = self.high_water.max(latest);
-        }
-        self.seen.join(written);
-        self.seen.keep_from(reach_back(self.high_water, lookback));
+    pub(crate) fn list(&mut self, written: SeenEntities<EntityId>, cycle_start: DateTime<Utc>, lookback: Duration) {
+        self.high_water = self.seen.advance(self.high_water, written, |mark| reach_back(mark, lookback));
         self.last_listed = cycle_start;
         self.missing_since = None;
     }
@@ -69,7 +66,8 @@ impl Position {
 
 #[cfg(test)]
 mod tests {
-    use crate::{position::Position, seen_entities::SeenEntities};
+    use crate::position::Position;
+    use cassiopeia_cursor_store::seen_entities::SeenEntities;
     use cassiopeia_sensorthings::entity_id::EntityId;
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
@@ -82,7 +80,7 @@ mod tests {
         DateTime::parse_from_rfc3339(&format!("2026-11-12T{time}:00Z")).unwrap().to_utc()
     }
 
-    fn seen(observations: &[(i64, &str)]) -> SeenEntities {
+    fn seen(observations: &[(i64, &str)]) -> SeenEntities<EntityId> {
         SeenEntities::from(
             observations
                 .iter()
@@ -91,7 +89,7 @@ mod tests {
         )
     }
 
-    fn position(high_water: &str, seen: SeenEntities, missing_since: Option<&str>) -> Position {
+    fn position(high_water: &str, seen: SeenEntities<EntityId>, missing_since: Option<&str>) -> Position {
         Position {
             high_water: at(high_water),
             seen,

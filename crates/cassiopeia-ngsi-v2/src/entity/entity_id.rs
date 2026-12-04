@@ -1,11 +1,12 @@
 use derive_more::{Display, From, Into};
+use serde::{Deserialize, Serialize};
 
 /// The id of an entity, as the broker serves it.
 ///
 /// A broker tells entities apart, inside a tenant, by id, type and service path together, so the id
 /// alone names an entity only beside its type. It is any text: NGSI-v2 restricts the characters a
 /// client may write in one, but an id a broker serves is kept as served.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into, Serialize, Deserialize)]
 pub struct EntityId(String);
 
 #[cfg(test)]

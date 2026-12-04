@@ -1,13 +1,14 @@
 use crate::entity::broker_instant::BrokerInstant;
 use getset::CopyGetters;
 
-/// Where one request of a read starts: the creation time it seeks from, if it seeks, and how many
-/// entities it skips of those.
+/// Where one request of a read starts: the time under the read's key it seeks from, if it seeks, and
+/// how many entities it skips of those.
 ///
-/// The first request of a read seeks from nothing and skips nothing, which is the default.
+/// The first request of a current read seeks from nothing and skips nothing, which is the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, CopyGetters)]
 pub struct PagePosition {
-    /// The creation time the request asks for entities created at or after; none for every entity.
+    /// The time the request asks for entities at or after, under the read's key; none for every
+    /// entity the read covers.
     seek: Option<BrokerInstant>,
     /// How many of the entities sought the request skips.
     #[getset(get_copy = "pub")]
@@ -24,7 +25,7 @@ impl PagePosition {
     // The seek is written by hand: a derived getter would return `&Option<T>`, while a reader wants
     // `Option<&T>`.
 
-    /// The creation time the request seeks from, if it seeks.
+    /// The time under the read's key the request seeks from, if it seeks.
     #[must_use]
     pub const fn seek(&self) -> Option<&BrokerInstant> {
         self.seek.as_ref()

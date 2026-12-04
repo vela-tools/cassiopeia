@@ -1,7 +1,8 @@
 use crate::{
-    entity::{broker_instant::BrokerInstant, builtin_attribute::BuiltinAttribute, entity_key::EntityKey},
+    entity::{broker_instant::BrokerInstant, entity_key::EntityKey},
     json_array::json_array,
     json_kind::JsonKind,
+    request::seek_key::SeekKey,
 };
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -11,8 +12,8 @@ use thiserror::Error;
 pub struct PageEntity {
     /// What identifies the entity, when its `id` and its `type` are text.
     key: Option<EntityKey>,
-    /// When the entity was created, when the broker served it.
-    created: Option<BrokerInstant>,
+    /// The entity's time under the key the read orders and seeks by, when the broker served it.
+    seek_time: Option<BrokerInstant>,
     /// The entity's JSON as the broker served it.
     served: Map<String, Value>,
 }
@@ -49,20 +50,18 @@ pub enum PageDefect {
 }
 
 impl PageEntity {
-    /// The entity a broker served as `served`.
+    /// The entity a broker served as `served`, to a read that orders and seeks by `key`.
     ///
-    /// Its creation time is known when the broker served the builtin `dateCreated` and its value reads
-    /// as an instant. A member of that name with metadata is a user's attribute, which the broker
-    /// serves in the builtin's place while it still orders and filters by the builtin, so its value
-    /// says nothing about where the entity sits in a read.
+    /// Its time under the key is known when the broker served the builtin attribute of the key and
+    /// its value reads as an instant. A member of that name with metadata is a user's attribute,
+    /// which the broker serves in the builtin's place while it still orders and filters by the
+    /// builtin, so its value says nothing about where the entity sits in a read.
     #[must_use]
-    pub fn new(served: Map<String, Value>) -> PageEntity {
-        let created = BuiltinAttribute::DateCreated
-            .served_text(&served)
-            .and_then(|text| BrokerInstant::try_from(text).ok());
+    pub fn new(served: Map<String, Value>, key: SeekKey) -> PageEntity {
+        let seek_time = key.builtin().served_text(&served).and_then(|text| BrokerInstant::try_from(text).ok());
         PageEntity {
             key: EntityKey::of(&served),
-            created,
+            seek_time,
             served,
         }
     }
@@ -73,10 +72,11 @@ impl PageEntity {
         self.key.as_ref()
     }
 
-    /// When the entity was created, when the broker served it.
+    /// The entity's time under the key the read orders and seeks by, when the broker served it: when
+    /// it was created, for a current read, or last modified, for an incremental read.
     #[must_use]
-    pub const fn created(&self) -> Option<&BrokerInstant> {
-        self.created.as_ref()
+    pub const fn seek_time(&self) -> Option<&BrokerInstant> {
+        self.seek_time.as_ref()
     }
 
     /// Consumes the entity and returns its JSON as the broker served it.
@@ -87,7 +87,8 @@ impl PageEntity {
 }
 
 impl EntityPage {
-    /// Reads a page from the body a broker answered with: a JSON array of entities, each an object.
+    /// Reads a page from the body a broker answered a read that orders and seeks by `key` with: a JSON
+    /// array of entities, each an object.
     ///
     /// A member an entity names twice reads as its later value, which for a broker that serves a
     /// builtin after a user's attribute of the same name is the builtin.
@@ -97,12 +98,12 @@ impl EntityPage {
     /// Returns [`PageDefect::NotJson`] for a body that is no JSON, [`PageDefect::NotAnArray`] for one
     /// that is no array, and [`PageDefect::ItemNotAnObject`] for an array with an item that is no
     /// object.
-    pub fn from_body(body: &[u8]) -> Result<EntityPage, PageDefect> {
+    pub fn from_body(body: &[u8], key: SeekKey) -> Result<EntityPage, PageDefect> {
         json_array(body, |source| PageDefect::NotJson { source }, |found| PageDefect::NotAnArray { found })?
             .into_iter()
             .enumerate()
             .map(|(index, item)| match item {
-                Value::Object(served) => Ok(PageEntity::new(served)),
+                Value::Object(served) => Ok(PageEntity::new(served, key)),
                 other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_)) => Err(PageDefect::ItemNotAnObject {
                     position: index + 1,
                     found: JsonKind::from(&other),
@@ -131,16 +132,28 @@ mod tests {
         entity::broker_instant::BrokerInstant,
         json_kind::JsonKind,
         paging::entity_page::{EntityPage, PageDefect, PageEntity},
+        request::seek_key::SeekKey,
     };
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 
-    fn entity(value: Value) -> PageEntity {
+    /// The entity a broker served as `value` to a read that orders and seeks by `key`.
+    fn keyed(value: Value, key: SeekKey) -> PageEntity {
         let Value::Object(served) = value else {
             panic!("expected an object");
         };
-        PageEntity::new(served)
+        PageEntity::new(served, key)
+    }
+
+    /// The entity a broker served as `value` to a current read.
+    fn entity(value: Value) -> PageEntity {
+        keyed(value, SeekKey::DateCreated)
+    }
+
+    /// The page a broker answered a current read with as `body`.
+    fn page(body: &[u8]) -> Result<EntityPage, PageDefect> {
+        EntityPage::from_body(body, SeekKey::DateCreated)
     }
 
     fn ids(page: &EntityPage) -> Vec<String> {
@@ -149,37 +162,34 @@ mod tests {
 
     #[test]
     fn an_array_of_objects_is_a_page_of_entities_in_the_order_served() {
-        let page = EntityPage::from_body(br#"[{"id":"a","type":"T"},{"id":"b","type":"T"}]"#).unwrap();
+        let served_page = page(br#"[{"id":"a","type":"T"},{"id":"b","type":"T"}]"#).unwrap();
 
-        assert_eq!(ids(&page), ["a", "b"]);
-        assert_eq!(EntityPage::from_body(b"[]").unwrap().entities(), []);
+        assert_eq!(ids(&served_page), ["a", "b"]);
+        assert_eq!(page(b"[]").unwrap().entities(), []);
     }
 
     #[test]
     fn a_body_that_is_no_array_of_objects_is_refused_for_what_it_is() {
+        assert!(matches!(page(br#"{"error":"x"}"#), Err(PageDefect::NotAnArray { found: JsonKind::Object })));
         assert!(matches!(
-            EntityPage::from_body(br#"{"error":"x"}"#),
-            Err(PageDefect::NotAnArray { found: JsonKind::Object })
-        ));
-        assert!(matches!(
-            EntityPage::from_body(b"[1]"),
+            page(b"[1]"),
             Err(PageDefect::ItemNotAnObject {
                 position: 1,
                 found: JsonKind::Number
             })
         ));
-        assert!(matches!(EntityPage::from_body(b"not json"), Err(PageDefect::NotJson { .. })));
+        assert!(matches!(page(b"not json"), Err(PageDefect::NotJson { .. })));
     }
 
     #[test]
     fn a_defect_says_what_was_found() {
-        assert_eq!(EntityPage::from_body(b"<html></html>").unwrap_err().to_string(), "the page is no JSON");
+        assert_eq!(page(b"<html></html>").unwrap_err().to_string(), "the page is no JSON");
         assert_eq!(
-            EntityPage::from_body(br#"[{"id":"a","type":"T"},"b"]"#).unwrap_err().to_string(),
+            page(br#"[{"id":"a","type":"T"},"b"]"#).unwrap_err().to_string(),
             "item 2 of the page is a JSON string, not an object"
         );
         assert_eq!(
-            EntityPage::from_body(br#"{"error":"x"}"#).unwrap_err().to_string(),
+            page(br#"{"error":"x"}"#).unwrap_err().to_string(),
             "the page is a JSON object, not an array of entities"
         );
     }
@@ -188,7 +198,7 @@ mod tests {
     fn a_builtin_creation_time_is_known_as_its_instant_with_its_text() {
         let served = entity(json!({"id": "a", "type": "T", "dateCreated": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z", "metadata": {}}}));
 
-        let created = served.created().unwrap();
+        let created = served.seek_time().unwrap();
         assert_eq!(created.instant(), Utc.with_ymd_and_hms(2026, 11, 2, 8, 0, 0).unwrap());
         assert_eq!(created.text(), "2026-11-02T08:00:00.000Z");
     }
@@ -206,7 +216,7 @@ mod tests {
         ];
 
         for case in cases {
-            assert_eq!(entity(case.clone()).created(), None, "{case}");
+            assert_eq!(entity(case.clone()).seek_time(), None, "{case}");
         }
     }
 
@@ -215,18 +225,39 @@ mod tests {
         let served: Map<String, Value> = serde_json::from_str(r#"{"type":"T","id":"a","x":{"type":"Number","value":1}}"#).unwrap();
 
         assert_eq!(
-            serde_json::to_string(&PageEntity::new(served).into_served()).unwrap(),
+            serde_json::to_string(&PageEntity::new(served, SeekKey::DateCreated).into_served()).unwrap(),
             r#"{"type":"T","id":"a","x":{"type":"Number","value":1}}"#
         );
     }
 
     #[test]
     fn a_member_named_twice_reads_as_its_later_value() {
-        let page = EntityPage::from_body(
+        let served_page = page(
             br#"[{"id":"a","type":"T","dateCreated":{"type":"DateTime","value":"2050-01-01T00:00:00.000Z","metadata":{"dateCreated":{}}},"dateCreated":{"type":"DateTime","value":"2026-11-02T08:00:00.000Z","metadata":{}}}]"#,
         )
         .unwrap();
 
-        assert_eq!(page.entities()[0].created().map(BrokerInstant::text), Some("2026-11-02T08:00:00.000Z"));
+        assert_eq!(served_page.entities()[0].seek_time().map(BrokerInstant::text), Some("2026-11-02T08:00:00.000Z"));
+    }
+
+    #[test]
+    fn an_incremental_read_knows_an_entity_by_its_builtin_modification_time() {
+        let served = json!({"id": "a", "type": "T",
+            "dateCreated": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z", "metadata": {}},
+            "dateModified": {"type": "DateTime", "value": "2026-12-02T09:58:10.004Z", "metadata": {}}});
+
+        let entity = keyed(served, SeekKey::DateModified);
+
+        assert_eq!(entity.seek_time().map(BrokerInstant::text), Some("2026-12-02T09:58:10.004Z"));
+    }
+
+    #[test]
+    fn a_users_modification_time_with_metadata_is_no_key() {
+        let served = json!({"id": "a", "type": "T",
+        "dateModified": {"type": "DateTime", "value": "2026-12-02T09:58:10.004Z", "metadata": {
+            "dateModified": {"type": "DateTime", "value": "2026-12-02T09:58:10.004Z"}
+        }}});
+
+        assert_eq!(keyed(served, SeekKey::DateModified).seek_time(), None);
     }
 }

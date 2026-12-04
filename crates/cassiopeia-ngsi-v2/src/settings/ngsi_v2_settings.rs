@@ -1,20 +1,21 @@
 use crate::{
     selection::{id_pattern::IdPattern, query_expression::QueryExpression, selected_types::SelectedTypes},
-    settings::{collect_limits::CollectLimits, page_size::PageSize},
+    settings::{collect_limits::CollectLimits, page_size::PageSize, read_mode::ReadMode},
     tenancy::{service_paths::ServicePaths, tenant::Tenant},
 };
 use cassiopeia_paged_read::request_delay::RequestDelay;
-use getset::CopyGetters;
+use getset::{CopyGetters, Getters};
 use serde::{Deserialize, Serialize};
 
 /// How an input reads a broker: the `ngsiV2` settings of a manifest input. Every member is optional,
 /// and a member the settings do not know refuses them. Without the limits, a read stops at their
-/// defaults; without a delay, it waits nothing between its requests.
+/// defaults; without a delay, it waits nothing between its requests; without a read, every cycle
+/// reads every selected entity.
 ///
 /// The tenant and the service paths are settings rather than request headers of the input, because
 /// the reader is not the only thing that needs them: the snapshot's header names them, and every
 /// record carries the tenant.
-#[derive(Debug, Clone, Default, PartialEq, Eq, CopyGetters, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, CopyGetters, Getters, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NgsiV2Settings {
     /// The tenant read, sent as `Fiware-Service`; none reads the broker's default tenant.
@@ -45,6 +46,11 @@ pub struct NgsiV2Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[getset(get_copy = "pub")]
     delay: Option<RequestDelay>,
+    /// Which entities each cycle takes: every selected entity, unless an incremental read says
+    /// otherwise.
+    #[serde(default)]
+    #[getset(get = "pub")]
+    read: ReadMode,
 }
 
 impl NgsiV2Settings {
@@ -86,9 +92,10 @@ impl NgsiV2Settings {
 mod tests {
     use crate::{
         selection::{entity_type_name::EntityTypeName, id_pattern::IdPattern, query_expression::QueryExpression},
-        settings::ngsi_v2_settings::NgsiV2Settings,
+        settings::{ngsi_v2_settings::NgsiV2Settings, read_mode::ReadMode},
         tenancy::{service_path::ServicePath, tenant::Tenant},
     };
+    use cassiopeia_cursor_store::cursor_name::CursorName;
     use cassiopeia_paged_read::request_delay::RequestDelay;
     use pretty_assertions::assert_eq;
     use std::time::Duration;
@@ -110,13 +117,14 @@ mod tests {
         assert_eq!(settings.limits().pages().get(), 1000);
         assert_eq!(settings.limits().entities().get(), 500_000);
         assert_eq!(settings.delay(), None);
+        assert_eq!(settings.read(), &ReadMode::Current);
         assert_eq!(settings, NgsiV2Settings::default());
     }
 
     #[test]
     fn stated_settings_are_read() {
         let settings = settings(
-            r#"{"tenant": "smartcity", "servicePaths": ["/Madrid/#"], "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 200, "limits": {"pages": 10, "entities": 1000}, "delay": "200ms"}"#,
+            r#"{"tenant": "smartcity", "servicePaths": ["/Madrid/#"], "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 200, "limits": {"pages": 10, "entities": 1000}, "delay": "200ms", "read": {"incremental": {"cursor": "madrid-air"}}}"#,
         )
         .unwrap();
 
@@ -139,6 +147,12 @@ mod tests {
         assert_eq!(settings.limits().pages().get(), 10);
         assert_eq!(settings.limits().entities().get(), 1000);
         assert_eq!(settings.delay().map(RequestDelay::get), Some(Duration::from_millis(200)));
+        assert_eq!(settings.read().cursor().map(CursorName::as_str), Some("madrid-air"));
+    }
+
+    #[test]
+    fn a_read_stated_current_is_the_read_of_no_read() {
+        assert_eq!(settings(r#"{"read": "current"}"#).unwrap(), settings("{}").unwrap());
     }
 
     #[test]
@@ -153,6 +167,9 @@ mod tests {
             r#"{"types": []}"#,
             r#"{"types": ["A", "A"]}"#,
             r#"{"limits": {"observations": 10}}"#,
+            r#"{"read": "latest"}"#,
+            r#"{"read": {"incremental": {}}}"#,
+            r#"{"read": {"incremental": {"cursor": "a", "lookback": "8d"}}}"#,
         ] {
             assert!(settings(json).is_err(), "{json}");
         }
@@ -219,7 +236,7 @@ mod tests {
     #[test]
     fn settings_are_written_back_as_they_read() {
         let read = settings(
-            r#"{"tenant": "smartcity", "servicePaths": ["/A", "/B/#"], "types": ["Device", "Alert"], "idPattern": "^d-", "q": "a==1", "pageSize": 2, "limits": {"pages": 3, "entities": 4}, "delay": "50ms"}"#,
+            r#"{"tenant": "smartcity", "servicePaths": ["/A", "/B/#"], "types": ["Device", "Alert"], "idPattern": "^d-", "q": "a==1", "pageSize": 2, "limits": {"pages": 3, "entities": 4}, "delay": "50ms", "read": "current"}"#,
         )
         .unwrap();
 
@@ -227,7 +244,7 @@ mod tests {
 
         assert_eq!(
             written,
-            r#"{"tenant":"smartcity","servicePaths":["/A","/B/#"],"types":["Device","Alert"],"idPattern":"^d-","q":"a==1","pageSize":2,"limits":{"pages":3,"entities":4},"delay":"50ms"}"#
+            r#"{"tenant":"smartcity","servicePaths":["/A","/B/#"],"types":["Device","Alert"],"idPattern":"^d-","q":"a==1","pageSize":2,"limits":{"pages":3,"entities":4},"delay":"50ms","read":"current"}"#
         );
         assert_eq!(settings(&written).unwrap(), read);
     }

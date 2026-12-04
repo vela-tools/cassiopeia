@@ -6,14 +6,14 @@ use std::collections::HashSet;
 ///
 /// A request that seeks from an instant returns the entities of that instant again, so the read
 /// remembers those it noted when it last moved its seek instant, and forgets them when it moves it
-/// again. An entity without a known creation time can come back after any later seek, since the read
-/// cannot tell where it sits, so the read remembers each until it ends. An entity without a key is
-/// never remembered: it cannot be told from another.
+/// again. An entity without a known time under the read's key can come back after any later seek,
+/// since the read cannot tell where it sits, so the read remembers each until it ends. An entity
+/// without a key is never remembered: it cannot be told from another.
 #[derive(Debug, Default)]
 pub(crate) struct RememberedEntities {
     /// The entities noted at the instant the read seeks from.
     noted: HashSet<EntityKey>,
-    /// The entities met without a known creation time.
+    /// The entities met without a known time under the read's key.
     undated: HashSet<EntityKey>,
 }
 
@@ -29,7 +29,8 @@ impl RememberedEntities {
         self.noted = noted.into_iter().collect();
     }
 
-    /// Remembers `undated`, entities met without a known creation time, until the read ends.
+    /// Remembers `undated`, entities met without a known time under the read's key, until the read
+    /// ends.
     pub(crate) fn add_undated(&mut self, undated: Vec<EntityKey>) {
         self.undated.extend(undated);
     }

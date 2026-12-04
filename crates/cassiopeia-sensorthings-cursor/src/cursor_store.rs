@@ -169,12 +169,12 @@ mod tests {
         cursor_update::CursorUpdate,
         positions::Positions,
         reset::{IdText, ResetScope, ResetTarget},
-        seen_entities::SeenEntities,
         test_stores::create_store,
     };
     use cassiopeia_cursor_store::{
         cursor_kind::{CursorKind, StoreFormat},
         cursor_name::CursorName,
+        seen_entities::SeenEntities,
     };
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
     use chrono::{DateTime, Utc};
@@ -203,7 +203,7 @@ mod tests {
         DateTime::parse_from_rfc3339(&format!("2026-11-12T{time}:00Z")).unwrap().to_utc()
     }
 
-    fn seen(observations: &[(i64, &str)]) -> SeenEntities {
+    fn seen(observations: &[(i64, &str)]) -> SeenEntities<EntityId> {
         SeenEntities::from(
             observations
                 .iter()

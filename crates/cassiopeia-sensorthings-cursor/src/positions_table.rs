@@ -62,9 +62,8 @@ mod tests {
         cursor_update::CursorUpdate,
         positions::Positions,
         positions_table::{POSITIONS, read_positions, write_positions},
-        seen_entities::SeenEntities,
     };
-    use cassiopeia_cursor_store::cursor_name::CursorName;
+    use cassiopeia_cursor_store::{cursor_name::CursorName, seen_entities::SeenEntities};
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId};
     use chrono::DateTime;
     use pretty_assertions::assert_eq;

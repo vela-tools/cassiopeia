@@ -340,11 +340,11 @@ These are refused when the manifest loads:
 - a `datastreams` that is blank or holds a line break or another control character, and a `multiDatastreams` or a `things` that is not `true`, `false`, or such an expression. The error names the setting;
 - two inputs whose incremental reads name the same cursor, because each would move the positions the other resumes from. The error names the cursor.
 
-A range or incremental read without `output.temporal.representation: "series"` is refused when the run is built, before any request. It gives one record per Observation, and current-state output keeps one record per entity, so it would keep one reading of each Thing. A scheduled `read: "latest"` into a broker with `operation: "temporal"` is refused when the run is built, and so is a scheduled read of an NGSI-v2 broker ([NGSI-v2 settings](#ngsi-v2-settings)). Every cycle would send everything it reads again, the newest reading of every data stream or every entity, and the temporal API would store each unchanged value once more. The error names the read, `latest` or `current`. A one-shot read of either into the temporal API is allowed, and so is a scheduled one into a broker with `operation: "upsert"`.
+A SensorThings range or incremental read without `output.temporal.representation: "series"` is refused when the run is built, before any request. It gives one record per Observation, and current-state output keeps one record per entity, so it would keep one reading of each Thing. A scheduled `read: "latest"` into a broker with `operation: "temporal"` is refused when the run is built, and so is a scheduled current read of an NGSI-v2 broker ([NGSI-v2 settings](#ngsi-v2-settings)); an incremental read of a broker is allowed, since it sends only what changed. Every cycle would send everything it reads again, the newest reading of every data stream or every entity, and the temporal API would store each unchanged value once more. The error names the read, `latest` or `current`. A one-shot read of either into the temporal API is allowed, and so is a scheduled one into a broker with `operation: "upsert"`.
 
 ### NGSI-v2 settings
 
-A remote input with `format: "ngsi-v2"` reads an NGSI-v2 context broker. Its `source` is the broker's API root, such as `https://orion.example.org/v2`, and its optional `ngsiV2` block names the tenant and the service paths it reads, the entities it selects in them, the size of a page, how far one cycle reads, and the wait between two requests:
+A remote input with `format: "ngsi-v2"` reads an NGSI-v2 context broker. Its `source` is the broker's API root, such as `https://orion.example.org/v2`, and its optional `ngsiV2` block names the tenant and the service paths it reads, the entities it selects in them, the size of a page, how far one cycle reads, the wait between two requests, and whether each cycle reads every selected entity or only those that changed:
 
 ~~~json5
 inputs: [
@@ -363,6 +363,7 @@ inputs: [
             pageSize: 500,
             limits: { pages: 1000, entities: 500000 },
             delay: "200ms",
+            read: { incremental: { cursor: "madrid-air", initial: "24h" } },
         },
     },
 ],
@@ -376,11 +377,22 @@ inputs: [
 | `idPattern` | A regular expression an entity's id must match. A non-blank text without control characters, passed to the broker as written. | None. |
 | `q` | A Simple Query Language expression an entity must satisfy. A non-blank text without control characters that does not end in `;`, passed to the broker as written. | None. |
 | `pageSize` | The `limit` of every request, 1 to 1000. | 1000, the broker's maximum |
-| `limits.pages` | The most pages one read reads: 1 or more. A page is a request answered with entities. | 1000 |
+| `limits.pages` | The most pages one read reads: 1 or more. A page is a request answered with entities; a page whose every entity an incremental read dropped as seen does not count. | 1000 |
 | `limits.entities` | The most entities one cycle collects: 1 or more. | 500000 |
 | `delay` | A wait between two consecutive requests of a read, such as `"200ms"`, at most `"60s"`. Nothing waits before the first. | None. |
+| `read` | `"current"`, every selected entity in every cycle, or `{ incremental: { … } }`, the entities modified since the last successful cycle, resumed from a cursor. | `"current"` |
 
 Every member is optional, and an unknown member refuses the manifest. The tenant and the service paths are settings rather than `headers`, because the snapshot's header names them and every record carries the tenant. The input's tenant is not the output's: `output.tenant` names the tenant written to. `types` beside `mappings` is allowed and wins: it is what the read asks for, and the entries route what comes back. Without `types`, a collection that holds a comma, is longer than 256 characters, or holds a character the broker refuses in an identifier turns the type filter off, and every type is read. An input without the block reads with the defaults. A local `source` is a snapshot, which is read as it was collected, so it takes no `ngsiV2` block. A limit that is reached stops the read, and the cycle goes on with what it collected, with one `collect-limit-reached` warning. [Reading a broker](source-formats.md#reading-a-broker) gives the requests, the paging, the limits and the failures, and [What a read sees](source-formats.md#what-a-read-sees) what a read of a changing broker guarantees.
+
+An incremental read names its cursor and where it starts:
+
+| Member of `incremental` | Value | Default |
+| --- | --- | --- |
+| `cursor` | The name of the cursor that keeps the read's position: 1 to 64 characters of `a-z`, `0-9` and `-`, not starting or ending with `-`. Required. | |
+| `initial` | Where a cursor without a position starts: an RFC 3339 instant, or a span longer than zero before the start of the cycle, such as `"24h"`. | None: every selected entity is read once. |
+| `lookback` | How far behind its high-water mark the read starts again, at most `"7d"`. | `"1m"` |
+
+A cursor name is unique across the inputs of a manifest, whatever their kind, so an `ngsi-v2` and a `sensorthings` input cannot share one. The cursor records the selection it was read with, and a changed selection starts the read again from `initial`. [Reading what changed](source-formats.md#reading-what-changed) gives the position, the lookback, the selection and what each output does with a changed entity.
 
 Each of these refuses the manifest before anything is fetched, and the error names the input and the field:
 
@@ -398,9 +410,10 @@ Each of these refuses the manifest before anything is fetched, and the error nam
 - a `pageSize` of 0 or above 1000. The error names the value and the range;
 - a `limits.pages` or a `limits.entities` of 0, or a member of `limits` other than these two. The error names the value and the range, or the member;
 - a `delay` above 60 seconds. The error names the value and the range;
+- a `read` other than `"current"` or `{ incremental: { … } }`, an `incremental` without `cursor`, a `cursor` that is no cursor name, an `initial` that is neither an RFC 3339 instant nor a span longer than zero, a `lookback` above seven days, or a member of `incremental` other than these three. The error names the member and the value;
 - service paths so long that the header line of the snapshot, which names them, would not end within the first 4 KiB of the file, as with nine paths of ten levels of 50 characters. The error names the URL and the length.
 
-Every cycle reads and sends every entity the input selects, up to its limits, so a scheduled read into a broker with `operation: "temporal"` is refused when the run is built, and the error names the `current` read. A run without a schedule, and a scheduled run with any other operation, are allowed.
+A current read reads and sends every entity the input selects in every cycle, up to its limits, so a scheduled current read into a broker with `operation: "temporal"` is refused when the run is built, and the error names the `current` read. A run without a schedule, and a scheduled run with any other operation, are allowed. An incremental read sends only what changed, so it may write to the temporal API on a schedule, and to any other output.
 
 ## Output
 
@@ -574,7 +587,7 @@ retry: {
 
 ## What makes a manifest invalid
 
-Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), an `ngsiV2` block sits on an input whose `format` is not `ngsi-v2` or beside a local `source`, an NGSI-v2 `source` is no API root or reads an environment variable, its `headers` name `Fiware-Service` or `Fiware-ServicePath`, its `tenant`, `servicePaths`, `pageSize`, `limits` or `delay` breaks a rule of [NGSI-v2 settings](#ngsi-v2-settings), its `types` is empty, names a type twice, or names one that is empty, longer than 256 characters, or holds a comma or a character the broker refuses in an identifier, its `idPattern` or `q` is blank or holds a control character, its `q` ends in `;`, its service paths are too long for the header of its snapshot, two inputs read through the same cursor, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, each input with its `sensorthings` and `ngsiV2` blocks, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
+Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), an `ngsiV2` block sits on an input whose `format` is not `ngsi-v2` or beside a local `source`, an NGSI-v2 `source` is no API root or reads an environment variable, its `headers` name `Fiware-Service` or `Fiware-ServicePath`, its `tenant`, `servicePaths`, `pageSize`, `limits`, `delay` or `read` breaks a rule of [NGSI-v2 settings](#ngsi-v2-settings), its `types` is empty, names a type twice, or names one that is empty, longer than 256 characters, or holds a comma or a character the broker refuses in an identifier, its `idPattern` or `q` is blank or holds a control character, its `q` ends in `;`, its service paths are too long for the header of its snapshot, two inputs read through the same cursor, whatever their kinds, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, each input with its `sensorthings` and `ngsiV2` blocks, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
 
 ## Next steps
 

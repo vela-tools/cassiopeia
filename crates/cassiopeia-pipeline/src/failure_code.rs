@@ -39,7 +39,7 @@ impl From<&PipelineError> for DiagnosticCode {
             | PipelineError::SnapshotNeedsSeries { .. }
             | PipelineError::RemoteReadNeedsSeries { .. }
             | PipelineError::ScheduledStateReadIntoTemporal { .. } => RunCode::Misconfigured.into(),
-            PipelineError::Cursor(_) => RunCode::CursorUnusable.into(),
+            PipelineError::Cursor(_) | PipelineError::NgsiV2Cursor(_) => RunCode::CursorUnusable.into(),
             PipelineError::LocalContext(error) => local_context_code(error).into(),
             // A mapping whose `valueType` declarations cannot be checked cannot be used either.
             PipelineError::Mapping(_) | PipelineError::ValueTypeExpander(_) => RunCode::MappingUnusable.into(),
@@ -162,6 +162,7 @@ mod tests {
     use crate::{error::PipelineError, pipeline_stage::PipelineStage};
     use cassiopeia_collector::error::CollectorError;
     use cassiopeia_common::{collection::CollectionName, format::DataFormat};
+    use cassiopeia_cursor_store::store_error::StoreError;
     use cassiopeia_diagnostic::code::{
         diagnostic_code::DiagnosticCode,
         expander_code::ExpanderCode,
@@ -173,6 +174,7 @@ mod tests {
     use cassiopeia_ir::payload_origin::PayloadOrigin;
     use cassiopeia_ngsi_ld::entity::{name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use cassiopeia_ngsi_v2::{json_kind::JsonKind, request::registrations_answer::RegistrationsDefect};
+    use cassiopeia_ngsi_v2_cursor::cursor_store_error::NgsiV2CursorError;
     use cassiopeia_profiler::error::ProfilerError;
     use cassiopeia_validator::schema_location::SchemaLocation;
     use pretty_assertions::assert_eq;
@@ -200,6 +202,15 @@ mod tests {
 
             assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Ingest(IngestCode::SourceUnavailable), "{error}");
         }
+    }
+
+    #[test]
+    fn an_ngsi_v2_cursor_that_cannot_be_used_is_an_unusable_cursor() {
+        let error = PipelineError::NgsiV2Cursor(NgsiV2CursorError::Store(StoreError::InUse {
+            cursor: "madrid-air".parse().unwrap(),
+        }));
+
+        assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Run(RunCode::CursorUnusable));
     }
 
     #[test]

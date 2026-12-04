@@ -12,6 +12,7 @@ use crate::{
     snapshot_failure::unwritable,
 };
 use cassiopeia_common::cycle_start::CycleStart;
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
 use cassiopeia_sensorthings::{
     listed_things::ListedThings,
     range_datastreams::RangeDatastreams,
@@ -20,7 +21,6 @@ use cassiopeia_sensorthings::{
     settings::{historical_locations::HistoricalLocations, time_range::TimeRange},
     snapshot::{line::DatastreamLine, writer::SnapshotWriter},
 };
-use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
 use std::{io::Write, path::Path};
 
 /// Reads every reading of `range` in the cycle that started at `cycle_start` from the data streams

@@ -1,11 +1,12 @@
 use derive_more::{Display, From, Into};
+use serde::{Deserialize, Serialize};
 
 /// The type of an entity, as the broker serves it.
 ///
 /// A broker tells entities apart, inside a tenant, by id, type and service path together. The type is
 /// any text: NGSI-v2 restricts the characters a client may write in one, but a type a broker serves is
 /// kept as served, and is the collection its entity's record is routed by.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into, Serialize, Deserialize)]
 pub struct EntityType(String);
 
 #[cfg(test)]

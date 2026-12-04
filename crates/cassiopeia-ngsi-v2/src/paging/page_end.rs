@@ -9,28 +9,29 @@ use crate::{
 pub enum NextPage {
     /// The page was shorter than asked for, so it was the read's last.
     ReadEnds,
-    /// The next request seeks from a later creation time and skips nothing. It returns again the
-    /// entities of the page created at that instant, which the read notes.
+    /// The next request seeks from a later time under the read's key and skips nothing. It returns
+    /// again the entities of the page at that instant, which the read notes.
     SeekFrom {
         /// Where the next request starts.
         position: PagePosition,
-        /// The entities of the page created at the instant sought from, written or not.
+        /// The entities of the page at the instant sought from, written or not.
         noted: Vec<EntityKey>,
     },
     /// The next request keeps the seek and skips a page further.
     SkipFurther(PagePosition),
 }
 
-/// What follows one page of a read, and the entities of the page whose creation time is not known.
+/// What follows one page of a read, and the entities of the page whose time under the read's key is
+/// not known.
 ///
 /// A read remembers the entities it noted when it last moved its seek instant, and every entity
-/// without a known creation time it met, which can come back after any later seek since the read
+/// without a known time under its key it met, which can come back after any later seek since the read
 /// cannot tell where it sits. An entity it remembers is not written again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageEnd {
     /// What follows the page.
     next: NextPage,
-    /// The entities of the page whose creation time is not known.
+    /// The entities of the page whose time under the read's key is not known.
     undated: Vec<EntityKey>,
 }
 
@@ -41,14 +42,14 @@ impl PageEnd {
         &self.next
     }
 
-    /// The entities of the page whose creation time is not known.
+    /// The entities of the page whose time under the read's key is not known.
     #[must_use]
     pub fn undated(&self) -> &[EntityKey] {
         &self.undated
     }
 
     /// Consumes the end and returns what follows the page and the page's entities without a known
-    /// creation time.
+    /// time under the read's key.
     #[must_use]
     pub fn into_parts(self) -> (NextPage, Vec<EntityKey>) {
         (self.next, self.undated)
@@ -58,11 +59,13 @@ impl PageEnd {
 /// What follows the page of `entities`, in the order served, that a request at `position` for
 /// `page_size` entities was answered with.
 ///
-/// A read seeks rather than skips. A page shorter than `page_size` ends it. After a full page, the
-/// next request seeks from the creation time of the last entity of the page whose creation time is
-/// known, when that is later than the instant sought from, and skips nothing; the broker serves
-/// times cut to milliseconds, so that request returns the entities of that instant again, and the
-/// read notes them. Otherwise, when a whole page sits in one instant or has no known creation time,
+/// A read seeks rather than skips, by the time each entity has under the read's key: its creation
+/// time for a current read, its modification time for an incremental one. A page shorter than
+/// `page_size` ends it. After a full page, the next request seeks from the time of the last entity
+/// of the page whose time is known, when that is later than the instant sought from, and skips
+/// nothing; the broker serves times cut to milliseconds, so that request returns the entities of
+/// that instant again, and the read notes them. Otherwise, when a whole page sits in one instant or
+/// has no known time,
 /// the next request keeps the seek and skips a page further. So every request either seeks from a
 /// later instant or skips more than the one before, and a read never asks the same thing twice.
 /// Instants are compared as instants, whatever their text.
@@ -71,7 +74,7 @@ pub fn page_end(position: &PagePosition, page_size: PageSize, entities: &[PageEn
     // The read keeps the keys it remembers, while the page's entities are written as served.
     let undated = entities
         .iter()
-        .filter(|entity| entity.created().is_none())
+        .filter(|entity| entity.seek_time().is_none())
         .filter_map(PageEntity::key)
         .cloned()
         .collect();
@@ -89,7 +92,7 @@ fn after_full_page(position: &PagePosition, page_size: PageSize, entities: &[Pag
     let later = entities
         .iter()
         .rev()
-        .find_map(PageEntity::created)
+        .find_map(PageEntity::seek_time)
         .filter(|last| position.seek().is_none_or(|from| last.instant() > from.instant()));
     match later {
         Some(last) => NextPage::SeekFrom {
@@ -97,7 +100,7 @@ fn after_full_page(position: &PagePosition, page_size: PageSize, entities: &[Pag
             position: PagePosition::new(Some(last.clone()), 0),
             noted: entities
                 .iter()
-                .filter(|entity| entity.created().is_some_and(|created| created.instant() == last.instant()))
+                .filter(|entity| entity.seek_time().is_some_and(|time| time.instant() == last.instant()))
                 .filter_map(PageEntity::key)
                 // The read keeps the keys it notes, while the page's entities are written as served.
                 .cloned()
@@ -120,6 +123,7 @@ mod tests {
             page_end::{NextPage, PageEnd, page_end},
             page_position::PagePosition,
         },
+        request::seek_key::SeekKey,
         settings::page_size::PageSize,
     };
     use pretty_assertions::assert_eq;
@@ -140,7 +144,7 @@ mod tests {
         let Value::Object(served) = served else {
             panic!("expected an object");
         };
-        PageEntity::new(served)
+        PageEntity::new(served, SeekKey::DateCreated)
     }
 
     /// A page of `k1`, `k2` and so on, each created at the instant given for it.

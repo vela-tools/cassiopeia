@@ -11,6 +11,7 @@ use crate::{
     },
     snapshot_failure::unwritable,
 };
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
 use cassiopeia_paged_read::page_limit::PageLimit;
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
@@ -19,7 +20,6 @@ use cassiopeia_sensorthings::{
     snapshot::{line::ObservationLine, writer::ObservationWriter},
     stream_id::StreamId,
 };
-use cassiopeia_sensorthings_cursor::seen_entities::SeenEntities;
 use serde_json::{Map, Value};
 use std::{io::Write, ops::ControlFlow, path::Path};
 use url::Url;
@@ -71,7 +71,7 @@ pub(crate) fn read_observations<W: Write>(
     request: Url,
     pages: PageLimit,
     datastream: &StreamId,
-    seen: &SeenEntities,
+    seen: &SeenEntities<EntityId>,
     sink: &mut ObservationSink<'_, W>,
     mut wrote: impl FnMut(&EntityId, &Map<String, Value>),
 ) -> Result<TraversalEnd, CollectorError> {

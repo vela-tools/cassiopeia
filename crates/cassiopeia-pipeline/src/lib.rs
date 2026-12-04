@@ -30,6 +30,7 @@ pub mod local_context_error;
 mod mapping_finding_report;
 mod mapping_loading;
 mod memory_sampler;
+mod ngsi_v2_held_store;
 pub mod observer;
 mod phase1;
 mod phase2;

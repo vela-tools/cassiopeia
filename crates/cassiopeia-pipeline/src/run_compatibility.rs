@@ -8,6 +8,7 @@ use cassiopeia_manifest::{
     output::{destination::Destination, temporal::TemporalRepresentation},
     schedule::Schedule,
 };
+use cassiopeia_ngsi_v2::snapshot::read_kind::ReadKind;
 use cassiopeia_sensorthings::{read_kind::SnapshotRecords, service::SensorThingsService, settings::read_mode::ReadMode};
 use url::Url;
 
@@ -24,6 +25,8 @@ use url::Url;
 ///   read or a current NGSI-v2 read, cannot write to the temporal API. Every cycle would send every
 ///   reading or entity again, and the temporal API would store each unchanged value once more. A
 ///   one-shot read of either into the temporal API is allowed, and so is a scheduled one that upserts.
+///   An incremental NGSI-v2 read sends only the entities that changed, so it may write there on a
+///   schedule, and it gives one record per entity, so it needs no series either.
 ///
 /// # Errors
 ///
@@ -70,9 +73,12 @@ fn state_read(source: &LaneSource) -> Option<(Url, StateRead)> {
             ReadMode::Latest => Some((service.root().url().clone(), StateRead::Latest)),
             ReadMode::Range(_) | ReadMode::Incremental(_) => None,
         },
-        // Every read of a broker reads every entity it selects. The error names the root, while the
-        // lane keeps its own.
-        LaneSource::NgsiV2 { broker, .. } => Some((broker.root().url().clone(), StateRead::Current)),
+        LaneSource::NgsiV2 { broker, .. } => match broker.settings().read().kind() {
+            // The error names the root, while the lane keeps its own.
+            ReadKind::Current => Some((broker.root().url().clone(), StateRead::Current)),
+            // An incremental read sends only what changed, one record per entity.
+            ReadKind::Incremental => None,
+        },
         LaneSource::Files(_) => None,
     }
 }
@@ -257,6 +263,21 @@ mod tests {
     #[test]
     fn a_scheduled_incremental_read_into_the_temporal_api_is_allowed() {
         check_run_compatibility(&[incremental_lane()], &broker("temporal"), SERIES, Some(&every_five_minutes())).unwrap();
+    }
+
+    /// A lane that reads the entities of an NGSI-v2 broker modified since its cursor's position.
+    fn incremental_broker_lane() -> InputConfig {
+        lane(r#"{"source": "https://h.example/v2", "format": "ngsi-v2", "mapping": "m.json5", "ngsiV2": {"read": {"incremental": {"cursor": "madrid-air"}}}}"#)
+    }
+
+    #[test]
+    fn a_scheduled_incremental_read_of_a_broker_into_the_temporal_api_is_allowed() {
+        check_run_compatibility(&[incremental_broker_lane()], &broker("temporal"), SERIES, Some(&every_five_minutes())).unwrap();
+    }
+
+    #[test]
+    fn an_incremental_read_into_current_state_files_is_allowed() {
+        check_run_compatibility(&[incremental_broker_lane()], &file_output(), None, Some(&every_five_minutes())).unwrap();
     }
 
     #[test]

@@ -140,7 +140,7 @@ The catalog is optional. You do not need it when a run uses only a custom schema
 
 ## Persisting cursors
 
-An incremental SensorThings read keeps how far it has read each data stream in a cursor store at `/var/lib/cassiopeia/cursors`, and the next run resumes from there. A container started with `--rm` loses that directory with it, so its next run would read every data stream from its initial point again. Mount a named volume at the cursors directory instead:
+An incremental SensorThings read keeps how far it has read each data stream in a cursor store at `/var/lib/cassiopeia/cursors`, and an incremental NGSI-v2 read keeps how far it has read its broker there too, and the next run resumes from there. A container started with `--rm` loses that directory with it, so its next run would read everything from its initial point again. Mount a named volume at the cursors directory instead:
 
 ```bash
 docker run --rm \
@@ -151,9 +151,9 @@ docker run --rm \
     map --manifest /data/rivm-air.json5
 ```
 
-A running job holds each cursor it reads through, so a second container that reads through the same cursor in the same volume is refused before it sends any request. See [Reading new readings](source-formats.md#reading-new-readings).
+A running job holds each cursor it reads through, so a second container that reads through the same cursor in the same volume is refused before it sends any request. See [Reading new readings](source-formats.md#reading-new-readings) and [Reading what changed](source-formats.md#reading-what-changed).
 
-To list, show or reset the cursors, run a cursor command against the same volume while no job holds them. Stop a scheduled job with `docker stop` first:
+To list, show or reset the SensorThings cursors, run a cursor command against the same volume while no job holds them. Stop a scheduled job with `docker stop` first:
 
 ```bash
 docker run --rm \

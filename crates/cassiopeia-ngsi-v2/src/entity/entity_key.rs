@@ -4,16 +4,18 @@ use crate::{
 };
 use derive_more::Display;
 use getset::Getters;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// What tells one entity of a broker from every other of its tenant: the service path it is stored
 /// under, when the broker served it, its type and its id.
 ///
-/// Equal keys are one entity to a read. Keys are ordered by service path, then type, then id. The
+/// Equal keys are one entity to a read, and a cursor keeps the keys of the entities it has seen. Keys
+/// are ordered by service path, then type, then id. The
 /// path is read only from the builtin attribute `servicePath`: a member of that name with metadata is
 /// a user's attribute, and an entity a broker serves without its path is identified by its type and
 /// id alone.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, Getters)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, Getters, Serialize, Deserialize)]
 #[display("`{id}` of type `{kind}`{}", in_path(service_path.as_ref()))]
 pub struct EntityKey {
     /// The service path the entity is stored under, when the broker served it.
@@ -148,5 +150,20 @@ mod tests {
                 key(Some("/B"), "A", "a"),
             ]
         );
+    }
+
+    #[test]
+    fn a_key_without_a_service_path_and_one_with_stay_two_keys_once_stored() {
+        let mut served = entity(json!({"id": "d-17", "type": "Device",
+            "servicePath": {"type": "Text", "value": "/Madrid/Devices", "metadata": {}}}));
+        let in_path = EntityKey::of(&served).unwrap();
+        served.remove("servicePath");
+        let without = EntityKey::of(&served).unwrap();
+
+        let stored = |key: &EntityKey| serde_json::from_str::<EntityKey>(&serde_json::to_string(key).unwrap()).unwrap();
+
+        assert_eq!(stored(&in_path), in_path);
+        assert_eq!(stored(&without), without);
+        assert!(stored(&in_path) != stored(&without), "the keys differ in their path");
     }
 }

@@ -138,11 +138,11 @@ mod tests {
         sensorthings_cursors::{list_cursors, reset_cursor, reset_target, show_cursor},
         test_cursors::{RIVM, at, commit_cycle, cursor, open},
     };
+    use cassiopeia_cursor_store::seen_entities::SeenEntities;
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId};
     use cassiopeia_sensorthings_cursor::{
         cursor_update::CursorUpdate,
         reset::{IdText, ResetScope, ResetTarget},
-        seen_entities::SeenEntities,
     };
     use cassiopeia_time_point::time_point::TimePoint;
     use pretty_assertions::assert_eq;

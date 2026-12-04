@@ -27,6 +27,7 @@ cassiopeia-mapping-v4.workspace = true
 cassiopeia-mapping-v5.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-ngsi-v2.workspace = true
+cassiopeia-ngsi-v2-cursor.workspace = true
 cassiopeia-profiler.workspace = true
 cassiopeia-reporter.workspace = true
 cassiopeia-resolver.workspace = true

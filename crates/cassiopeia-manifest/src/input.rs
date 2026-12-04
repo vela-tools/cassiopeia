@@ -165,10 +165,15 @@ impl ManifestInput {
     }
 
     /// The cursor this input reads incrementally through, whatever kind of input it is, or `None`
-    /// when it reads otherwise. A SensorThings input names it in its `read.incremental` settings.
+    /// when it reads otherwise. A SensorThings input names it in its `sensorthings.read.incremental`
+    /// settings, and an NGSI-v2 input in its `ngsiV2.read.incremental` settings.
     #[must_use]
     pub(crate) fn cursor(&self) -> Option<&CursorName> {
-        self.sensorthings().and_then(|service| service.settings().read().cursor())
+        match &self.remote {
+            Some(RemoteRead::SensorThings(service)) => service.settings().read().cursor(),
+            Some(RemoteRead::NgsiV2(broker)) => broker.settings().read().cursor(),
+            None => None,
+        }
     }
 
     /// The URL this input names when it is declared `ngsi-v2`: the API root of a broker it reads,
@@ -582,11 +587,32 @@ mod tests {
             ),
             (r#", "ngsiV2": {"limits": {"entities": 0}}"#, "`limits.entities` is at least 1, not 0"),
             (r#", "ngsiV2": {"delay": "61s"}"#, "`delay` is at most 60s, not 1m 1s"),
+            (r#", "ngsiV2": {"read": "latest"}"#, "unknown variant `latest`"),
+            (r#", "ngsiV2": {"read": {"incremental": {}}}"#, "missing field `cursor`"),
+            (
+                r#", "ngsiV2": {"read": {"incremental": {"cursor": "a", "lookback": "8d"}}}"#,
+                "`lookback` is at most 7d, not 8days",
+            ),
         ] {
             let error = broker_input("https://h.example/v2", members).unwrap_err();
 
             assert!(error.to_string().contains(why), "{members}: {error}");
         }
+    }
+
+    #[test]
+    fn an_ngsi_v2_input_reads_an_incremental_read_and_names_its_cursor() {
+        let input = broker_input(
+            "https://h.example/v2",
+            r#", "ngsiV2": {"read": {"incremental": {"cursor": "madrid-air", "initial": "24h", "lookback": "5m"}}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(input.cursor().map(CursorName::as_str), Some("madrid-air"));
+        assert_eq!(
+            broker_input("https://h.example/v2", r#", "ngsiV2": {"read": "current"}"#).unwrap().cursor(),
+            None
+        );
     }
 
     #[test]
@@ -830,7 +856,7 @@ mod tests {
     fn an_ngsi_v2_input_round_trips_through_serialization() {
         let input = broker_input(
             "https://h.example/v2",
-            r#", "ngsiV2": {"tenant": "smartcity", "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 2, "limits": {"pages": 3, "entities": 4}, "delay": "50ms"}"#,
+            r#", "ngsiV2": {"tenant": "smartcity", "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 2, "limits": {"pages": 3, "entities": 4}, "delay": "50ms", "read": {"incremental": {"cursor": "madrid-air", "initial": "1day", "lookback": "5m"}}}"#,
         )
         .unwrap();
 
@@ -838,7 +864,7 @@ mod tests {
 
         assert!(
             json.contains(
-                r#""ngsiV2":{"tenant":"smartcity","types":["Device"],"idPattern":"^d-","q":"batteryLevel<0.5","pageSize":2,"limits":{"pages":3,"entities":4},"delay":"50ms"}"#
+                r#""ngsiV2":{"tenant":"smartcity","types":["Device"],"idPattern":"^d-","q":"batteryLevel<0.5","pageSize":2,"limits":{"pages":3,"entities":4},"delay":"50ms","read":{"incremental":{"cursor":"madrid-air","initial":"1day","lookback":"5m"}}}"#
             ),
             "{json}"
         );

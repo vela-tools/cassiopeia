@@ -6,6 +6,7 @@ use cassiopeia_extractor::error::ExtractionError;
 use cassiopeia_ingestor::error::IngestorError;
 use cassiopeia_mapping::error::MappingError;
 use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
+use cassiopeia_ngsi_v2_cursor::cursor_store_error::NgsiV2CursorError;
 use cassiopeia_profiler::error::ProfilerError;
 use cassiopeia_resolver::{entity_store::error::EntityStoreError, error::ResolverError, relationship_store::error::RelationshipStoreError};
 use cassiopeia_sensorthings::{read_kind::ReadKind, service_root::ServiceRoot};
@@ -134,10 +135,15 @@ pub enum PipelineError {
         read: StateRead,
     },
 
-    /// A cursor store could not be opened when the run was built, or its positions could not be
-    /// read before a cycle or committed after one.
+    /// The cursor store of a SensorThings input could not be opened when the run was built, or its
+    /// positions could not be read before a cycle or committed after one.
     #[error(transparent)]
     Cursor(#[from] CursorStoreError),
+
+    /// The cursor store of an NGSI-v2 input could not be opened when the run was built, or its
+    /// position could not be read before a cycle or committed after one.
+    #[error(transparent)]
+    NgsiV2Cursor(#[from] NgsiV2CursorError),
 
     /// A remote custom validation schema could not be fetched at run setup.
     #[error("Failed to fetch the custom validation schema from '{url}'")]

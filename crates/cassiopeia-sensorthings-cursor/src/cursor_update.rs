@@ -1,5 +1,6 @@
-use crate::{position::Position, positions::Positions, seen_entities::SeenEntities};
-use cassiopeia_sensorthings::{read_stream::ReadStream, stream_id::StreamId, stream_kind::StreamKind};
+use crate::{position::Position, positions::Positions};
+use cassiopeia_cursor_store::seen_entities::SeenEntities;
+use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId, stream_kind::StreamKind};
 use chrono::{DateTime, Utc};
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
@@ -19,7 +20,7 @@ pub struct CursorUpdate {
     /// How far behind its high-water mark a position keeps the entities it has seen.
     lookback: Duration,
     /// The entities the cycle wrote, by listed stream.
-    listed: BTreeMap<ReadStream, SeenEntities>,
+    listed: BTreeMap<ReadStream, SeenEntities<EntityId>>,
     /// The kinds of data stream whose discovery a collection limit stopped before it listed every
     /// data stream of the kind the server serves.
     cut_short: BTreeSet<StreamKind>,
@@ -63,7 +64,7 @@ impl CursorUpdate {
 
     /// Records that the cycle listed `stream` and wrote `written` for it, which may be none.
     /// Recording a stream again adds to what was written for it.
-    pub fn record(&mut self, stream: ReadStream, written: SeenEntities) {
+    pub fn record(&mut self, stream: ReadStream, written: SeenEntities<EntityId>) {
         self.listed.entry(stream).or_default().join(written);
     }
 
@@ -106,7 +107,8 @@ impl CursorUpdate {
 
 #[cfg(test)]
 mod tests {
-    use crate::{cursor_update::CursorUpdate, positions::Positions, seen_entities::SeenEntities};
+    use crate::{cursor_update::CursorUpdate, positions::Positions};
+    use cassiopeia_cursor_store::seen_entities::SeenEntities;
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId, stream_kind::StreamKind};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
@@ -119,7 +121,7 @@ mod tests {
         DateTime::parse_from_rfc3339(&format!("2026-11-12T{time}:00Z")).unwrap().to_utc()
     }
 
-    fn seen(observations: &[(i64, &str)]) -> SeenEntities {
+    fn seen(observations: &[(i64, &str)]) -> SeenEntities<EntityId> {
         SeenEntities::from(
             observations
                 .iter()
@@ -145,7 +147,7 @@ mod tests {
 
     /// The positions after a cycle that started at `cycle_start` listed each of `listed` with what
     /// it wrote for it.
-    fn after(committed: Positions, cycle_start: &str, listed: Vec<(i64, SeenEntities)>) -> Positions {
+    fn after(committed: Positions, cycle_start: &str, listed: Vec<(i64, SeenEntities<EntityId>)>) -> Positions {
         let mut update = CursorUpdate::new(at(cycle_start), LOOKBACK);
         for (datastream, written) in listed {
             update.record(datastream_id(datastream), written);

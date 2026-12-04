@@ -6,7 +6,10 @@ use crate::end_to_end::{harness::RunOutcome, mapping_v5::entity};
 use cassiopeia_common::store_kind::StoreKind;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// The entity types the fixture mappings write.
 pub(super) const TYPES: [&str; 3] = ["AirQualityObserved", "Device", "Alert"];
@@ -21,6 +24,16 @@ pub(super) const EVERY_TYPE: [(&str, &str); 3] = [
 /// The fixture `name` of the NGSI-v2 snapshot tests.
 pub(super) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ngsi-v2").join(name)
+}
+
+/// The entities E1 to E5 of `madrid-air-current.jsonl`, as a broker serves them.
+pub(super) fn madrid_air_entities() -> Vec<Value> {
+    let snapshot = fs::read_to_string(fixture("madrid-air-current.jsonl")).unwrap();
+    snapshot
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["entity"].take())
+        .collect()
 }
 
 /// The `mappings` list of a manifest input that routes each entity type of `routes` to its mapping

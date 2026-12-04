@@ -13,6 +13,7 @@ use crate::{
         REGISTRATIONS,
         T0,
         T1,
+        checked_read,
         collect,
         collector,
         created_at,
@@ -45,18 +46,6 @@ const WHOLE_SECOND: &str = "2026-11-02T08:00:00.00Z";
 /// registrations makes them.
 fn five_seeks_without_the_option() -> Vec<String> {
     five_seeks().iter().map(|request| without_the_option(request)).collect()
-}
-
-/// Every request of a read of a broker that refuses the option, in order: `refused`, the first
-/// request with the option; the registrations request; the requests `read` makes without the option;
-/// and the registrations request again.
-fn checked_read(refused: &str, read: &[String]) -> Vec<String> {
-    [
-        vec![refused.to_owned(), REGISTRATIONS.to_owned()],
-        read.to_vec(),
-        vec![REGISTRATIONS.to_owned()],
-    ]
-    .concat()
 }
 
 /// Collects from a broker that refuses the option and answers its registrations request with each

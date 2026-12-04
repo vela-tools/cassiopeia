@@ -1,6 +1,6 @@
 # NGSI-v2 fixtures
 
-The NGSI-v2 snapshot tests in `src/end_to_end/ngsi_v2_snapshots.rs` read these files from disk, and the tests of the NGSI-v2 ingestor in `cassiopeia-ingestor` read them too, so each entity is written once. The broker tests in `src/end_to_end/ngsi_v2_broker.rs` and the tests of the NGSI-v2 collector in `cassiopeia-collector` serve the entities of `madrid-air-current.jsonl` and the two answers below from a local server. The suite never contacts a broker.
+The NGSI-v2 snapshot tests in `src/end_to_end/ngsi_v2_snapshots.rs` read these files from disk, and the tests of the NGSI-v2 ingestor in `cassiopeia-ingestor` read them too, so each entity is written once. The broker tests in `src/end_to_end/ngsi_v2_broker.rs` and `src/end_to_end/ngsi_v2_incremental_runs.rs`, and the tests of the NGSI-v2 collector in `cassiopeia-collector`, serve the entities of `madrid-air-current.jsonl` and the two answers below from a local server. The suite never contacts a broker.
 
 The snapshots are written by hand in the shape a read of an Orion Context Broker writes: one header line, then one entity per line, each as the broker serves it to a request that asks for the builtin attributes `dateCreated`, `dateModified`, `dateExpires` and `servicePath` and the builtin metadata `dateCreated` and `dateModified`. Every builtin is written as a broker serves one, with empty `metadata`. The entities' own attributes are written without the builtin metadata a broker adds to every stored attribute, except in `shadowed-builtins.jsonl`. The entities, their places and their values are made up for the fixtures.
 
@@ -21,3 +21,4 @@ The snapshots are written by hand in the shape a read of an Orion Context Broker
 | `alert.json5` | The `Alert` mapping: its `id` and `scope` written as the `AirQualityObserved` mapping writes them, and its `expiresAt` from `entity.dateExpires`. |
 | `device-by-service-path.json5` | A `Device` mapping whose `id` holds the last level of the entity's service path, so two entities that differ only in their path are two entities. |
 | `zone.json5` | The `Zone` mapping: its `location` written as a `GeoProperty` from the attribute's `geometry`. |
+| `air-quality-modified.json5` | An `AirQualityObserved` mapping of the attributes `pm10` and `pm25`, whose `observedAt` is the attribute's `TimeInstant` metadata, else its `timestamp` metadata, else its builtin `dateModified` metadata, as a temporal mirror of a broker takes it. |
