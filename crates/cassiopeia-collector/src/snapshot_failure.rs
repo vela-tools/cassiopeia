@@ -34,7 +34,7 @@ pub(crate) fn unstartable(path: &Path) -> impl Fn(WriteError) -> CollectorError 
 mod tests {
     use crate::{
         error::CollectorError,
-        sensorthings::snapshot_failure::{unstartable, unwritable},
+        snapshot_failure::{unstartable, unwritable},
     };
     use cassiopeia_json_lines::write_error::WriteError;
     use std::{

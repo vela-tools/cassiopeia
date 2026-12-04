@@ -1,14 +1,6 @@
 use crate::null_members::present;
+use cassiopeia_ngsi_v2::served_member::{METADATA_MEMBER, TYPE_MEMBER, VALUE_MEMBER};
 use serde_json::{Map, Value};
-
-/// The member an attribute names its type by.
-pub(super) const TYPE_MEMBER: &str = "type";
-
-/// The member an attribute holds its value in.
-pub(super) const VALUE_MEMBER: &str = "value";
-
-/// The member an attribute holds its metadata in.
-pub(super) const METADATA_MEMBER: &str = "metadata";
 
 /// The member an attribute of a location type holds its value in as a `GeoJSON` geometry, when the
 /// value gives one.

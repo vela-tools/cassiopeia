@@ -5,7 +5,10 @@ use percent_encoding::{AsciiSet, CONTROLS, PercentEncode, utf8_percent_encode};
 /// special-query percent-encode set encodes in every `http` and `https` URL. Encoding it here keeps
 /// the request Cassiopeia logs identical to the one it sends. Every other ASCII byte, `OData`'s
 /// `$ ( ) ; , = / :` among them, is kept, and every non-ASCII byte is encoded.
-const QUERY_VALUE: &AsciiSet = &CONTROLS
+///
+/// A SensorThings query value is encoded in this set as it is. An API whose query language gives
+/// meaning to a byte this set keeps encodes in a set built from this one with that byte added.
+pub const QUERY_VALUE: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
     .add(b'#')
@@ -24,41 +27,40 @@ const QUERY_VALUE: &AsciiSet = &CONTROLS
     .add(b'|')
     .add(b'}');
 
-/// `text` written as the value of a query parameter: percent-encoded where a URL query cannot hold a
-/// byte literally, where a byte would separate parameters or stand for a space, and at `'`, and
-/// unchanged elsewhere, `OData`'s punctuation among it.
+/// `text` written as the value of a query parameter, percent-encoded at every byte of `set` and at
+/// every byte outside ASCII, and unchanged elsewhere.
 #[must_use]
-pub fn query_value(text: &str) -> PercentEncode<'_> {
-    utf8_percent_encode(text, QUERY_VALUE)
+pub fn query_value<'text>(text: &'text str, set: &'static AsciiSet) -> PercentEncode<'text> {
+    utf8_percent_encode(text, set)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::request::query_value::query_value;
+    use crate::query_value::{QUERY_VALUE, query_value};
     use pretty_assertions::assert_eq;
     use url::Url;
 
     #[test]
     fn query_values_are_percent_encoded() {
         assert_eq!(
-            query_value("ObservedProperty/name eq 'pm10'").to_string(),
+            query_value("ObservedProperty/name eq 'pm10'", QUERY_VALUE).to_string(),
             "ObservedProperty/name%20eq%20%27pm10%27"
         );
-        assert_eq!(query_value("a+b&c#d").to_string(), "a%2Bb%26c%23d");
-        assert_eq!(query_value("µ").to_string(), "%C2%B5");
+        assert_eq!(query_value("a+b&c#d", QUERY_VALUE).to_string(), "a%2Bb%26c%23d");
+        assert_eq!(query_value("µ", QUERY_VALUE).to_string(), "%C2%B5");
     }
 
     #[test]
     fn odata_punctuation_is_kept() {
         assert_eq!(
-            query_value("endswith(name,'-pm10');$top=1/x:y?@!*~-._").to_string(),
+            query_value("endswith(name,'-pm10');$top=1/x:y?@!*~-._", QUERY_VALUE).to_string(),
             "endswith(name,%27-pm10%27);$top=1/x:y?@!*~-._"
         );
     }
 
     #[test]
     fn an_encoded_value_survives_url_parsing_unchanged() {
-        let value = query_value("Thing/properties/name eq 'a \"b\" <c> {d} [e] |f| ^g^ `h` \\i'").to_string();
+        let value = query_value("Thing/properties/name eq 'a \"b\" <c> {d} [e] |f| ^g^ `h` \\i'", QUERY_VALUE).to_string();
 
         let url = Url::parse(&format!("https://h.example/v1.1/Datastreams?$filter={value}")).unwrap();
 

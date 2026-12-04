@@ -67,7 +67,7 @@ inputs: [
 
 | Field | Required | Value |
 | --- | --- | --- |
-| `source` | Yes | A local file path or an `http`/`https` URL. A `file:` URL is read as a local path. An `ngsi-v2` input reads a local snapshot file, so its `source` is a path. |
+| `source` | Yes | A local file path or an `http`/`https` URL. A `file:` URL is read as a local path. An `ngsi-v2` input's `source` is a broker's API root, or the path of a snapshot file. |
 | `mapping` | One of two | The path to a single mapping file. |
 | `mappings` | One of two | A list of per-collection mappings, for a source split into named collections. |
 | `format` | No | The source format. Detected from the content when omitted. |
@@ -77,6 +77,7 @@ inputs: [
 | `headers` | No | Extra HTTP headers sent on every request that fetches a remote `source`, such as an API key. See [Per-input headers](#per-input-headers). |
 | `vars` | No | Variables for this input's records alone, winning over a top-level variable of the same name. See [Run variables](#run-variables). |
 | `sensorthings` | No | How a SensorThings API server is read, for a remote input whose `format` is `sensorthings`. See [SensorThings settings](#sensorthings-settings). |
+| `ngsiV2` | No | How an NGSI-v2 broker is read, for a remote input whose `format` is `ngsi-v2`. See [NGSI-v2 settings](#ngsi-v2-settings). |
 
 ### One mapping or many
 
@@ -120,7 +121,7 @@ The `format` field accepts one of the following values. When omitted, it default
 | `geopackage` | OGC GeoPackage. Also spelled `geo-package`. |
 | `netcdf` | NetCDF, classic or NetCDF-4. Also spelled `net-cdf`. |
 | `sensorthings` | OGC SensorThings API: a server's service root, or a snapshot file. Also spelled `sensor-things`. See [SensorThings settings](#sensorthings-settings). |
-| `ngsi-v2` | An NGSI-v2 snapshot file: the entities of an NGSI-v2 context broker, read once and saved as JSON Lines. The `source` is the path of the snapshot, and a URL is refused. See [NGSI-v2](source-formats.md#ngsi-v2). |
+| `ngsi-v2` | An NGSI-v2 context broker: its API root, or a snapshot file of the entities one read of it collected, saved as JSON Lines. See [NGSI-v2 settings](#ngsi-v2-settings) and [NGSI-v2](source-formats.md#ngsi-v2). |
 
 The [source-format guide](source-formats.md) describes the records each format produces.
 
@@ -194,11 +195,13 @@ inputs: [
 ],
 ~~~
 
-Cassiopeia sends every configured header on every request for that input, in every cycle of a scheduled run. The headers never go to the broker, to another input, or to a server a remote `context` or `schema` is fetched from. They do follow a redirect: when the source redirects to another host, `Authorization` is dropped, but any other header, such as `X-Api-Key`, is sent to that host too. Header values are treated as secrets and are not included in debug output. Keep them out of files that will be committed or shared by reading them from the environment, as [Environment variables](#environment-variables) describes. A local `source`, including a `file:` URL, is read without any request, so an input that pairs one with `headers` is refused. On the command line, `--input-header` sets the same headers for the `-i` input.
+Cassiopeia sends every configured header on every request for that input, in every cycle of a scheduled run. The headers never go to the broker the run writes to, to another input, or to a server a remote `context` or `schema` is fetched from. They do follow a redirect: when the source redirects to another host, `Authorization` is dropped, but any other header, such as `X-Api-Key`, is sent to that host too. Header values are treated as secrets and are not included in debug output. Keep them out of files that will be committed or shared by reading them from the environment, as [Environment variables](#environment-variables) describes. A local `source`, including a `file:` URL, is read without any request, so an input that pairs one with `headers` is refused. On the command line, `--input-header` sets the same headers for the `-i` input.
+
+An `ngsi-v2` input that reads a broker refuses `Fiware-Service` and `Fiware-ServicePath` in its `headers`, in any case. The tenant and the service paths are its `tenant` and `servicePaths` [NGSI-v2 settings](#ngsi-v2-settings), which the read sends with every request, so the snapshot and every record name them too.
 
 ### Retried requests
 
-A remote `source` that answers `429 Too Many Requests` or a `5xx` is asked again with backoff, the same way the broker writer retries the broker: up to three attempts in all, 1s and then 2s apart. When the answer carries a `Retry-After` header (RFC 9110 section 10.2.3), in seconds or as a date, the next attempt waits at least that long, even past the backoff. A request that gets no answer, such as one whose connection is refused or reset, or a `200` whose body is cut short, is asked again in the same way. Only when the attempts are spent does the input fail, with the source's last answer or transport failure, and with it the cycle under [`onFailure`](#top-level-structure). Any other `4xx` fails the input at once, since it points at a wrong URL, a missing key, or a refused request that asking again cannot change. A remote `schema`, and every request to a SensorThings server, is fetched under the same rule. Stopping the run with Ctrl+C, SIGTERM or SIGHUP ends a wait at once. A stop is not a failure, so the input does not fail and the cycle is reported as stopped (see [Stop a run](running.md#stop-a-run)).
+A remote `source` that answers `429 Too Many Requests` or a `5xx` is asked again with backoff, the same way the broker writer retries the broker: up to three attempts in all, 1s and then 2s apart. When the answer carries a `Retry-After` header (RFC 9110 section 10.2.3), in seconds or as a date, the next attempt waits at least that long, even past the backoff. A request that gets no answer, such as one whose connection is refused or reset, or a `200` whose body is cut short, is asked again in the same way. Only when the attempts are spent does the input fail, with the source's last answer or transport failure, and with it the cycle under [`onFailure`](#top-level-structure). Any other `4xx` fails the input at once, since it points at a wrong URL, a missing key, or a refused request that asking again cannot change. A remote `schema`, every request to a SensorThings server, and every request to an NGSI-v2 broker are fetched under the same rule. Stopping the run with Ctrl+C, SIGTERM or SIGHUP ends a wait at once. A stop is not a failure, so the input does not fail and the cycle is reported as stopped (see [Stop a run](running.md#stop-a-run)).
 
 ### SensorThings settings
 
@@ -337,7 +340,52 @@ These are refused when the manifest loads:
 - a `datastreams` that is blank or holds a line break or another control character, and a `multiDatastreams` or a `things` that is not `true`, `false`, or such an expression. The error names the setting;
 - two inputs whose incremental reads name the same cursor, because each would move the positions the other resumes from. The error names the cursor.
 
-A range or incremental read without `output.temporal.representation: "series"` is refused when the run is built, before any request. It gives one record per Observation, and current-state output keeps one record per entity, so it would keep one reading of each Thing. A scheduled `read: "latest"` into a broker with `operation: "temporal"` is refused when the run is built. Every cycle would send the newest reading of every data stream again, and the temporal API would store each unchanged reading once more. A one-shot latest read into the temporal API is allowed, and so is a scheduled latest read into a broker with `operation: "upsert"`.
+A range or incremental read without `output.temporal.representation: "series"` is refused when the run is built, before any request. It gives one record per Observation, and current-state output keeps one record per entity, so it would keep one reading of each Thing. A scheduled `read: "latest"` into a broker with `operation: "temporal"` is refused when the run is built, and so is a scheduled read of an NGSI-v2 broker ([NGSI-v2 settings](#ngsi-v2-settings)). Every cycle would send everything it reads again, the newest reading of every data stream or every entity, and the temporal API would store each unchanged value once more. The error names the read, `latest` or `current`. A one-shot read of either into the temporal API is allowed, and so is a scheduled one into a broker with `operation: "upsert"`.
+
+### NGSI-v2 settings
+
+A remote input with `format: "ngsi-v2"` reads an NGSI-v2 context broker. Its `source` is the broker's API root, such as `https://orion.example.org/v2`, and its optional `ngsiV2` block names the tenant and the service paths it reads, and the size of a page:
+
+~~~json5
+inputs: [
+    {
+        source: "https://orion.example.org/v2",
+        format: "ngsi-v2",
+        headers: { "X-Auth-Token": "${ORION_TOKEN}" },
+        mappings: [
+            { collection: "AirQualityObserved", mapping: "air-quality-observed.json5" },
+            { collection: "Device", mapping: "device.json5" },
+        ],
+        ngsiV2: {
+            tenant: "smartcity",
+            servicePaths: ["/Madrid/#"],
+            pageSize: 500,
+        },
+    },
+],
+~~~
+
+| Member | Value | Default |
+| --- | --- | --- |
+| `tenant` | The tenant to read, sent as `Fiware-Service`: 1 to 50 lowercase letters, digits and underscores. The broker reads a tenant in lower case. | None: the broker's default tenant. |
+| `servicePaths` | One to ten service paths without repeats, sent as `Fiware-ServicePath` joined by commas. Each is `/`, or one to ten levels of 1 to 50 letters, digits and underscores, and may end in `/#` to include every path below it. A final `#` counts as one of the ten levels. | None: every path. |
+| `pageSize` | The `limit` of every request, 1 to 1000. | 1000, the broker's maximum |
+
+Every member is optional, and an unknown member refuses the manifest. The tenant and the service paths are settings rather than `headers`, because the snapshot's header names them and every record carries the tenant. The input's tenant is not the output's: `output.tenant` names the tenant written to. An input without the block reads with the defaults. A local `source` is a snapshot, which is read as it was collected, so it takes no `ngsiV2` block. [Reading a broker](source-formats.md#reading-a-broker) gives the requests, the paging and the failures, and [What a read sees](source-formats.md#what-a-read-sees) what a read of a changing broker guarantees.
+
+Each of these refuses the manifest before anything is fetched, and the error names the input and the field:
+
+- an `ngsiV2` block on an input whose `format` is not `ngsi-v2`;
+- an `ngsiV2` block beside a local `source`, which is a snapshot read as it is. The error names the path;
+- a remote `source` with `format: "ngsi-v2"` that is no API root: a last path segment other than `v2`, a user name or password, a query, a fragment, or a scheme other than `http` or `https`. The error names the URL and which of those it has;
+- an API root that reads an environment variable (`${NAME}`), so that no URL a read requests, logs, or writes carries a secret;
+- `headers` that name `Fiware-Service` or `Fiware-ServicePath`, in any case. The error names the header and the setting to use;
+- a `tenant` that is empty, longer than 50 characters, or holds an upper-case letter or another character. The error names the value, and for an upper-case letter that the broker reads a tenant in lower case;
+- `servicePaths` that is empty, holds more than ten paths, repeats one, or holds a path that is not absolute, has more than ten levels with a final `#` counted, an empty level or one longer than 50 characters, another character, or `#` anywhere but as the whole last level. The error names the path;
+- a `pageSize` of 0 or above 1000. The error names the value and the range;
+- service paths so long that the header line of the snapshot, which names them, would not end within the first 4 KiB of the file, as with nine paths of ten levels of 50 characters. The error names the URL and the length.
+
+Every cycle reads and sends every entity the input selects, so a scheduled read into a broker with `operation: "temporal"` is refused when the run is built, and the error names the `current` read. A run without a schedule, and a scheduled run with any other operation, are allowed.
 
 ## Output
 
@@ -511,7 +559,7 @@ retry: {
 
 ## What makes a manifest invalid
 
-Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), two inputs read through the same cursor, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
+Cassiopeia rejects a manifest when `inputs` is empty, an input has both or neither of `mapping` and `mappings`, `mappings` is empty or names the same collection twice, `mappings` is used with a format that does not support collections, `dialect` is used on an input that does not declare `format: "csv"`, `headers` is used on an input with a local `source`, a `sensorthings` block or a SensorThings `source` breaks a rule of [SensorThings settings](#sensorthings-settings), an `ngsiV2` block sits on an input whose `format` is not `ngsi-v2` or beside a local `source`, an NGSI-v2 `source` is no API root or reads an environment variable, its `headers` name `Fiware-Service` or `Fiware-ServicePath`, its `tenant`, `servicePaths` or `pageSize` breaks a rule of [NGSI-v2 settings](#ngsi-v2-settings), its service paths are too long for the header of its snapshot, two inputs read through the same cursor, a `${NAME}` is malformed or names a variable that is not set, a local `source` reads an environment variable, or any field has a value outside its accepted set. Because the top level, each input with its `sensorthings` and `ngsiV2` blocks, `output`, `output.validation`, and `output.temporal` reject unknown keys, a stray or misspelled field there is also an error, and so is a setting of the other destination, such as `directory` on a `context-broker` output.
 
 ## Next steps
 

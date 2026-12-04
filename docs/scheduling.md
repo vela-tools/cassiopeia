@@ -93,6 +93,8 @@ schedule: {
 
 On the command line, the same policy is `--retry 3 --retry-backoff 15s`. `--retry-backoff` requires `--retry` and defaults to `5s` when omitted. Once retries are exhausted, the top-level `onFailure` decides the outcome. `abort` (the default) stops the schedule and exits non-zero. `continue` logs the failure and waits for the next scheduled run, exiting non-zero when the schedule finishes. `ignore` does the same but exits zero, which suits a long-lived poller that should continue after a transient bad poll. See [Handle failures](running.md#handle-failures) for the full policy and its exit-status guarantee.
 
+A scheduled current read of an NGSI-v2 broker reads and writes every entity it selects each cycle, changed or not, so a cycle costs what the whole selection costs, not what changed since the cycle before. Into a broker, write it with `operation: "upsert"`: a scheduled current read into the temporal API is refused, because the temporal API would store each unchanged value once more ([NGSI-v2 settings](manifest.md#ngsi-v2-settings)).
+
 ## A worked example
 
 This is the schedule from [Example 23](https://github.com/vela-tools/cassiopeia-examples/blob/main/examples/23-json-scheduling/example.md). It polls a live air-quality feed every five minutes and upserts each reading to a broker. Retries handle dropped connections, and a bad poll does not stop the schedule.

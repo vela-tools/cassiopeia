@@ -1,15 +1,23 @@
 //! The NGSI-v2 vocabulary Cassiopeia shares across its stages.
 //!
-//! An NGSI-v2 input crosses several stages: whatever reads a broker writes a snapshot, the profiler
-//! recognizes it, and the ingestor turns it into records. Each of them speaks of the same things, so
-//! they live here, free of I/O beyond the reader and writer handed to the snapshot file: the API
-//! root a broker is addressed under, the id of an entity and the name of its attribute, the types an
-//! attribute holds a location under, the tenant and the service paths a read names, and the snapshot
-//! file that is the boundary between transport and format.
+//! An NGSI-v2 input crosses several stages: the collector reads a broker into a snapshot, the
+//! profiler recognizes it, and the ingestor turns it into records. Each of them speaks of the same
+//! things, so they live here, free of transport and of I/O beyond the reader and writer handed to the
+//! snapshot file: the API root a broker is addressed under and the settings it is read with, the
+//! tenant and the service paths a read names and the headers that name them, what identifies an
+//! entity and the builtin attributes a broker serves it with, the name of an attribute and the types
+//! it holds a location under, the requests a read sends and how they are encoded, the pages a broker
+//! answers with and the rule for what follows each, and the snapshot file that is the boundary
+//! between transport and format.
 
 pub mod api_root;
 pub mod attribute_name;
-pub mod entity_id;
+pub mod broker;
+pub mod entity;
 pub mod location_type;
+pub mod paging;
+pub mod request;
+pub mod served_member;
+pub mod settings;
 pub mod snapshot;
 pub mod tenancy;

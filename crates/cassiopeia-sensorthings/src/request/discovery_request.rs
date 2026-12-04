@@ -1,5 +1,5 @@
 use crate::{
-    request::{query_value::query_value, resource_request::resource_request},
+    request::resource_request::resource_request,
     service_root::ServiceRoot,
     settings::{
         entity_filter::EntityFilter,
@@ -10,6 +10,7 @@ use crate::{
     },
     stream_kind::StreamKind,
 };
+use cassiopeia_query_value::query_value::{QUERY_VALUE, query_value};
 use url::Url;
 
 /// What a latest discovery expands on every data stream, besides what a metadata discovery expands:
@@ -106,7 +107,9 @@ fn stream_discovery_request(root: &ServiceRoot, settings: &SensorThingsSettings,
 /// The request of the collection `collection` under `root` that selects the entities `filter`
 /// matches, every one when it is `None`, and expands `expand`, in id order, `page_size` a page.
 fn discovery_request(root: &ServiceRoot, collection: &str, filter: Option<&EntityFilter>, expand: &str, page_size: PageSize) -> Url {
-    let filter = filter.map(|filter| format!("$filter={}&", query_value(filter.as_str()))).unwrap_or_default();
+    let filter = filter
+        .map(|filter| format!("$filter={}&", query_value(filter.as_str(), QUERY_VALUE)))
+        .unwrap_or_default();
     resource_request(root, collection, &format!("{filter}$top={page_size}&$expand={expand}&$orderby={BY_ID}"))
 }
 

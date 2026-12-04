@@ -13,11 +13,11 @@ use crate::{
         multi_datastreams_unread::MultiDatastreamsUnread,
         page_reader::PageReader,
         range_read::read_range,
-        snapshot_failure::{unstartable, unwritable},
         stream_discovery::discover_streams,
         traversal::{TraversalEnd, traverse},
         unread_check::UnreadCheck,
     },
+    snapshot_failure::{unstartable, unwritable},
 };
 use cassiopeia_common::{channel::ChannelSender, cycle_start::CycleStart, format::DataFormat, masked_url::MaskedUrl, signal::Signal};
 use cassiopeia_encoding_detection::encoding_hint::EncodingHint;
@@ -224,8 +224,9 @@ mod tests {
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
             multi_datastreams_unread::MultiDatastreamsUnread,
-            test_collection::{RUNNING, checking_collector, collect, collect_to_end, collector, cycle_start, root, snapshot_lines, source},
+            test_collection::{checking_collector, collect, collector, cycle_start, root, source},
         },
+        test_collection::{RUNNING, collect_to_end, snapshot_lines},
     };
     use cassiopeia_common::{
         format::DataFormat,

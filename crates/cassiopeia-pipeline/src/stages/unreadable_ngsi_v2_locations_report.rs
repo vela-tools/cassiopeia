@@ -41,7 +41,7 @@ mod tests {
     };
     use cassiopeia_ingestor::ngsi_v2::ingest_losses::{NgsiV2Losses, UnreadableLocation};
     use cassiopeia_json_lines::line_number::LineNumber;
-    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType};
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::entity_id::EntityId, location_type::LocationType};
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
 

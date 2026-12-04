@@ -3,9 +3,9 @@ use crate::{
     sensorthings::{
         collection_findings::SensorThingsFindings,
         page_reader::PageReader,
-        snapshot_failure::unwritable,
         traversal::{TraversalEnd, traverse_unseen},
     },
+    snapshot_failure::unwritable,
 };
 use cassiopeia_sensorthings::{
     entity_id::EntityId,

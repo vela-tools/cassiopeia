@@ -1,11 +1,17 @@
 use crate::stages::{
     empty_ranges_report::report_empty_ranges,
+    entities_undated_report::report_entities_undated,
     limits_reached_report::report_limits_reached,
     missing_datastreams_report::report_missing_datastreams,
+    service_paths_unreported_report::report_service_paths_unreported,
     unread_multi_datastreams_report::report_unread_multi_datastreams,
     unserved_features_of_interest_report::report_unserved_features_of_interest,
 };
-use cassiopeia_collector::{collection_findings::CollectionFindings, sensorthings::collection_findings::SensorThingsFindings};
+use cassiopeia_collector::{
+    collection_findings::CollectionFindings,
+    ngsi_v2::collection_findings::NgsiV2Findings,
+    sensorthings::collection_findings::SensorThingsFindings,
+};
 use cassiopeia_reporter::reporter::DiagnosticSink;
 
 /// Reports what the collector that ran found and did not fail on, one warning per finding, and
@@ -14,6 +20,7 @@ pub(crate) fn report_collection_findings(sink: &dyn DiagnosticSink, findings: &C
     match findings {
         CollectionFindings::Files => 0,
         CollectionFindings::SensorThings(findings) => report_sensorthings_findings(sink, findings),
+        CollectionFindings::NgsiV2(findings) => report_ngsi_v2_findings(sink, findings),
     }
 }
 
@@ -29,6 +36,12 @@ fn report_sensorthings_findings(sink: &dyn DiagnosticSink, findings: &SensorThin
         + report_unserved_features_of_interest(sink, findings.unserved_features_of_interest())
 }
 
+/// Reports what a read of an NGSI-v2 broker found, always in the same order: the entities it wrote
+/// without a creation time it can seek from, then those it wrote without their service path.
+fn report_ngsi_v2_findings(sink: &dyn DiagnosticSink, findings: &NgsiV2Findings) -> u64 {
+    report_entities_undated(sink, findings.entities_undated()) + report_service_paths_unreported(sink, findings.service_paths_unreported())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -38,6 +51,7 @@ mod tests {
     use cassiopeia_collector::{
         collection_findings::CollectionFindings,
         limit_reached::{CollectLimit, LimitReached},
+        ngsi_v2::{collection_findings::NgsiV2Findings, entities_undated::EntitiesUndated, service_paths_unreported::ServicePathsUnreported},
         sensorthings::{
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
@@ -47,6 +61,7 @@ mod tests {
     };
     use cassiopeia_common::masked_url::MaskedUrl;
     use cassiopeia_diagnostic::code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode};
+    use cassiopeia_ngsi_v2::api_root::ApiRoot;
     use cassiopeia_paged_read::page_limit::PageLimit;
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
@@ -73,6 +88,36 @@ mod tests {
         let sink = RecordingReporter::new();
 
         assert_eq!(report_collection_findings(&sink, &CollectionFindings::Files), 0);
+        assert!(sink.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn an_ngsi_v2_read_reports_its_undated_entities_before_its_unreported_paths() {
+        let sink = RecordingReporter::new();
+        let broker = ApiRoot::try_from(Url::parse("https://h.example/v2").unwrap()).unwrap();
+        let findings = NgsiV2Findings::new(
+            Some(EntitiesUndated::new(broker.clone(), None, NonZeroU64::MIN)),
+            Some(ServicePathsUnreported::new(broker, NonZeroU64::MIN)),
+        );
+
+        let total = report_collection_findings(&sink, &CollectionFindings::NgsiV2(Box::new(findings)));
+
+        let codes: Vec<DiagnosticCode> = sink.diagnostics().iter().map(|diagnostic| diagnostic.code).collect();
+        assert_eq!(total, 2);
+        assert_eq!(
+            codes,
+            [
+                DiagnosticCode::Collect(CollectCode::EntitiesUndated),
+                DiagnosticCode::Collect(CollectCode::ServicePathsUnreported),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ngsi_v2_read_that_found_nothing_reports_nothing() {
+        let sink = RecordingReporter::new();
+
+        assert_eq!(report_collection_findings(&sink, &CollectionFindings::NgsiV2(Box::default())), 0);
         assert!(sink.diagnostics().is_empty());
     }
 

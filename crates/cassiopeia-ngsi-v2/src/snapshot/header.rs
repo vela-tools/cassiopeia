@@ -25,11 +25,13 @@ pub struct SnapshotHeader {
     /// The API root the entities were read from.
     #[getset(get = "pub")]
     api_root: ApiRoot,
-    /// The tenant the read named, if it named one.
-    #[builder(default, setter(strip_option))]
+    /// The tenant the read named, if it named one. The builder sets it from a tenant, or from an
+    /// `Option` through `maybe_tenant`.
+    #[builder(default, setter(strip_option(fallback_prefix = "maybe_")))]
     tenant: Option<Tenant>,
-    /// The service paths the read named, if it named any.
-    #[builder(default, setter(strip_option))]
+    /// The service paths the read named, if it named any. The builder sets them from paths, or from
+    /// an `Option` through `maybe_service_paths`.
+    #[builder(default, setter(strip_option(fallback_prefix = "maybe_")))]
     service_paths: Option<ServicePaths>,
     /// Which entities the read took.
     #[getset(get_copy = "pub")]

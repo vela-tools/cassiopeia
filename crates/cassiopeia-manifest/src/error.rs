@@ -1,5 +1,7 @@
-use cassiopeia_common::{collection::CollectionName, error::io::IoError, format::DataFormat, masked_url::MaskedUrl};
+use cassiopeia_common::{collection::CollectionName, error::io::IoError, format::DataFormat, input::Input, masked_url::MaskedUrl};
 use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_json_lines::write_error::WriteError;
+use cassiopeia_ngsi_v2::{api_root::ApiRootError, tenancy::tenancy_header::TenancyHeader};
 use cassiopeia_sensorthings::{read_kind::ReadKind, service_root::ServiceRootError};
 use std::{path::PathBuf, result, string::FromUtf8Error};
 use thiserror::Error;
@@ -70,20 +72,71 @@ pub enum ManifestError {
         path: PathBuf,
     },
 
-    /// An NGSI-v2 input names a URL, though an NGSI-v2 input reads a snapshot file.
-    #[error("The NGSI-v2 input '{url}' is a URL, but an 'ngsi-v2' input reads a snapshot file: give the path of one as its 'source'")]
-    NgsiV2SourceIsRemote {
+    /// An input stated `ngsiV2` settings without declaring the NGSI-v2 format, so the settings may
+    /// describe nothing the source is.
+    #[error("The input '{input}' has 'ngsiV2' settings, which describe an NGSI-v2 broker, so it must declare 'format: \"ngsi-v2\"'")]
+    NgsiV2SettingsWithoutFormat {
+        /// The input's source. Boxed so a source does not enlarge every `Result` in the crate.
+        input: Box<Input>,
+    },
+
+    /// A local NGSI-v2 snapshot declared `ngsiV2` settings, though a snapshot is read as it was
+    /// collected.
+    #[error("The input '{}' is an NGSI-v2 snapshot file, which is read as it was collected, so it cannot declare 'ngsiV2' settings", path.display())]
+    NgsiV2SettingsOnSnapshot {
+        /// The local path the input reads.
+        path: PathBuf,
+    },
+
+    /// A remote NGSI-v2 input's source is no API root, which every request is built on.
+    #[error("The NGSI-v2 input '{url}' is no API root: {reason}")]
+    NotAnApiRoot {
+        /// The source, masked. Boxed so a URL does not enlarge every `Result` in the crate.
+        url: Box<MaskedUrl>,
+        /// Why it is no API root, named in the message, since a manifest that fails to load reports
+        /// the message alone.
+        reason: ApiRootError,
+    },
+
+    /// A remote NGSI-v2 input's API root read a value from the environment.
+    #[error(
+        "The NGSI-v2 API root '{url}' reads the environment; credentials for a broker go in 'headers', so every URL a read requests, logs and writes stays free of them"
+    )]
+    ApiRootReadsEnvironment {
         /// The source, masked. Boxed so a URL does not enlarge every `Result` in the crate.
         url: Box<MaskedUrl>,
     },
 
+    /// A remote NGSI-v2 input's `headers` name a header the read sends from its settings.
+    #[error(
+        "The NGSI-v2 input '{url}' names '{header}' in its 'headers', which a read sends from its 'ngsiV2' setting '{setting}': set '{setting}' there, so the snapshot and every record name it too",
+        setting = header.setting()
+    )]
+    TenancyInHeaders {
+        /// The source, masked. Boxed so a URL does not enlarge every `Result` in the crate.
+        url: Box<MaskedUrl>,
+        /// The header the input names.
+        header: TenancyHeader,
+    },
+
+    /// A remote NGSI-v2 input names service paths so long that the header line of its snapshot
+    /// would not end where a reader looks for it, so no cycle could write its snapshot.
+    #[error("The NGSI-v2 input '{url}' names service paths too long for the header of its snapshot: {reason}")]
+    NgsiV2SnapshotHeaderTooLong {
+        /// The source, masked. Boxed so a URL does not enlarge every `Result` in the crate.
+        url: Box<MaskedUrl>,
+        /// Why the header could not be written.
+        reason: WriteError,
+    },
+
     /// A remote SensorThings input's source is no service root, which every request is built on.
-    #[error("The SensorThings input '{url}' is no service root")]
+    #[error("The SensorThings input '{url}' is no service root: {reason}")]
     NotAServiceRoot {
         /// The source, masked. Boxed so a URL does not enlarge every `Result` in the crate.
         url: Box<MaskedUrl>,
-        /// Why it is no service root.
-        source: ServiceRootError,
+        /// Why it is no service root, named in the message, since a manifest that fails to load
+        /// reports the message alone.
+        reason: ServiceRootError,
     },
 
     /// A remote SensorThings input's service root read a value from the environment.

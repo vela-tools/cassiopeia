@@ -1082,11 +1082,69 @@ On a record without `readings.pm10`, the plain references resolve to nothing, so
 
 ## NGSI-v2
 
-Cassiopeia reads the entities of an NGSI-v2 context broker, such as [Orion Context Broker](https://fiware-orion.readthedocs.io/), from a **snapshot file**: the entities one read of the broker collected, written as JSON Lines. Cassiopeia does not read a broker over HTTP: a `source` that is a URL is refused. A snapshot written by hand or by a test holds a broker's entities as a fixture, a golden output, or an offline example.
+Cassiopeia reads the entities of an NGSI-v2 context broker, such as [Orion Context Broker](https://fiware-orion.readthedocs.io/), from the broker's **API root**, or from a **snapshot file**: the entities one read of the broker collected, written as JSON Lines. A read of a broker needs Orion Context Broker 3.1.0 or newer, and reads the broker's own entities: entities held by context providers registered with the broker are not read. Every cycle of a read writes a snapshot and ingests it as a local one, so a read of a broker and a replay of its snapshot give the same records, and a snapshot written by hand or by a test holds a broker's entities as a fixture, a golden output, or an offline example.
 
 An entities response saved to a file reads as [JSON](#json), and that loses what makes an entity NGSI-v2. An attribute named `type` or `id` collides with the entity's own members, a user's attribute called `dateModified` cannot be told from the broker's, and the tenant and service path an entity belongs to are nowhere in the file. A snapshot keeps all of them, and the ingestor builds one record per entity from it, so a mapping reads one record shape whichever read produced the file.
 
 A snapshot holds the entities a read found. No read delivers an entity deleted at the source, an entity's earlier values, or the notifications a broker sends. Cassiopeia removes nothing from a destination, so an entity deleted at the source stays where it was written.
+
+### Reading a broker
+
+An `ngsi-v2` input whose `source` is a URL reads a broker: every entity of the tenant and the service paths it names, page by page, into a snapshot that the ingest stage reads as it reads a local one.
+
+~~~json5
+{
+    source: "https://orion.example.org/v2",
+    format: "ngsi-v2",
+    headers: { "X-Auth-Token": "${ORION_TOKEN}" },
+    mappings: [
+        { collection: "AirQualityObserved", mapping: "air-quality-observed.json5" },
+        { collection: "Device", mapping: "device.json5" },
+    ],
+    ngsiV2: {
+        tenant: "smartcity",
+        servicePaths: ["/Madrid/#"],
+        pageSize: 500,
+    },
+}
+~~~
+
+| Field | For an `ngsi-v2` input whose `source` is a URL |
+| --- | --- |
+| `source` | The broker's API root: an `http` or `https` URL whose last path segment is `v2`, such as `https://orion.example.org/v2` or `https://city.example.org/orion/v2`. A trailing slash is removed. It holds no user info, no query, no fragment and no `${NAME}`. |
+| `format` | `"ngsi-v2"`, required: a URL is never detected as a broker. |
+| `headers` | Sent with every request. Credentials for the broker go here. `Fiware-Service` and `Fiware-ServicePath` do not: they are settings. |
+| `ngsiV2` | How the broker is read, as the manifests guide's [NGSI-v2 settings](manifest.md#ngsi-v2-settings) give it. Optional. |
+
+The **tenant** is the `Fiware-Service` a request names, and the broker keeps its entities apart from every other tenant's. The **service paths** are the `Fiware-ServicePath` it names: scopes inside a tenant, of which a path ending in `/#` takes in every path below it. Both are settings rather than headers, because the reader is not the only thing that needs them: the snapshot's header names them, and every record carries the tenant. The input's tenant is not the output's: `output.tenant` names the tenant written to, and is set separately. Without a tenant the read takes the broker's default tenant, and without service paths every path.
+
+Credentials go in `headers`, which every request carries, and never in the API root, so every URL a read requests, logs and writes is free of them. A `${NAME}` in `headers` is substituted once, when the manifest loads, and a broker that answers `401` or `403` is not asked again. So a token sent in `headers`, such as an `X-Auth-Token` for a broker behind a PEP proxy, must stay valid for the whole run: once it expires, every later cycle fails until the run is restarted with a new one.
+
+Each page is one `GET` of `{root}/entities`, which asks for the builtin attributes and metadata beside every other attribute, orders the entities by creation time, then by id, then by type, and sends `options=skipForwarding`, which keeps the read to the broker's own entities: a query without it is forwarded to the context providers registered with the broker, whose answers are neither filtered nor ordered. A broker older than Orion 3.1.0 does not know the option and answers `400`, which fails the input. Requests are made one after another and retried as any remote source's are ([Retried requests](manifest.md#retried-requests)). A page that is not JSON, not an array, or holds an item that is no object fails the input, naming what it found, and so does any other final status, with the broker's `description`. A failure of a request names its URL. A snapshot that cannot be written, as when the scratch folder cannot be written to, fails the input naming its path. Each failure fails the input, and with it the cycle under `onFailure`, under the failure code `ingest-source-unavailable`.
+
+Every cycle reads and sends every selected entity, one record per entity, in its last state: an entity changed five times between two cycles is read once. To mirror the broker, write with the `upsert` operation and its default `upsertMode: "replace"`, which replaces each entity whole, so an attribute the source removed is removed too ([Operations](output.md#operations)). No read delivers a deletion: an entity the broker deletes, or that expires there, is in no later answer, and stays in the destination. A scheduled read into the temporal API is refused, since every cycle would send every entity again.
+
+The broker's indexes decide what a read costs. Orion creates only the `location.coords` 2dsphere index and the `expDate` TTL index (Orion's admin manual, "Performance tuning"), and the `creDate` index it recommends cannot serve the read's order by creation time, id and type. Without an index for that order, every page sorts every entity at or after the instant it seeks from, and with large entities MongoDB can refuse the sort, which Orion answers with `500` and "Sort operation used more than the maximum RAM" (Orion's admin manual, "Database administration"). The read asks again and then fails the input. The index `{creDate: 1, "_id.id": 1, "_id.type": 1}` on the entities collection of the tenant's database serves the order, and a lower `pageSize` is the other lever.
+
+### What a read sees
+
+A broker offers `limit` and `offset` and no link to a next page, and each page is a new query of its database. An entity created or deleted between two pages shifts every later offset by one, so a read by offset skips an entity that was there all along whenever another is deleted behind it.
+
+So the read seeks rather than skipping. Each request asks for the entities created at or after the creation time of the last entity of the page before it, and an entity it already wrote is not written again. Nothing a client does moves an entity to an earlier creation time, so an entity the read has not reached yet is still ahead of it, whatever was created, changed or deleted meanwhile, and no entity that exists for the whole read is skipped, apart from the cases below. The read uses an offset only inside one instant: when a whole page shares one creation time, or has no creation time it can seek from. A page shorter than `pageSize` ends the read, and every request seeks from a later instant or skips more than the one before, so a read never asks the same thing twice.
+
+The creation time is the builtin `dateCreated`. A member of that name with metadata is a user's attribute, which the broker serves in the builtin's place while it still orders and filters by the builtin, so it is never sought from. An entity without a creation time to seek from is written, remembered until the read ends so it is not written twice, and counted in the warning `collect-entities-undated`, which names the first.
+
+| Case | Effect |
+| --- | --- |
+| More entities than a page share one millisecond, and one of them is created or deleted while the read is inside that millisecond | One entity of that millisecond can be skipped. |
+| A whole page of entities without a creation time, and one of them is deleted while they are read | One of them can be skipped. |
+| Two entities with the same id and type in two service paths, stored at the same instant, and a page that ends between them while the read uses an offset inside that millisecond | The broker can serve the two in either order, so one of them can be skipped and the other written twice. |
+| Two entities the broker stored within a few microseconds of each other, at the turn of a millisecond, and a page that ends between them | The broker stores a time more finely than it writes it, and reads the time of a request a few microseconds off. The second entity can be skipped, or an entity of the millisecond before written a second time. |
+| On a broker that serves no `servicePath`, two entities with the same id and type in two service paths, the second served while the first is remembered | The read cannot tell the two apart, so the second is dropped as already written. |
+| An entity created after the read passed its place | It is ahead of the read, since its creation time is later than every one read so far, and is read. |
+| An entity deleted before the read reaches it | Not read, as it should not be. |
+
+The first two cases need a change at the broker while the read runs, so the next cycle reads what this one missed. The three cases of entities the read cannot order or tell apart depend only on what the broker holds: they happen again in every cycle until an entity before them is created or deleted.
 
 ### The NGSI-v2 snapshot file
 
@@ -1119,14 +1177,14 @@ A file must follow three rules:
 
 A file that breaks one of them fails the source, and the error names the rule and, for a line, its number. A header with another version fails naming that version. A header whose members do not read fails at line 1, as with an `apiRoot` that does not end in `/v2`, a `tenant` that is not 1 to 50 lowercase letters, digits, or underscores, or a member the table does not list, or a format member named twice. A snapshot holds no request header and no credential, so it can be shared or kept as a test fixture.
 
-A snapshot is detected from its header line, which must end within the file's first 4 KiB, so it needs no declared format, and Cassiopeia refuses to write a snapshot whose header line is longer, as with many long service paths. The snapshot check runs before the JSON check, and an entities response saved as it came, such as `[{"id":"a","type":"T"}]`, has no header, so it is still read as JSON. A file declared `ngsi-v2` whose first line is no header fails, with an error that quotes a header. `cassiopeia profile` reports a snapshot as an NGSI-v2 snapshot:
+A snapshot is detected from its header line, which must end within the file's first 4 KiB, so it needs no declared format, and Cassiopeia refuses to write a snapshot whose header line is longer, as with many long service paths: a manifest whose broker input names such service paths is refused when it loads. The snapshot check runs before the JSON check, and an entities response saved as it came, such as `[{"id":"a","type":"T"}]`, has no header, so it is still read as JSON. A file declared `ngsi-v2` whose first line is no header fails, with an error that quotes a header. `cassiopeia profile` reports a snapshot as an NGSI-v2 snapshot:
 
 ~~~text
 madrid-air-current.jsonl · 2.9 KiB
 NGSI-v2 · application/x-ndjson · 100% confidence
 ~~~
 
-In a manifest the format is `ngsi-v2`, and on the command line it is `-t ngsi-v2`. Messages display it as `NGSI-v2`. The `source` of an input is the path of a snapshot file. A `source` that is a URL with `format: "ngsi-v2"` is refused when the manifest loads, naming the input, and so is `cassiopeia map -t ngsi-v2 -i <url>`. An input's `headers`, `dialect`, and `sensorthings` are refused, as on any other local input.
+In a manifest the format is `ngsi-v2`, and on the command line it is `-t ngsi-v2`. Messages display it as `NGSI-v2`. The `source` of an input is the path of a snapshot file or a broker's API root ([Reading a broker](#reading-a-broker)). `cassiopeia map -t ngsi-v2 -i <url>` is refused: `map` reads a snapshot file, and a broker is read through a manifest. A snapshot's `headers`, `dialect`, `sensorthings` and `ngsiV2` are refused, as on any other local input. A broker input's `dialect` and `sensorthings` are refused, as on any input of a format other than CSV and SensorThings.
 
 ### NGSI-v2 records
 
@@ -1253,6 +1311,8 @@ A record whose location gave no geometry resolves the reference to nothing, so t
 ### Identity
 
 A broker tells entities apart, inside a tenant, by id, type and service path together. A mapping gives each its own NGSI-LD id: an id built from `entity.type` and `entity.id` covers types that reuse ids, and a mapping that expects two entities to differ only in their service path adds the path.
+
+On a broker older than Orion 3.11.0 an entity has no service path to read: the broker serves no `servicePath`, and its record has none. A read of several service paths then identifies each entity by its id and type alone, and the warning `collect-service-paths-unreported` counts the entities it wrote without their path.
 
 ### Mapping an NGSI-v2 record
 

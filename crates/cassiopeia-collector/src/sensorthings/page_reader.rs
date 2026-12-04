@@ -1,5 +1,5 @@
 use crate::{downloader::Downloader, error::CollectorError, request_pacing::RequestPacing, stop_check::StopCheck};
-use cassiopeia_common::masked_url::MaskedUrl;
+use cassiopeia_common::{masked_url::MaskedUrl, request_header::RequestHeaders};
 use cassiopeia_paged_read::request_delay::RequestDelay;
 use cassiopeia_sensorthings::{paging::page::Page, service_root::ServiceRoot};
 use std::sync::atomic::AtomicBool;
@@ -55,7 +55,7 @@ impl PageReader {
         // The downloader names the URL in a failure, while the traversal keeps the page's URL to
         // resolve its next link against. A page URL holds no secret: the service root reads none
         // from the environment, and the server wrote the rest.
-        let fetched = self.downloader.fetch(&MaskedUrl::plain(url.clone()))?;
+        let fetched = self.downloader.fetch(&MaskedUrl::plain(url.clone()), &RequestHeaders::default())?;
         Page::from_body(fetched.bytes()).map_err(|source| CollectorError::PageUnreadable {
             // The error owns the URL, while the traversal keeps the one it asked for.
             url: Box::new(url.clone()),

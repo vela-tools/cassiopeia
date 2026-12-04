@@ -1,9 +1,9 @@
-use crate::ngsi_v2::{
-    attribute_member::{TYPE_MEMBER, VALUE_MEMBER},
-    coordinate_text::Coordinates,
-};
+use crate::ngsi_v2::coordinate_text::Coordinates;
 use cassiopeia_geometry::geometry::NgsiLdGeometry;
-use cassiopeia_ngsi_v2::location_type::LocationType;
+use cassiopeia_ngsi_v2::{
+    location_type::LocationType,
+    served_member::{TYPE_MEMBER, VALUE_MEMBER},
+};
 use geojson::{Feature, GeoJson, GeometryValue};
 use serde::Deserialize;
 use serde_json::{Map, Value};

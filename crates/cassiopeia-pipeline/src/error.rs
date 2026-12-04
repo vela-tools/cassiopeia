@@ -1,4 +1,4 @@
-use crate::{local_context_error::LocalContextError, pipeline_stage::PipelineStage};
+use crate::{local_context_error::LocalContextError, pipeline_stage::PipelineStage, state_read::StateRead};
 use cassiopeia_collector::error::CollectorError;
 use cassiopeia_common::input::Input;
 use cassiopeia_expander::error::ExpanderError;
@@ -120,15 +120,18 @@ pub enum PipelineError {
         root: Box<ServiceRoot>,
     },
 
-    /// A scheduled run reads the latest readings of a SensorThings server into a broker's temporal API,
-    /// where every cycle would store each unchanged reading again.
+    /// A scheduled run reads the state of everything a server holds into a broker's temporal API,
+    /// where every cycle would store each unchanged value again: a SensorThings `latest` read, or an
+    /// NGSI-v2 `current` read.
     #[error(
-        "The SensorThings input `{root}` reads the latest readings on a schedule into the temporal API: every cycle would send the newest reading of every data stream again, and the temporal API would store each unchanged reading once more. Write with operation \"upsert\", or run without a schedule"
+        "The input `{server}` makes a `{read}` read on a schedule into the temporal API: every cycle would send everything it reads again, and the temporal API would store each unchanged value once more. Write with operation \"upsert\", or run without a schedule"
     )]
-    ScheduledLatestIntoTemporal {
-        /// The service root of the input that reads the latest readings. Boxed so this variant does
-        /// not enlarge every `Result` in the crate past the large-error threshold.
-        root: Box<ServiceRoot>,
+    ScheduledStateReadIntoTemporal {
+        /// The server the input reads: a SensorThings service root or an NGSI-v2 API root. Boxed so
+        /// this variant does not enlarge every `Result` in the crate past the large-error threshold.
+        server: Box<Url>,
+        /// The read the input makes.
+        read: StateRead,
     },
 
     /// A cursor store could not be opened when the run was built, or its positions could not be

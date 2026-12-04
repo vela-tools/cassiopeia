@@ -4,12 +4,13 @@ use crate::{
     observation_members::{CARRIED_OBSERVATION_MEMBERS, RESULT_MEMBER},
     phenomenon_time::PHENOMENON_TIME_MEMBER,
     read_window::ReadWindow,
-    request::{entity_key::entity_key, query_value::query_value, resource_request::resource_request},
+    request::{entity_key::entity_key, resource_request::resource_request},
     service_root::ServiceRoot,
     settings::{features_of_interest::FeaturesOfInterest, page_size::PageSize},
     stream_id::StreamId,
     version::StaVersion,
 };
+use cassiopeia_query_value::query_value::{QUERY_VALUE, query_value};
 use cassiopeia_time_point::instant_text::instant_text;
 use url::Url;
 
@@ -55,7 +56,7 @@ pub fn observations_request(root: &ServiceRoot, datastream: &StreamId, window: R
         &format!("{}{}/Observations", datastream.kind().collection(), entity_key(datastream.id())),
         &format!(
             "$filter={}&$orderby={BY_TIME_THEN_ID}&{expand}$select={select}&$top={page_size}",
-            query_value(&filter)
+            query_value(&filter, QUERY_VALUE)
         ),
     )
 }

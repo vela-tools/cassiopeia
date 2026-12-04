@@ -1,6 +1,7 @@
 use crate::{
     error::{PipelineError, Result},
     input_config::{InputConfig, LaneSource},
+    state_read::StateRead,
 };
 use cassiopeia_common::broker_operation::BrokerOperationKind;
 use cassiopeia_manifest::{
@@ -8,6 +9,7 @@ use cassiopeia_manifest::{
     schedule::Schedule,
 };
 use cassiopeia_sensorthings::{read_kind::SnapshotRecords, service::SensorThingsService, settings::read_mode::ReadMode};
+use url::Url;
 
 /// Refuses a run whose inputs, destination, temporal output and schedule contradict each other,
 /// when the run is built and before anything is read.
@@ -18,15 +20,15 @@ use cassiopeia_sensorthings::{read_kind::SnapshotRecords, service::SensorThingsS
 /// - A SensorThings read that gives one record per Observation, as a range or an incremental read
 ///   does, needs series output. A current-state store keeps one record per entity and mapping, the one with the latest
 ///   `observedAt` (clause 4.8), so it would keep one reading of each Thing and discard the rest.
-/// - A scheduled latest SensorThings read cannot write to the temporal API. Every cycle would send the
-///   newest reading of every data stream again, and the temporal API would store each unchanged
-///   reading once more. A one-shot latest read into the temporal API is allowed, and so is a scheduled
-///   one that upserts.
+/// - A scheduled read that sends the state of everything it selects every cycle, a latest SensorThings
+///   read or a current NGSI-v2 read, cannot write to the temporal API. Every cycle would send every
+///   reading or entity again, and the temporal API would store each unchanged value once more. A
+///   one-shot read of either into the temporal API is allowed, and so is a scheduled one that upserts.
 ///
 /// # Errors
 ///
 /// Returns [`PipelineError::SeriesRequiresTemporalOperation`],
-/// [`PipelineError::RemoteReadNeedsSeries`] and [`PipelineError::ScheduledLatestIntoTemporal`] for
+/// [`PipelineError::RemoteReadNeedsSeries`] and [`PipelineError::ScheduledStateReadIntoTemporal`] for
 /// the combinations above.
 pub(crate) fn check_run_compatibility(
     inputs: &[InputConfig],
@@ -49,23 +51,28 @@ pub(crate) fn check_run_compatibility(
     }
     if schedule.is_some()
         && into_temporal_api
-        && let Some(service) = inputs.iter().find_map(|input| latest_read(&input.source))
+        && let Some((server, read)) = inputs.iter().find_map(|input| state_read(&input.source))
     {
-        return Err(PipelineError::ScheduledLatestIntoTemporal {
-            // The error names the root, while the lane keeps its own.
-            root: Box::new(service.root().clone()),
+        return Err(PipelineError::ScheduledStateReadIntoTemporal {
+            server: Box::new(server),
+            read,
         });
     }
     Ok(())
 }
 
-/// The SensorThings server a lane reads its latest readings from, if it reads one.
-fn latest_read(source: &LaneSource) -> Option<&SensorThingsService> {
+/// The server a lane reads the state of everything it selects from every cycle, with that read, if
+/// it makes one: a SensorThings latest read, or an NGSI-v2 current read.
+fn state_read(source: &LaneSource) -> Option<(Url, StateRead)> {
     match source {
         LaneSource::SensorThings(service) => match service.settings().read() {
-            ReadMode::Latest => Some(service),
+            // The error names the root, while the lane keeps its own.
+            ReadMode::Latest => Some((service.root().url().clone(), StateRead::Latest)),
             ReadMode::Range(_) | ReadMode::Incremental(_) => None,
         },
+        // Every read of a broker reads every entity it selects. The error names the root, while the
+        // lane keeps its own.
+        LaneSource::NgsiV2(broker) => Some((broker.root().url().clone(), StateRead::Current)),
         LaneSource::Files(_) => None,
     }
 }
@@ -77,7 +84,7 @@ fn per_observation_read(source: &LaneSource) -> Option<&SensorThingsService> {
             SnapshotRecords::PerObservation => Some(service),
             SnapshotRecords::PerThing => None,
         },
-        LaneSource::Files(_) => None,
+        LaneSource::NgsiV2(_) | LaneSource::Files(_) => None,
     }
 }
 
@@ -87,6 +94,7 @@ mod tests {
         error::PipelineError,
         input_config::{InputConfig, build_input_config},
         run_compatibility::check_run_compatibility,
+        state_read::StateRead,
     };
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, run_code::RunCode};
     use cassiopeia_manifest::{
@@ -136,10 +144,55 @@ mod tests {
         let error = check_run_compatibility(&[latest_lane()], &broker("temporal"), SERIES, Some(&every_five_minutes())).unwrap_err();
 
         assert!(
-            matches!(&error, PipelineError::ScheduledLatestIntoTemporal { root } if root.url().as_str() == "https://h.example/v1.1"),
+            matches!(&error, PipelineError::ScheduledStateReadIntoTemporal { server, read: StateRead::Latest } if server.as_str() == "https://h.example/v1.1"),
             "{error:?}"
         );
-        assert!(error.to_string().contains("would store each unchanged reading once more"), "{error}");
+        assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Run(RunCode::Misconfigured));
+        assert!(error.to_string().contains("makes a `latest` read on a schedule"), "{error}");
+        assert!(error.to_string().contains("would store each unchanged value once more"), "{error}");
+    }
+
+    /// A lane that reads every entity of an NGSI-v2 broker.
+    fn current_lane() -> InputConfig {
+        lane(r#"{"source": "https://h.example/v2", "format": "ngsi-v2", "mapping": "m.json5"}"#)
+    }
+
+    #[test]
+    fn a_scheduled_current_read_of_a_broker_into_the_temporal_api_is_refused() {
+        let error = check_run_compatibility(&[current_lane()], &broker("temporal"), SERIES, Some(&every_five_minutes())).unwrap_err();
+
+        assert!(
+            matches!(&error, PipelineError::ScheduledStateReadIntoTemporal { server, read: StateRead::Current } if server.as_str() == "https://h.example/v2"),
+            "{error:?}"
+        );
+        assert!(
+            error
+                .to_string()
+                .starts_with("The input `https://h.example/v2` makes a `current` read on a schedule into the temporal API"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_one_shot_current_read_into_the_temporal_api_is_allowed() {
+        check_run_compatibility(&[current_lane()], &broker("temporal"), SERIES, None).unwrap();
+    }
+
+    #[test]
+    fn a_scheduled_current_read_that_upserts_is_allowed() {
+        check_run_compatibility(&[current_lane()], &broker("upsert"), None, Some(&every_five_minutes())).unwrap();
+    }
+
+    #[test]
+    fn a_scheduled_ngsi_v2_snapshot_file_into_the_temporal_api_is_allowed() {
+        let snapshot = lane(r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "m.json5"}"#);
+
+        check_run_compatibility(&[snapshot], &broker("temporal"), SERIES, Some(&every_five_minutes())).unwrap();
+    }
+
+    #[test]
+    fn a_current_read_needs_no_series() {
+        check_run_compatibility(&[current_lane()], &file_output(), None, None).unwrap();
     }
 
     #[test]

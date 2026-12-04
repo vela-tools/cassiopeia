@@ -38,7 +38,7 @@ impl From<&PipelineError> for DiagnosticCode {
             PipelineError::SeriesRequiresTemporalOperation
             | PipelineError::SnapshotNeedsSeries { .. }
             | PipelineError::RemoteReadNeedsSeries { .. }
-            | PipelineError::ScheduledLatestIntoTemporal { .. } => RunCode::Misconfigured.into(),
+            | PipelineError::ScheduledStateReadIntoTemporal { .. } => RunCode::Misconfigured.into(),
             PipelineError::Cursor(_) => RunCode::CursorUnusable.into(),
             PipelineError::LocalContext(error) => local_context_code(error).into(),
             // A mapping whose `valueType` declarations cannot be checked cannot be used either.
@@ -55,8 +55,9 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
     match error {
         CollectorError::ChannelClosed => IngestCode::StreamClosed,
         // A stopped run, an incremental read without its cursor, a link that loops or leaves the
-        // server, and a page that is no collection all leave the source as unread as a refused
-        // download does.
+        // server, a page that is no collection or no page of entities, a broker older than its reader
+        // needs, and a tenancy header that cannot be written all leave the source as unread as a
+        // refused download does.
         CollectorError::ClientInit { .. }
         | CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
@@ -67,6 +68,9 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
         | CollectorError::LinkLoop { .. }
         | CollectorError::NextLink { .. }
         | CollectorError::PageUnreadable { .. }
+        | CollectorError::NgsiV2Page { .. }
+        | CollectorError::SkipForwardingUnknown { .. }
+        | CollectorError::TenancyHeader { .. }
         | CollectorError::InvalidFileExtension { .. } => IngestCode::SourceUnavailable,
     }
 }

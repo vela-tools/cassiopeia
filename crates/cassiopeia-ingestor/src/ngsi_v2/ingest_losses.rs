@@ -1,6 +1,6 @@
 use crate::loss_tally::LossTally;
 use cassiopeia_json_lines::line_number::LineNumber;
-use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType};
+use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::entity_id::EntityId, location_type::LocationType};
 use derive_more::Display;
 
 /// How many losses of each kind are kept to name: a report names the first and counts the rest.
@@ -91,7 +91,7 @@ impl NgsiV2Losses {
 mod tests {
     use crate::ngsi_v2::ingest_losses::{MisshapenEntity, NgsiV2Losses, UnreadableLocation};
     use cassiopeia_json_lines::line_number::LineNumber;
-    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType};
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::entity_id::EntityId, location_type::LocationType};
     use pretty_assertions::assert_eq;
 
     /// The attribute `location`, of `kind`, of the entity `entity` on `line`, that gave no geometry.

@@ -13,6 +13,7 @@ cassiopeia-cursor-store.workspace = true
 cassiopeia-encoding-detection.workspace = true
 cassiopeia-ir.workspace = true
 cassiopeia-json-lines.workspace = true
+cassiopeia-ngsi-v2.workspace = true
 cassiopeia-paged-read.workspace = true
 cassiopeia-sensorthings.workspace = true
 cassiopeia-sensorthings-cursor.workspace = true

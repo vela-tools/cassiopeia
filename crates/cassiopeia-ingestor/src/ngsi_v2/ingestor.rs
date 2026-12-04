@@ -126,7 +126,7 @@ mod tests {
         record::Record,
     };
     use cassiopeia_json_lines::line_number::LineNumber;
-    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType, snapshot::error::SnapshotError};
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::entity_id::EntityId, location_type::LocationType, snapshot::error::SnapshotError};
     use mediatype::media_type;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};

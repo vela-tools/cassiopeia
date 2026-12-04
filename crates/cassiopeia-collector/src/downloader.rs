@@ -75,7 +75,7 @@ impl Downloader {
     /// Returns every error [`Downloader::fetch`] returns, and [`CollectorError::Io`] when the
     /// response body cannot be written to `dest`.
     pub fn download_to_file(&mut self, url: &MaskedUrl, dest: &Path) -> Result<DownloadedFile, CollectorError> {
-        let fetched = self.fetch(url)?;
+        let fetched = self.fetch(url, &RequestHeaders::default())?;
         let mut file = File::create(dest).map_err(|source| CollectorError::Io {
             source,
             path: dest.to_path_buf(),
@@ -94,6 +94,10 @@ impl Downloader {
     /// Fetches the body `url` serves, with the URL it was served from after any redirects and the
     /// media type the server declared for it.
     ///
+    /// The request carries this downloader's own headers and `headers` beside them, which belong to
+    /// this one request, such as those that name where in a server a read reads. Every attempt sends
+    /// them.
+    ///
     /// A server that answers `429` or a `5xx` is asked again with backoff, waiting at least the
     /// `Retry-After` it sent, up to [`DEFAULT_MAX_ATTEMPTS`] attempts in all; its last answer is the
     /// failure once they are spent. A request that fails in transport, such as a connection refused
@@ -111,12 +115,12 @@ impl Downloader {
     /// [`CollectorError::Http`] when the request does not complete on any attempt,
     /// [`CollectorError::HttpStatus`] when the server answers with a non-success status, and
     /// [`CollectorError::Interrupted`] when the run is stopped during a wait to ask again.
-    pub fn fetch(&mut self, url: &MaskedUrl) -> Result<FetchedBody, CollectorError> {
+    pub fn fetch(&mut self, url: &MaskedUrl, headers: &RequestHeaders) -> Result<FetchedBody, CollectorError> {
         let shutdown = self.shutdown;
         let client = self.client()?;
         let mut attempt: u32 = 1;
         let answer = loop {
-            let asked = Self::ask(client, url);
+            let asked = Self::ask(client, url, headers);
             let retry_after = match &asked {
                 Ok(answer) if is_transient(answer.status) => {
                     debug!("{url} answered {} (attempt {attempt} of {DEFAULT_MAX_ATTEMPTS})", answer.status);
@@ -160,14 +164,19 @@ impl Downloader {
         Ok(FetchedBody::new(answer.body, answer.served_from, answer.content_type))
     }
 
-    /// Sends one request for `url` with `client` and reads the whole answer, whatever its status.
+    /// Sends one request for `url` with `client`, carrying `headers` beside the client's own, and reads
+    /// the whole answer, whatever its status.
     ///
     /// The status is checked by the caller rather than through `error_for_status`, which consumes the
     /// response and throws the body away, and that body is the server's only explanation of a refusal.
     /// A transport failure is stripped of the URL reqwest would quote, so it can be logged and
     /// reported as it is.
-    fn ask(client: &Client, url: &MaskedUrl) -> Result<Answer, reqwest::Error> {
-        let response = client.get(url.url().as_str()).send().map_err(reqwest::Error::without_url)?;
+    fn ask(client: &Client, url: &MaskedUrl, headers: &RequestHeaders) -> Result<Answer, reqwest::Error> {
+        let response = client
+            .get(url.url().as_str())
+            .headers(headers.sensitive().collect())
+            .send()
+            .map_err(reqwest::Error::without_url)?;
 
         let status = response.status();
         // The body consumes the response, while the download keeps naming where it was served from.
@@ -223,7 +232,7 @@ impl Downloader {
 
 #[cfg(test)]
 mod tests {
-    use crate::{downloader::Downloader, error::CollectorError};
+    use crate::{downloader::Downloader, error::CollectorError, test_collection::rendered};
     use cassiopeia_common::{
         environment::{
             secret::{Secret, Secrets},
@@ -236,7 +245,6 @@ mod tests {
     use pretty_assertions::assert_eq;
     use secrecy::SecretString;
     use std::{
-        error::Error,
         fs::read_to_string,
         io::{Read as _, Write as _},
         net::TcpListener,
@@ -322,18 +330,6 @@ mod tests {
         let mut secrets = Secrets::new();
         secrets.insert(Secret::new(VariableName::from_str(name).expect("a valid name"), &SecretString::from(value)));
         MaskedUrl::with_secrets(Url::parse(url).expect("a valid URL"), secrets)
-    }
-
-    /// Renders an error and its whole cause chain, the way a diagnostic would show it.
-    fn rendered(error: &dyn Error) -> String {
-        let mut text = error.to_string();
-        let mut cause = error.source();
-        while let Some(link) = cause {
-            text.push_str(" / ");
-            text.push_str(&link.to_string());
-            cause = link.source();
-        }
-        text
     }
 
     /// A shutdown flag never set, so every wait between attempts runs to its end.
@@ -497,6 +493,36 @@ mod tests {
     }
 
     #[test]
+    fn headers_given_with_one_request_are_sent_beside_the_downloaders_own() {
+        let (url, requests) = serve_once("200 OK", "[]");
+        let mut downloader = downloader_with_headers(vec![RequestHeader::new("X-Auth-Token", "t").expect("a valid header")]);
+        let tenancy = RequestHeaders::new(vec![
+            RequestHeader::new("Fiware-Service", "smartcity").expect("a valid header"),
+            RequestHeader::new("Fiware-ServicePath", "/Madrid/#,/Lisbon").expect("a valid header"),
+        ]);
+
+        downloader.fetch(&url, &tenancy).expect("a body");
+
+        let request = requests.recv().expect("the served request");
+        assert!(request.contains("x-auth-token: t\r\n"), "request was: {request}");
+        assert!(request.contains("fiware-service: smartcity\r\n"), "request was: {request}");
+        assert!(request.contains("fiware-servicepath: /Madrid/#,/Lisbon\r\n"), "request was: {request}");
+    }
+
+    #[test]
+    fn a_remote_source_of_another_format_sends_its_headers_unchanged() {
+        let (url, requests) = serve_once("200 OK", "{}");
+        let directory = TempDir::new().expect("a temporary directory");
+        let mut downloader = downloader_with_headers(vec![RequestHeader::new("X-Api-Key", "k").expect("a valid header")]);
+
+        downloader.download_to_file(&url, &directory.path().join("feed.json")).expect("a download");
+
+        let request = requests.recv().expect("the served request").to_ascii_lowercase();
+        assert!(request.contains("x-api-key: k\r\n"), "request was: {request}");
+        assert!(!request.contains("fiware-service"), "request was: {request}");
+    }
+
+    #[test]
     fn a_download_does_not_ask_for_a_gzip_encoded_body() {
         let (url, requests) = serve_once("200 OK", "{}");
         let directory = TempDir::new().expect("a temporary directory");
@@ -635,7 +661,7 @@ mod tests {
     fn fetch_returns_the_body_and_where_it_was_served_from() {
         let (url, _requests) = serve_once("200 OK", "abc");
 
-        let fetched = downloader().fetch(&url).expect("a body");
+        let fetched = downloader().fetch(&url, &RequestHeaders::default()).expect("a body");
 
         assert_eq!(fetched.bytes(), b"abc");
         assert_eq!(fetched.served_from(), &url);
@@ -647,7 +673,7 @@ mod tests {
         let busy = server.mock("GET", "/feed.csv").with_status(503).expect(1).create();
         let delivered = server.mock("GET", "/feed.csv").with_status(200).with_body("abc").expect(1).create();
 
-        let fetched = downloader().fetch(&feed(&server)).expect("a body");
+        let fetched = downloader().fetch(&feed(&server), &RequestHeaders::default()).expect("a body");
 
         busy.assert();
         delivered.assert();
@@ -658,7 +684,7 @@ mod tests {
     fn a_body_cut_short_is_asked_for_again_until_it_arrives_whole() {
         let (url, answered) = serve_in_turn(vec![CUT_SHORT, WHOLE]);
 
-        let fetched = downloader().fetch(&url).expect("a body");
+        let fetched = downloader().fetch(&url, &RequestHeaders::default()).expect("a body");
 
         assert_eq!(fetched.bytes(), b"abc");
         assert_eq!(answered.try_iter().count(), 2);
@@ -668,7 +694,7 @@ mod tests {
     fn a_connection_closed_without_an_answer_is_asked_again() {
         let (url, answered) = serve_in_turn(vec![UNANSWERED, WHOLE]);
 
-        let fetched = downloader().fetch(&url).expect("a body");
+        let fetched = downloader().fetch(&url, &RequestHeaders::default()).expect("a body");
 
         assert_eq!(fetched.bytes(), b"abc");
         assert_eq!(answered.try_iter().count(), 2);
@@ -678,7 +704,7 @@ mod tests {
     fn a_source_that_keeps_failing_in_transport_fails_with_a_transport_failure_once_the_attempts_are_spent() {
         let (url, answered) = serve_in_turn(vec![UNANSWERED, CUT_SHORT, UNANSWERED, WHOLE]);
 
-        let error = downloader().fetch(&url).expect_err("a transport failure");
+        let error = downloader().fetch(&url, &RequestHeaders::default()).expect_err("a transport failure");
 
         assert!(matches!(error, CollectorError::Http { .. }), "{}", rendered(&error));
         assert_eq!(answered.try_iter().count(), 3);
@@ -689,7 +715,7 @@ mod tests {
         let (url, answered) = serve_in_turn(vec![UNANSWERED, WHOLE]);
         let mut downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &STOPPING);
 
-        let error = downloader.fetch(&url).expect_err("an interruption");
+        let error = downloader.fetch(&url, &RequestHeaders::default()).expect_err("an interruption");
 
         assert!(matches!(error, CollectorError::Interrupted { .. }), "{}", rendered(&error));
         assert_eq!(answered.try_iter().count(), 1);

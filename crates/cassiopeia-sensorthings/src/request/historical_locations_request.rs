@@ -1,10 +1,11 @@
 use crate::{
     entity_id::EntityId,
     read_window::ReadWindow,
-    request::{entity_key::entity_key, query_value::query_value, resource_request::resource_request},
+    request::{entity_key::entity_key, resource_request::resource_request},
     service_root::ServiceRoot,
     settings::page_size::PageSize,
 };
+use cassiopeia_query_value::query_value::{QUERY_VALUE, query_value};
 use cassiopeia_time_point::instant_text::instant_text;
 use url::Url;
 
@@ -25,7 +26,10 @@ pub fn historical_locations_request(root: &ServiceRoot, thing: &EntityId, window
     resource_request(
         root,
         &format!("Things{}/HistoricalLocations", entity_key(thing)),
-        &format!("$filter={}&$expand=Locations&$orderby={BY_TIME_THEN_ID}&$top={page_size}", query_value(&filter)),
+        &format!(
+            "$filter={}&$expand=Locations&$orderby={BY_TIME_THEN_ID}&$top={page_size}",
+            query_value(&filter, QUERY_VALUE)
+        ),
     )
 }
 

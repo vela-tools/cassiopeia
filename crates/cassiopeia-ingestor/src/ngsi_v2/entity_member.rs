@@ -1,17 +1,5 @@
-use crate::ngsi_v2::attribute_member::METADATA_MEMBER;
-use cassiopeia_ngsi_v2::attribute_name::AttributeName;
+use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::builtin_attribute::BuiltinAttribute};
 use serde_json::{Map, Value};
-
-/// The builtin attributes a broker serves a user's attribute of the same name in place of.
-///
-/// A broker stores every attribute a user writes with the builtin metadata `dateCreated` and
-/// `dateModified`, and serves a builtin with none, so of the members of these names, one with
-/// metadata is the user's attribute and one without is the builtin.
-const SHADOWED_BUILTINS: [&str; 3] = ["servicePath", "dateCreated", "dateModified"];
-
-/// The builtin attribute that is the entity's own whatever metadata it carries, since the broker keeps
-/// it as an attribute the user sets.
-const DATE_EXPIRES: &str = "dateExpires";
 
 /// Where a member of an entity goes in its record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,11 +10,14 @@ pub(super) enum MemberPlace {
     Attributes,
 }
 
-/// Where the member named `name`, read as `attribute`, goes in its entity's record.
+/// Where the member named `name`, read as `attribute`, goes in its entity's record: a builtin
+/// attribute, told from a user's attribute of the same name as [`BuiltinAttribute::of_member`]
+/// tells them, into the entity, and any other member into the attributes.
 pub(super) fn member_place(name: &AttributeName, attribute: &Map<String, Value>) -> MemberPlace {
-    let name = name.as_str();
-    let builtin = name == DATE_EXPIRES || (SHADOWED_BUILTINS.contains(&name) && !attribute.contains_key(METADATA_MEMBER));
-    if builtin { MemberPlace::Entity } else { MemberPlace::Attributes }
+    match BuiltinAttribute::of_member(name, attribute) {
+        Some(_) => MemberPlace::Entity,
+        None => MemberPlace::Attributes,
+    }
 }
 
 #[cfg(test)]

@@ -41,7 +41,9 @@ use std::path::PathBuf;
 /// Builds an in-memory manifest from the `map` command's input, output, and schedule arguments.
 ///
 /// Only reached when `--manifest` is absent, so `--input` and `--mapping` are present by clap's
-/// `required_unless_present` rule; the fallible unwraps guard that invariant without panicking.
+/// `required_unless_present` rule; the fallible unwraps guard that invariant without panicking. An
+/// `ngsi-v2` input that names a URL is refused: `map` reads an NGSI-v2 snapshot file, and a broker is
+/// read through a manifest, whose `ngsiV2` settings say how.
 pub fn manifest_from_map_args(args: &MapArgs) -> Result<Manifest> {
     let source = args.input.clone().ok_or(CliValidationError::MissingInput)?;
     let mapping = args.mapping.clone().ok_or(CliValidationError::MissingMapping)?;
@@ -52,6 +54,10 @@ pub fn manifest_from_map_args(args: &MapArgs) -> Result<Manifest> {
         .format(args.input_read.format_type.to_option())
         .build()
         .with_headers(args.input_read.headers.request_headers())?;
+    if let Some(url) = input.remote_ngsi_v2_source() {
+        // The error names the URL, while the input it came from is dropped.
+        return Err(CliValidationError::NgsiV2SourceIsRemote { url: Box::new(url.clone()) }.into());
+    }
     let inputs = Inputs::new(vec![input])?;
 
     let context = args.context.resolve()?;
@@ -80,6 +86,9 @@ pub fn manifest_from_gen_args(args: &ManifestGenArgs) -> Result<Manifest> {
         .format(args.input_read.format_type.to_option())
         .build()
         .with_headers(args.input_read.headers.request_headers())?;
+    // The manifest is written to a file and read back later, so the input is checked as reading it
+    // back checks it.
+    input.check()?;
     let inputs = Inputs::new(vec![input])?;
 
     let output = build_gen_output(args)?;
@@ -192,6 +201,7 @@ mod tests {
         cli::{
             Cli,
             Commands,
+            context::CliValidationError,
             manifest::{ManifestGenArgs, ManifestSubcommand},
             map::MapArgs,
         },
@@ -1033,13 +1043,14 @@ mod tests {
         let error = manifest_from_map_args(&args).unwrap_err();
 
         assert!(
-            matches!(&error, Error::Manifest(ManifestError::NgsiV2SourceIsRemote { url }) if url.to_string() == "https://orion.example.org/v2"),
+            matches!(&error, Error::CliValidation(CliValidationError::NgsiV2SourceIsRemote { url }) if url.to_string() == "https://orion.example.org/v2"),
             "{error:?}"
         );
+        assert!(error.to_string().contains("read the broker through a manifest"), "{error}");
     }
 
     #[test]
-    fn the_generate_command_refuses_an_ngsi_v2_input_that_names_a_url() {
+    fn the_generate_command_writes_an_ngsi_v2_input_that_names_a_broker() {
         let args = gen_args(&[
             "cassiopeia",
             "manifest",
@@ -1052,12 +1063,51 @@ mod tests {
             "device.json5",
         ]);
 
+        let manifest = manifest_from_gen_args(&args).unwrap();
+
+        let input = manifest.inputs().iter().next().unwrap();
+        assert_eq!(input.source().to_string(), "https://orion.example.org/v2");
+        assert_eq!(input.format(), &Some(DataFormat::NgsiV2));
+    }
+
+    #[test]
+    fn the_generate_command_refuses_an_ngsi_v2_input_that_is_no_api_root() {
+        let args = gen_args(&[
+            "cassiopeia",
+            "manifest",
+            "generate",
+            "-t",
+            "ngsi-v2",
+            "-i",
+            "https://orion.example.org",
+            "-m",
+            "device.json5",
+        ]);
+
         let error = manifest_from_gen_args(&args).unwrap_err();
 
-        assert!(
-            matches!(&error, Error::Manifest(ManifestError::NgsiV2SourceIsRemote { url }) if url.to_string() == "https://orion.example.org/v2"),
-            "{error:?}"
-        );
+        assert!(matches!(&error, Error::Manifest(ManifestError::NotAnApiRoot { .. })), "{error:?}");
+    }
+
+    #[test]
+    fn the_generate_command_refuses_a_tenancy_header_on_an_ngsi_v2_input() {
+        let args = gen_args(&[
+            "cassiopeia",
+            "manifest",
+            "generate",
+            "-t",
+            "ngsi-v2",
+            "-i",
+            "https://orion.example.org/v2",
+            "-m",
+            "device.json5",
+            "--input-header",
+            "Fiware-Service: smartcity",
+        ]);
+
+        let error = manifest_from_gen_args(&args).unwrap_err();
+
+        assert!(matches!(&error, Error::Manifest(ManifestError::TenancyInHeaders { .. })), "{error:?}");
     }
 
     #[test]

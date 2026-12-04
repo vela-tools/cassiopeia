@@ -1,0 +1,18 @@
+[package]
+name = "cassiopeia-query-value"
+description = "The percent-encoding of a value written into a URL query, whatever API the query is sent to: the base set of bytes encoded and the encoding under a set"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+percent-encoding = "2.3.2"
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+url = "2.5.9"
+
+[lints]
+workspace = true

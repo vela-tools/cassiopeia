@@ -695,6 +695,7 @@ dependencies = [
  "cassiopeia-encoding-detection",
  "cassiopeia-ir",
  "cassiopeia-json-lines",
+ "cassiopeia-ngsi-v2",
  "cassiopeia-paged-read",
  "cassiopeia-sensorthings",
  "cassiopeia-sensorthings-cursor",
@@ -1045,6 +1046,8 @@ dependencies = [
  "cassiopeia-common",
  "cassiopeia-csv-dialect",
  "cassiopeia-cursor-store",
+ "cassiopeia-json-lines",
+ "cassiopeia-ngsi-v2",
  "cassiopeia-sensorthings",
  "chrono",
  "cron",
@@ -1195,12 +1198,15 @@ name = "cassiopeia-ngsi-v2"
 version = "1.3.1"
 dependencies = [
  "cassiopeia-json-lines",
+ "cassiopeia-query-value",
  "chrono",
  "derive_more",
  "getset",
+ "percent-encoding",
  "pretty_assertions",
  "serde",
  "serde_json",
+ "smart-default",
  "strum",
  "thiserror 2.0.21",
  "typed-builder",
@@ -1304,6 +1310,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassiopeia-query-value"
+version = "1.3.1"
+dependencies = [
+ "percent-encoding",
+ "pretty_assertions",
+ "url",
+]
+
+[[package]]
 name = "cassiopeia-reporter"
 version = "1.3.1"
 dependencies = [
@@ -1390,6 +1405,7 @@ dependencies = [
  "cassiopeia-cursor-store",
  "cassiopeia-json-lines",
  "cassiopeia-paged-read",
+ "cassiopeia-query-value",
  "cassiopeia-time-point",
  "cassiopeia-unit-notation",
  "cefact-units",

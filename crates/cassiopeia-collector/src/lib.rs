@@ -3,7 +3,7 @@
 //! The collector is the transport head of the pipeline: it resolves each configured
 //! [`Input`](cassiopeia_common::input::Input) to a local file (using a local path in place,
 //! downloading a remote URL into the scratch folder of the cycle's attempt, or reading a SensorThings
-//! API server into a snapshot file there) and emits one
+//! API server or an NGSI-v2 broker into a snapshot file there) and emits one
 //! [`CollectedPayload`](cassiopeia_ir::payload::CollectedPayload) per source for the profiler to
 //! read. It returns what the collector that ran found and did not fail on, for the run to report.
 //!
@@ -24,8 +24,12 @@ pub mod fetched_body;
 pub mod file_extension;
 pub mod generic;
 pub mod limit_reached;
+pub mod ngsi_v2;
 mod request_pacing;
 pub mod scratch_files;
 pub mod sensorthings;
+mod snapshot_failure;
 pub mod source;
 mod stop_check;
+#[cfg(test)]
+mod test_collection;
