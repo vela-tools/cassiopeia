@@ -13,7 +13,7 @@ use crate::{
         multi_datastreams_unread::MultiDatastreamsUnread,
         page_reader::PageReader,
         range_read::read_range,
-        snapshot_failure::unwritable,
+        snapshot_failure::{unstartable, unwritable},
         stream_discovery::discover_streams,
         traversal::{TraversalEnd, traverse},
         unread_check::UnreadCheck,
@@ -139,7 +139,7 @@ fn write_snapshot(
     let header = SnapshotHeader::new(service.root().clone(), settings.read().kind(), cycle_start.instant());
     let mut reader = PageReader::new(service.root().clone(), downloader, settings.delay(), shutdown);
     let file = File::create(path).map_err(unwritable(path))?;
-    let snapshot = SnapshotWriter::start(BufWriter::new(file), &header).map_err(unwritable(path))?;
+    let snapshot = SnapshotWriter::start(BufWriter::new(file), &header).map_err(unstartable(path))?;
     let mut findings = match (settings.read(), cursor) {
         (ReadMode::Latest, _) => read_latest(&mut reader, service, snapshot, path),
         (ReadMode::Range(range), _) => read_range(&mut reader, service, *range, cycle_start, snapshot, path),

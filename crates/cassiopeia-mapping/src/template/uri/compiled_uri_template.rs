@@ -1,10 +1,13 @@
-use crate::template::{
-    CompiledTemplate,
-    filter::direct_filter::DirectFilter,
-    registered_template::RegisteredTemplate,
-    template_namespaces::TemplateNamespaces,
-    template_origin::TemplateOrigin,
-    uri::insertion::Insertion,
+use crate::{
+    template::{
+        CompiledTemplate,
+        filter::direct_filter::DirectFilter,
+        registered_template::RegisteredTemplate,
+        template_namespaces::TemplateNamespaces,
+        template_origin::TemplateOrigin,
+        uri::insertion::Insertion,
+    },
+    template_location::TemplateLocation,
 };
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
 use cassiopeia_uri_template::uri_text::UriText;
@@ -25,13 +28,17 @@ pub struct CompiledUriTemplate {
     /// The namespaces the template reads.
     #[getset(get_copy = "pub")]
     namespaces: TemplateNamespaces,
+    /// Where the template is declared, which a rendered text that is no URI is reported against, so
+    /// the failures of two entity templates' identifiers are told apart.
+    #[getset(get = "pub")]
+    location: TemplateLocation,
 }
 
 impl CompiledUriTemplate {
-    /// The template of the compiled `form`, reading `namespaces`.
+    /// The template of the compiled `form`, reading `namespaces`, declared at `location`.
     #[must_use]
-    pub const fn new(form: CompiledUriForm, namespaces: TemplateNamespaces) -> CompiledUriTemplate {
-        CompiledUriTemplate { form, namespaces }
+    pub const fn new(form: CompiledUriForm, namespaces: TemplateNamespaces, location: TemplateLocation) -> CompiledUriTemplate {
+        CompiledUriTemplate { form, namespaces, location }
     }
 }
 

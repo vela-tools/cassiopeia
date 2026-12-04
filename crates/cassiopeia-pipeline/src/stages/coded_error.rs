@@ -36,11 +36,21 @@ impl CodedError for ExpanderError {
         let (template, place) = match self {
             ExpanderError::Id(IdError::Absent { .. }) => (None, ExpanderCode::IdAbsent),
             ExpanderError::Id(IdError::Template(template)) => (Some(template), ExpanderCode::IdUnresolvable),
-            ExpanderError::Id(IdError::Uri(UriFailure::Invalid(_))) => (None, ExpanderCode::IdNotAUri),
-            ExpanderError::Id(IdError::Uri(UriFailure::NotText { .. })) => (None, ExpanderCode::UriValueNotText),
-            ExpanderError::Id(IdError::Uri(UriFailure::Template(_) | UriFailure::SectionRefused { .. }) | IdError::Unminted(_)) => {
-                (None, ExpanderCode::IdUnresolvable)
-            }
+            ExpanderError::Id(IdError::Uri {
+                failure: UriFailure::Invalid(_),
+                ..
+            }) => (None, ExpanderCode::IdNotAUri),
+            ExpanderError::Id(IdError::Uri {
+                failure: UriFailure::NotText { .. },
+                ..
+            }) => (None, ExpanderCode::UriValueNotText),
+            ExpanderError::Id(
+                IdError::Uri {
+                    failure: UriFailure::Template(_) | UriFailure::SectionRefused { .. },
+                    ..
+                }
+                | IdError::Unminted(_),
+            ) => (None, ExpanderCode::IdUnresolvable),
             ExpanderError::Scope(ScopeError::Template(template)) => (Some(template), ExpanderCode::ScopeUnresolvable),
             ExpanderError::Scope(
                 ScopeError::Invalid { .. } | ScopeError::FieldNotText { .. } | ScopeError::ValueNotText { .. } | ScopeError::ItemNotText { .. },

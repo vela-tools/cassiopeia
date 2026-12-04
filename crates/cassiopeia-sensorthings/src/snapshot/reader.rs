@@ -1,9 +1,9 @@
 use crate::snapshot::{
     error::SnapshotError,
-    header::SnapshotHeader,
+    header::{SNAPSHOT_FORMAT, SnapshotHeader},
     line::{LineKind, RawLine, SnapshotLine},
-    line_number::LineNumber,
 };
+use cassiopeia_json_lines::{line_number::LineNumber, line_reader::LineReader, versioned_file};
 use std::io::BufRead;
 
 /// Reads a snapshot line by line, so a snapshot of any size is read in the memory of one line.
@@ -11,14 +11,10 @@ use std::io::BufRead;
 /// The reader yields every line after the header, in file order, and stops at the first line it
 /// cannot read, or at the first line of a kind that comes before the kind of a line already read.
 pub struct SnapshotReader<R> {
-    /// The snapshot's text.
-    source: R,
-    /// The number of the line read last.
-    line: LineNumber,
+    /// The lines after the header.
+    lines: LineReader<R, RawLine>,
     /// Which part of the file the reader is in.
     section: Section,
-    /// The text of the line being read, kept so each line reuses one buffer.
-    text: String,
 }
 
 /// The part of a snapshot a reader is in.
@@ -40,17 +36,11 @@ impl<R: BufRead> SnapshotReader<R> {
     /// Returns [`SnapshotError::MissingHeader`] for an empty snapshot or one whose first line is no
     /// header, [`SnapshotError::UnsupportedVersion`] and [`SnapshotError::Malformed`] for a header
     /// Cassiopeia cannot read, and [`SnapshotError::Read`] when the text cannot be read.
-    pub fn open(mut source: R) -> Result<(SnapshotHeader, SnapshotReader<R>), SnapshotError> {
-        let mut text = String::new();
-        if source.read_line(&mut text).map_err(SnapshotError::Read)? == 0 {
-            return Err(SnapshotError::MissingHeader);
-        }
-        let header = SnapshotHeader::from_line(&text)?;
+    pub fn open(source: R) -> Result<(SnapshotHeader, SnapshotReader<R>), SnapshotError> {
+        let (header, lines) = versioned_file::open(source, &SNAPSHOT_FORMAT)?;
         let reader = SnapshotReader {
-            source,
-            line: LineNumber::FIRST,
+            lines,
             section: Section::Lines(LineKind::Datastream),
-            text,
         };
         Ok((header, reader))
     }
@@ -58,20 +48,15 @@ impl<R: BufRead> SnapshotReader<R> {
     /// The number of the line read last.
     #[must_use]
     pub const fn line(&self) -> LineNumber {
-        self.line
+        self.lines.line()
     }
 
     /// Reads the next line, or `None` past the last one.
     fn read_line(&mut self) -> Result<Option<SnapshotLine>, SnapshotError> {
-        self.text.clear();
-        if self.source.read_line(&mut self.text).map_err(SnapshotError::Read)? == 0 {
+        let Some((line, raw)) = self.lines.next().transpose()? else {
             return Ok(None);
-        }
-        self.line = self.line.next();
-        let line = self.line;
-        let read = serde_json::from_str::<RawLine>(&self.text)
-            .and_then(SnapshotLine::try_from)
-            .map_err(|source| SnapshotError::Malformed { line, source })?;
+        };
+        let read = SnapshotLine::try_from(raw).map_err(|source| SnapshotError::Malformed { line, source })?;
         if let Section::Lines(after) = self.section {
             let kind = read.kind();
             if kind < after {
@@ -277,6 +262,15 @@ mod tests {
 
         assert!(matches!(reader.next(), Some(Err(SnapshotError::Malformed { .. }))));
         assert!(reader.next().is_none());
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_a_read_failure_at_its_line() {
+        let text = [HEADER.as_bytes(), b"\n{\"datastream\":{}}\n{\"datastream\":{\"name\":\"\xff\"}}\n"].concat();
+
+        let error = SnapshotReader::open(Cursor::new(text)).unwrap().1.collect::<Result<Vec<_>, _>>().unwrap_err();
+
+        assert!(matches!(error, SnapshotError::Read { line, .. } if line.get() == 3), "{error}");
     }
 
     #[test]

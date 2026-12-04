@@ -36,6 +36,7 @@ impl ContextField {
             | ContextFieldKind::RenamedColumn
             | ContextFieldKind::UnitText
             | ContextFieldKind::Source
+            | ContextFieldKind::Collection
             | ContextFieldKind::MappingDocument => FieldRole::Defining,
             ContextFieldKind::Entities
             | ContextFieldKind::Attempt
@@ -59,7 +60,7 @@ mod tests {
         schema_label::SchemaLabel,
         unit_text::UnitText,
     };
-    use cassiopeia_common::{captured_body::CapturedBody, input::Input, masked_url::MaskedUrl};
+    use cassiopeia_common::{captured_body::CapturedBody, collection::CollectionName, input::Input, masked_url::MaskedUrl};
     use cassiopeia_csv_column::{column_key::ColumnKey, column_number::ColumnNumber, renamed_column::RenamedColumn};
     use cassiopeia_ngsi_ld::entity::{attribute_path::AttributePath, name::NameBuf};
     use http::StatusCode;
@@ -95,6 +96,7 @@ mod tests {
                 additional: 99,
             },
             ContextField::Source(Input::Local(PathBuf::from("/data/air.csv"))),
+            ContextField::Collection(CollectionName::from("Camera")),
             ContextField::MappingDocument(PathBuf::from("/maps/air.json5")),
             ContextField::Attempt { attempt: 2, limit: 3 },
             ContextField::PayloadBytes(4096),

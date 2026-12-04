@@ -16,13 +16,13 @@ use cassiopeia_ir::{
     payload::{CollectedPayload, ProfiledPayload},
     record::Record,
 };
+use cassiopeia_json_lines::line_number::LineNumber;
 use cassiopeia_sensorthings::{
     read_kind::{ReadKind, SnapshotRecords},
     snapshot::{
         error::SnapshotError,
         header::SnapshotHeader,
         line::{HistoricalLocationLine, LineKind, ObservationLine, SnapshotLine},
-        line_number::LineNumber,
         reader::SnapshotReader,
     },
 };

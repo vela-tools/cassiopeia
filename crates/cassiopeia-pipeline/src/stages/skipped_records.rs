@@ -1,5 +1,5 @@
-use crate::stages::coded_error::CodedError;
-use cassiopeia_diagnostic::{code::diagnostic_code::DiagnosticCode, diagnostic_builder::from_error, severity::Severity};
+use crate::stages::{coded_error::CodedError, error_context::ErrorContext};
+use cassiopeia_diagnostic::{code::diagnostic_code::DiagnosticCode, context_field::ContextField, diagnostic_builder::from_error, severity::Severity};
 use cassiopeia_reporter::reporter::DiagnosticSink;
 use indexmap::IndexMap;
 use std::{error::Error, hash::Hash, num::NonZeroU64};
@@ -9,13 +9,18 @@ use std::{error::Error, hash::Hash, num::NonZeroU64};
 /// The code alone is too coarse: two template failures on different attributes are different
 /// problems, and the error itself cannot be the key, because these errors transitively wrap
 /// `TemplateError`, `serde_json::Error`, `urn_rs::Error` and `io::Error`, none of which are `Hash`
-/// or `Eq`. The rendered headline is what is both distinguishing and comparable.
+/// or `Eq`. The rendered headline is what is both distinguishing and comparable. The headline does
+/// not always name the defining fact, as a rejected scope does not name the entity template that
+/// declares it, so the fact is part of the key too: two failures the reporter keeps apart are never
+/// folded into one here.
 #[derive(Debug, Eq, Hash, PartialEq)]
 struct SkipReason<C> {
     /// Which reason this is.
     code: C,
     /// The failure as it renders.
     headline: Box<str>,
+    /// The fact that tells the failure from another of its code, reported as defining context.
+    defining: Option<ContextField>,
 }
 
 /// One distinct reason and how often it occurred.
@@ -39,7 +44,7 @@ pub(crate) struct SkippedRecords<C, E> {
 impl<C, E> SkippedRecords<C, E>
 where
     C: Copy + Eq + Hash + Into<DiagnosticCode>,
-    E: CodedError<Code = C> + Error,
+    E: CodedError<Code = C> + ErrorContext + Error,
 {
     /// Opens an empty sink.
     pub(crate) fn new() -> SkippedRecords<C, E> {
@@ -51,6 +56,7 @@ where
         let reason = SkipReason {
             code: error.code(),
             headline: error.to_string().into_boxed_str(),
+            defining: error.defining_context(),
         };
         match self.groups.get_mut(&reason) {
             Some(group) => group.occurrences = group.occurrences.saturating_add(1),
@@ -80,14 +86,13 @@ where
     ///
     /// The first failure is reported unrendered so the chain walk reaches whatever it wrapped, such
     /// as an `io::Error`'s operating-system reason or a template's own parse failure: detail a plain
-    /// occurrence count alone would not carry.
+    /// occurrence count alone would not carry. The fact that tells a failure from another of its
+    /// code, such as its collection, is attached as defining context, since the reporter collapses
+    /// diagnostics by identity and the headline is no part of it.
     pub(crate) fn report(self, sink: &dyn DiagnosticSink, severity: Severity) {
         for (reason, group) in self.groups {
-            sink.report(
-                &from_error(severity, reason.code.into(), &group.first)
-                    .with_occurrences(group.occurrences)
-                    .build(),
-            );
+            let diagnostic = from_error(severity, reason.code.into(), &group.first);
+            sink.report(&diagnostic.with_optional_context(reason.defining).with_occurrences(group.occurrences).build());
         }
     }
 }
@@ -98,11 +103,57 @@ mod tests {
     use cassiopeia_common::collection::CollectionName;
     use cassiopeia_diagnostic::{
         code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode},
+        context_field::ContextField,
+        diagnostic::Diagnostic,
+        entity_template_name::EntityTemplateName,
+        reason::Sighting,
+        reason_tally::ReasonTally,
         severity::Severity,
     };
-    use cassiopeia_expander::error::ExpanderError;
-    use cassiopeia_reporter::backend::noop::NoopReporter;
+    use cassiopeia_expander::{error::ExpanderError, id_error::IdError, scope_error::ScopeError};
+    use cassiopeia_mapping::{
+        document::entity_label::EntityLabel,
+        template::{TemplateSource, template_namespaces::TemplateNamespaces, template_origin::TemplateOrigin},
+        template_location::TemplateLocation,
+        template_site::TemplateSite,
+    };
+    use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, error::NgsiLdError, name::NameBuf};
+    use cassiopeia_reporter::{backend::noop::NoopReporter, reporter::DiagnosticSink};
     use pretty_assertions::assert_eq;
+    use std::{path::Path, sync::Arc};
+
+    /// Passes on each distinct diagnostic once, by the identity the deduplicating reporter collapses
+    /// diagnostics by, and drops its repeats.
+    struct DistinctDiagnostics {
+        tally: ReasonTally,
+        kept: RecordingReporter,
+    }
+
+    impl DistinctDiagnostics {
+        fn new() -> DistinctDiagnostics {
+            DistinctDiagnostics {
+                tally: ReasonTally::new(),
+                kept: RecordingReporter::new(),
+            }
+        }
+    }
+
+    impl DiagnosticSink for DistinctDiagnostics {
+        fn report(&self, diagnostic: &Diagnostic) {
+            match self.tally.record(diagnostic) {
+                Sighting::First => self.kept.report(diagnostic),
+                Sighting::Repeat => {}
+            }
+        }
+    }
+
+    fn absent_id(label: &str) -> ExpanderError {
+        ExpanderError::Id(IdError::Absent {
+            entity_type: EntityTypes::from(NameBuf::new("Model").unwrap()),
+            label: EntityLabel::new(label).unwrap(),
+            namespaces: TemplateNamespaces::Entities,
+        })
+    }
 
     fn records() -> SkippedRecords<DiagnosticCode, ExpanderError> {
         SkippedRecords::new()
@@ -177,5 +228,86 @@ mod tests {
         assert_eq!(reported[0].occurrences, 1);
         assert_eq!(reported[1].occurrences, 2);
         assert!(reported[1].headline.contains("Camera"));
+    }
+
+    #[test]
+    fn an_unmatched_collection_is_reported_with_its_name_as_defining_context() {
+        let sink = RecordingReporter::new();
+        let mut skipped = records();
+        skipped.record(ExpanderError::UnmatchedCollection(CollectionName::from("Camera")));
+        skipped.record(ExpanderError::UnmatchedCollection(CollectionName::from("Flowcount")));
+
+        skipped.report(&sink, Severity::Warning);
+
+        let reported = sink.diagnostics();
+        assert_eq!(reported[0].defining, [ContextField::Collection(CollectionName::from("Camera"))]);
+        assert_eq!(reported[1].defining, [ContextField::Collection(CollectionName::from("Flowcount"))]);
+    }
+
+    #[test]
+    fn a_failure_that_names_no_collection_has_no_defining_context() {
+        let sink = RecordingReporter::new();
+        let mut skipped = records();
+        skipped.record(ExpanderError::CollectionMissing);
+
+        skipped.report(&sink, Severity::Warning);
+
+        assert_eq!(sink.diagnostics()[0].defining, []);
+    }
+
+    #[test]
+    fn two_unmatched_collections_stay_two_diagnostics_after_deduplication() {
+        let sink = DistinctDiagnostics::new();
+        let mut skipped = records();
+        skipped.record(ExpanderError::UnmatchedCollection(CollectionName::from("Camera")));
+        skipped.record(ExpanderError::UnmatchedCollection(CollectionName::from("Flowcount")));
+
+        skipped.report(&sink, Severity::Warning);
+
+        let reported = sink.kept.diagnostics();
+        assert_eq!(reported.len(), 2);
+        assert_eq!(reported[0].defining, [ContextField::Collection(CollectionName::from("Camera"))]);
+        assert_eq!(reported[1].defining, [ContextField::Collection(CollectionName::from("Flowcount"))]);
+    }
+
+    #[test]
+    fn two_entity_templates_with_an_absent_id_stay_two_diagnostics_after_deduplication() {
+        let sink = DistinctDiagnostics::new();
+        let mut skipped = records();
+        skipped.record(absent_id("station"));
+        skipped.record(absent_id("sensor"));
+
+        skipped.report(&sink, Severity::Warning);
+
+        let reported = sink.kept.diagnostics();
+        assert_eq!(reported.len(), 2);
+        assert_eq!(reported[0].defining, [ContextField::EntityTemplate(EntityTemplateName::new("station"))]);
+        assert_eq!(reported[1].defining, [ContextField::EntityTemplate(EntityTemplateName::new("sensor"))]);
+    }
+
+    /// The NGSI-LD Null, which no written entity can carry as its scope, resolved by the scope
+    /// template `{{ entity.servicePath }}` of the entity template `label`.
+    fn illegal_scope(label: &str) -> ExpanderError {
+        let location = TemplateLocation::in_entity(Arc::from(Path::new("m.json5")), Arc::new(EntityLabel::new(label).unwrap()), TemplateSite::Scope);
+        ExpanderError::Scope(ScopeError::Invalid {
+            origin: Box::new(TemplateOrigin::new(TemplateSource::new("{{ entity.servicePath }}"), location)),
+            rejected: Box::from("urn:ngsi-ld:null"),
+            source: NgsiLdError::NullScope,
+        })
+    }
+
+    #[test]
+    fn two_entity_templates_rejecting_one_scope_by_one_template_stay_two_diagnostics_after_deduplication() {
+        let sink = DistinctDiagnostics::new();
+        let mut skipped = records();
+        skipped.record(illegal_scope("station"));
+        skipped.record(illegal_scope("sensor"));
+
+        skipped.report(&sink, Severity::Warning);
+
+        let reported = sink.kept.diagnostics();
+        assert_eq!(reported.len(), 2);
+        assert_eq!(reported[0].defining, [ContextField::EntityTemplate(EntityTemplateName::new("station"))]);
+        assert_eq!(reported[1].defining, [ContextField::EntityTemplate(EntityTemplateName::new("sensor"))]);
     }
 }

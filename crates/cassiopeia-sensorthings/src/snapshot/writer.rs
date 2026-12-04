@@ -2,7 +2,7 @@ use crate::snapshot::{
     header::SnapshotHeader,
     line::{DatastreamLine, HistoricalLocationLine, ObservationLine, ThingLine},
 };
-use serde::Serialize;
+use cassiopeia_json_lines::{line_writer::LineWriter, write_error::WriteError};
 use std::io::{self, Write};
 
 /// Writes the header and the data stream lines of a snapshot.
@@ -14,13 +14,13 @@ use std::io::{self, Write};
 /// request header or a credential.
 pub struct SnapshotWriter<W> {
     /// Where the snapshot is written.
-    target: W,
+    lines: LineWriter<W>,
 }
 
 /// Writes the thing lines of a latest snapshot, after its data stream lines.
 pub struct ThingWriter<W> {
     /// Where the snapshot is written.
-    target: W,
+    lines: LineWriter<W>,
 }
 
 /// Writes the observation lines of a snapshot, after its data stream lines.
@@ -29,13 +29,13 @@ pub struct ThingWriter<W> {
 /// to a [`HistoricalLocationWriter`] once the Observations are written.
 pub struct ObservationWriter<W> {
     /// Where the snapshot is written.
-    target: W,
+    lines: LineWriter<W>,
 }
 
 /// Writes the historicalLocation lines of a snapshot, after its observation lines.
 pub struct HistoricalLocationWriter<W> {
     /// Where the snapshot is written.
-    target: W,
+    lines: LineWriter<W>,
 }
 
 impl<W: Write> SnapshotWriter<W> {
@@ -43,10 +43,13 @@ impl<W: Write> SnapshotWriter<W> {
     ///
     /// # Errors
     ///
-    /// Returns the [`io::Error`] writing to `target` failed with.
-    pub fn start(mut target: W, header: &SnapshotHeader) -> io::Result<SnapshotWriter<W>> {
-        write_line(&mut target, header)?;
-        Ok(SnapshotWriter { target })
+    /// Returns [`WriteError::HeaderTooLong`] when the header line is longer than a reader that tells
+    /// a snapshot from other JSON by its first line looks into the file, and [`WriteError::Io`] when
+    /// writing to `target` failed.
+    pub fn start(target: W, header: &SnapshotHeader) -> Result<SnapshotWriter<W>, WriteError> {
+        Ok(SnapshotWriter {
+            lines: LineWriter::start(target, header)?,
+        })
     }
 
     /// Writes one data stream line.
@@ -55,19 +58,19 @@ impl<W: Write> SnapshotWriter<W> {
     ///
     /// Returns the [`io::Error`] writing to the target failed with.
     pub fn datastream(&mut self, line: &DatastreamLine) -> io::Result<()> {
-        write_line(&mut self.target, line)
+        self.lines.write(line)
     }
 
     /// Ends the data stream lines, so observation lines can follow.
     #[must_use]
     pub fn into_observations(self) -> ObservationWriter<W> {
-        ObservationWriter { target: self.target }
+        ObservationWriter { lines: self.lines }
     }
 
     /// Ends the data stream lines of a latest snapshot, so thing lines can follow.
     #[must_use]
     pub fn into_things(self) -> ThingWriter<W> {
-        ThingWriter { target: self.target }
+        ThingWriter { lines: self.lines }
     }
 
     /// Ends a snapshot of its header and data stream lines alone, as a range read whose range holds
@@ -77,7 +80,7 @@ impl<W: Write> SnapshotWriter<W> {
     ///
     /// Returns the [`io::Error`] flushing the target failed with.
     pub fn finish(self) -> io::Result<W> {
-        finish(self.target)
+        self.lines.finish()
     }
 }
 
@@ -88,7 +91,7 @@ impl<W: Write> ThingWriter<W> {
     ///
     /// Returns the [`io::Error`] writing to the target failed with.
     pub fn thing(&mut self, line: &ThingLine) -> io::Result<()> {
-        write_line(&mut self.target, line)
+        self.lines.write(line)
     }
 
     /// Ends a latest snapshot, which holds no observation line, and returns its target.
@@ -97,7 +100,7 @@ impl<W: Write> ThingWriter<W> {
     ///
     /// Returns the [`io::Error`] flushing the target failed with.
     pub fn finish(self) -> io::Result<W> {
-        finish(self.target)
+        self.lines.finish()
     }
 }
 
@@ -108,13 +111,13 @@ impl<W: Write> ObservationWriter<W> {
     ///
     /// Returns the [`io::Error`] writing to the target failed with.
     pub fn observation(&mut self, line: &ObservationLine) -> io::Result<()> {
-        write_line(&mut self.target, line)
+        self.lines.write(line)
     }
 
     /// Ends the observation lines, so historicalLocation lines can follow.
     #[must_use]
     pub fn into_historical_locations(self) -> HistoricalLocationWriter<W> {
-        HistoricalLocationWriter { target: self.target }
+        HistoricalLocationWriter { lines: self.lines }
     }
 
     /// Ends the snapshot and returns its target.
@@ -123,7 +126,7 @@ impl<W: Write> ObservationWriter<W> {
     ///
     /// Returns the [`io::Error`] flushing the target failed with.
     pub fn finish(self) -> io::Result<W> {
-        finish(self.target)
+        self.lines.finish()
     }
 }
 
@@ -134,7 +137,7 @@ impl<W: Write> HistoricalLocationWriter<W> {
     ///
     /// Returns the [`io::Error`] writing to the target failed with.
     pub fn historical_location(&mut self, line: &HistoricalLocationLine) -> io::Result<()> {
-        write_line(&mut self.target, line)
+        self.lines.write(line)
     }
 
     /// Ends the snapshot and returns its target.
@@ -143,20 +146,8 @@ impl<W: Write> HistoricalLocationWriter<W> {
     ///
     /// Returns the [`io::Error`] flushing the target failed with.
     pub fn finish(self) -> io::Result<W> {
-        finish(self.target)
+        self.lines.finish()
     }
-}
-
-/// Writes `line` as one JSON object followed by `\n`.
-fn write_line(target: &mut impl Write, line: &impl Serialize) -> io::Result<()> {
-    serde_json::to_writer(&mut *target, line)?;
-    target.write_all(b"\n")
-}
-
-/// Flushes `target` and hands it back.
-fn finish<W: Write>(mut target: W) -> io::Result<W> {
-    target.flush()?;
-    Ok(target)
 }
 
 #[cfg(test)]

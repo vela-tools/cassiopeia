@@ -61,6 +61,7 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
         | CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
         | CollectorError::Io { .. }
+        | CollectorError::SnapshotHeaderTooLong { .. }
         | CollectorError::Interrupted { .. }
         | CollectorError::CursorWithheld { .. }
         | CollectorError::LinkLoop { .. }
@@ -92,6 +93,7 @@ const fn ingestor_code(error: &IngestorError) -> IngestCode {
         | IngestorError::Json(_)
         | IngestorError::Kml(_)
         | IngestorError::NetCdf(_)
+        | IngestorError::NgsiV2(_)
         | IngestorError::SensorThings(_)
         | IngestorError::Shapefile(_)
         | IngestorError::Xml(_) => IngestCode::RecordsUnreadable,

@@ -17,7 +17,7 @@ use crate::{
     error::{MappingError, Result},
     observation_plan::ObservationPlan,
     source_reads::SourceReads,
-    template::{CompiledTemplate, runner::TemplateRunner, template_namespaces::TemplateNamespaces},
+    template::{CompiledTemplate, runner::TemplateRunner, template_namespaces::TemplateNamespaces, template_origin::TemplateOrigin},
     template_location::TemplateLocation,
     template_site::TemplateSite,
 };
@@ -148,7 +148,8 @@ fn compile_scope(compiler: &mut DeclarationCompiler<'_>, scope: &ScopeDeclaratio
         let scope_template = compiler.template(source, TemplateSite::Scope)?;
         refuse_unwritable_literal(compiler, &scope_template)?;
         // The compiled scope keeps the template as written, held apart from the document.
-        Ok::<_, MappingError>(CompiledScopeTemplate::new(source.clone(), scope_template))
+        let origin = TemplateOrigin::new(source.clone(), compiler.location(TemplateSite::Scope));
+        Ok::<_, MappingError>(CompiledScopeTemplate::new(origin, scope_template))
     })?))
 }
 
@@ -232,7 +233,7 @@ mod tests {
         },
         error::{MappingError, Result},
         source_reads::SourceReads,
-        template::{CompiledTemplate, runner::TemplateRunner, uri::uri_template::UriTemplate},
+        template::{CompiledTemplate, runner::TemplateRunner, template_origin::TemplateOrigin, uri::uri_template::UriTemplate},
         template_site::TemplateSite,
     };
     use cassiopeia_geometry::policy::GeometryPolicy;
@@ -387,8 +388,13 @@ mod tests {
         assert_eq!(compilation.declarer_reads, SourceReads::nothing());
     }
 
+    /// The scope template `text` as written, declared in the entity template `sensor`.
+    fn scope_origin(text: &str) -> TemplateOrigin {
+        TemplateOrigin::new(source(text), entity_location(TemplateSite::Scope))
+    }
+
     #[test]
-    fn a_scope_compiles_every_template_beside_the_template_as_written() {
+    fn a_scope_compiles_every_template_beside_the_template_as_written_and_where_it_is_declared() {
         let template = EntityTemplate::builder()
             .id(uri_template("urn:ngsi-ld:Sensor:{{ code }}"))
             .entity_type(entity_type())
@@ -400,8 +406,8 @@ mod tests {
         assert_eq!(
             compilation.template.scope(),
             &Some(CompiledScope::new(vec1![
-                CompiledScopeTemplate::new(source("/Madrid"), CompiledTemplate::Static("/Madrid".to_owned())),
-                CompiledScopeTemplate::new(source("{{ district }}"), entity_compiled("{{ district }}", TemplateSite::Scope)),
+                CompiledScopeTemplate::new(scope_origin("/Madrid"), CompiledTemplate::Static("/Madrid".to_owned())),
+                CompiledScopeTemplate::new(scope_origin("{{ district }}"), entity_compiled("{{ district }}", TemplateSite::Scope)),
             ]))
         );
         assert_eq!(compilation.template.source_reads(), &keys(&["code", "district"]));

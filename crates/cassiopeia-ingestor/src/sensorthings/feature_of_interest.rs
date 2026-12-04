@@ -5,10 +5,8 @@ use crate::sensorthings::{
     record_builder::record_members,
     served_id::optional_served_id,
 };
-use cassiopeia_sensorthings::{
-    feature_of_interest_members::{CARRIED_FEATURE_OF_INTEREST_MEMBERS, FEATURE_MEMBER, FEATURE_OF_INTEREST_MEMBER},
-    snapshot::line_number::LineNumber,
-};
+use cassiopeia_json_lines::line_number::LineNumber;
+use cassiopeia_sensorthings::feature_of_interest_members::{CARRIED_FEATURE_OF_INTEREST_MEMBERS, FEATURE_MEMBER, FEATURE_OF_INTEREST_MEMBER};
 use serde_json::{Map, Value};
 
 /// The `featureOfInterest` of the reading of the served `observation`, read on `line` and taken out
@@ -54,7 +52,8 @@ mod tests {
         feature_of_interest::feature_of_interest,
         ingest_losses::{FeatureOfInterestName, GeometryEncoding, SensorThingsLosses, UnreadableFeatureOfInterest},
     };
-    use cassiopeia_sensorthings::{entity_id::EntityId, snapshot::line_number::LineNumber};
+    use cassiopeia_json_lines::line_number::LineNumber;
+    use cassiopeia_sensorthings::entity_id::EntityId;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 

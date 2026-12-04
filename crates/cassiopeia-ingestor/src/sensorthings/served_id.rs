@@ -1,8 +1,6 @@
 use crate::sensorthings::error::{SensorThingsIngestError, StaEntity};
-use cassiopeia_sensorthings::{
-    entity_id::{EntityId, ID_MEMBER},
-    snapshot::line_number::LineNumber,
-};
+use cassiopeia_json_lines::line_number::LineNumber;
+use cassiopeia_sensorthings::entity_id::{EntityId, ID_MEMBER};
 use serde_json::{Map, Value};
 
 /// The id of a served `entity`, read from its `@iot.id` on `line`.
@@ -31,7 +29,8 @@ mod tests {
         error::{SensorThingsIngestError, StaEntity},
         served_id::{optional_served_id, served_id},
     };
-    use cassiopeia_sensorthings::{entity_id::EntityId, snapshot::line_number::LineNumber};
+    use cassiopeia_json_lines::line_number::LineNumber;
+    use cassiopeia_sensorthings::entity_id::EntityId;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 

@@ -1,20 +1,13 @@
-use crate::{
-    read_kind::ReadKind,
-    service_root::ServiceRoot,
-    snapshot::{error::SnapshotError, line_number::LineNumber},
-    version::StaVersion,
-};
+use crate::{read_kind::ReadKind, service_root::ServiceRoot, snapshot::error::SnapshotError, version::StaVersion};
+use cassiopeia_json_lines::versioned_format::{FormatKey, FormatVersion, VersionedFormat};
 use chrono::{DateTime, Utc};
 use getset::{CopyGetters, Getters};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use thiserror::Error;
 
-/// The snapshot format this crate writes and reads, the header's `sensorthingsSnapshot` value.
-pub const SNAPSHOT_FORMAT: u64 = 1;
-
-/// The header key that names the snapshot format, and so tells a snapshot from any other JSON line.
-const FORMAT_KEY: &str = "sensorthingsSnapshot";
+/// The snapshot format this crate writes and reads: the header's `sensorthingsSnapshot` member names
+/// the format, and so tells a snapshot from any other JSON line, and holds the version.
+pub const SNAPSHOT_FORMAT: VersionedFormat = VersionedFormat::new(FormatKey::new("sensorthingsSnapshot"), FormatVersion::new(1));
 
 /// A header as a snapshot starts with, quoted where a file lacks one.
 pub const EXPECTED_HEADER: &str =
@@ -40,7 +33,7 @@ pub struct SnapshotHeader {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HeaderLine {
-    sensorthings_snapshot: u64,
+    sensorthings_snapshot: FormatVersion,
     service_root: ServiceRoot,
     version: StaVersion,
     read: ReadKind,
@@ -52,7 +45,7 @@ struct HeaderLine {
 enum HeaderLineError {
     /// The header names another snapshot format.
     #[error("snapshot version {0} is not supported")]
-    UnsupportedFormat(u64),
+    UnsupportedFormat(FormatVersion),
     /// The stated version differs from the one the service root ends with.
     #[error("the header states version {stated}, but its service root serves {served}")]
     VersionMismatch { stated: StaVersion, served: StaVersion },
@@ -76,23 +69,20 @@ impl SnapshotHeader {
     ///
     /// Returns [`SnapshotError::MissingHeader`] when the line is no JSON object naming a snapshot
     /// format, [`SnapshotError::UnsupportedVersion`] when it names another format than
-    /// [`SNAPSHOT_FORMAT`], and [`SnapshotError::Malformed`] when its members are no header's.
+    /// [`SNAPSHOT_FORMAT`], and [`SnapshotError::Malformed`] when its members are no header's, a
+    /// member named twice included.
     pub fn from_line(line: &str) -> Result<SnapshotHeader, SnapshotError> {
-        let Ok(Value::Object(members)) = serde_json::from_str::<Value>(line) else {
-            return Err(SnapshotError::MissingHeader);
-        };
-        match members.get(FORMAT_KEY) {
-            None => return Err(SnapshotError::MissingHeader),
-            Some(format) if format.as_u64() != Some(SNAPSHOT_FORMAT) => {
-                // The failure outlives the line it was read from.
-                return Err(SnapshotError::UnsupportedVersion { found: format.clone() });
-            }
-            Some(_) => {}
-        }
-        serde_json::from_value(Value::Object(members)).map_err(|source| SnapshotError::Malformed {
-            line: LineNumber::FIRST,
-            source,
-        })
+        Ok(SNAPSHOT_FORMAT.read_header(line)?)
+    }
+
+    /// Whether the text of a first line names the snapshot format: it is a JSON object with the
+    /// `sensorthingsSnapshot` member at its top level.
+    ///
+    /// The line need not be a header Cassiopeia reads, so a file of another version, or with members
+    /// that do not read, still names the format, and the ingestor then names what is wrong.
+    #[must_use]
+    pub fn names_format(line: &str) -> bool {
+        SNAPSHOT_FORMAT.names_format(line)
     }
 }
 
@@ -101,7 +91,7 @@ impl SnapshotHeader {
 impl From<SnapshotHeader> for HeaderLine {
     fn from(header: SnapshotHeader) -> HeaderLine {
         HeaderLine {
-            sensorthings_snapshot: SNAPSHOT_FORMAT,
+            sensorthings_snapshot: SNAPSHOT_FORMAT.version(),
             version: header.service_root.version(),
             service_root: header.service_root,
             read: header.read,
@@ -114,7 +104,7 @@ impl TryFrom<HeaderLine> for SnapshotHeader {
     type Error = HeaderLineError;
 
     fn try_from(line: HeaderLine) -> Result<SnapshotHeader, HeaderLineError> {
-        if line.sensorthings_snapshot != SNAPSHOT_FORMAT {
+        if line.sensorthings_snapshot != SNAPSHOT_FORMAT.version() {
             return Err(HeaderLineError::UnsupportedFormat(line.sensorthings_snapshot));
         }
         if line.version != line.service_root.version() {
@@ -178,10 +168,47 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_names_the_format_only_nested_is_no_header() {
+        for line in [r#"{"meta":{"sensorthingsSnapshot":1}}"#, r#"[{"sensorthingsSnapshot":1}]"#] {
+            assert!(matches!(SnapshotHeader::from_line(line), Err(SnapshotError::MissingHeader)), "{line}");
+            assert!(!SnapshotHeader::names_format(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_line_names_the_format_by_its_top_level_member_whatever_its_other_members_are() {
+        for line in [
+            r#"{"sensorthingsSnapshot":1}"#,
+            r#"{"sensorthingsSnapshot":2}"#,
+            r#"{"sensorthingsSnapshot":1,"serviceRoot":"https://h.example/v9","token":"x"}"#,
+        ] {
+            assert!(SnapshotHeader::names_format(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_header_that_names_a_member_twice_is_malformed_at_line_one() {
+        let line = r#"{"sensorthingsSnapshot":1,"serviceRoot":"https://h.example/v1.1","version":"v1.1","read":"latest","read":"range","collectedAt":"2026-11-12T10:00:00Z"}"#;
+
+        let error = SnapshotHeader::from_line(line).unwrap_err();
+
+        assert!(matches!(&error, SnapshotError::Malformed { line, .. } if line.get() == 1), "{error}");
+    }
+
+    #[test]
     fn another_snapshot_format_is_unsupported() {
         let error = SnapshotHeader::from_line(r#"{"sensorthingsSnapshot":2}"#).unwrap_err();
 
         assert!(matches!(error, SnapshotError::UnsupportedVersion { found } if found == json!(2)));
+    }
+
+    #[test]
+    fn a_header_read_directly_refuses_another_snapshot_format() {
+        let line = r#"{"sensorthingsSnapshot":2,"serviceRoot":"https://h.example/v1.1","version":"v1.1","read":"latest","collectedAt":"2026-11-12T10:00:00Z"}"#;
+
+        let error = serde_json::from_str::<SnapshotHeader>(line).unwrap_err();
+
+        assert!(error.to_string().contains("snapshot version 2 is not supported"), "{error}");
     }
 
     #[test]

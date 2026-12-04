@@ -8,12 +8,10 @@ use crate::sensorthings::{
     served_id::served_id,
     stream_readings::{StreamReading, stream_readings},
 };
+use cassiopeia_json_lines::line_number::LineNumber;
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
-    snapshot::{
-        line::{DatastreamLine, ThingLine},
-        line_number::LineNumber,
-    },
+    snapshot::line::{DatastreamLine, ThingLine},
     stream_id::StreamId,
     stream_kind::StreamKind,
 };

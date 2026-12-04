@@ -1,9 +1,5 @@
-use cassiopeia_sensorthings::{
-    entity_id::EntityId,
-    multi_datastream_elements::ElementCounts,
-    snapshot::{error::SnapshotError, line_number::LineNumber},
-    stream_id::StreamId,
-};
+use cassiopeia_json_lines::line_number::LineNumber;
+use cassiopeia_sensorthings::{entity_id::EntityId, multi_datastream_elements::ElementCounts, snapshot::error::SnapshotError, stream_id::StreamId};
 use strum::Display;
 use thiserror::Error;
 
@@ -143,7 +139,8 @@ pub enum SensorThingsIngestError {
 #[cfg(test)]
 mod tests {
     use crate::sensorthings::error::{SensorThingsIngestError, StaEntity};
-    use cassiopeia_sensorthings::{entity_id::EntityId, multi_datastream_elements::ElementCounts, snapshot::line_number::LineNumber, stream_id::StreamId};
+    use cassiopeia_json_lines::line_number::LineNumber;
+    use cassiopeia_sensorthings::{entity_id::EntityId, multi_datastream_elements::ElementCounts, stream_id::StreamId};
     use pretty_assertions::assert_eq;
 
     #[test]

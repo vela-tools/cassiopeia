@@ -1,11 +1,11 @@
 use derive_more::Display;
 
-/// The 1-based number of a line of a snapshot file.
+/// The 1-based number of a line of a line-oriented file, such as a snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display)]
 pub struct LineNumber(u64);
 
 impl LineNumber {
-    /// The header's line.
+    /// The first line, which in a snapshot is its header.
     pub const FIRST: LineNumber = LineNumber(1);
 
     /// The line after this one.
@@ -23,7 +23,7 @@ impl LineNumber {
 
 #[cfg(test)]
 mod tests {
-    use crate::snapshot::line_number::LineNumber;
+    use crate::line_number::LineNumber;
     use pretty_assertions::assert_eq;
 
     #[test]

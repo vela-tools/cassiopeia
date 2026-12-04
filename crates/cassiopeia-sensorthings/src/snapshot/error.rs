@@ -1,8 +1,8 @@
 use crate::snapshot::{
     header::{EXPECTED_HEADER, SNAPSHOT_FORMAT},
     line::LineKind,
-    line_number::LineNumber,
 };
+use cassiopeia_json_lines::{line_number::LineNumber, read_error::ReadError};
 use serde_json::Value;
 use std::io;
 use thiserror::Error;
@@ -15,7 +15,7 @@ pub enum SnapshotError {
     MissingHeader,
 
     /// The header names a snapshot format other than the one Cassiopeia writes.
-    #[error("snapshot version {found} is not supported: Cassiopeia reads snapshot version {supported}", supported = SNAPSHOT_FORMAT)]
+    #[error("snapshot version {found} is not supported: Cassiopeia reads snapshot version {supported}", supported = SNAPSHOT_FORMAT.version())]
     UnsupportedVersion {
         /// The `sensorthingsSnapshot` value the header holds.
         found: Value,
@@ -46,15 +46,36 @@ pub enum SnapshotError {
         after: LineKind,
     },
 
-    /// The file could not be read, or holds text that is not UTF-8.
-    #[error("the snapshot could not be read")]
-    Read(#[source] io::Error),
+    /// A line could not be read, or holds text that is not UTF-8.
+    #[error("line {line} of the snapshot could not be read")]
+    Read {
+        /// The line's number.
+        line: LineNumber,
+        /// Why the text could not be read.
+        #[source]
+        source: io::Error,
+    },
+}
+
+// Not derivable: the shared error names the version it found, this error names the format it
+// supports, a missing header quotes a header of this format, and a line that is not read is a line that is no line of a kind the snapshot holds.
+impl From<ReadError> for SnapshotError {
+    fn from(error: ReadError) -> SnapshotError {
+        match error {
+            ReadError::NoHeader => SnapshotError::MissingHeader,
+            ReadError::UnsupportedVersion { found } => SnapshotError::UnsupportedVersion { found },
+            ReadError::Malformed { line, source } => SnapshotError::Malformed { line, source },
+            ReadError::Read { line, source } => SnapshotError::Read { line, source },
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::snapshot::{error::SnapshotError, line::LineKind, line_number::LineNumber};
+    use crate::snapshot::{error::SnapshotError, line::LineKind};
+    use cassiopeia_json_lines::line_number::LineNumber;
     use serde_json::json;
+    use std::io;
 
     #[test]
     fn a_missing_header_names_the_header_expected() {
@@ -66,6 +87,16 @@ mod tests {
         let error = SnapshotError::UnsupportedVersion { found: json!(2) };
 
         assert_eq!(error.to_string(), "snapshot version 2 is not supported: Cassiopeia reads snapshot version 1");
+    }
+
+    #[test]
+    fn a_line_that_could_not_be_read_names_its_number() {
+        let error = SnapshotError::Read {
+            line: LineNumber::FIRST.next().next().next(),
+            source: io::Error::from(io::ErrorKind::InvalidData),
+        };
+
+        assert_eq!(error.to_string(), "line 4 of the snapshot could not be read");
     }
 
     #[test]

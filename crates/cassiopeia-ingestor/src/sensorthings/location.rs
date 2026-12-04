@@ -1,12 +1,15 @@
-use crate::sensorthings::{
-    encoded_geometry::{EncodedGeometry, encoded_geometry},
-    error::{SensorThingsIngestError, StaEntity},
-    ingest_losses::{LowestLocation, SensorThingsLosses, UnreadableLocation},
+use crate::{
     null_members::present,
-    record_builder::record_members,
-    served_id::served_id,
+    sensorthings::{
+        encoded_geometry::{EncodedGeometry, encoded_geometry},
+        error::{SensorThingsIngestError, StaEntity},
+        ingest_losses::{LowestLocation, SensorThingsLosses, UnreadableLocation},
+        record_builder::record_members,
+        served_id::served_id,
+    },
 };
-use cassiopeia_sensorthings::{entity_id::EntityId, snapshot::line_number::LineNumber};
+use cassiopeia_json_lines::line_number::LineNumber;
+use cassiopeia_sensorthings::entity_id::EntityId;
 use serde_json::{Map, Value};
 
 /// The member a Location holds its place in, and the member a record carries a place as.
@@ -156,7 +159,8 @@ mod tests {
         ingest_losses::{GeometryEncoding, SensorThingsLosses, UnreadableLocation},
         location::{ThingLocations, thing_locations},
     };
-    use cassiopeia_sensorthings::{entity_id::EntityId, snapshot::line_number::LineNumber};
+    use cassiopeia_json_lines::line_number::LineNumber;
+    use cassiopeia_sensorthings::entity_id::EntityId;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 

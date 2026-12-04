@@ -12,6 +12,5 @@
 pub mod error;
 pub mod header;
 pub mod line;
-pub mod line_number;
 pub mod reader;
 pub mod writer;

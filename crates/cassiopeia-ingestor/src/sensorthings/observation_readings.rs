@@ -3,7 +3,8 @@ use crate::sensorthings::{
     ingest_losses::{SensorThingsLosses, UnreadableMultiResult},
     record_builder::{DatastreamParts, ObservationParts},
 };
-use cassiopeia_sensorthings::{snapshot::line_number::LineNumber, stream_id::StreamId};
+use cassiopeia_json_lines::line_number::LineNumber;
+use cassiopeia_sensorthings::stream_id::StreamId;
 use serde_json::{Map, Value};
 
 /// The readings the served `observation`, read on `line`, gives of the data stream `datastream`,
@@ -64,13 +65,8 @@ pub(super) fn observation_readings(
 #[cfg(test)]
 mod tests {
     use crate::sensorthings::{ingest_losses::SensorThingsLosses, observation_readings::observation_readings, record_builder::DatastreamParts};
-    use cassiopeia_sensorthings::{
-        entity_id::EntityId,
-        observation_name::ObservationName,
-        snapshot::line_number::LineNumber,
-        stream_id::StreamId,
-        stream_kind::StreamKind,
-    };
+    use cassiopeia_json_lines::line_number::LineNumber;
+    use cassiopeia_sensorthings::{entity_id::EntityId, observation_name::ObservationName, stream_id::StreamId, stream_kind::StreamKind};
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 

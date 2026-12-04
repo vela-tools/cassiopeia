@@ -58,7 +58,7 @@ fn collect_scopes(
     }
 
     match resolver.resolve_complete(template.compiled(), input)? {
-        Some(Value::String(text)) => push_scope(text, scopes),
+        Some(Value::String(text)) => push_scope(template, text, scopes),
         Some(Value::Array(items)) => items
             .into_iter()
             .zip(1..)
@@ -74,11 +74,11 @@ fn collect_scopes(
 /// null or empty item names no scope, as a null or empty field does.
 fn collect_item_scope(template: &CompiledScopeTemplate, item: Value, position: usize, scopes: &mut Vec<ScopeBuf>) -> Result<(), ScopeError> {
     match item {
-        Value::String(text) => push_scope(text, scopes),
+        Value::String(text) => push_scope(template, text, scopes),
         other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => NonTextShape::of(&other).map_or(Ok(()), |shape| {
             Err(ScopeError::ItemNotText {
                 // The error outlives the record and the mapping the template is borrowed from.
-                template: template.source().clone(),
+                origin: Box::new(template.origin().clone()),
                 position,
                 shape,
             })
@@ -86,10 +86,11 @@ fn collect_item_scope(template: &CompiledScopeTemplate, item: Value, position: u
     }
 }
 
-/// Validates resolved scope text and appends it to `scopes`; empty text names no scope.
-fn push_scope(text: String, scopes: &mut Vec<ScopeBuf>) -> Result<(), ScopeError> {
+/// Validates text the scope template `template` resolved and appends it to `scopes`; empty text
+/// names no scope.
+fn push_scope(template: &CompiledScopeTemplate, text: String, scopes: &mut Vec<ScopeBuf>) -> Result<(), ScopeError> {
     if !text.is_empty() {
-        scopes.push(parse_scope(text)?);
+        scopes.push(parse_scope(template, text)?);
     }
     Ok(())
 }
@@ -116,7 +117,7 @@ fn refuse_non_text_parts(
             None | Some(NonTextShape::Number) => Ok(()),
             Some(shape @ (NonTextShape::Boolean | NonTextShape::Array | NonTextShape::Object)) => Err(ScopeError::FieldNotText {
                 // The error outlives the record and the mapping the template is borrowed from.
-                template: template.source().clone(),
+                origin: Box::new(template.origin().clone()),
                 field: field.clone(),
                 shape,
             }),
@@ -128,25 +129,28 @@ fn refuse_non_text_parts(
 /// plain reference when the template is one.
 fn non_text_scope(template: &CompiledScopeTemplate, shape: NonTextShape) -> ScopeError {
     // The error outlives the record and the mapping the template is borrowed from.
-    let source = template.source().clone();
+    let origin = Box::new(template.origin().clone());
     match template.compiled() {
         CompiledTemplate::Simple { reference: field, .. } => ScopeError::FieldNotText {
-            template: source,
+            origin,
             // The error owns what it names, since it outlives the mapping it is met on.
             field: field.clone(),
             shape,
         },
         CompiledTemplate::Static(_) | CompiledTemplate::Composite { .. } | CompiledTemplate::Expression(_) | CompiledTemplate::Complex(_) => {
-            ScopeError::ValueNotText { template: source, shape }
+            ScopeError::ValueNotText { origin, shape }
         }
     }
 }
 
-/// Validates resolved scope text into the scope of the entity being written.
-fn parse_scope(text: String) -> Result<ScopeBuf, ScopeError> {
+/// Validates text the scope template `template` resolved into the scope of the entity being
+/// written.
+fn parse_scope(template: &CompiledScopeTemplate, text: String) -> Result<ScopeBuf, ScopeError> {
     match ScopeBuf::for_written_entity(&text) {
         Ok(scope) => Ok(scope),
         Err(source) => Err(ScopeError::Invalid {
+            // The error outlives the record and the mapping the template is borrowed from.
+            origin: Box::new(template.origin().clone()),
             rejected: text.into_boxed_str(),
             source,
         }),
@@ -186,7 +190,7 @@ mod tests {
     fn is_null_scope_rejection(result: &Result<Option<Value>, ScopeError>) -> bool {
         matches!(
             result,
-            Err(ScopeError::Invalid { rejected, source: NgsiLdError::NullScope }) if &**rejected == "urn:ngsi-ld:null"
+            Err(ScopeError::Invalid { rejected, source: NgsiLdError::NullScope, .. }) if &**rejected == "urn:ngsi-ld:null"
         )
     }
 
@@ -272,8 +276,8 @@ mod tests {
     fn is_field_not_text(result: &Result<Option<Value>, ScopeError>, template: &str, field: &str, shape: NonTextShape) -> bool {
         matches!(
             result,
-            Err(ScopeError::FieldNotText { template: refused, field: read, shape: held })
-                if refused.as_str() == template && read.to_string() == field && *held == shape
+            Err(ScopeError::FieldNotText { origin, field: read, shape: held })
+                if origin.source.as_str() == template && read.to_string() == field && *held == shape
         )
     }
 
@@ -338,7 +342,7 @@ mod tests {
         let result = thing_scope(r#""{{ floor + 1 }}""#, &json!({"id": "A", "floor": 3}));
 
         assert!(
-            matches!(&result, Err(ScopeError::ValueNotText { template, shape: NonTextShape::Number }) if template.as_str() == "{{ floor + 1 }}"),
+            matches!(&result, Err(ScopeError::ValueNotText { origin, shape: NonTextShape::Number }) if origin.source.as_str() == "{{ floor + 1 }}"),
             "{result:?}"
         );
         assert_eq!(
@@ -411,7 +415,7 @@ mod tests {
             assert!(
                 matches!(
                     &result,
-                    Err(ScopeError::ItemNotText { template, position: 2, shape: held }) if template.as_str() == "{{ areas }}" && *held == shape
+                    Err(ScopeError::ItemNotText { origin, position: 2, shape: held }) if origin.source.as_str() == "{{ areas }}" && *held == shape
                 ),
                 "{item}: {result:?}"
             );
@@ -435,7 +439,7 @@ mod tests {
         assert!(
             matches!(
                 &result,
-                Err(ScopeError::Invalid { rejected, source: NgsiLdError::InvalidScope { .. } }) if &**rejected == "/Novo mesto"
+                Err(ScopeError::Invalid { rejected, source: NgsiLdError::InvalidScope { .. }, .. }) if &**rejected == "/Novo mesto"
             ),
             "{result:?}"
         );

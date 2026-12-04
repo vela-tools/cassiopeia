@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 cassiopeia-cursor-store.workspace = true
+cassiopeia-json-lines.workspace = true
 cassiopeia-paged-read.workspace = true
 cassiopeia-time-point.workspace = true
 cassiopeia-unit-notation.workspace = true

@@ -1,6 +1,11 @@
 use cassiopeia_mapping::{
     document::entity_label::EntityLabel,
-    template::{error::TemplateError, template_namespaces::TemplateNamespaces, uri::uri_failure::UriFailure},
+    template::{
+        error::TemplateError,
+        template_namespaces::TemplateNamespaces,
+        uri::{compiled_uri_template::CompiledUriTemplate, uri_failure::UriFailure},
+    },
+    template_location::TemplateLocation,
 };
 use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 use thiserror::Error;
@@ -28,9 +33,18 @@ pub enum IdError {
     Template(TemplateError),
 
     /// The rendered identifier is not the URI it has to be, a value inserted into it is no text, or
-    /// a section's filter refused its text.
-    #[error(transparent)]
-    Uri(UriFailure),
+    /// a section's filter refused its text. The message names the template, so the failures of two
+    /// entity templates are told apart, and the failure, which quotes the text or names what was
+    /// inserted, is its cause.
+    #[error("The {location} names no URI")]
+    Uri {
+        /// Where the template is declared, boxed so this variant does not enlarge every `Result`
+        /// carrying the failure past the large-error threshold.
+        location: Box<TemplateLocation>,
+        /// Why the template gives no URI.
+        #[source]
+        failure: UriFailure,
+    },
 
     /// The identifier a mapping format v4 identity, or relationship target, mints is not the URN it
     /// has to be, as under an entity type such as `Straße`, so no entity can be minted from it.
@@ -52,7 +66,7 @@ fn absent_message(entity_type: &EntityTypes, label: &EntityLabel, namespaces: Te
 }
 
 impl IdError {
-    /// The error `failure` is for an identifier rendered from a template reading `namespaces`.
+    /// The error `failure` is for an identifier rendered from `template`.
     ///
     /// A template's own failure is told apart from every other: it names the declaration that
     /// failed. A section whose reading filter refuses its text is a template of its own, so its
@@ -60,14 +74,18 @@ impl IdError {
     /// the namespaces of mapping format v4, which mints its identifiers, every other failure is an
     /// identity that cannot be minted.
     #[must_use]
-    pub fn rendering(failure: UriFailure, namespaces: TemplateNamespaces) -> IdError {
-        match (failure, namespaces) {
+    pub fn rendering(failure: UriFailure, template: &CompiledUriTemplate) -> IdError {
+        match (failure, template.namespaces()) {
             (UriFailure::Template(error), TemplateNamespaces::V4 | TemplateNamespaces::Entities) => IdError::Template(error),
             (UriFailure::SectionRefused { origin, refusal, .. }, TemplateNamespaces::V4 | TemplateNamespaces::Entities) => {
                 IdError::Template(origin.unreadable(refusal))
             }
             (other @ (UriFailure::NotText { .. } | UriFailure::Invalid(_)), TemplateNamespaces::V4) => IdError::Unminted(other),
-            (other @ (UriFailure::NotText { .. } | UriFailure::Invalid(_)), TemplateNamespaces::Entities) => IdError::Uri(other),
+            (other @ (UriFailure::NotText { .. } | UriFailure::Invalid(_)), TemplateNamespaces::Entities) => IdError::Uri {
+                // The error outlives the record and the mapping the template is borrowed from.
+                location: Box::new(template.location().clone()),
+                failure: other,
+            },
         }
     }
 }
@@ -84,27 +102,56 @@ mod tests {
             filter::direct_filter::DirectFilter,
             template_namespaces::TemplateNamespaces,
             template_origin::TemplateOrigin,
-            uri::uri_failure::UriFailure,
+            uri::{
+                compiled_uri_template::{CompiledUriForm, CompiledUriTemplate},
+                uri_failure::UriFailure,
+            },
         },
         template_location::TemplateLocation,
         template_site::TemplateSite,
     };
-    use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, invalid_uri::InvalidUri, name::NameBuf};
+    use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, invalid_uri::InvalidUri, name::NameBuf, ngsi_ld_uri::NgsiLdUri};
     use pretty_assertions::assert_eq;
-    use std::{path::Path, sync::Arc};
+    use std::{error::Error, path::Path, sync::Arc};
 
     fn invalid() -> UriFailure {
         UriFailure::Invalid(InvalidUri::NotAbsolute { text: Box::from("B 12") })
     }
 
+    /// An identifier template reading `namespaces`, declared at `location`.
+    fn identifier(namespaces: TemplateNamespaces, location: TemplateLocation) -> CompiledUriTemplate {
+        let uri = NgsiLdUri::parse("urn:ngsi-ld:Station:1".to_owned()).unwrap();
+        CompiledUriTemplate::new(CompiledUriForm::Literal(uri), namespaces, location)
+    }
+
+    fn document() -> Arc<Path> {
+        Arc::from(Path::new("m.json5"))
+    }
+
     #[test]
-    fn an_identifier_that_is_no_uri_is_unminted_under_v4_and_no_uri_under_v5_keeping_its_message() {
-        let v4 = IdError::rendering(invalid(), TemplateNamespaces::V4);
-        let v5 = IdError::rendering(invalid(), TemplateNamespaces::Entities);
+    fn an_identifier_that_is_no_uri_is_unminted_under_v4_keeping_its_message() {
+        let v4 = IdError::rendering(
+            invalid(),
+            &identifier(TemplateNamespaces::V4, TemplateLocation::new(document(), TemplateSite::EntityName)),
+        );
 
         assert!(matches!(v4, IdError::Unminted(UriFailure::Invalid(_))), "{v4:?}");
-        assert!(matches!(v5, IdError::Uri(UriFailure::Invalid(_))), "{v5:?}");
-        assert_eq!(v4.to_string(), v5.to_string());
+        assert_eq!(v4.to_string(), "`B 12` is not an absolute URI");
+    }
+
+    #[test]
+    fn an_identifier_that_is_no_uri_under_v5_names_its_template_and_keeps_the_failure_as_its_cause() {
+        let station = Arc::new(EntityLabel::new("station").unwrap());
+        let location = TemplateLocation::in_entity(document(), station, TemplateSite::Id);
+
+        let v5 = IdError::rendering(invalid(), &identifier(TemplateNamespaces::Entities, location.clone()));
+
+        assert!(
+            matches!(&v5, IdError::Uri { location: named, failure: UriFailure::Invalid(_) } if **named == location),
+            "{v5:?}"
+        );
+        assert_eq!(v5.to_string(), "The `station.id` template in the mapping document at 'm.json5' names no URI");
+        assert_eq!(v5.source().map(ToString::to_string).as_deref(), Some("`B 12` is not an absolute URI"));
     }
 
     #[test]
@@ -115,12 +162,12 @@ mod tests {
                 filter: DirectFilter::AsInteger,
                 origin: Box::new(TemplateOrigin::new(
                     TemplateSource::new(section),
-                    TemplateLocation::new(Arc::from(Path::new("m.json5")), TemplateSite::Id),
+                    TemplateLocation::new(document(), TemplateSite::Id),
                 )),
                 refusal: ValueRefusal::unusable(RequiredValue::Integer, "abc"),
             };
 
-            let error = IdError::rendering(refused, namespaces);
+            let error = IdError::rendering(refused, &identifier(namespaces, TemplateLocation::new(document(), TemplateSite::Id)));
 
             assert!(
                 matches!(&error, IdError::Template(failed) if matches!(failed.failure.as_ref(), ResolutionFailure::Unreadable { template, .. } if template.as_str() == section)),

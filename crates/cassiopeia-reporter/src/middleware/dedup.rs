@@ -121,11 +121,19 @@ mod tests {
         reporter::{DiagnosticSink, MessageLog, ProgressReporter, ProgressStage, RunSummary, StageReporter},
     };
     use cassiopeia_common::{
+        collection::CollectionName,
         input::Input,
         telemetry::run::{RunTelemetry, TelemetrySnapshot},
     };
     use cassiopeia_diagnostic::{
-        code::{broker_code::BrokerCode, diagnostic_code::DiagnosticCode, extractor_code::ExtractorCode, ingest_code::IngestCode, schema_code::SchemaCode},
+        code::{
+            broker_code::BrokerCode,
+            diagnostic_code::DiagnosticCode,
+            expander_code::ExpanderCode,
+            extractor_code::ExtractorCode,
+            ingest_code::IngestCode,
+            schema_code::SchemaCode,
+        },
         context_field::ContextField,
         detail::Detail,
         diagnostic::Diagnostic,
@@ -141,7 +149,7 @@ mod tests {
     use iri_rs::IriBuf;
     use parking_lot::Mutex;
     use pretty_assertions::assert_eq;
-    use std::{path::PathBuf, sync::Arc};
+    use std::{num::NonZeroU64, path::PathBuf, sync::Arc};
 
     /// Records the calls made to it into shared vectors observable after the reporter is boxed.
     struct RecordingReporter {
@@ -227,10 +235,51 @@ mod tests {
         .build()
     }
 
+    /// The warning a batch reports for the records of one collection that no mapping is bound to,
+    /// counting `records` of them.
+    fn unmatched_collection(collection: &str, records: u64) -> Diagnostic {
+        DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Expander(ExpanderCode::CollectionUnmatched),
+            format!("No mapping is bound to the source collection '{collection}'"),
+        )
+        .with_context(ContextField::Collection(CollectionName::from(collection)))
+        .with_occurrences(NonZeroU64::new(records).unwrap())
+        .build()
+    }
+
     fn snapshot(errors: u64) -> TelemetrySnapshot {
         let telemetry = RunTelemetry::new();
         telemetry.add_errors(errors);
         telemetry.snapshot()
+    }
+
+    #[test]
+    fn two_unmatched_collections_are_two_diagnostics() {
+        let harness = harness();
+
+        harness.dedup.report(&unmatched_collection("Camera", 4));
+        harness.dedup.report(&unmatched_collection("Flowcount", 2));
+
+        assert_eq!(
+            *harness.headlines.lock(),
+            [
+                "No mapping is bound to the source collection 'Camera'",
+                "No mapping is bound to the source collection 'Flowcount'"
+            ]
+        );
+    }
+
+    #[test]
+    fn one_unmatched_collection_repeated_across_batches_is_one_diagnostic_counting_every_record() {
+        let harness = harness();
+
+        harness.dedup.report(&unmatched_collection("Camera", 4));
+        harness.dedup.report(&unmatched_collection("Camera", 3));
+        harness.dedup.summary(&snapshot(0), &[]);
+
+        assert_eq!(harness.headlines.lock().len(), 1);
+        assert_eq!(harness.reasons.lock()[0].count(), 7);
     }
 
     #[test]

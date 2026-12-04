@@ -70,6 +70,13 @@ pub enum ManifestError {
         path: PathBuf,
     },
 
+    /// An NGSI-v2 input names a URL, though an NGSI-v2 input reads a snapshot file.
+    #[error("The NGSI-v2 input '{url}' is a URL, but an 'ngsi-v2' input reads a snapshot file: give the path of one as its 'source'")]
+    NgsiV2SourceIsRemote {
+        /// The source, masked. Boxed so a URL does not enlarge every `Result` in the crate.
+        url: Box<MaskedUrl>,
+    },
+
     /// A remote SensorThings input's source is no service root, which every request is built on.
     #[error("The SensorThings input '{url}' is no service root")]
     NotAServiceRoot {

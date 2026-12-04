@@ -203,6 +203,7 @@ mod tests {
         broker_atomicity::BrokerAtomicity,
         broker_operation::BrokerOperationKind,
         file_framing::FileFraming,
+        format::DataFormat,
         representation::NgsiLdRepresentation,
         request_header::RequestHeaders,
         schema_source::SchemaSource,
@@ -1023,6 +1024,51 @@ mod tests {
 
         assert!(matches!(&error, Error::Manifest(ManifestError::HeadersOnLocalSource { path }) if path.as_path() == Path::new("data.csv")));
         assert!(!error.to_string().contains("secret-key"), "{error}");
+    }
+
+    #[test]
+    fn an_inline_ngsi_v2_input_that_names_a_url_is_refused() {
+        let args = map_args(&["cassiopeia", "map", "-t", "ngsi-v2", "-i", "https://orion.example.org/v2", "-m", "device.json5"]);
+
+        let error = manifest_from_map_args(&args).unwrap_err();
+
+        assert!(
+            matches!(&error, Error::Manifest(ManifestError::NgsiV2SourceIsRemote { url }) if url.to_string() == "https://orion.example.org/v2"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_generate_command_refuses_an_ngsi_v2_input_that_names_a_url() {
+        let args = gen_args(&[
+            "cassiopeia",
+            "manifest",
+            "generate",
+            "-t",
+            "ngsi-v2",
+            "-i",
+            "https://orion.example.org/v2",
+            "-m",
+            "device.json5",
+        ]);
+
+        let error = manifest_from_gen_args(&args).unwrap_err();
+
+        assert!(
+            matches!(&error, Error::Manifest(ManifestError::NgsiV2SourceIsRemote { url }) if url.to_string() == "https://orion.example.org/v2"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn an_inline_ngsi_v2_snapshot_names_the_format() {
+        let args = map_args(&["cassiopeia", "map", "-t", "ngsi-v2", "-i", "madrid-air-current.jsonl", "-m", "device.json5"]);
+
+        let manifest = manifest_from_map_args(&args).unwrap();
+
+        let input = manifest.inputs().iter().next().unwrap();
+        assert_eq!(input.format(), &Some(DataFormat::NgsiV2));
+        assert_eq!(input.format().as_ref().map(ToString::to_string), Some("NGSI-v2".to_owned()));
     }
 
     #[test]

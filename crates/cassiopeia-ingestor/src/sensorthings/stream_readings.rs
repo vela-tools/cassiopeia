@@ -1,18 +1,15 @@
-use crate::sensorthings::{
-    element_position::ElementPosition,
-    error::{SensorThingsIngestError, StaEntity},
+use crate::{
     null_members::present,
-    reading_keys::ReadingSource,
-    record_builder::{DatastreamParts, record_members},
-    served_id::optional_served_id,
+    sensorthings::{
+        element_position::ElementPosition,
+        error::{SensorThingsIngestError, StaEntity},
+        reading_keys::ReadingSource,
+        record_builder::{DatastreamParts, record_members},
+        served_id::optional_served_id,
+    },
 };
-use cassiopeia_sensorthings::{
-    entity_id::EntityId,
-    multi_datastream_elements::take_elements,
-    snapshot::line_number::LineNumber,
-    stream_id::StreamId,
-    stream_kind::StreamKind,
-};
+use cassiopeia_json_lines::line_number::LineNumber;
+use cassiopeia_sensorthings::{entity_id::EntityId, multi_datastream_elements::take_elements, stream_id::StreamId, stream_kind::StreamKind};
 use serde_json::{Map, Value};
 
 /// The Datastream members a reading's `datastream` carries: its own, then the `phenomenonTime`,
@@ -177,7 +174,8 @@ mod tests {
         reading_keys::ReadingSource,
         stream_readings::{StreamReading, stream_readings},
     };
-    use cassiopeia_sensorthings::{entity_id::EntityId, snapshot::line_number::LineNumber, stream_id::StreamId, stream_kind::StreamKind};
+    use cassiopeia_json_lines::line_number::LineNumber;
+    use cassiopeia_sensorthings::{entity_id::EntityId, stream_id::StreamId, stream_kind::StreamKind};
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 
