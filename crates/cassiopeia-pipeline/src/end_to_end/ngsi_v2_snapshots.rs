@@ -1,7 +1,7 @@
 //! The NGSI-v2 snapshots of `tests/fixtures/ngsi-v2` run end to end, without a broker: each entity
 //! type routed to the mapping written for it, the identities those mappings give, and what a
 //! snapshot of an older broker, of a user's attributes named like builtins, or of an incremental read
-//! writes.
+//! writes, and the geometries its locations give.
 
 use crate::{
     end_to_end::{
@@ -54,26 +54,30 @@ fn run_routed(store: StoreKind, snapshot: &str, routes: &[(&str, &str)], output_
 }
 
 /// What E1 of the fixtures becomes: its id wrapped, its scope its service path, its `NO2` with the
-/// time of its `TimeInstant`, its `refDevice` to the `Device` the other mapping writes for `d-17`.
+/// time of its `TimeInstant`, its `location` the Point of its `geo:point`, its `refDevice` to the
+/// `Device` the other mapping writes for `d-17`.
 fn e1_station() -> Value {
     json!({
         "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
         "type": "AirQualityObserved",
         "scope": "/Madrid/Stations",
         "NO2": { "type": "Property", "value": 22, "unitCode": "GQ", "observedAt": "2026-12-02T09:50:00Z" },
+        "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [-3.7122, 40.4238] } },
         "refDevice": { "type": "Relationship", "object": "urn:ngsi-ld:Device:d-17", "objectType": "Device" },
         "address": { "type": "Property", "value": { "streetAddress": "Plaza de España", "addressLocality": "Madrid" } },
         "dateObserved": { "type": "Property", "value": "2026-12-02T09:50:00Z", "valueType": "DateTime" },
     })
 }
 
-/// What E2 of the fixtures becomes: its NGSI-LD id kept, its `NO2` with the time of its `timestamp`.
+/// What E2 of the fixtures becomes: its NGSI-LD id kept, its `NO2` with the time of its `timestamp`,
+/// its `location` its `geo:json` Point.
 fn e2_station() -> Value {
     json!({
         "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
         "type": "AirQualityObserved",
         "scope": "/Madrid/Stations",
         "NO2": { "type": "Property", "value": 31, "unitCode": "GQ", "observedAt": "2026-12-02T09:55:00Z" },
+        "location": { "type": "GeoProperty", "value": { "type": "Point", "coordinates": [-3.6823, 40.4215] } },
         "refDevice": { "type": "Relationship", "object": "urn:ngsi-ld:Device:d-18", "objectType": "Device" },
     })
 }
@@ -343,5 +347,83 @@ fn members_that_are_no_attribute_are_reported_once_and_the_attributes_are_writte
         assert_eq!(reported[0].occurrences, 2, "{store:?}");
         assert_eq!(outcome.codes().len(), 1, "{store:?}: {:?}", outcome.diagnostics);
         assert_eq!(outcome.warnings, 2, "{store:?}");
+    }
+}
+
+/// The `geo:json` Point of `legacy-locations.jsonl`, which its `Feature` and `FeatureCollection` hold
+/// too.
+fn served_point() -> Value {
+    json!({ "type": "Point", "coordinates": [-3.6823, 40.4215] })
+}
+
+/// The Point of the `geo:point` texts of `legacy-locations.jsonl`.
+fn text_point() -> Value {
+    json!({ "type": "Point", "coordinates": [-3.7122, 40.4238] })
+}
+
+/// The `location` each `Zone` of `legacy-locations.jsonl` whose value gives a geometry is written
+/// with, by id: the geometry of its value, with the ring of the `geo:box` wound by the right-hand
+/// rule (RFC 7946 section 3.1.6). The `geo:polygon` is wound that way as served.
+fn legacy_geoproperties() -> [(&'static str, Value); 10] {
+    [
+        ("urn:ngsi-ld:Zone:Zone-1", served_point()),
+        ("urn:ngsi-ld:Zone:Zone-2", text_point()),
+        ("urn:ngsi-ld:Zone:Zone-3", text_point()),
+        ("urn:ngsi-ld:Zone:Zone-4", text_point()),
+        (
+            "urn:ngsi-ld:Zone:Zone-5",
+            json!({ "type": "LineString", "coordinates": [[-3.0, 40.0], [-4.0, 41.0], [-5.0, 42.0]] }),
+        ),
+        (
+            "urn:ngsi-ld:Zone:Zone-6",
+            json!({ "type": "Polygon", "coordinates": [[[-3.0, 40.0], [-3.0, 41.0], [-4.0, 41.0], [-3.0, 40.0]]] }),
+        ),
+        (
+            "urn:ngsi-ld:Zone:Zone-7",
+            json!({ "type": "Polygon", "coordinates": [[[-4.0, 40.0], [-3.0, 40.0], [-3.0, 41.0], [-4.0, 41.0], [-4.0, 40.0]]] }),
+        ),
+        ("urn:ngsi-ld:Zone:Zone-8", served_point()),
+        ("urn:ngsi-ld:Zone:Zone-9", served_point()),
+        ("urn:ngsi-ld:Zone:Zone-10", served_point()),
+    ]
+}
+
+#[test]
+fn legacy_locations_become_geoproperties() {
+    for store in STORES {
+        let (result, outcome) = attempt_file_end_to_end(
+            store,
+            &fixture("legacy-locations.jsonl"),
+            &fixture("zone.json5"),
+            &RunSchemas::Permissive(&["Zone"]),
+            "",
+        );
+        result.unwrap();
+
+        assert_eq!(outcome.entities.len(), 24, "{store:?}: {:?}", outcome.entities);
+        for (id, geometry) in legacy_geoproperties() {
+            assert_eq!(
+                entity(&outcome, id),
+                &json!({ "id": id, "type": "Zone", "location": { "type": "GeoProperty", "value": geometry } }),
+                "{store:?}"
+            );
+        }
+        for zone in 11..=24 {
+            let id = format!("urn:ngsi-ld:Zone:Zone-{zone}");
+            assert_eq!(entity(&outcome, &id), &json!({ "id": id, "type": "Zone" }), "{store:?}");
+        }
+        let reported = outcome.coded(DiagnosticCode::Ingest(IngestCode::LocationsUnreadable));
+        assert_eq!(reported.len(), 1, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(
+            reported[0].headline,
+            format!(
+                "In `{}`, 14 location attributes give no geometry, so they have no `geometry` member: the attribute `location` (`geo:point`) of the entity `Zone-11` on line 12, and 13 more",
+                fixture("legacy-locations.jsonl").display()
+            ),
+            "{store:?}"
+        );
+        assert_eq!(reported[0].occurrences, 14, "{store:?}");
+        assert_eq!(outcome.codes().len(), 1, "{store:?}: {:?}", outcome.diagnostics);
+        assert_eq!(outcome.warnings, 14, "{store:?}");
     }
 }

@@ -10,6 +10,7 @@
                 unitCode: "{{ attributes.NO2.metadata.unitCode.value }}",
                 observedAt: "{% if attributes.NO2.metadata.TimeInstant %}{{ attributes.NO2.metadata.TimeInstant.value }}{% elif attributes.NO2.metadata.timestamp %}{{ attributes.NO2.metadata.timestamp.value }}{% endif %}",
             },
+            location: { type: "GeoProperty", value: "{{ attributes.location.geometry }}" },
             refDevice: {
                 type: "Relationship",
                 object: "{% if attributes.refDevice.value %}{% if attributes.refDevice.value is starting_with(pat='urn:ngsi-ld:') %}{{ attributes.refDevice.value | safe }}{% else %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}{% endif %}",

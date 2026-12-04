@@ -16,6 +16,7 @@ cassiopeia-crs.workspace = true
 cassiopeia-csv-column.workspace = true
 cassiopeia-csv-dialect.workspace = true
 cassiopeia-data-profiler.workspace = true
+cassiopeia-geometry.workspace = true
 cassiopeia-ir.workspace = true
 cassiopeia-json-lines.workspace = true
 cassiopeia-ngsi-v2.workspace = true
@@ -24,7 +25,7 @@ cassiopeia-time-point.workspace = true
 convert_case = "0.12.0"
 csv = "1.4.0"
 dbase = { version = "0.8.0", features = ["encoding_rs", "yore"] }
-derive_more = { version = "2.1.1", features = ["debug", "deref", "display", "from", "into_iterator"] }
+derive_more = { version = "2.1.1", features = ["debug", "display", "from", "into_iterator"] }
 eccodes = { version = "2.50.0", optional = true }
 encoding_rs = "0.8.44"
 encoding_rs_rw = "0.4.3"

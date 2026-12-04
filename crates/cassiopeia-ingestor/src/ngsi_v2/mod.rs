@@ -7,10 +7,12 @@
 
 mod attribute_member;
 mod broker_member;
+mod coordinate_text;
 #[cfg(test)]
 mod entity_fixture;
 mod entity_member;
 pub mod error;
 pub mod ingest_losses;
 pub mod ingestor;
+mod location_reading;
 mod record_builder;

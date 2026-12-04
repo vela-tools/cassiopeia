@@ -1,7 +1,7 @@
 use crate::{
     error::IngestorError,
     ingestor::Ingestor,
-    ngsi_v2::{broker_member::broker_member, error::NgsiV2IngestError, ingest_losses::MisshapenEntities, record_builder::entity_record},
+    ngsi_v2::{broker_member::broker_member, error::NgsiV2IngestError, ingest_losses::NgsiV2Losses, record_builder::entity_record},
     record_batches::RecordBatches,
 };
 use cassiopeia_common::{channel::ChannelSender, input::Input, signal::Signal};
@@ -27,9 +27,9 @@ pub struct NgsiV2Ingestor {
     source: Input,
     /// How many records go downstream at once.
     batch_size: usize,
-    /// The entity lines and members the records could not hold, shared with the report made once the
-    /// snapshot is read.
-    misshapen: Arc<Mutex<MisshapenEntities>>,
+    /// What the records could not hold, or held without a geometry, shared with the report made once
+    /// the snapshot is read.
+    losses: Arc<Mutex<NgsiV2Losses>>,
 }
 
 impl NgsiV2Ingestor {
@@ -51,7 +51,7 @@ impl NgsiV2Ingestor {
             lines,
             source,
             batch_size,
-            misshapen: Arc::new(Mutex::new(MisshapenEntities::default())),
+            losses: Arc::new(Mutex::new(NgsiV2Losses::default())),
         })
     }
 
@@ -61,10 +61,11 @@ impl NgsiV2Ingestor {
         &self.source
     }
 
-    /// The entity lines and members the records could not hold, complete once the ingestor has run.
+    /// What the records could not hold, or held without a geometry, complete once the ingestor has
+    /// run.
     #[must_use]
-    pub fn misshapen_entities(&self) -> Arc<Mutex<MisshapenEntities>> {
-        Arc::clone(&self.misshapen)
+    pub fn losses(&self) -> Arc<Mutex<NgsiV2Losses>> {
+        Arc::clone(&self.losses)
     }
 }
 
@@ -74,16 +75,16 @@ impl Ingestor for NgsiV2Ingestor {
             header,
             lines,
             batch_size,
-            misshapen,
+            losses,
             ..
         } = *self;
-        let mut misshapen = misshapen.lock();
+        let mut losses = losses.lock();
         let mut batches = RecordBatches::new(&sender, batch_size);
         let broker = broker_member(&header);
         for line in lines {
             let (number, entity) = line.map_err(NgsiV2IngestError::from)?;
             // Each entity is one record, which owns its copy of the broker.
-            if let Some(record) = entity_record(broker.clone(), number, entity.into_entity(), &mut misshapen) {
+            if let Some(record) = entity_record(broker.clone(), number, entity.into_entity(), &mut losses) {
                 batches.push(record)?;
             }
         }
@@ -97,9 +98,23 @@ mod tests {
         error::IngestorError,
         ingestor::Ingestor,
         ngsi_v2::{
-            entity_fixture::{CURRENT, INCREMENTAL, MISSHAPEN_ENTITIES, MISSHAPEN_MEMBERS, OLD_BROKER, current_header, e1, e2, e3, e4, e5, snapshot},
+            entity_fixture::{
+                CURRENT,
+                INCREMENTAL,
+                LEGACY_LOCATIONS,
+                MISSHAPEN_ENTITIES,
+                MISSHAPEN_MEMBERS,
+                OLD_BROKER,
+                current_header,
+                e1,
+                e2,
+                e3,
+                e4,
+                e5,
+                snapshot,
+            },
             error::NgsiV2IngestError,
-            ingest_losses::{MisshapenEntities, MisshapenEntity},
+            ingest_losses::{MisshapenEntity, NgsiV2Losses, UnreadableLocation},
             ingestor::NgsiV2Ingestor,
         },
     };
@@ -111,11 +126,11 @@ mod tests {
         record::Record,
     };
     use cassiopeia_json_lines::line_number::LineNumber;
-    use cassiopeia_ngsi_v2::snapshot::error::SnapshotError;
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType, snapshot::error::SnapshotError};
     use mediatype::media_type;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use std::{fs, sync::mpsc::sync_channel, thread};
+    use std::{fs, mem, sync::mpsc::sync_channel, thread};
     use temp_dir::TempDir;
 
     /// The ingestor of a snapshot file holding `text`, with the directory the file lives in.
@@ -130,20 +145,19 @@ mod tests {
         Ok((directory, NgsiV2Ingestor::from_payload(payload, batch_size)?))
     }
 
-    /// What reading a snapshot gave: its records, in their batches, and the entity lines and members
-    /// the records could not hold, the first named and every one counted.
+    /// What reading a snapshot gave: its records, in their batches, and what the records could not
+    /// hold, or held without a geometry.
     #[derive(Debug)]
     struct ReadSnapshot {
         batches: Vec<Vec<Record>>,
-        named: Vec<MisshapenEntity>,
-        total: u64,
+        losses: NgsiV2Losses,
     }
 
     /// What a snapshot holding `text` is read into, in batches of `batch_size`; or the failure the
     /// read ended with.
     fn read_batches(text: &str, batch_size: usize) -> Result<ReadSnapshot, IngestorError> {
         let (_directory, ingestor) = ingestor(text, batch_size)?;
-        let misshapen = ingestor.misshapen_entities();
+        let losses = ingestor.losses();
         let (tx, rx) = sync_channel(64);
         let reading = thread::spawn(move || Box::new(ingestor).ingest(ChannelSender::bounded(tx)));
         let batches = rx
@@ -154,12 +168,8 @@ mod tests {
             })
             .collect();
         reading.join().unwrap()?;
-        let misshapen: &MisshapenEntities = &misshapen.lock();
-        Ok(ReadSnapshot {
-            batches,
-            named: misshapen.named().to_vec(),
-            total: misshapen.total(),
-        })
+        let losses = mem::take(&mut *losses.lock());
+        Ok(ReadSnapshot { batches, losses })
     }
 
     /// The records a snapshot holding `text` is read into.
@@ -245,12 +255,12 @@ mod tests {
 
     #[test]
     fn an_entity_without_id_or_type_gives_no_record() {
-        let ReadSnapshot { batches, named, total } = read_batches(MISSHAPEN_ENTITIES.text(), 100).unwrap();
+        let ReadSnapshot { batches, losses } = read_batches(MISSHAPEN_ENTITIES.text(), 100).unwrap();
 
         assert_eq!(batches.into_iter().flatten().count(), 1);
-        assert_eq!(total, 3);
+        assert_eq!(losses.misshapen_entities().total(), 3);
         assert_eq!(
-            named,
+            losses.misshapen_entities().named(),
             [MisshapenEntity::Unidentified {
                 line: LineNumber::FIRST.next()
             }]
@@ -259,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_member_that_is_no_attribute_is_left_out() {
-        let ReadSnapshot { batches, total, .. } = read_batches(MISSHAPEN_MEMBERS.text(), 100).unwrap();
+        let ReadSnapshot { batches, losses } = read_batches(MISSHAPEN_MEMBERS.text(), 100).unwrap();
 
         let [record] = <[Record; 1]>::try_from(batches.into_iter().flatten().collect::<Vec<_>>()).unwrap();
         assert_eq!(
@@ -269,7 +279,85 @@ mod tests {
                 "batteryLevel": {"type": "Number", "value": 0.5}
             })
         );
-        assert_eq!(total, 2);
+        assert_eq!(losses.misshapen_entities().total(), 2);
+    }
+
+    /// The `geo:json` Point of `legacy-locations.jsonl`, which its `Feature` and `FeatureCollection`
+    /// hold too.
+    fn served_point() -> Value {
+        json!({"type": "Point", "coordinates": [-3.6823, 40.4215]})
+    }
+
+    /// The Point of the `geo:point` texts of `legacy-locations.jsonl`.
+    fn text_point() -> Value {
+        json!({"type": "Point", "coordinates": [-3.7122, 40.4238]})
+    }
+
+    /// The geometries of the readable locations of `legacy-locations.jsonl`, `Zone-1` to `Zone-10`, in
+    /// the file's order.
+    fn legacy_geometries() -> [Value; 10] {
+        [
+            served_point(),
+            text_point(),
+            text_point(),
+            text_point(),
+            json!({"type": "LineString", "coordinates": [[-3.0, 40.0], [-4.0, 41.0], [-5.0, 42.0]]}),
+            json!({"type": "Polygon", "coordinates": [[[-3.0, 40.0], [-3.0, 41.0], [-4.0, 41.0], [-3.0, 40.0]]]}),
+            json!({"type": "Polygon", "coordinates": [[[-4.0, 40.0], [-4.0, 41.0], [-3.0, 41.0], [-3.0, 40.0], [-4.0, 40.0]]]}),
+            served_point(),
+            served_point(),
+            served_point(),
+        ]
+    }
+
+    #[test]
+    fn legacy_locations_give_their_geometries_and_keep_their_types_and_values() {
+        let ReadSnapshot { batches, .. } = read_batches(LEGACY_LOCATIONS.text(), 100).unwrap();
+        let records: Vec<Record> = batches.into_iter().flatten().collect();
+        let served: Vec<Value> = LEGACY_LOCATIONS
+            .text()
+            .lines()
+            .skip(1)
+            .map(|line| serde_json::from_str::<Value>(line).unwrap()["entity"]["location"].clone())
+            .collect();
+        let geometries = legacy_geometries();
+
+        assert_eq!(records.len(), 24);
+        for (index, record) in records.iter().enumerate() {
+            let location = &record.data()["attributes"]["location"];
+            let id = &record.data()["entity"]["id"];
+            assert_eq!(location["type"], served[index]["type"], "{id}");
+            assert_eq!(location.get("value"), served[index].get("value").filter(|value| !value.is_null()), "{id}");
+            assert_eq!(location.get("geometry"), geometries.get(index), "{id}");
+        }
+    }
+
+    #[test]
+    fn legacy_locations_that_give_no_geometry_are_counted_naming_the_first() {
+        let ReadSnapshot { losses, .. } = read_batches(LEGACY_LOCATIONS.text(), 100).unwrap();
+
+        assert_eq!(losses.unreadable_locations().total(), 14);
+        assert_eq!(
+            losses.unreadable_locations().named(),
+            [UnreadableLocation {
+                line: (1..12).fold(LineNumber::FIRST, |line, _| line.next()),
+                entity: EntityId::from("Zone-11".to_owned()),
+                attribute: AttributeName::from("location".to_owned()),
+                kind: LocationType::GeoPoint
+            }]
+        );
+        assert_eq!(losses.misshapen_entities().total(), 0);
+    }
+
+    #[test]
+    fn a_location_type_written_otherwise_gives_no_geometry_and_no_loss() {
+        let zone = r#"{"id":"Zone-0","type":"Zone","location":{"type":"Geo:Point","value":"40.0, -3.0","metadata":{}}}"#;
+
+        let ReadSnapshot { batches, losses } = read_batches(&snapshot(current_header(), &[zone]), 100).unwrap();
+
+        let [record] = <[Record; 1]>::try_from(batches.into_iter().flatten().collect::<Vec<_>>()).unwrap();
+        assert_eq!(record.data()["attributes"]["location"], json!({"type": "Geo:Point", "value": "40.0, -3.0"}));
+        assert_eq!(losses, NgsiV2Losses::default());
     }
 
     #[test]

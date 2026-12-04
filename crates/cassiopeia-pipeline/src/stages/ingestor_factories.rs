@@ -11,6 +11,7 @@ use crate::{
         unreadable_historical_locations_report::report_unreadable_historical_locations,
         unreadable_locations_report::report_unreadable_locations,
         unreadable_multi_results_report::report_unreadable_multi_results,
+        unreadable_ngsi_v2_locations_report::report_unreadable_ngsi_v2_locations,
         unreadable_phenomenon_times_report::report_unreadable_phenomenon_times,
         unreadable_tables_report::report_unreadable_tables,
     },
@@ -25,7 +26,7 @@ use cassiopeia_ingestor::{
     json::{ingestor::JsonIngestor, record_selection::JsonRecordSelection},
     kml::ingestor::KmlIngestor,
     netcdf::ingestor::NetCdfIngestor,
-    ngsi_v2::ingestor::NgsiV2Ingestor,
+    ngsi_v2::{ingest_losses::NgsiV2Losses, ingestor::NgsiV2Ingestor},
     sensorthings::{ingest_losses::SensorThingsLosses, ingestor::SensorThingsIngestor},
     shapefile::ingestor::ShapefileIngestor,
     xml::ingestor::XmlIngestor,
@@ -196,18 +197,16 @@ fn prepare_sensorthings(payload: ProfiledPayload, batch: usize, temporal: Option
 }
 
 /// Builds the ingestor of an NGSI-v2 snapshot, which reports the entity lines and members its records
-/// could not hold once it has read them all.
+/// could not hold, and the locations that gave no geometry, once it has read them all.
 fn prepare_ngsi_v2(payload: ProfiledPayload, batch: usize) -> Result<PreparedIngestor, PipelineError> {
     let ingestor = NgsiV2Ingestor::from_payload(payload, batch)?;
-    let misshapen = ingestor.misshapen_entities();
+    let losses = ingestor.losses();
     // The ingestor is given up when it runs, while the report names its source after.
     let source = ingestor.source().clone();
     Ok(PreparedIngestor {
         ingestor: Box::new(ingestor),
         warnings: 0,
-        after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
-            report_misshapen_entities(sink, &source, &misshapen.lock())
-        })),
+        after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| report_ngsi_v2_losses(sink, &source, &losses.lock()))),
     })
 }
 
@@ -221,6 +220,17 @@ fn report_sensorthings_losses(sink: &dyn DiagnosticSink, source: &Input, losses:
         report_unreadable_phenomenon_times(sink, source, losses.unreadable_phenomenon_times()),
         report_unreadable_multi_results(sink, source, losses.unreadable_multi_results()),
         report_unreadable_historical_locations(sink, source, losses.unreadable_historical_locations()),
+    ]
+    .into_iter()
+    .fold(0, u64::saturating_add)
+}
+
+/// Reports what reading an NGSI-v2 snapshot lost, one warning per kind of loss, and returns how many
+/// losses that was.
+fn report_ngsi_v2_losses(sink: &dyn DiagnosticSink, source: &Input, losses: &NgsiV2Losses) -> u64 {
+    [
+        report_misshapen_entities(sink, source, losses.misshapen_entities()),
+        report_unreadable_ngsi_v2_locations(sink, source, losses.unreadable_locations()),
     ]
     .into_iter()
     .fold(0, u64::saturating_add)
@@ -256,10 +266,19 @@ fn listed_collections(mappings: &[CollectionMapping]) -> Vec<CollectionName> {
 
 #[cfg(test)]
 mod tests {
-    use crate::stages::ingestor_factories::{geopackage_table_selection, json_record_selection};
-    use cassiopeia_common::collection::CollectionName;
-    use cassiopeia_ingestor::{geopackage::table_selection::GeoPackageTableSelection, json::record_selection::JsonRecordSelection};
+    use crate::{
+        stages::ingestor_factories::{geopackage_table_selection, json_record_selection, report_ngsi_v2_losses},
+        test_reporter::RecordingReporter,
+    };
+    use cassiopeia_common::{collection::CollectionName, input::Input};
+    use cassiopeia_ingestor::{
+        geopackage::table_selection::GeoPackageTableSelection,
+        json::record_selection::JsonRecordSelection,
+        ngsi_v2::ingest_losses::{MisshapenEntity, NgsiV2Losses, UnreadableLocation},
+    };
+    use cassiopeia_json_lines::line_number::LineNumber;
     use cassiopeia_manifest::mapping_binding::{CollectionMapping, MappingBinding};
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity_id::EntityId, location_type::LocationType};
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
 
@@ -308,6 +327,35 @@ mod tests {
         assert_eq!(
             geopackage_table_selection(&binding),
             GeoPackageTableSelection::Listed(vec![CollectionName::from("vg5000_gem"), CollectionName::from("vg5000_krs")])
+        );
+    }
+
+    #[test]
+    fn an_ngsi_v2_snapshot_warns_once_per_kind_of_loss_and_counts_every_loss() {
+        let sink = RecordingReporter::new();
+        let mut losses = NgsiV2Losses::default();
+        let mut line = LineNumber::FIRST;
+        for _ in 0..3 {
+            line = line.next();
+            losses.misshapen_entity(MisshapenEntity::Unidentified { line });
+        }
+        losses.unreadable_location(UnreadableLocation {
+            line: line.next(),
+            entity: EntityId::from("Zone-11".to_owned()),
+            attribute: AttributeName::from("location".to_owned()),
+            kind: LocationType::GeoPoint,
+        });
+
+        let total = report_ngsi_v2_losses(&sink, &Input::Local(PathBuf::from("/data/legacy-locations.jsonl")), &losses);
+
+        let reported = sink.diagnostics();
+        assert_eq!(total, 4);
+        assert_eq!(
+            reported
+                .iter()
+                .map(|diagnostic| (diagnostic.code.to_string(), diagnostic.occurrences))
+                .collect::<Vec<_>>(),
+            [("ingest-entities-misshapen".to_owned(), 3), ("ingest-locations-unreadable".to_owned(), 1)]
         );
     }
 }
