@@ -1,6 +1,5 @@
-use crate::tenancy::service_path::ServicePath;
+use crate::{first_repeat::first_repeat, tenancy::service_path::ServicePath};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use thiserror::Error;
 
 /// The most service paths one request names.
@@ -54,14 +53,14 @@ impl ServicePaths {
 impl TryFrom<Vec<ServicePath>> for ServicePaths {
     type Error = ServicePathsError;
 
-    fn try_from(paths: Vec<ServicePath>) -> Result<ServicePaths, ServicePathsError> {
+    fn try_from(mut paths: Vec<ServicePath>) -> Result<ServicePaths, ServicePathsError> {
         if paths.is_empty() || paths.len() > MAX_PATHS {
             return Err(ServicePathsError::Count { count: paths.len() });
         }
-        let mut named = HashSet::new();
-        if let Some(repeated) = paths.iter().find(|path| !named.insert(*path)) {
-            // The repeated path outlives the list it was found in, which is dropped with the refusal.
-            return Err(ServicePathsError::Repeated { path: repeated.clone() });
+        if let Some(repeated) = first_repeat(&paths) {
+            return Err(ServicePathsError::Repeated {
+                path: paths.swap_remove(repeated),
+            });
         }
         Ok(ServicePaths(paths))
     }

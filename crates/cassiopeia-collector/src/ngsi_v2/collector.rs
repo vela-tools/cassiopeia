@@ -12,7 +12,7 @@ use crate::{
 use cassiopeia_common::{channel::ChannelSender, cycle_start::CycleStart, format::DataFormat, masked_url::MaskedUrl, signal::Signal};
 use cassiopeia_encoding_detection::encoding_hint::EncodingHint;
 use cassiopeia_ir::payload::{CollectedPayload, FilePayload};
-use cassiopeia_ngsi_v2::{broker::NgsiV2Broker, snapshot::writer::SnapshotWriter};
+use cassiopeia_ngsi_v2::{broker::NgsiV2Broker, selection::read_selection::Selection, snapshot::writer::SnapshotWriter};
 use std::{fs::File, io::BufWriter, path::Path, sync::atomic::AtomicBool};
 
 /// Collects one cycle of an NGSI-v2 broker into a snapshot file and hands the snapshot on as a
@@ -26,6 +26,8 @@ use std::{fs::File, io::BufWriter, path::Path, sync::atomic::AtomicBool};
 pub struct NgsiV2Collector {
     /// The broker and how it is read.
     broker: NgsiV2Broker,
+    /// What the read asks the broker for.
+    selection: Selection,
     /// The instant the cycle started, which the snapshot records as its collection time.
     cycle_start: CycleStart,
     /// The downloader every page is fetched through, with the input's headers.
@@ -35,12 +37,19 @@ pub struct NgsiV2Collector {
 }
 
 impl NgsiV2Collector {
-    /// A collector of `broker` for the cycle that started at `cycle_start`, fetching through
-    /// `downloader` and stopping once `shutdown` is set.
+    /// A collector of what `selection` asks for of `broker` for the cycle that started at
+    /// `cycle_start`, fetching through `downloader` and stopping once `shutdown` is set.
     #[must_use]
-    pub const fn new(broker: NgsiV2Broker, cycle_start: CycleStart, downloader: Downloader, shutdown: &'static AtomicBool) -> NgsiV2Collector {
+    pub const fn new(
+        broker: NgsiV2Broker,
+        selection: Selection,
+        cycle_start: CycleStart,
+        downloader: Downloader,
+        shutdown: &'static AtomicBool,
+    ) -> NgsiV2Collector {
         NgsiV2Collector {
             broker,
+            selection,
             cycle_start,
             downloader,
             shutdown,
@@ -56,13 +65,14 @@ impl Collector for NgsiV2Collector {
     ) -> Result<CollectionEnd, CollectorError> {
         let NgsiV2Collector {
             broker,
+            selection,
             cycle_start,
             downloader,
             shutdown,
         } = *self;
         let path = scratch.only(DataFormat::NgsiV2.extension());
 
-        let findings = match write_snapshot(&broker, cycle_start, downloader, shutdown, &path) {
+        let findings = match write_snapshot(&broker, &selection, cycle_start, downloader, shutdown, &path) {
             Ok(findings) => findings,
             Err(error) => return CollectionEnd::unwound_by(error),
         };
@@ -76,10 +86,12 @@ impl Collector for NgsiV2Collector {
     }
 }
 
-/// Reads one cycle of `broker` into a snapshot at `path`, recording `cycle_start` as its collection
-/// time, and returns what the read found that the cycle carries on past.
+/// Reads one cycle of what `selection` asks for of `broker` into a snapshot at `path`, recording
+/// `cycle_start` as its collection time, and returns what the read found that the cycle carries on
+/// past.
 fn write_snapshot(
     broker: &NgsiV2Broker,
+    selection: &Selection,
     cycle_start: CycleStart,
     downloader: Downloader,
     shutdown: &'static AtomicBool,
@@ -91,7 +103,7 @@ fn write_snapshot(
     let stop = StopCheck::new(MaskedUrl::plain(broker.root().url().clone()), shutdown);
     let file = File::create(path).map_err(unwritable(path))?;
     let snapshot = SnapshotWriter::start(BufWriter::new(file), &header).map_err(unstartable(path))?;
-    read_current(broker, downloader, &stop, snapshot, path)
+    read_current(broker, selection, downloader, &stop, snapshot, path)
 }
 
 #[cfg(test)]
@@ -108,6 +120,8 @@ mod tests {
             entities_request,
             madrid_air,
             plain_collector,
+            routing_collector,
+            selected_request,
             undated,
             with_users_date_created,
             without_service_path,
@@ -159,6 +173,18 @@ mod tests {
         broker.serves(&entities_request(Some(T2), 0, 2), &[e3, e4.clone()]);
         broker.serves(&entities_request(Some(T3), 0, 2), &[e4, e5.clone()]);
         broker.serves(&entities_request(Some(E5_CREATED), 0, 2), &[e5]);
+    }
+
+    /// Serves E1 and E2 in two requests of a read whose selection leads the query with `leading` and
+    /// starts its `q` with `expression`, the second seeking from E2's creation time, and returns the
+    /// requests, in order.
+    fn serve_two_pages(broker: &mut MockBroker, leading: &str, expression: Option<&str>) -> Vec<String> {
+        let [e1, e2, ..] = madrid_air();
+        let first = selected_request(leading, expression, None, 0, 2);
+        let second = selected_request(leading, expression, Some(T1), 0, 2);
+        broker.serves(&first, &[e1, e2.clone()]);
+        broker.serves(&second, &[e2]);
+        vec![first, second]
     }
 
     /// The requests of [`serve_five_seeks`], in order.
@@ -425,27 +451,98 @@ mod tests {
         assert_eq!(payloads.len(), 0);
     }
 
-    #[test]
-    fn another_bad_request_fails_with_the_brokers_description_and_the_url() {
+    /// Collects with `settings` from a broker that answers `request` with `400` and the description
+    /// `description`, and asserts that the request is asked once and the input fails naming the
+    /// request, the status and the description.
+    fn assert_a_bad_request_fails_naming_it(request: &str, settings: &str, description: &str) {
         let mut broker = MockBroker::new();
-        let request = entities_request(None, 0, 1000);
-        broker
+        let refusal = broker
             .server()
-            .mock("GET", request.as_str())
+            .mock("GET", request)
             .with_status(400)
-            .with_body(r#"{"error":"BadRequest","description":"bad request"}"#)
+            .with_body(format!(r#"{{"error":"BadRequest","description":"{description}"}}"#))
             .expect(1)
             .create();
 
-        let (result, _payloads, _scratch) = collect(plain_collector(&broker, "{}"));
+        let (result, _payloads, _scratch) = collect(plain_collector(&broker, settings));
 
+        refusal.assert();
         let error = result.unwrap_err();
         let CollectorError::HttpStatus { url, status, body } = &error else {
             panic!("expected a status failure, not {error:?}");
         };
         assert_eq!(url.to_string(), format!("{}{request}", broker.server().url()));
         assert_eq!(status.as_u16(), 400);
-        assert!(body.text().contains("bad request"), "{}", body.text());
+        assert!(body.text().contains(description), "{}", body.text());
+    }
+
+    #[test]
+    fn another_bad_request_fails_with_the_brokers_description_and_the_url() {
+        assert_a_bad_request_fails_naming_it(&entities_request(None, 0, 1000), "{}", "bad request");
+    }
+
+    #[test]
+    fn an_expression_the_broker_cannot_read_fails_with_its_description_and_the_url() {
+        assert_a_bad_request_fails_naming_it(
+            &selected_request("", Some("temperature%3E%3E20"), None, 0, 1000),
+            r#"{"q": "temperature>>20"}"#,
+            "invalid query expression",
+        );
+    }
+
+    #[test]
+    fn the_selection_and_the_seek_share_one_expression() {
+        let mut broker = MockBroker::new();
+        let requests = serve_two_pages(&mut broker, "", Some("status%3D%3Dactive"));
+
+        let (result, payloads, _scratch) = collect(plain_collector(&broker, r#"{"q": "status==active", "pageSize": 2}"#));
+
+        result.unwrap();
+        assert_eq!(broker.requests(), requests);
+        assert!(
+            requests[1].contains(&format!("?q=status%3D%3Dactive%3BdateCreated%3E%3D{T1}&attrs=")),
+            "{}",
+            requests[1]
+        );
+        assert_eq!(ids(&written(payloads)), ["Madrid-28079004", "urn:ngsi-ld:AirQualityObserved:Madrid-28079008"]);
+    }
+
+    /// Reads two pages with `settings`, for an input whose mappings route `collections`, and asserts
+    /// that each request leads its query with `leading`: the selection's encoded `type`, each
+    /// parameter followed by `&`, or nothing.
+    fn assert_every_request_leads_with(settings: &str, collections: &[&str], leading: &str) {
+        let mut broker = MockBroker::new();
+        let requests = serve_two_pages(&mut broker, leading, None);
+
+        let (result, _payloads, _scratch) = collect(routing_collector(&broker, settings, collections));
+
+        result.unwrap();
+        assert_eq!(broker.requests(), requests);
+    }
+
+    #[test]
+    fn collections_select_the_types_asked_for() {
+        assert_every_request_leads_with(r#"{"pageSize": 2}"#, &["AirQualityObserved", "Device"], "type=AirQualityObserved,Device&");
+    }
+
+    #[test]
+    fn stated_types_win_over_collections() {
+        assert_every_request_leads_with(r#"{"types": ["Device"], "pageSize": 2}"#, &["AirQualityObserved", "Device"], "type=Device&");
+    }
+
+    #[test]
+    fn a_collection_with_a_comma_sends_no_type_filter() {
+        assert_every_request_leads_with(r#"{"pageSize": 2}"#, &["A,B", "Device"], "");
+    }
+
+    #[test]
+    fn a_collection_with_a_refused_character_sends_no_type_filter() {
+        assert_every_request_leads_with(r#"{"pageSize": 2}"#, &["A<B", "Device"], "");
+    }
+
+    #[test]
+    fn an_input_of_one_mapping_sends_no_type_filter() {
+        assert_every_request_leads_with(r#"{"pageSize": 2}"#, &[], "");
     }
 
     #[test]

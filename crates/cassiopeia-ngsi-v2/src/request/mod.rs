@@ -3,5 +3,6 @@
 
 pub mod entities_request;
 pub mod error_answer;
+pub mod query_statements;
 pub mod query_value;
 pub mod seek;

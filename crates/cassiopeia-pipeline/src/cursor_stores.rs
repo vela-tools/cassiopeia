@@ -38,7 +38,7 @@ impl CursorStores {
         let mut stores = CursorStores::default();
         for input in inputs {
             match &input.source {
-                LaneSource::Files(_) | LaneSource::NgsiV2(_) => {}
+                LaneSource::Files(_) | LaneSource::NgsiV2 { .. } => {}
                 LaneSource::SensorThings(service) => stores.sensorthings.open(folder, service)?,
             }
         }

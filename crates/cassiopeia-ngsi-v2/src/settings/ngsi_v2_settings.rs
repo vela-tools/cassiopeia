@@ -1,4 +1,5 @@
 use crate::{
+    selection::{id_pattern::IdPattern, query_expression::QueryExpression, selected_types::SelectedTypes},
     settings::page_size::PageSize,
     tenancy::{service_paths::ServicePaths, tenant::Tenant},
 };
@@ -20,6 +21,16 @@ pub struct NgsiV2Settings {
     /// The service paths read, sent as `Fiware-ServicePath`; none reads every path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     service_paths: Option<ServicePaths>,
+    /// The entity types read, sent as `type`; none reads the types the input's collections name, or
+    /// every type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    types: Option<SelectedTypes>,
+    /// The pattern an entity's id matches, sent as `idPattern`; none reads every id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id_pattern: Option<IdPattern>,
+    /// The expression an entity satisfies, sent at the start of `q`; none reads every entity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    q: Option<QueryExpression>,
     /// The `limit` of every request.
     #[serde(default)]
     #[getset(get_copy = "pub")]
@@ -27,8 +38,8 @@ pub struct NgsiV2Settings {
 }
 
 impl NgsiV2Settings {
-    // The tenant and the service paths are written by hand: a derived getter would return
-    // `&Option<T>`, while a reader wants `Option<&T>`.
+    // The optional members are written by hand: a derived getter would return `&Option<T>`, while a
+    // reader wants `Option<&T>`.
 
     /// The tenant read, if the settings name one.
     #[must_use]
@@ -42,18 +53,29 @@ impl NgsiV2Settings {
         self.service_paths.as_ref()
     }
 
-    /// Whether the read takes in more than one service path, so two entities that differ only in
-    /// their path can both be read: the settings name no path, which reads every path, more than one,
-    /// or one that ends in `#`.
+    /// The entity types read, if the settings name any.
     #[must_use]
-    pub fn spans_several_paths(&self) -> bool {
-        self.service_paths.as_ref().is_none_or(ServicePaths::span_several)
+    pub const fn types(&self) -> Option<&SelectedTypes> {
+        self.types.as_ref()
+    }
+
+    /// The pattern an entity's id matches, if the settings state one.
+    #[must_use]
+    pub const fn id_pattern(&self) -> Option<&IdPattern> {
+        self.id_pattern.as_ref()
+    }
+
+    /// The expression an entity satisfies, if the settings state one.
+    #[must_use]
+    pub const fn q(&self) -> Option<&QueryExpression> {
+        self.q.as_ref()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
+        selection::{entity_type_name::EntityTypeName, id_pattern::IdPattern, query_expression::QueryExpression},
         settings::ngsi_v2_settings::NgsiV2Settings,
         tenancy::{service_path::ServicePath, tenant::Tenant},
     };
@@ -69,13 +91,19 @@ mod tests {
 
         assert_eq!(settings.tenant(), None);
         assert_eq!(settings.service_paths(), None);
+        assert_eq!(settings.types(), None);
+        assert_eq!(settings.id_pattern(), None);
+        assert_eq!(settings.q(), None);
         assert_eq!(settings.page_size().get(), 1000);
         assert_eq!(settings, NgsiV2Settings::default());
     }
 
     #[test]
-    fn settings_give_the_values_they_name() {
-        let settings = settings(r#"{"tenant": "smartcity", "servicePaths": ["/Madrid/#"], "pageSize": 200}"#).unwrap();
+    fn stated_settings_are_read() {
+        let settings = settings(
+            r#"{"tenant": "smartcity", "servicePaths": ["/Madrid/#"], "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 200}"#,
+        )
+        .unwrap();
 
         assert_eq!(settings.tenant().map(Tenant::as_str), Some("smartcity"));
         assert_eq!(
@@ -84,6 +112,14 @@ mod tests {
                 .map(|paths| paths.as_slice().iter().map(ServicePath::as_str).collect::<Vec<_>>()),
             Some(vec!["/Madrid/#"])
         );
+        assert_eq!(
+            settings
+                .types()
+                .map(|types| types.as_slice().iter().map(EntityTypeName::as_str).collect::<Vec<_>>()),
+            Some(vec!["Device"])
+        );
+        assert_eq!(settings.id_pattern().map(IdPattern::as_str), Some("^d-"));
+        assert_eq!(settings.q().map(QueryExpression::as_str), Some("batteryLevel<0.5"));
         assert_eq!(settings.page_size().get(), 200);
     }
 
@@ -96,9 +132,42 @@ mod tests {
             r#"{"tenant": "SmartCity"}"#,
             r#"{"servicePaths": []}"#,
             r#"{"servicePaths": ["/A", "/A"]}"#,
+            r#"{"types": []}"#,
+            r#"{"types": ["A", "A"]}"#,
         ] {
             assert!(settings(json).is_err(), "{json}");
         }
+    }
+
+    #[test]
+    fn a_type_with_a_comma_or_a_refused_character_is_refused_naming_the_type() {
+        let long = "T".repeat(257);
+        for name in ["A,B", "A B", "A<B", long.as_str()] {
+            let error = settings(&format!(r#"{{"types": ["{name}"]}}"#)).unwrap_err();
+
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("`types` names a type a read cannot select: the entity type '{name}'")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_blank_or_multi_line_pattern_or_expression_is_refused() {
+        for (json, member) in [(r#"{"idPattern": ""}"#, "`idPattern`"), (r#"{"q": "  "}"#, "`q`"), (r#"{"q": "a\nb"}"#, "`q`")] {
+            let error = settings(json).unwrap_err();
+
+            assert!(error.to_string().contains(member), "{json}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_expression_that_ends_in_a_semicolon_is_refused() {
+        let error = settings(r#"{"q": "status==active;"}"#).unwrap_err();
+
+        assert!(error.to_string().contains("`q` ends in `;`"), "{error}");
     }
 
     #[test]
@@ -116,20 +185,18 @@ mod tests {
     }
 
     #[test]
-    fn a_read_of_one_plain_path_spans_one_path_and_any_other_read_spans_several() {
-        assert!(!settings(r#"{"servicePaths": ["/Madrid/Stations"]}"#).unwrap().spans_several_paths());
-        for json in ["{}", r#"{"servicePaths": ["/A", "/B"]}"#, r#"{"servicePaths": ["/A/#"]}"#] {
-            assert!(settings(json).unwrap().spans_several_paths(), "{json}");
-        }
-    }
-
-    #[test]
     fn settings_are_written_back_as_they_read() {
-        let read = settings(r#"{"tenant": "smartcity", "servicePaths": ["/A", "/B/#"], "pageSize": 2}"#).unwrap();
+        let read = settings(
+            r#"{"tenant": "smartcity", "servicePaths": ["/A", "/B/#"], "types": ["Device", "Alert"], "idPattern": "^d-", "q": "a==1", "pageSize": 2}"#,
+        )
+        .unwrap();
 
         let written = serde_json::to_string(&read).unwrap();
 
-        assert_eq!(written, r#"{"tenant":"smartcity","servicePaths":["/A","/B/#"],"pageSize":2}"#);
+        assert_eq!(
+            written,
+            r#"{"tenant":"smartcity","servicePaths":["/A","/B/#"],"types":["Device","Alert"],"idPattern":"^d-","q":"a==1","pageSize":2}"#
+        );
         assert_eq!(settings(&written).unwrap(), read);
     }
 }

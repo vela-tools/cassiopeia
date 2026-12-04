@@ -1,5 +1,5 @@
 use crate::ngsi_v2::service_paths_unreported::ServicePathsUnreported;
-use cassiopeia_ngsi_v2::{api_root::ApiRoot, paging::entity_page::PageEntity, settings::ngsi_v2_settings::NgsiV2Settings};
+use cassiopeia_ngsi_v2::{api_root::ApiRoot, paging::entity_page::PageEntity, selection::read_selection::Selection};
 use std::num::NonZeroU64;
 
 /// The entities a read of a broker writes without the service path they are stored under, each
@@ -16,9 +16,9 @@ pub(crate) enum UnreportedPathCount {
 }
 
 impl UnreportedPathCount {
-    /// The count of a read with `settings`, before it has written anything.
-    pub(crate) fn of_read(settings: &NgsiV2Settings) -> UnreportedPathCount {
-        if settings.spans_several_paths() {
+    /// The count of a read of `selection`, before it has written anything.
+    pub(crate) fn of_read(selection: &Selection) -> UnreportedPathCount {
+        if selection.spans_several_paths() {
             UnreportedPathCount::Counting(0)
         } else {
             UnreportedPathCount::NotCounted
@@ -48,7 +48,7 @@ impl UnreportedPathCount {
 #[cfg(test)]
 mod tests {
     use crate::ngsi_v2::unreported_path_count::UnreportedPathCount;
-    use cassiopeia_ngsi_v2::{api_root::ApiRoot, paging::entity_page::PageEntity};
+    use cassiopeia_ngsi_v2::{api_root::ApiRoot, paging::entity_page::PageEntity, selection::read_selection::Selection};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
     use url::Url;
@@ -73,7 +73,7 @@ mod tests {
     }
 
     fn count_of(settings: &str) -> UnreportedPathCount {
-        UnreportedPathCount::of_read(&serde_json::from_str(settings).unwrap())
+        UnreportedPathCount::of_read(&Selection::of_input(&serde_json::from_str(settings).unwrap(), []))
     }
 
     #[test]

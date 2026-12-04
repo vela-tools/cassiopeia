@@ -11,7 +11,7 @@ use crate::{
 };
 use cassiopeia_common::{cycle_start::CycleStart, request_header::RequestHeaders, user_agent::UserAgent};
 use cassiopeia_ir::payload::FilePayload;
-use cassiopeia_ngsi_v2::{api_root::ApiRoot, broker::NgsiV2Broker};
+use cassiopeia_ngsi_v2::{api_root::ApiRoot, broker::NgsiV2Broker, selection::read_selection::Selection};
 use chrono::DateTime;
 use mockito::{Matcher, Mock, ServerGuard};
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ use url::Url;
 /// The snapshot of the broker `madrid-air`: its header, then E1 to E5, created in that order.
 const MADRID_AIR: &str = include_str!("../../../cassiopeia-pipeline/tests/fixtures/ngsi-v2/madrid-air-current.jsonl");
 
-/// The parameters every request of a read carries after its seek statement.
+/// The parameters every request of a read carries after its selection.
 const TAIL: &str = "attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*";
 
 /// The entities E1 to E5 of `madrid-air`, as the broker serves them.
@@ -71,15 +71,31 @@ pub(crate) fn without_service_path(mut entity: Value) -> Value {
     entity
 }
 
-/// The path and query of the request for a page of at most `limit` entities, seeking from `seek`
-/// when it is given and skipping `offset` of them.
+/// The path and query of the request for a page of at most `limit` entities of a read that selects
+/// nothing, seeking from `seek` when it is given and skipping `offset` of them.
 pub(crate) fn entities_request(seek: Option<&str>, offset: u64, limit: u16) -> String {
-    let seek = seek.map(|from| format!("q=dateCreated%3E%3D{from}&")).unwrap_or_default();
+    selected_request("", None, seek, offset, limit)
+}
+
+/// The path and query of the request for a page of at most `limit` entities of a read whose
+/// selection leads the query with `leading`, its `type` and `idPattern` encoded and each followed by
+/// `&`, and starts its `q` with the encoded `expression` when it is given, seeking from `seek` when it
+/// is given and skipping `offset` of them.
+pub(crate) fn selected_request(leading: &str, expression: Option<&str>, seek: Option<&str>, offset: u64, limit: u16) -> String {
+    let statements = [expression.map(str::to_owned), seek.map(|from| format!("dateCreated%3E%3D{from}"))]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("%3B");
+    let q = match statements.as_str() {
+        "" => String::new(),
+        statements => format!("q={statements}&"),
+    };
     let offset = match offset {
         0 => String::new(),
         offset => format!("&offset={offset}"),
     };
-    format!("/v2/entities?{seek}{TAIL}&orderBy=dateCreated,id,type&limit={limit}{offset}&options=skipForwarding")
+    format!("/v2/entities?{leading}{q}{TAIL}&orderBy=dateCreated,id,type&limit={limit}{offset}&options=skipForwarding")
 }
 
 /// A mock broker that records the path and query of every request it answers, in order, and
@@ -149,17 +165,32 @@ pub(crate) fn cycle_start() -> CycleStart {
     CycleStart::at(DateTime::parse_from_rfc3339("2026-12-02T10:00:00Z").unwrap().to_utc())
 }
 
-/// A collector of `broker` with the settings `settings` and the input's request headers `headers`,
-/// that stops once `shutdown` is set.
-pub(crate) fn collector(broker: &MockBroker, settings: &str, headers: RequestHeaders, shutdown: &'static AtomicBool) -> Box<NgsiV2Collector> {
+/// A collector of `broker` with the settings `settings`, for an input whose mappings route the
+/// collections `collections`, with the input's request headers `headers`, that stops once
+/// `shutdown` is set.
+fn collector_of(broker: &MockBroker, settings: &str, collections: &[&str], headers: RequestHeaders, shutdown: &'static AtomicBool) -> Box<NgsiV2Collector> {
     let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, shutdown);
     let broker = NgsiV2Broker::new(broker.root(), serde_json::from_str(settings).unwrap());
-    Box::new(NgsiV2Collector::new(broker, cycle_start(), downloader, shutdown))
+    let selection = Selection::of_input(broker.settings(), collections.iter().copied());
+    Box::new(NgsiV2Collector::new(broker, selection, cycle_start(), downloader, shutdown))
 }
 
-/// A collector of `broker` with the settings `settings` and no request headers, that nobody stops.
+/// A collector of `broker` with the settings `settings`, for an input of one mapping, with the
+/// input's request headers `headers`, that stops once `shutdown` is set.
+pub(crate) fn collector(broker: &MockBroker, settings: &str, headers: RequestHeaders, shutdown: &'static AtomicBool) -> Box<NgsiV2Collector> {
+    collector_of(broker, settings, &[], headers, shutdown)
+}
+
+/// A collector of `broker` with the settings `settings`, for an input of one mapping, with no
+/// request headers, that nobody stops.
 pub(crate) fn plain_collector(broker: &MockBroker, settings: &str) -> Box<NgsiV2Collector> {
     collector(broker, settings, RequestHeaders::default(), &RUNNING)
+}
+
+/// A collector of `broker` with the settings `settings`, for an input whose mappings route the
+/// collections `collections`, with no request headers, that nobody stops.
+pub(crate) fn routing_collector(broker: &MockBroker, settings: &str, collections: &[&str]) -> Box<NgsiV2Collector> {
+    collector_of(broker, settings, collections, RequestHeaders::default(), &RUNNING)
 }
 
 /// Runs `collector`, which nobody stops, in a scratch folder of its own, returning the findings it

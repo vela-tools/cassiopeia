@@ -324,7 +324,12 @@ mod tests {
     };
     use cassiopeia_csv_dialect::{dialect_byte::DialectByte, preamble::Preamble};
     use cassiopeia_cursor_store::cursor_name::CursorName;
-    use cassiopeia_ngsi_v2::{api_root::ApiRootError, settings::ngsi_v2_settings::NgsiV2Settings, tenancy::tenant::Tenant};
+    use cassiopeia_ngsi_v2::{
+        api_root::ApiRootError,
+        selection::{id_pattern::IdPattern, query_expression::QueryExpression, selected_types::SelectedTypes},
+        settings::ngsi_v2_settings::NgsiV2Settings,
+        tenancy::tenant::Tenant,
+    };
     use cassiopeia_sensorthings::{
         service_root::ServiceRootError,
         settings::{entity_filter::EntityFilter, historical_locations::HistoricalLocations, sensorthings_settings::SensorThingsSettings, things::Things},
@@ -579,6 +584,59 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_selection_is_refused_naming_the_member_or_the_type() {
+        let long = "T".repeat(257);
+        let cases = [
+            (r#"{"types": []}"#.to_owned(), "`types` names no entity type".to_owned()),
+            (r#"{"types": ["A", "A"]}"#.to_owned(), "`types` names the entity type 'A' twice".to_owned()),
+            (
+                r#"{"types": ["A,B"]}"#.to_owned(),
+                "`types` names a type a read cannot select: the entity type 'A,B' holds a comma".to_owned(),
+            ),
+            (r#"{"types": ["A B"]}"#.to_owned(), "the entity type 'A B' holds ' '".to_owned()),
+            (r#"{"types": ["A<B"]}"#.to_owned(), "the entity type 'A<B' holds '<'".to_owned()),
+            (format!(r#"{{"types": ["{long}"]}}"#), format!("the entity type '{long}' has 257 characters")),
+            (r#"{"types": [""]}"#.to_owned(), "the entity type '' has 0 characters".to_owned()),
+            (r#"{"idPattern": ""}"#.to_owned(), "`idPattern` is sent to a broker as written".to_owned()),
+            (r#"{"q": "  "}"#.to_owned(), "`q` is sent to a broker as written".to_owned()),
+            (
+                r#"{"q": "a\nb"}"#.to_owned(),
+                "`q` is sent to a broker as written, so it is a text that is not blank and holds no control character or line break, but it holds '\\n', a control character or a line break"
+                    .to_owned(),
+            ),
+            (
+                r#"{"idPattern": "^a\tb"}"#.to_owned(),
+                "`idPattern` is sent to a broker as written, so it is a text that is not blank and holds no control character or line break, but it holds '\\t', a control character or a line break"
+                    .to_owned(),
+            ),
+            (r#"{"q": "status==active;"}"#.to_owned(), "`q` ends in `;`".to_owned()),
+        ];
+
+        for (settings, why) in cases {
+            let error = broker_input("https://h.example/v2", &format!(r#", "ngsiV2": {settings}"#)).unwrap_err();
+
+            assert!(error.to_string().contains(&why), "{settings}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_stated_selection_is_read() {
+        let input = broker_input(
+            "https://h.example/v2",
+            r#", "ngsiV2": {"types": ["AirQualityObserved", "Device"], "idPattern": "^Madrid-.*", "q": "status==active"}"#,
+        )
+        .unwrap();
+
+        let settings = input.ngsi_v2().unwrap().settings();
+        assert_eq!(
+            settings.types().map(SelectedTypes::parameter_value).as_deref(),
+            Some("AirQualityObserved,Device")
+        );
+        assert_eq!(settings.id_pattern().map(IdPattern::as_str), Some("^Madrid-.*"));
+        assert_eq!(settings.q().map(QueryExpression::as_str), Some("status==active"));
+    }
+
+    #[test]
     fn a_refused_api_root_names_why_when_the_manifest_loads() {
         let error = broker_input("https://h.example/v2?a=1", "").unwrap_err();
 
@@ -764,11 +822,18 @@ mod tests {
 
     #[test]
     fn an_ngsi_v2_input_round_trips_through_serialization() {
-        let input = broker_input("https://h.example/v2", r#", "ngsiV2": {"tenant": "smartcity", "pageSize": 2}"#).unwrap();
+        let input = broker_input(
+            "https://h.example/v2",
+            r#", "ngsiV2": {"tenant": "smartcity", "types": ["Device"], "idPattern": "^d-", "q": "batteryLevel<0.5", "pageSize": 2}"#,
+        )
+        .unwrap();
 
         let json = serde_json::to_string(&input).unwrap();
 
-        assert!(json.contains(r#""ngsiV2":{"tenant":"smartcity","pageSize":2}"#), "{json}");
+        assert!(
+            json.contains(r#""ngsiV2":{"tenant":"smartcity","types":["Device"],"idPattern":"^d-","q":"batteryLevel<0.5","pageSize":2}"#),
+            "{json}"
+        );
         assert_eq!(parse(&json).unwrap(), input);
     }
 
