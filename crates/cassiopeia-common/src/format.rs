@@ -89,23 +89,23 @@ pub enum DataFormat {
     #[strum(serialize = "XML")]
     Xml,
 
-    /// An OGC SensorThings API snapshot file: the readings one SensorThings read collected, as JSON
-    /// Lines.
+    /// An OGC SensorThings API server, read from its service root, or a snapshot file: the readings
+    /// one SensorThings read collected, as JSON Lines.
     ///
-    /// Its first line is a header that states where, how and when the readings were read, so it is
-    /// detected ahead of generic JSON, and its records are built from the Things, data streams and
-    /// Observations it holds rather than split from collections.
+    /// A snapshot's first line is a header that states where, how and when the readings were read, so
+    /// it is detected ahead of generic JSON, and its records are built from the Things, data streams
+    /// and Observations it holds rather than split from collections.
     #[serde(alias = "sensorthings")]
     #[value(name = "sensorthings")]
     #[strum(serialize = "SensorThings")]
     SensorThings,
 
-    /// An NGSI-v2 snapshot file: the entities one read of an NGSI-v2 context broker collected, as JSON
-    /// Lines.
+    /// An NGSI-v2 context broker, read from its API root, or a snapshot file: the entities one read of
+    /// a broker collected, as JSON Lines.
     ///
-    /// Its first line is a header that states the broker, the tenant and the service paths the
-    /// entities were read from, and how and when, so it is detected ahead of generic JSON. Each further
-    /// line is one entity, whose record is labelled with its entity type, so each type is one
+    /// A snapshot's first line is a header that states the broker, the tenant and the service paths
+    /// the entities were read from, and how and when, so it is detected ahead of generic JSON. Each
+    /// further line is one entity, whose record is labelled with its entity type, so each type is one
     /// collection.
     #[strum(serialize = "NGSI-v2")]
     NgsiV2,

@@ -41,9 +41,10 @@ use std::path::PathBuf;
 /// Builds an in-memory manifest from the `map` command's input, output, and schedule arguments.
 ///
 /// Only reached when `--manifest` is absent, so `--input` and `--mapping` are present by clap's
-/// `required_unless_present` rule; the fallible unwraps guard that invariant without panicking. An
-/// `ngsi-v2` input that names a URL is refused: `map` reads an NGSI-v2 snapshot file, and a broker is
-/// read through a manifest, whose `ngsiV2` settings say how.
+/// `required_unless_present` rule; the fallible unwraps guard that invariant without panicking. The
+/// input is the one a manifest holding it loads to, so a URL given with `-t ngsi-v2` reads a broker,
+/// and one given with `-t sensorthings` a server, each with the default settings, and is refused as
+/// a manifest refuses it.
 pub fn manifest_from_map_args(args: &MapArgs) -> Result<Manifest> {
     let source = args.input.clone().ok_or(CliValidationError::MissingInput)?;
     let mapping = args.mapping.clone().ok_or(CliValidationError::MissingMapping)?;
@@ -53,11 +54,8 @@ pub fn manifest_from_map_args(args: &MapArgs) -> Result<Manifest> {
         .mapping_binding(MappingBinding::Single { mapping })
         .format(args.input_read.format_type.to_option())
         .build()
-        .with_headers(args.input_read.headers.request_headers())?;
-    if let Some(url) = input.remote_ngsi_v2_source() {
-        // The error names the URL, while the input it came from is dropped.
-        return Err(CliValidationError::NgsiV2SourceIsRemote { url: Box::new(url.clone()) }.into());
-    }
+        .with_headers(args.input_read.headers.request_headers())?
+        .checked()?;
     let inputs = Inputs::new(vec![input])?;
 
     let context = args.context.resolve()?;
@@ -87,8 +85,9 @@ pub fn manifest_from_gen_args(args: &ManifestGenArgs) -> Result<Manifest> {
         .build()
         .with_headers(args.input_read.headers.request_headers())?;
     // The manifest is written to a file and read back later, so the input is checked as reading it
-    // back checks it.
-    input.check()?;
+    // back checks it. The manifest keeps the input as built: the one read back holds the default
+    // settings of the server it reads, which would be written out as a block of settings nobody gave.
+    input.clone().checked()?;
     let inputs = Inputs::new(vec![input])?;
 
     let output = build_gen_output(args)?;
@@ -201,7 +200,6 @@ mod tests {
         cli::{
             Cli,
             Commands,
-            context::CliValidationError,
             manifest::{ManifestGenArgs, ManifestSubcommand},
             map::MapArgs,
         },
@@ -222,6 +220,8 @@ mod tests {
     use cassiopeia_manifest::{
         error::ManifestError,
         failure_policy::FailurePolicy,
+        input::ManifestInput,
+        mapping_binding::MappingBinding,
         output::{
             ManifestOutput,
             destination::Destination,
@@ -229,9 +229,12 @@ mod tests {
             validation_mode::ValidationMode,
         },
     };
+    use cassiopeia_ngsi_v2::{api_root::ApiRoot, broker::NgsiV2Broker, settings::ngsi_v2_settings::NgsiV2Settings};
+    use cassiopeia_sensorthings::{service::SensorThingsService, service_root::ServiceRoot, settings::sensorthings_settings::SensorThingsSettings};
     use clap::Parser;
     use pretty_assertions::assert_eq;
     use std::path::{Path, PathBuf};
+    use url::Url;
 
     /// Parses a `map` command line, returning its flattened arguments.
     fn map_args(command_line: &[&str]) -> MapArgs {
@@ -1036,17 +1039,102 @@ mod tests {
         assert!(!error.to_string().contains("secret-key"), "{error}");
     }
 
+    /// The one input of the manifest `map` builds from `command_line`.
+    fn map_input(command_line: &[&str]) -> ManifestInput {
+        let manifest = manifest_from_map_args(&map_args(command_line)).unwrap();
+        // The manifest is dropped here, so its input is cloned out of it.
+        manifest.inputs().iter().next().unwrap().clone()
+    }
+
     #[test]
-    fn an_inline_ngsi_v2_input_that_names_a_url_is_refused() {
-        let args = map_args(&["cassiopeia", "map", "-t", "ngsi-v2", "-i", "https://orion.example.org/v2", "-m", "device.json5"]);
+    fn map_reads_a_broker_inline() {
+        let input = map_input(&["cassiopeia", "map", "-t", "ngsi-v2", "-i", "https://h.example/v2", "-m", "m.json5", "-o", "out"]);
+
+        assert_eq!(
+            input.ngsi_v2(),
+            Some(&NgsiV2Broker::new(
+                ApiRoot::try_from(Url::parse("https://h.example/v2").unwrap()).unwrap(),
+                NgsiV2Settings::default()
+            ))
+        );
+        assert_eq!(input.source().to_string(), "https://h.example/v2");
+        assert_eq!(
+            input.mapping_binding(),
+            &MappingBinding::Single {
+                mapping: PathBuf::from("m.json5")
+            }
+        );
+    }
+
+    #[test]
+    fn map_reads_a_sensorthings_server_inline() {
+        let input = map_input(&[
+            "cassiopeia",
+            "map",
+            "-t",
+            "sensorthings",
+            "-i",
+            "https://h.example/v1.1",
+            "-m",
+            "m.json5",
+            "-o",
+            "out",
+        ]);
+
+        assert_eq!(
+            input.sensorthings(),
+            Some(&SensorThingsService::new(
+                ServiceRoot::try_from(Url::parse("https://h.example/v1.1").unwrap()).unwrap(),
+                SensorThingsSettings::default()
+            ))
+        );
+    }
+
+    #[test]
+    fn an_inline_broker_that_is_no_api_root_is_refused_as_a_manifest_is() {
+        let args = map_args(&[
+            "cassiopeia",
+            "map",
+            "-t",
+            "ngsi-v2",
+            "-i",
+            "https://h.example/orion",
+            "-m",
+            "m.json5",
+            "-o",
+            "out",
+        ]);
 
         let error = manifest_from_map_args(&args).unwrap_err();
 
-        assert!(
-            matches!(&error, Error::CliValidation(CliValidationError::NgsiV2SourceIsRemote { url }) if url.to_string() == "https://orion.example.org/v2"),
-            "{error:?}"
+        assert!(matches!(&error, Error::Manifest(ManifestError::NotAnApiRoot { .. })), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "The NGSI-v2 input 'https://h.example/orion' is no API root: an NGSI-v2 API root ends in `/v2`, such as `https://orion.example.org/v2`"
         );
-        assert!(error.to_string().contains("read the broker through a manifest"), "{error}");
+    }
+
+    #[test]
+    fn an_inline_tenancy_header_is_refused_naming_the_tenant_setting() {
+        let args = map_args(&[
+            "cassiopeia",
+            "map",
+            "-t",
+            "ngsi-v2",
+            "-i",
+            "https://h.example/v2",
+            "-m",
+            "m.json5",
+            "-o",
+            "out",
+            "--input-header",
+            "Fiware-Service: a",
+        ]);
+
+        let error = manifest_from_map_args(&args).unwrap_err();
+
+        assert!(matches!(&error, Error::Manifest(ManifestError::TenancyInHeaders { .. })), "{error:?}");
+        assert!(error.to_string().contains("set 'tenant' there"), "{error}");
     }
 
     #[test]
@@ -1068,6 +1156,7 @@ mod tests {
         let input = manifest.inputs().iter().next().unwrap();
         assert_eq!(input.source().to_string(), "https://orion.example.org/v2");
         assert_eq!(input.format(), &Some(DataFormat::NgsiV2));
+        assert!(!serde_json::to_string(input).unwrap().contains("ngsiV2"), "{input:?}");
     }
 
     #[test]

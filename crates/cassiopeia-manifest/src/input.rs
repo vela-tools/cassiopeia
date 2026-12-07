@@ -4,14 +4,7 @@ use crate::{
     input::{ngsi_v2_broker::ngsi_v2_broker, remote_read::RemoteRead, sensorthings_service::sensorthings_service},
     mapping_binding::{CollectionMapping, MappingBinding},
 };
-use cassiopeia_common::{
-    context::mode::AtContextMode,
-    format::DataFormat,
-    input::Input,
-    masked_url::MaskedUrl,
-    request_header::RequestHeaders,
-    schema_source::SchemaSource,
-};
+use cassiopeia_common::{context::mode::AtContextMode, format::DataFormat, input::Input, request_header::RequestHeaders, schema_source::SchemaSource};
 use cassiopeia_csv_dialect::statement::DialectStatement;
 use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_ngsi_v2::{broker::NgsiV2Broker, settings::ngsi_v2_settings::NgsiV2Settings};
@@ -124,17 +117,18 @@ impl ManifestInput {
         }
     }
 
-    /// Checks the input as a manifest that holds it is checked when it loads.
+    /// The input a manifest that holds this one loads to: read back as a manifest's input is read,
+    /// with its checks and with the server it reads.
     ///
-    /// An input built from its parts, as a command line builds one, is checked by nothing else, so a
-    /// manifest written from a checked input loads.
+    /// An input built from its parts, as a command line builds one, is checked by nothing else and
+    /// names no server, so a command line that runs it runs the input this returns, and a manifest
+    /// written from an input this accepts loads.
     ///
     /// # Errors
     ///
     /// Returns every error a manifest's input fails to load with.
-    pub fn check(&self) -> Result<(), ManifestError> {
-        // The check reads the input back as a manifest would, while the caller keeps it as built.
-        ManifestInput::try_from(ManifestInputRaw::from(self.clone())).map(|_| ())
+    pub fn checked(self) -> Result<ManifestInput, ManifestError> {
+        ManifestInput::try_from(ManifestInputRaw::from(self))
     }
 
     // The servers are written by hand: a derived getter would return `&Option<T>`, while a reader
@@ -173,16 +167,6 @@ impl ManifestInput {
             Some(RemoteRead::SensorThings(service)) => service.settings().read().cursor(),
             Some(RemoteRead::NgsiV2(broker)) => broker.settings().read().cursor(),
             None => None,
-        }
-    }
-
-    /// The URL this input names when it is declared `ngsi-v2`: the API root of a broker it reads,
-    /// rather than a snapshot file.
-    #[must_use]
-    pub fn remote_ngsi_v2_source(&self) -> Option<&MaskedUrl> {
-        match &self.source {
-            Input::Remote(url) if self.format.and_then(DataFormat::to_option) == Some(DataFormat::NgsiV2) => Some(url),
-            Input::Remote(_) | Input::Local(_) => None,
         }
     }
 }
@@ -330,7 +314,8 @@ mod tests {
     use cassiopeia_csv_dialect::{dialect_byte::DialectByte, preamble::Preamble};
     use cassiopeia_cursor_store::cursor_name::CursorName;
     use cassiopeia_ngsi_v2::{
-        api_root::ApiRootError,
+        api_root::{ApiRoot, ApiRootError},
+        broker::NgsiV2Broker,
         selection::{id_pattern::IdPattern, query_expression::QueryExpression, selected_types::SelectedTypes},
         settings::ngsi_v2_settings::NgsiV2Settings,
         tenancy::tenant::Tenant,
@@ -528,20 +513,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_ngsi_v2_input_names_the_url_of_the_broker_it_reads() {
-        let remote = parse(r#"{"source": "https://orion.example.org/v2", "format": "ngsi-v2", "mapping": "device.json5"}"#).unwrap();
-        let local = parse(r#"{"source": "madrid-air-current.jsonl", "format": "ngsi-v2", "mapping": "device.json5"}"#).unwrap();
-        let json = parse(r#"{"source": "https://orion.example.org/v2/entities", "format": "json", "mapping": "device.json5"}"#).unwrap();
-
-        assert_eq!(
-            remote.remote_ngsi_v2_source().map(ToString::to_string),
-            Some("https://orion.example.org/v2".to_owned())
-        );
-        assert_eq!(local.remote_ngsi_v2_source(), None);
-        assert_eq!(json.remote_ngsi_v2_source(), None);
-    }
-
     /// The input of the NGSI-v2 broker `source`, with the members `members` beside its source, its
     /// format and its mapping.
     fn broker_input(source: &str, members: &str) -> Result<ManifestInput, serde_json::Error> {
@@ -709,13 +680,22 @@ mod tests {
     }
 
     #[test]
-    fn a_built_ngsi_v2_input_of_an_api_root_passes_its_check() {
-        built("https://h.example/v2/", DataFormat::NgsiV2).check().unwrap();
+    fn a_built_ngsi_v2_input_of_an_api_root_is_checked_into_one_that_reads_the_broker_with_the_default_settings() {
+        let input = built("https://h.example/v2/", DataFormat::NgsiV2).checked().unwrap();
+
+        assert_eq!(
+            input.ngsi_v2(),
+            Some(&NgsiV2Broker::new(
+                ApiRoot::try_from(Url::parse("https://h.example/v2/").unwrap()).unwrap(),
+                NgsiV2Settings::default()
+            ))
+        );
+        assert_eq!(input.source().to_string(), "https://h.example/v2/");
     }
 
     #[test]
     fn a_built_ngsi_v2_input_that_is_no_api_root_fails_its_check() {
-        let error = built("https://orion.example.org", DataFormat::NgsiV2).check().unwrap_err();
+        let error = built("https://orion.example.org", DataFormat::NgsiV2).checked().unwrap_err();
 
         assert!(matches!(error, ManifestError::NotAnApiRoot { .. }), "{error}");
     }
@@ -726,7 +706,7 @@ mod tests {
             .with_headers(RequestHeaders::new(vec![RequestHeader::new("Fiware-Service", "x").unwrap()]))
             .unwrap();
 
-        let error = input.check().unwrap_err();
+        let error = input.checked().unwrap_err();
 
         assert!(matches!(error, ManifestError::TenancyInHeaders { .. }), "{error}");
     }
