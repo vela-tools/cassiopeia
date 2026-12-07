@@ -178,6 +178,32 @@ fn a_read_with_nothing_new_leaves_the_position() {
 }
 
 #[test]
+fn an_entity_stamped_behind_its_seen_time_is_written_once() {
+    let mut broker = MockBroker::new();
+    let [e1, ..] = madrid_air();
+    // A node whose clock runs behind stamps the next change of E1 before the time it was seen at.
+    let restamped = modified_at(e1.clone(), "2026-12-02T09:59:41.200Z");
+    let request = modified_request(Some("2026-12-02T09:58:41Z"), 0, 1000);
+    let page = Value::Array(vec![restamped.clone()]).to_string();
+    broker.answers_in_turn(&request, &[(200, &page), (200, &page)]);
+    let before = holding(E1_MODIFIED, seen_at(&[(&e1, E1_MODIFIED)]), "{}");
+
+    let (first, first_slot) = incremental_collector(&broker, READ, &[], before.clone());
+    let (first_result, first_payloads, _first_scratch) = collect(first);
+    let between = after(&first_slot, before);
+    let (second, second_slot) = incremental_collector(&broker, READ, &[], between.clone());
+    let (second_result, second_payloads, _second_scratch) = collect(second);
+
+    first_result.unwrap();
+    second_result.unwrap();
+    assert_eq!(broker.requests(), [request.clone(), request]);
+    assert_eq!(written(first_payloads), slice::from_ref(&restamped));
+    assert_eq!(between, holding(E1_MODIFIED, seen_at(&[(&restamped, "2026-12-02T09:59:41.200Z")]), "{}"));
+    assert_eq!(written(second_payloads), Vec::<Value>::new());
+    assert_eq!(after(&second_slot, between.clone()), between);
+}
+
+#[test]
 fn the_end_of_the_range_is_the_cycle_start() {
     let mut broker = MockBroker::new();
     let [e1, ..] = madrid_air();

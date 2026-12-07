@@ -38,7 +38,8 @@ impl Position {
 
     /// Moves the position past `written`, the entities a read with `lookback` wrote: the high-water
     /// mark becomes the later of itself and their latest time, and the position sees what it saw and
-    /// what was written, then only those at or after the reach-back instant of the new mark.
+    /// what was written, an entity written again at the modification time it was written with, then
+    /// only those at or after the reach-back instant of the new mark.
     ///
     /// The high-water mark never moves back: a change stored late is remembered as seen, behind it.
     pub(crate) fn advance(&mut self, written: SeenEntities<EntityKey>, lookback: Lookback) {
@@ -74,12 +75,21 @@ mod tests {
     }
 
     #[test]
-    fn an_entity_seen_twice_keeps_its_later_time() {
+    fn an_entity_written_again_is_seen_at_its_new_time() {
         let mut held = Position::new(at("09:58:10"), seen(&[("A", "09:58:10")]));
         held.advance(seen(&[("A", "09:58:50")]), minute());
 
         assert_eq!(held.high_water(), at("09:58:50"));
         assert_eq!(held.seen(), &seen(&[("A", "09:58:50")]));
+    }
+
+    #[test]
+    fn an_entity_written_again_for_an_earlier_time_is_seen_at_it_behind_the_mark() {
+        let mut held = Position::new(at("09:59:41.512"), seen(&[("A", "09:59:41.512")]));
+        held.advance(seen(&[("A", "09:59:41.200")]), minute());
+
+        assert_eq!(held.high_water(), at("09:59:41.512"));
+        assert_eq!(held.seen(), &seen(&[("A", "09:59:41.200")]));
     }
 
     #[test]

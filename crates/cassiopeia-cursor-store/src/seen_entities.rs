@@ -2,33 +2,30 @@ use chrono::{DateTime, Utc};
 use derive_more::From;
 use derive_where::derive_where;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::BTreeMap;
 
-/// Written entities by key `K`, each with the time it was written for: those a read position has
-/// seen, or those one cycle wrote for it.
+/// Written entities by key `K`, each with the time it was last written for: those a read position
+/// has seen, or those one cycle wrote for it.
 ///
 /// A read that resumes starts a lookback behind its high-water mark, so it meets again entities it
 /// wrote before. It drops one it has seen, which each kind of input tells by the key it identifies an
 /// entity by: an Observation's id, or an NGSI-v2 entity's id, type and service path together with the
 /// time it was last modified. Times are compared as instants.
+///
+/// An entity written again takes the time of that write, earlier or later than the one it had: the
+/// last write is the state the destination holds. The nodes of a broker cluster stamp with their own
+/// clocks, so a change can carry an earlier time than the state it replaced, and keeping the later
+/// time would find that change unseen, and write it again, in every cycle that reaches it.
 #[derive(Debug, Clone, PartialEq, Eq, From, Serialize, Deserialize)]
 #[derive_where(Default)]
 #[serde(transparent, bound(serialize = "K: Serialize", deserialize = "K: Deserialize<'de> + Ord"))]
 pub struct SeenEntities<K>(BTreeMap<K, DateTime<Utc>>);
 
 impl<K: Ord> SeenEntities<K> {
-    /// Adds the entity `key`, written for the time `time`. An entity added twice keeps its later
-    /// time.
+    /// Adds the entity `key`, written for the time `time`. An entity added again takes the time it
+    /// was added with last.
     pub fn insert(&mut self, key: K, time: DateTime<Utc>) {
-        match self.0.entry(key) {
-            Entry::Occupied(mut held) => {
-                let later = (*held.get()).max(time);
-                held.insert(later);
-            }
-            Entry::Vacant(free) => {
-                free.insert(time);
-            }
-        }
+        self.0.insert(key, time);
     }
 
     /// Whether the entity `key` is among these, whatever its time.
@@ -67,11 +64,10 @@ impl<K: Ord> SeenEntities<K> {
         self.0.iter().map(|(key, time)| (key, *time))
     }
 
-    /// Adds every entity of `written`, each keeping its later time.
+    /// Adds every entity of `written`, each at the time it was written for there, which an entity
+    /// among these already takes in place of its own.
     pub fn join(&mut self, written: SeenEntities<K>) {
-        for (key, time) in written.0 {
-            self.insert(key, time);
-        }
+        self.0.extend(written.0);
     }
 
     /// Keeps only the entities whose time is at or after `earliest`.
@@ -81,8 +77,9 @@ impl<K: Ord> SeenEntities<K> {
 
     /// Moves a position whose high-water mark is `high_water` and which has seen these past
     /// `written`, and returns its new mark: the later of `high_water` and the latest time of
-    /// `written`. These become the entities seen before and those written together, then only those
-    /// at or after the instant `reach_back` gives for the new mark.
+    /// `written`. These become the entities seen before and those written together, each entity of
+    /// `written` at the time it was written for, then only those at or after the instant `reach_back`
+    /// gives for the new mark.
     ///
     /// The mark never moves back: an entity written for an earlier time is remembered as seen, behind
     /// it.
@@ -128,14 +125,14 @@ mod tests {
     }
 
     #[test]
-    fn an_entity_written_twice_keeps_its_later_time() {
+    fn an_entity_written_again_takes_the_time_it_was_written_for_last() {
         let mut inserted = seen(&[("a", "09:58:50")]);
         inserted.insert("a", at("09:58:10"));
-        let mut joined = seen(&[("a", "09:58:10")]);
-        joined.join(seen(&[("a", "09:58:50")]));
+        let mut joined = seen(&[("a", "09:58:10"), ("b", "09:58:50")]);
+        joined.join(seen(&[("a", "09:58:50"), ("b", "09:58:10")]));
 
-        assert_eq!(inserted, seen(&[("a", "09:58:50")]));
-        assert_eq!(joined, seen(&[("a", "09:58:50")]));
+        assert_eq!(inserted, seen(&[("a", "09:58:10")]));
+        assert_eq!(joined, seen(&[("a", "09:58:50"), ("b", "09:58:10")]));
     }
 
     #[test]
