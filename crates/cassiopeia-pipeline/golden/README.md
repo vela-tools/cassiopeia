@@ -4,7 +4,7 @@ The golden corpus records everything a mapping writes: every entity, in every re
 
 ## Cases
 
-Each case is a directory `<group>/<case>/`, such as `values/json-property/`. It holds a `manifest.json5` that declares no `output`, the mappings and inputs that manifest names by relative path, and the snapshots of what the case writes and reports. The groups follow the mapping constructs: `identity`, `scope`, `expiry`, `values`, `qualifiers`, `structure`, `geometry`, `relationships`, `ranking`, `merging`, `collections` and `keys-without-effect`, and `sensorthings` holds the mappings that read SensorThings snapshots. Each mapping in a case directory opens with a comment saying what the case shows. The `sensorthings` cases read the mappings and snapshots in `tests/fixtures/sensorthings/` by relative path, so they run the same files as the SensorThings end-to-end tests, and keep beside them only the snapshots and mappings no fixture holds.
+Each case is a directory `<group>/<case>/`, such as `values/json-property/`. It holds a `manifest.json5` that declares no `output`, the mappings and inputs that manifest names by relative path, and the snapshots of what the case writes and reports. The groups follow the mapping constructs: `identity`, `scope`, `expiry`, `values`, `qualifiers`, `structure`, `geometry`, `relationships`, `ranking`, `merging`, `collections` and `keys-without-effect`; `sensorthings` holds the mappings that read SensorThings snapshots, and `ngsi-v2` those that read NGSI-v2 snapshots. Each mapping in a case directory opens with a comment saying what the case shows. The `sensorthings` and `ngsi-v2` cases read the mappings and snapshots in `tests/fixtures/sensorthings/` and `tests/fixtures/ngsi-v2/` by relative path, so they run the same files as the end-to-end tests of their format, and keep beside them only the snapshots and mappings no fixture holds.
 
 The corpus holds every mapping the end-to-end tests in `src/end_to_end/` run, with the records those tests feed it. A new end-to-end test that runs a mapping no case holds adds a case for it.
 
@@ -16,7 +16,7 @@ The snapshot test writes each case once per view: the current state and, when an
 | --- | --- |
 | `current-normalized.snap`, `current-concise.snap`, `current-simplified.snap` | Every entity the current-state run wrote, file by file in the order of their names. |
 | `series-normalized.snap`, `series-concise.snap`, `series-simplified.snap` | Every entity the series run wrote, for a case whose mappings declare an `observedAt`. |
-| `current-diagnostics.snap`, `series-diagnostics.snap` | The failure that ended the run, if it failed, and every diagnostic it reported, with its code, its count and its message, ordered by code and message. `schema-absent` is left out, since a case declares no schema, and so is `mapping-format-deprecated`, since every case reads a format v4 mapping. |
+| `current-diagnostics.snap`, `series-diagnostics.snap` | The failure that ended the run, if it failed, and every diagnostic it reported, with its code, its count and its message, ordered by code and message. `schema-absent` is left out, since a case declares no schema, and so is `mapping-format-deprecated`, which a case reports when it reads a format v4 mapping: the corpus records what a mapping writes, not the format it is written in. |
 
 Folders a message names are written as `[case]`, the case's directory, and `[run]`, the run's temporary folder.
 

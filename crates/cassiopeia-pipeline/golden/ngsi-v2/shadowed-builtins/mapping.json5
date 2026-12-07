@@ -1,0 +1,15 @@
+// A user's attribute that a broker serves in the place of a builtin one: the first entity's
+// `dateModified` carries metadata, so it is the user's, and is written as a Property holding the
+// user's instant; the second entity's `dateModified` is the broker's builtin, which is no attribute
+// of the record, so nothing of it is written.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:AirQualityObserved:{{ entity.id }}{% endif %}",
+            type: "AirQualityObserved",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            dateModified: { value: "{{ attributes.dateModified.value }}", valueType: "DateTime" },
+        },
+    },
+}

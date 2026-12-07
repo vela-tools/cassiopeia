@@ -1,0 +1,10 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "../../../tests/fixtures/ngsi-v2/legacy-locations.jsonl",
+            format: "ngsi-v2",
+            mapping: "../../../tests/fixtures/ngsi-v2/zone.json5",
+        },
+    ],
+}

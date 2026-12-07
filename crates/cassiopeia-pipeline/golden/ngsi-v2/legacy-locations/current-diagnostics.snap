@@ -1,0 +1,16 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/legacy-locations/manifest.json5
+---
+{
+  "diagnostics": [
+    {
+      "code": "ingest-locations-unreadable",
+      "occurrences": 14,
+      "message": [
+        "! In `[case]/../../../tests/fixtures/ngsi-v2/legacy-locations.jsonl`, 14 location attributes give no geometry, so they have no `geometry` member: the attribute `location` (`geo:point`) of the entity `Zone-11` on line 12, and 13 more",
+        "  ╰─ source      [case]/../../../tests/fixtures/ngsi-v2/legacy-locations.jsonl"
+      ]
+    }
+  ]
+}
