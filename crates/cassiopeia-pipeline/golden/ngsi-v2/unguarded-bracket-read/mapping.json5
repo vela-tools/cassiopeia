@@ -1,0 +1,13 @@
+// The same bracket read without a guard: a record that does not hold the member fails the
+// template, which drops the attribute with a warning and keeps the entity.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            temperatureMax: { value: "{{ attributes['temperature-max'].value }}" },
+        },
+    },
+}

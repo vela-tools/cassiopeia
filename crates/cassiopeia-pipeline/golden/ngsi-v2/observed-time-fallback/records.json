@@ -1,0 +1,86 @@
+[
+    {
+        "entity": {
+            "id": "s-1"
+        },
+        "attributes": {
+            "NO2": {
+                "type": "Number",
+                "value": 22,
+                "metadata": {
+                    "TimeInstant": {
+                        "type": "DateTime",
+                        "value": "2026-12-02T09:50:00.000Z"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-2"
+        },
+        "attributes": {
+            "NO2": {
+                "type": "Number",
+                "value": 22,
+                "metadata": {
+                    "timestamp": {
+                        "type": "DateTime",
+                        "value": "2026-12-02T09:55:00.000Z"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-3"
+        },
+        "attributes": {
+            "NO2": {
+                "type": "Number",
+                "value": 22,
+                "metadata": {
+                    "TimeInstant": {
+                        "type": "DateTime",
+                        "value": "2026-12-02T09:50:00.000Z"
+                    },
+                    "timestamp": {
+                        "type": "DateTime",
+                        "value": "2026-12-02T09:55:00.000Z"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-4"
+        },
+        "attributes": {
+            "NO2": {
+                "type": "Number",
+                "value": 22
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-5"
+        },
+        "attributes": {
+            "NO2": {
+                "type": "Number",
+                "value": 22,
+                "metadata": {}
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-6"
+        },
+        "attributes": {}
+    }
+]

@@ -9,7 +9,7 @@
 //! installation's tuning cannot bleed into each other.
 
 use crate::{
-    cli::{broker::BrokerArgs, context::CliValidationError, manifest::ManifestGenArgs, map::MapArgs, validator::ValidatorArgs, writer::WriterArgs},
+    cli::{broker::BrokerArgs, manifest::ManifestGenArgs, map::MapArgs, validation_error::CliValidationError, validator::ValidatorArgs, writer::WriterArgs},
     error::Result,
     schedule_build::schedule_from_args,
 };

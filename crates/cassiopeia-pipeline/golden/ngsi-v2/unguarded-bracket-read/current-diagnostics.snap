@@ -1,0 +1,20 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/unguarded-bracket-read/manifest.json5
+---
+{
+  "diagnostics": [
+    {
+      "code": "extractor-template-unresolvable",
+      "occurrences": 1,
+      "message": [
+        "! The attribute `station.temperatureMax` template in the mapping document at '[case]/mapping.json5' could not be resolved for `urn:ngsi-ld:AirQualityObserved:s-1`, so attribute `station.temperatureMax` was dropped; the entity itself was kept",
+        "  ├─ caused by   `{{ attributes['temperature-max'].value }}` failed to render",
+        "  ├─ caused by   Tera: Field `value` is not defined",
+        "  ├─ template    station",
+        "  ├─ attribute   temperatureMax",
+        "  ╰─ entities    urn:ngsi-ld:AirQualityObserved:s-1"
+      ]
+    }
+  ]
+}

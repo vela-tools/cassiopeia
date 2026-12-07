@@ -1,55 +1,8 @@
+use crate::cli::validation_error::CliValidationError;
 use cassiopeia_common::context::{kind::ContextType, mode::AtContextMode};
-use cassiopeia_ngsi_v2::tenancy::{service_paths::ServicePathsError, tenancy_header::TenancyHeader};
 use clap::Args;
 use std::path::PathBuf;
-use thiserror::Error;
 use url::Url;
-
-/// A failure raised while validating command-line arguments that clap cannot enforce on its own.
-#[derive(Debug, Error)]
-pub enum CliValidationError {
-    #[error("invalid --context-url")]
-    InvalidContextUrl(#[source] url::ParseError),
-
-    #[error("--context-url is required when --context is url")]
-    MissingContextUrl,
-
-    #[error("--context-file is required when --context is local")]
-    MissingContextFile,
-
-    #[error("--broker-url is required when --writer is context-broker")]
-    MissingBrokerUrl,
-
-    #[error("--input is required unless --manifest is given")]
-    MissingInput,
-
-    #[error("--mapping is required unless --manifest is given")]
-    MissingMapping,
-
-    #[error("a MAPPING or --manifest is required")]
-    MissingMigrationSource,
-
-    /// `ngsi-v2 types` was given service paths one request cannot name: more than ten, or one path
-    /// twice.
-    #[error("the paths given with --service-path cannot be named by one request")]
-    ServicePaths(#[source] ServicePathsError),
-
-    /// `ngsi-v2 types` was given a header with `--input-header` that the command sends from a flag
-    /// of its own, which would reach the broker twice.
-    #[error("--input-header names '{header}', which the command sends from {flag}: give it with {flag}", flag = tenancy_flag(*header))]
-    TenancyInInputHeaders {
-        /// The header given.
-        header: TenancyHeader,
-    },
-}
-
-/// The flag of `ngsi-v2 types` that names what the tenancy header `header` names.
-const fn tenancy_flag(header: TenancyHeader) -> &'static str {
-    match header {
-        TenancyHeader::FiwareService => "--tenant",
-        TenancyHeader::FiwareServicePath => "--service-path",
-    }
-}
 
 /// Arguments controlling how the `@context` is attached to written entities.
 #[derive(Args, Debug)]
@@ -73,7 +26,7 @@ pub struct ContextArgs {
         required_if_eq("kind", "url"),
         conflicts_with = "file"
     )]
-    pub url: Option<String>,
+    pub url: Option<Url>,
 
     /// Local `.jsonld` file to inline as the `@context` (required when --context is local).
     #[arg(
@@ -87,17 +40,22 @@ pub struct ContextArgs {
 }
 
 impl ContextArgs {
-    /// Resolves the context arguments into an [`AtContextMode`], validating the explicit-URL case.
+    /// Resolves the context arguments into an [`AtContextMode`].
     ///
-    /// clap enforces the `requires`/`conflicts` relationships; this only assembles the value and
-    /// parses the URL.
+    /// clap parses the URL and enforces the `requires`/`conflicts` relationships; this only
+    /// assembles the value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliValidationError::MissingContextUrl`] or [`CliValidationError::MissingContextFile`]
+    /// when the mode needs a value that was not given.
     pub fn resolve(&self) -> Result<Option<AtContextMode>, CliValidationError> {
         match self.kind {
             ContextType::None => Ok(None),
             ContextType::Default => Ok(Some(AtContextMode::Default)),
             ContextType::Url => {
-                let raw = self.url.as_deref().ok_or(CliValidationError::MissingContextUrl)?;
-                let url = Url::parse(raw).map_err(CliValidationError::InvalidContextUrl)?;
+                // The mode owns its URL, while the parsed command line keeps its own.
+                let url = self.url.clone().ok_or(CliValidationError::MissingContextUrl)?;
                 Ok(Some(AtContextMode::Explicit(url)))
             }
             ContextType::Local => {
@@ -105,5 +63,62 @@ impl ContextArgs {
                 Ok(Some(AtContextMode::Local(path)))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::cli::{Cli, Commands, context::ContextArgs};
+    use cassiopeia_common::context::mode::AtContextMode;
+    use clap::Parser;
+    use pretty_assertions::assert_eq;
+    use std::path::PathBuf;
+    use url::Url;
+
+    /// The context arguments of `cassiopeia map -i a.csv -m m.json5 -o out` followed by
+    /// `arguments`.
+    fn context_args(arguments: &[&str]) -> ContextArgs {
+        let command_line = [&["cassiopeia", "map", "-i", "a.csv", "-m", "m.json5", "-o", "out"], arguments].concat();
+        let Commands::Map(args) = Cli::try_parse_from(command_line).unwrap().command else {
+            panic!("expected the map command");
+        };
+        args.context
+    }
+
+    #[test]
+    fn each_mode_resolves_to_its_context() {
+        assert_eq!(context_args(&[]).resolve().unwrap(), Some(AtContextMode::Default));
+        assert_eq!(context_args(&["-C", "none"]).resolve().unwrap(), None);
+        assert_eq!(
+            context_args(&["-C", "url", "--context-url", "https://example.org/ctx.jsonld"])
+                .resolve()
+                .unwrap(),
+            Some(AtContextMode::Explicit(Url::parse("https://example.org/ctx.jsonld").unwrap()))
+        );
+        assert_eq!(
+            context_args(&["-C", "local", "--context-file", "ctx.jsonld"]).resolve().unwrap(),
+            Some(AtContextMode::Local(PathBuf::from("ctx.jsonld")))
+        );
+    }
+
+    #[test]
+    fn a_context_url_that_is_no_url_is_refused_by_the_parser() {
+        let error = Cli::try_parse_from([
+            "cassiopeia",
+            "map",
+            "-i",
+            "a.csv",
+            "-m",
+            "m.json5",
+            "-o",
+            "out",
+            "-C",
+            "url",
+            "--context-url",
+            "ctx",
+        ])
+        .unwrap_err();
+
+        assert!(error.to_string().contains("--context-url"), "{error}");
     }
 }

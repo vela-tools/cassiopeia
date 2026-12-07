@@ -1,0 +1,14 @@
+// A temporal mirror of a broker stamps each attribute with its own time: `pm10` of the first entity
+// with its `TimeInstant` metadata, both attributes of the second with their `timestamp` metadata,
+// and `pm25` of the first, which has neither, with the `dateModified` metadata the broker writes on
+// every stored attribute.
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "readings.jsonl",
+            format: "ngsi-v2",
+            mappings: [{ collection: "AirQualityObserved", mapping: "../../../tests/fixtures/ngsi-v2/air-quality-modified.json5" }],
+        },
+    ],
+}

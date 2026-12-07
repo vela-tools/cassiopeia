@@ -1,0 +1,18 @@
+[
+    {
+        "entity": {
+            "id": "s-1"
+        },
+        "attributes": {
+            "config": {
+                "type": "StructuredValue",
+                "value": {
+                    "@context": "https://example.org/c.jsonld",
+                    "id": 5,
+                    "type": 3,
+                    "on": true
+                }
+            }
+        }
+    }
+]

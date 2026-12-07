@@ -1,0 +1,12 @@
+// A member whose name holds a colon, `geo:temp`, read through brackets.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            geoTemp: { value: "{{ attributes['geo:temp'].value }}" },
+        },
+    },
+}

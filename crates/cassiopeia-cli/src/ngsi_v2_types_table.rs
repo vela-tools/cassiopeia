@@ -74,16 +74,16 @@ mod tests {
     #[test]
     fn the_rows_are_sorted_by_type_then_attribute_whatever_the_broker_s_order() {
         let types = listed(json!([
-            {"type": "Device", "attrs": {"name": {"types": ["Text"]}, "batteryLevel": {"types": ["Number"]}}, "count": 2},
-            {"type": "AirQualityObserved", "attrs": {"location": {"types": ["geo:json", "geo:point"]}}, "count": 2},
+            {"type": "Zone", "attrs": {"location": {"types": ["geo:json"]}}, "count": 12},
+            {"type": "Bus", "attrs": {"line": {"types": ["Text", "Number"]}, "level": {"types": ["Number"]}}, "count": 4},
         ]));
 
         assert_eq!(
             render_types(&types),
-            "type                entities  attribute     attribute types\n\
-             AirQualityObserved  2         location      geo:json, geo:point\n\
-             Device              2         batteryLevel  Number\n\
-             Device              2         name          Text"
+            "type  entities  attribute  attribute types\n\
+             Bus   4         level      Number\n\
+             Bus   4         line       Text, Number\n\
+             Zone  12        location   geo:json"
         );
     }
 

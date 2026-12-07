@@ -1,0 +1,13 @@
+[
+    {
+        "entity": {
+            "id": "s-1"
+        },
+        "attributes": {
+            "dateObserved": {
+                "type": "DateTime",
+                "value": "2026-12-02T09:50:00.000Z"
+            }
+        }
+    }
+]

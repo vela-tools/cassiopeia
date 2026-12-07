@@ -1,0 +1,13 @@
+// A member whose name is no plain name, `temperature-max`, read through brackets behind a guard: its
+// value where the record holds it, and nothing, without a warning, where it does not.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            temperatureMax: { value: "{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}" },
+        },
+    },
+}

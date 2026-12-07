@@ -1,0 +1,23 @@
+// A Relationship object of both kinds beside the id of both kinds: the value of `refDevice` is kept
+// or wrapped as an entity id is, behind a guard, so an entity without the attribute, or whose
+// attribute has no value, gets no `refDevice`. An id in the namespace that is no URI costs the
+// entity it identifies, and the run warns.
+{
+    version: "v5",
+    entities: {
+        device: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+            type: "Device",
+            name: { value: "{{ entity.id }}" },
+        },
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            refDevice: {
+                type: "Relationship",
+                object: "{% if attributes.refDevice.value %}{% if attributes.refDevice.value is starting_with(pat='urn:ngsi-ld:') %}{{ attributes.refDevice.value | safe }}{% else %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}{% endif %}",
+            },
+        },
+    },
+}

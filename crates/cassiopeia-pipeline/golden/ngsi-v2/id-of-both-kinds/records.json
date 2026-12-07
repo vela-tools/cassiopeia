@@ -1,0 +1,38 @@
+[
+    {
+        "entity": {
+            "id": "d-17"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "A^17"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "urn:example:7"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "urn:ngsi-ld:Device:d-18"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "urn:ngsi-ld:Device:a%20b"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "URN:NGSI-LD:Device:d-20"
+        },
+        "attributes": {}
+    }
+]

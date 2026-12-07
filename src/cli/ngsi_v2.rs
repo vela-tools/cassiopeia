@@ -3,6 +3,7 @@ use cassiopeia_ngsi_v2::{
     api_root::ApiRoot,
     tenancy::{
         service_path::{ServicePath, ServicePathError},
+        tenancy_header::TenancyHeader,
         tenant::{Tenant, TenantError},
     },
 };
@@ -27,7 +28,10 @@ pub enum NgsiV2Subcommand {
     /// attributes is one row with `-` in the last two columns. The listing asks the broker's
     /// `/types` page by page, by offset, so a type created or removed while it is listed can be
     /// repeated or missed: it is a view of the broker, not a read of it.
-    #[command(arg_required_else_help = true)]
+    #[command(
+        arg_required_else_help = true,
+        mut_arg("input_headers", |arg| arg.help(TYPES_INPUT_HEADER_HELP))
+    )]
     Types(TypesArgs),
 
     /// Inspect and reset the cursors of incremental reads.
@@ -53,8 +57,22 @@ pub struct TypesArgs {
     #[arg(long = "service-path", value_name = "PATH", value_parser = service_path)]
     pub service_paths: Vec<ServicePath>,
 
+    /// The headers sent with every request, beside the tenancy headers of `--tenant` and
+    /// `--service-path`.
     #[command(flatten)]
     pub headers: InputHeaderArgs,
+}
+
+/// The help of `--input-header` for `ngsi-v2 types`, which reads no input of a run and refuses the
+/// headers its own flags send.
+const TYPES_INPUT_HEADER_HELP: &str = "Extra HTTP header sent with every request, written as `Name: Value`; repeat for several. Typically carries a token, e.g. `--input-header \"X-Auth-Token: <token>\"`. `Fiware-Service` and `Fiware-ServicePath` are refused: give them with `--tenant` and `--service-path`";
+
+/// The flag of `ngsi-v2 types` that names what the tenancy header `header` names.
+pub(crate) const fn tenancy_flag(header: TenancyHeader) -> &'static str {
+    match header {
+        TenancyHeader::FiwareService => "--tenant",
+        TenancyHeader::FiwareServicePath => "--service-path",
+    }
 }
 
 /// Reads a `--tenant`, checked as the `tenant` setting is.
@@ -99,10 +117,13 @@ pub(crate) mod test_types_command {
 mod tests {
     use crate::cli::{
         Cli,
-        ngsi_v2::test_types_command::{command_line, types_args},
+        ngsi_v2::{
+            TYPES_INPUT_HEADER_HELP,
+            test_types_command::{command_line, types_args},
+        },
     };
     use cassiopeia_ngsi_v2::tenancy::{service_path::ServicePath, tenant::Tenant};
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
     use pretty_assertions::assert_eq;
 
     /// The message the command line `cassiopeia ngsi-v2 types` followed by `arguments` is refused
@@ -166,5 +187,14 @@ mod tests {
 
             assert!(error.contains(why), "{arguments:?}: {error}");
         }
+    }
+
+    #[test]
+    fn the_input_header_of_types_has_help_of_its_own() {
+        let command = Cli::command();
+        let types = command.find_subcommand("ngsi-v2").and_then(|group| group.find_subcommand("types")).unwrap();
+        let header = types.get_arguments().find(|argument| argument.get_id() == "input_headers").unwrap();
+
+        assert_eq!(header.get_help().map(ToString::to_string), Some(TYPES_INPUT_HEADER_HELP.to_owned()));
     }
 }

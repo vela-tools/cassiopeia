@@ -1,0 +1,13 @@
+// One id template for the entity ids of both kinds a broker serves: an id in the `urn:ngsi-ld:`
+// namespace is kept as it is, not encoded a second time, and any other is wrapped as a `Device`'s,
+// encoded where it has to be. The prefix is compared as written, so an upper-case one is wrapped.
+{
+    version: "v5",
+    entities: {
+        device: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+            type: "Device",
+            name: { value: "{{ entity.id }}" },
+        },
+    },
+}

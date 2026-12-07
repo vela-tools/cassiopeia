@@ -1,4 +1,4 @@
-use crate::cli::context::CliValidationError;
+use crate::cli::validation_error::CliValidationError;
 use cassiopeia_cli::error::CliError;
 use cassiopeia_configuration::error::ConfigError;
 use cassiopeia_manifest::error::ManifestError;

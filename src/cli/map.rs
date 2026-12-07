@@ -1,8 +1,9 @@
 use crate::cli::{
-    context::{CliValidationError, ContextArgs},
+    context::ContextArgs,
     failure::FailureArgs,
     input_read::InputReadArgs,
     schedule::ScheduleArgs,
+    validation_error::CliValidationError,
     validator::ValidatorArgs,
     writer::WriterArgs,
 };

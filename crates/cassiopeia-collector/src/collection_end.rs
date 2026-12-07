@@ -43,6 +43,7 @@ impl CollectionEnd {
             | CollectorError::RegistrationsUnlisted { .. }
             | CollectorError::RegistrationsUnreadable { .. }
             | CollectorError::NgsiV2TypesUnreadable { .. }
+            | CollectorError::NgsiV2TypesUnpaged { .. }
             | CollectorError::TenancyHeader { .. }
             | CollectorError::InvalidFileExtension { .. }) => Err(failure),
         }

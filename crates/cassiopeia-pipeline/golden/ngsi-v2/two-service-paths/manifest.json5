@@ -1,0 +1,10 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "../../../tests/fixtures/ngsi-v2/two-service-paths.jsonl",
+            format: "ngsi-v2",
+            mapping: "../../../tests/fixtures/ngsi-v2/device-by-service-path.json5",
+        },
+    ],
+}
