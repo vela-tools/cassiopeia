@@ -23,7 +23,7 @@ pub enum Outcome {
     MappingFormatted { path: PathBuf },
     /// A JSON Schema was dereferenced; its expanded payload has already gone to stdout.
     SchemaDereferenced { schema: PathBuf },
-    /// The positions of a SensorThings cursor were reset in its store.
+    /// The position or positions of a cursor, of any kind of input, were reset in its store.
     CursorReset { store: PathBuf },
 }
 
@@ -38,7 +38,7 @@ impl Outcome {
             Outcome::MappingConverted { path, size } => (path, Some(*size), "converted", "JSON mapping"),
             Outcome::MappingFormatted { path } => (path, None, "formatted", "JSON5 mapping"),
             Outcome::SchemaDereferenced { schema } => (schema, None, "dereferenced", "JSON Schema"),
-            Outcome::CursorReset { store } => (store, None, "reset", "cursor positions"),
+            Outcome::CursorReset { store } => (store, None, "reset", "cursor store"),
         }
     }
 }
@@ -153,7 +153,7 @@ mod tests {
             store: PathBuf::from("cursors/rivm-air.redb"),
         };
 
-        assert_eq!(render_outcome(&outcome, Rendering::Plain), "rivm-air.redb\nreset \u{b7} cursor positions");
+        assert_eq!(render_outcome(&outcome, Rendering::Plain), "rivm-air.redb\nreset \u{b7} cursor store");
     }
 
     #[test]

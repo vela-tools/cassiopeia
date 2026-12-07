@@ -1,6 +1,6 @@
 [package]
 name = "cassiopeia-cursor-store"
-description = "What every cursor store of an incremental read shares, whatever its input: the cursor name, the cursors folder and its listing, a store's redb file and its exclusive lock, the store's record of its kind and format, the one write transaction a store is changed in, and the entities a read position has seen"
+description = "What every cursor store of an incremental read shares, whatever its input: the cursor name, the cursors folder and its listing, a store's redb file and its exclusive lock, the store's record of its kind and format, the one write transaction a store is changed in, the entities a read position has seen, and where a reset leaves a position"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

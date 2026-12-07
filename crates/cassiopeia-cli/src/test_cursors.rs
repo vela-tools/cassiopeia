@@ -1,6 +1,7 @@
 //! What the cursor commands' tests share: cursor stores in a temporary cursors folder, moved by the
-//! cycles a run would commit.
+//! cycles a run would commit, and the message a command failed with.
 
+use crate::error::CliError;
 use cassiopeia_cursor_store::{cursor_name::CursorName, seen_entities::SeenEntities};
 use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
 use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, cursor_update::CursorUpdate};
@@ -20,6 +21,11 @@ pub(crate) fn at(time: &str) -> DateTime<Utc> {
 
 pub(crate) fn cursor(name: &str) -> CursorName {
     name.parse().unwrap()
+}
+
+/// The message `outcome` failed with.
+pub(crate) fn refusal<T>(outcome: Result<T, CliError>) -> String {
+    outcome.err().map(|error| error.to_string()).unwrap_or_default()
 }
 
 /// Opens the store `name` of `folder` for `root`, creating it when there is none.

@@ -260,7 +260,7 @@ An incremental read of either kind keeps its position in a cursor: a SensorThing
 
 An NGSI-v2 cursor that recorded another selection is no problem: it opens, and the read starts again with a `collect-cursor-selection-changed` warning.
 
-Each error names the cursor. A refused second job is reported as `cursor 'rivm-air' is in use by a running job`. `--on-failure` decides what a failed cycle does to the run, as for any other failure. The `cassiopeia sensorthings cursor` commands fail with the same code when they cannot use a cursor, so stop a job before you inspect or reset its cursors.
+Each error names the cursor. A refused second job is reported as `cursor 'rivm-air' is in use by a running job`. `--on-failure` decides what a failed cycle does to the run, as for any other failure. The `cassiopeia sensorthings cursor` and `cassiopeia ngsi-v2 cursor` commands fail with the same code when they cannot use a cursor, so stop a job before you inspect or reset its cursors.
 
 ## Control how the run behaves
 
@@ -295,6 +295,7 @@ Repeated problems are collapsed whether or not the flag is given: an identical f
 - `cassiopeia profile <file>` detects and reports a data file's source format without running a pipeline. It is the quickest way to see what `auto` detection will decide. See the [source-format guide](source-formats.md).
 - `cassiopeia sensorthings readings <service root>` lists the readings an OGC SensorThings API server offers, with their units and unit codes, so a mapping can be written without browsing the server's JSON. See [Listing a server's readings](source-formats.md#listing-a-servers-readings).
 - `cassiopeia sensorthings cursor list`, `cursor show <cursor>` and `cursor reset <cursor>` list the cursors of incremental SensorThings reads, show how far each data stream has been read, and make the next cycle read again from a chosen point. See [Reading new readings](source-formats.md#reading-new-readings).
+- `cassiopeia ngsi-v2 cursor list`, `cursor show <cursor>` and `cursor reset <cursor>` do the same for the cursors of incremental NGSI-v2 reads: they show each cursor's broker, tenant, selection and position, and make the next cycle read the broker again from a chosen point. See [Inspect and reset cursors](source-formats.md#inspect-and-reset-cursors).
 - `cassiopeia explorer` opens a terminal browser for a Smart Data Model schema, and `cassiopeia wizard` guides you through authoring a mapping against one. Both take `--light` for a light theme. See the [terminal-interface guide](tui.md).
 - `cassiopeia mapping format <file>` pretty-prints a JSON5 mapping, with `--replace` to rewrite it in place. `cassiopeia mapping convert <file> --output <file>` converts a mapping to plain JSON.
 - `cassiopeia mapping migrate <file>` converts a format v4 mapping to format v5 and reports what is not converted exactly; `--manifest <manifest>` migrates every mapping a manifest references, and `--check` exits with the verdict without writing. See [Migrate a mapping to format v5](mapping-migration.md).

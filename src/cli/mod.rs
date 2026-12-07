@@ -3,6 +3,7 @@ use crate::cli::{
     manifest::ManifestCommand,
     map::MapArgs,
     mapping::MappingCommand,
+    ngsi_v2::NgsiV2Command,
     schema::SchemaCommand,
     sdm::SdmCommand,
     sensorthings::SensorThingsCommand,
@@ -16,11 +17,14 @@ use std::path::PathBuf;
 pub mod broker;
 pub mod config;
 pub mod context;
+pub mod cursor_args;
 pub mod failure;
 pub mod input_read;
 pub mod manifest;
 pub mod map;
 pub mod mapping;
+pub mod ngsi_v2;
+pub mod ngsi_v2_cursor;
 pub mod output_format;
 pub mod schedule;
 pub mod schema;
@@ -114,6 +118,10 @@ pub enum Commands {
     /// SensorThings API server operations.
     #[command(name = "sensorthings", arg_required_else_help = true)]
     SensorThings(SensorThingsCommand),
+
+    /// NGSI-v2 context broker operations.
+    #[command(name = "ngsi-v2", arg_required_else_help = true)]
+    NgsiV2(NgsiV2Command),
 
     /// Print a diagnostic report to attach when filing a bug.
     Bugreport,

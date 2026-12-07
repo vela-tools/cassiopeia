@@ -6,6 +6,8 @@ use crate::{
         config::ConfigSubcommand,
         manifest::ManifestSubcommand,
         mapping::MappingSubcommand,
+        ngsi_v2::NgsiV2Subcommand,
+        ngsi_v2_cursor::NgsiV2CursorSubcommand,
         schema::SchemaSubcommand,
         sdm::SdmSubcommand,
         sensorthings::SensorThingsSubcommand,
@@ -31,6 +33,8 @@ use cassiopeia_cli::{
     markdown,
     migrate::{MigrationTarget, migrate_mappings},
     migration_report::render_migration_report,
+    ngsi_v2_cursors::{list_ngsi_v2_cursors, reset_ngsi_v2_cursor, show_ngsi_v2_cursor},
+    ngsi_v2_cursors_table::{render_ngsi_v2_cursor, render_ngsi_v2_cursor_list},
     outcome_report::{Outcome, render_outcome},
     profiler,
     readings_table::{render_limit_note, render_readings},
@@ -134,6 +138,7 @@ fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig<'_>, rep
             Ok(ExitCode::SUCCESS)
         }
         Commands::SensorThings(command) => dispatch_sensorthings(&command.command, &config.cursors.folder).map(|()| ExitCode::SUCCESS),
+        Commands::NgsiV2(command) => dispatch_ngsi_v2(&command.command, &config.cursors.folder).map(|()| ExitCode::SUCCESS),
         Commands::Bugreport => {
             bug_report::print_report();
             Ok(ExitCode::SUCCESS)
@@ -208,7 +213,29 @@ fn dispatch_cursor(command: &CursorSubcommand, cursors: &Path) -> Result<()> {
         CursorSubcommand::List => println!("{}", render_cursor_list(&list_cursors(cursors)?)),
         CursorSubcommand::Show(args) => println!("{}", render_cursor_positions(&show_cursor(cursors, &args.cursor)?)),
         CursorSubcommand::Reset(args) => {
-            let store = reset_cursor(cursors, &args.cursor.cursor, &args.scope(), args.to)?;
+            let store = reset_cursor(cursors, &args.reset.cursor.cursor, &args.scope(), args.reset.to)?;
+            report_outcome(&Outcome::CursorReset { store });
+        }
+    }
+    Ok(())
+}
+
+/// Dispatches an `ngsi-v2` subcommand, the `cursor` ones over the cursors folder `cursors`.
+fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path) -> Result<()> {
+    match command {
+        NgsiV2Subcommand::Cursor(command) => dispatch_ngsi_v2_cursor(&command.command, cursors),
+    }
+}
+
+/// Dispatches an `ngsi-v2 cursor` subcommand over the cursors folder `cursors`, the one runs keep
+/// their cursors in. `list` and `show` write what they read to stdout, so a pipe sees it, and `reset`
+/// reports the store it changed.
+fn dispatch_ngsi_v2_cursor(command: &NgsiV2CursorSubcommand, cursors: &Path) -> Result<()> {
+    match command {
+        NgsiV2CursorSubcommand::List => println!("{}", render_ngsi_v2_cursor_list(&list_ngsi_v2_cursors(cursors)?)),
+        NgsiV2CursorSubcommand::Show(args) => println!("{}", render_ngsi_v2_cursor(&show_ngsi_v2_cursor(cursors, &args.cursor)?)),
+        NgsiV2CursorSubcommand::Reset(args) => {
+            let store = reset_ngsi_v2_cursor(cursors, &args.cursor.cursor, args.to)?;
             report_outcome(&Outcome::CursorReset { store });
         }
     }

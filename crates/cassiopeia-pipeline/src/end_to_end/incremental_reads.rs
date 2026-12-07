@@ -6,7 +6,7 @@ use crate::{
     error::PipelineError,
 };
 use cassiopeia_common::store_kind::StoreKind;
-use cassiopeia_cursor_store::{cursor_name::CursorName, store_error::StoreError};
+use cassiopeia_cursor_store::{cursor_name::CursorName, reset_target::ResetTarget, store_error::StoreError};
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, run_code::RunCode};
 use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
 use cassiopeia_sensorthings_cursor::{
@@ -14,7 +14,7 @@ use cassiopeia_sensorthings_cursor::{
     cursor_store_error::CursorStoreError,
     position::Position,
     positions::Positions,
-    reset::{ResetScope, ResetTarget},
+    reset::ResetScope,
 };
 use chrono::{DateTime, Utc};
 use mockito::{Matcher, Mock, Request, ServerGuard};

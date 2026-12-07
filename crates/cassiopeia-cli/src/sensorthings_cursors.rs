@@ -1,11 +1,7 @@
-use crate::error::{CliError, Result};
+use crate::{cursor_reset::reset_target, error::Result};
 use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_sensorthings::{read_stream::ReadStream, service_root::ServiceRoot};
-use cassiopeia_sensorthings_cursor::{
-    cursor_store::CursorStore,
-    positions::Positions,
-    reset::{ResetScope, ResetTarget},
-};
+use cassiopeia_sensorthings_cursor::{cursor_store::CursorStore, positions::Positions, reset::ResetScope};
 use cassiopeia_time_point::time_point::TimePoint;
 use chrono::{DateTime, Utc};
 use getset::{CopyGetters, Getters};
@@ -48,8 +44,8 @@ pub struct CursorPositions {
 ///
 /// # Errors
 ///
-/// Returns [`CliError::Cursor`] when the folder cannot be read, or when a cursor in it cannot be
-/// opened or read, a cursor a running job holds among them.
+/// Returns [`CliError::Cursor`](crate::error::CliError::Cursor) when the folder cannot be read, or
+/// when a cursor in it cannot be opened or read, a cursor a running job holds among them.
 pub fn list_cursors(folder: &Path) -> Result<Vec<CursorSummary>> {
     CursorStore::list(folder)?.map(|store| CursorSummary::of(&store?)).collect()
 }
@@ -58,8 +54,8 @@ pub fn list_cursors(folder: &Path) -> Result<Vec<CursorSummary>> {
 ///
 /// # Errors
 ///
-/// Returns [`CliError::Cursor`] when the folder holds no such cursor, or when it cannot be opened or
-/// read, as while a running job holds it.
+/// Returns [`CliError::Cursor`](crate::error::CliError::Cursor) when the folder holds no such
+/// cursor, or when it cannot be opened or read, as while a running job holds it.
 pub fn show_cursor(folder: &Path, cursor: &CursorName) -> Result<CursorPositions> {
     let store = open(folder, cursor)?;
     Ok(CursorPositions {
@@ -76,10 +72,11 @@ pub fn show_cursor(folder: &Path, cursor: &CursorName) -> Result<CursorPositions
 ///
 /// # Errors
 ///
-/// Returns [`CliError::ResetTargetAfterNow`] when `to` names an instant after now, and
-/// [`CliError::Cursor`] when the folder holds no such cursor, when `scope` names a data stream or a
-/// Thing the cursor holds no position for, or when the cursor cannot be opened, read or written, as while a
-/// running job holds it. The cursor is then left as it was.
+/// Returns [`CliError::ResetTargetAfterNow`](crate::error::CliError::ResetTargetAfterNow) when `to`
+/// names an instant after now, and [`CliError::Cursor`](crate::error::CliError::Cursor) when the
+/// folder holds no such cursor, when `scope` names a data stream or a Thing the cursor holds no
+/// position for, or when the cursor cannot be opened, read or written, as while a running job holds
+/// it. The cursor is then left as it was.
 pub fn reset_cursor(folder: &Path, cursor: &CursorName, scope: &ResetScope, to: Option<TimePoint>) -> Result<PathBuf> {
     let target = reset_target(to, Utc::now())?;
     let store = open(folder, cursor)?;
@@ -114,35 +111,19 @@ fn open(folder: &Path, cursor: &CursorName) -> Result<CursorStore> {
     Ok(CursorStore::open_existing(folder, cursor.clone())?)
 }
 
-/// Where a reset at `now` leaves the positions it applies to: removed without `to`, or with their
-/// high-water marks at the instant `to` names.
-///
-/// A high-water mark after now would make the next cycles skip every reading made before it, so a
-/// target after now is refused.
-fn reset_target(to: Option<TimePoint>, now: DateTime<Utc>) -> Result<ResetTarget> {
-    let Some(point) = to else {
-        return Ok(ResetTarget::InitialPoint);
-    };
-    let high_water = point.at(now);
-    if high_water > now {
-        return Err(CliError::ResetTargetAfterNow { to: point });
-    }
-    Ok(ResetTarget::HighWater(high_water))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{
         cursors_table::{render_cursor_list, render_cursor_positions},
         error::CliError,
-        sensorthings_cursors::{list_cursors, reset_cursor, reset_target, show_cursor},
-        test_cursors::{RIVM, at, commit_cycle, cursor, open},
+        sensorthings_cursors::{list_cursors, reset_cursor, show_cursor},
+        test_cursors::{RIVM, at, commit_cycle, cursor, open, refusal},
     };
     use cassiopeia_cursor_store::seen_entities::SeenEntities;
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, stream_id::StreamId};
     use cassiopeia_sensorthings_cursor::{
         cursor_update::CursorUpdate,
-        reset::{IdText, ResetScope, ResetTarget},
+        reset::{IdText, ResetScope},
     };
     use cassiopeia_time_point::time_point::TimePoint;
     use pretty_assertions::assert_eq;
@@ -159,11 +140,6 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/../cassiopeia-sensorthings-cursor/tests/fixtures/v1.3.1/rivm-air.redb"
     );
-
-    /// The message `outcome` failed with.
-    fn refusal<T>(outcome: Result<T, CliError>) -> String {
-        outcome.err().map(|error| error.to_string()).unwrap_or_default()
-    }
 
     /// The store `rivm-air` of `folder` after two cycles: the first listed the data streams 5 and 9,
     /// and the second listed only 5, so 9 is missing since it started.
@@ -328,38 +304,20 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_without_a_target_returns_to_the_initial_point() {
-        assert_eq!(reset_target(None, at("10:00")).unwrap(), ResetTarget::InitialPoint);
-    }
-
-    #[test]
-    fn a_reset_target_is_an_instant_or_a_span_before_now() {
-        assert_eq!(
-            reset_target(Some(TimePoint::Before(Duration::from_hours(1))), at("10:00")).unwrap(),
-            ResetTarget::HighWater(at("09:00"))
-        );
-        assert_eq!(
-            reset_target(Some(TimePoint::Instant(at("10:00"))), at("10:00")).unwrap(),
-            ResetTarget::HighWater(at("10:00"))
-        );
-    }
-
-    #[test]
-    fn a_reset_target_after_now_is_refused() {
+    fn resetting_a_cursor_to_an_instant_after_now_is_refused() {
         let folder = TempDir::new().unwrap();
         rivm_air(folder.path());
+        let before = show_cursor(folder.path(), &cursor("rivm-air")).unwrap();
 
-        assert_eq!(
-            refusal(reset_target(Some(TimePoint::Instant(at("10:01"))), at("10:00"))),
-            "`--to 2026-11-12T10:01:00Z` is after now, and a data stream reset to it would skip every reading made before it"
-        );
         let refused = reset_cursor(
             folder.path(),
             &cursor("rivm-air"),
             &ResetScope::Store,
             Some("2126-11-12T10:00:00Z".parse().unwrap()),
         );
+
         assert!(matches!(refused, Err(CliError::ResetTargetAfterNow { .. })), "{refused:?}");
+        assert_eq!(show_cursor(folder.path(), &cursor("rivm-air")).unwrap().positions(), before.positions());
     }
 
     #[test]

@@ -9,11 +9,13 @@
 //! This crate knows no input. A kind of input states its kind, its format and how a message names
 //! one of its inputs; it writes what else its store records, and its own tables, in the transaction
 //! that creates the store, and reads and changes those tables itself. Every kind keeps the entities
-//! its position has seen in the same way, each by the key its kind identifies an entity by.
+//! its position has seen in the same way, each by the key its kind identifies an entity by, and is
+//! reset to the same targets.
 
 pub mod cursor_kind;
 pub mod cursor_name;
 pub mod cursors_folder;
+pub mod reset_target;
 pub mod seen_entities;
 pub mod store_error;
 pub mod store_file;

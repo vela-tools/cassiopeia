@@ -2,6 +2,7 @@ pub mod clap_theme;
 pub mod config;
 pub mod config_scaffold;
 pub mod convert;
+mod cursor_reset;
 pub mod cursors_table;
 pub mod dereference;
 pub mod error;
@@ -11,6 +12,8 @@ pub mod markdown;
 pub mod migrate;
 pub mod migration_report;
 pub mod model_selection;
+pub mod ngsi_v2_cursors;
+pub mod ngsi_v2_cursors_table;
 pub mod outcome_report;
 pub mod profile_report;
 pub mod profiler;
@@ -22,6 +25,8 @@ pub mod sensorthings_cursors;
 pub mod sensorthings_readings;
 #[cfg(test)]
 mod test_cursors;
+#[cfg(test)]
+mod test_ngsi_v2_cursors;
 mod text_table;
 pub mod theme_choice;
 pub mod wizard;

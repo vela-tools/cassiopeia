@@ -1,12 +1,11 @@
 use crate::{cursor_store_error::CursorStoreError, positions::Positions};
-use cassiopeia_cursor_store::cursor_name::CursorName;
+use cassiopeia_cursor_store::{cursor_name::CursorName, reset_target::ResetTarget};
 use cassiopeia_sensorthings::{
     entity_id::EntityId,
     read_stream::{ReadStream, ReadStreamKind},
     stream_id::StreamId,
     stream_kind::StreamKind,
 };
-use chrono::{DateTime, Utc};
 use derive_more::{Display, From};
 use std::collections::BTreeMap;
 
@@ -31,15 +30,6 @@ pub enum ResetScope {
     MultiDatastream(IdText),
     /// The position of the Thing the id names.
     Thing(IdText),
-}
-
-/// Where a reset leaves the positions it applies to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResetTarget {
-    /// Removes them, so their streams start at the input's initial point again.
-    InitialPoint,
-    /// Sets their high-water marks to the instant and forgets the entities they have seen.
-    HighWater(DateTime<Utc>),
 }
 
 impl IdText {

@@ -1153,7 +1153,7 @@ An older broker also serves its entities differently, and none of it needs a set
 
 ### Reading what changed
 
-An incremental read asks the broker only for the entities modified since the last successful cycle, and keeps how far it got in a **cursor**, as an incremental SensorThings read does ([Reading new readings](#reading-new-readings)). A run that mirrors a broker of 200000 entities every minute then sends the few hundred that changed rather than all of them, and can write to the temporal API on a schedule.
+An incremental read asks the broker only for the entities modified since the last successful cycle, and keeps how far it got in a **cursor**, as an incremental SensorThings read does ([Reading new readings](#reading-new-readings)). A run that mirrors a broker of 200000 entities every minute then sends the few hundred that changed rather than all of them, and can write to the temporal API on a schedule. The `cassiopeia ngsi-v2 cursor` commands show what a cursor holds and reset it ([Inspect and reset cursors](#inspect-and-reset-cursors)).
 
 ~~~json5
 ngsiV2: {
@@ -1174,7 +1174,7 @@ A broker records when each entity was last modified, serves it as the builtin at
 
 The **first cycle** of a cursor without a position reads from `initial`, or every selected entity when there is none. Every later cycle reads from the cursor's **position**, which holds three things:
 
-- The **high-water mark**: the latest `dateModified` among the entities the read has written. It never moves back while the selection stays the same.
+- The **high-water mark**: the latest `dateModified` among the entities the read has written, or the instant a reset set it to. It never moves back while the selection stays the same, except by a reset ([Inspect and reset cursors](#inspect-and-reset-cursors)).
 - The **seen entities**: every entity written whose `dateModified` is at or after the reach-back instant, the mark minus the lookback, each with that `dateModified`. An entity is identified by its id, its type and its service path ([Identity](#identity)).
 - The **selection** the position was read with, below.
 
@@ -1217,6 +1217,54 @@ Delivery is at least once. A context broker written with `atomicity: "atomic"` g
 A changed selection costs a read of every entity it selects, modified since `initial`, which is sent once more. The operations that mirror a broker, `upsert`, `update` and `merge`, write the same state again; the `temporal` operation stores one more instance of each attribute. An input that writes to the temporal API therefore sets `initial`, to bound what a changed selection reads again.
 
 **The index.** Nothing Orion creates or recommends serves `orderBy=dateModified,id,type`, so without an index every page of an incremental read sorts every entity modified within its range, as a current read sorts by creation time, and with large entities the broker can answer `500` with "Sort operation used more than the maximum RAM". The index `{modDate: 1, "_id.id": 1, "_id.type": 1}` on the entities collection of the tenant's database serves the order, beside the `creDate` index a current read needs.
+
+### Inspect and reset cursors
+
+The `cassiopeia ngsi-v2 cursor` commands work on the NGSI-v2 cursors of the cursors folder a run keeps them in, the folder of the `cursors.folder` setting (see the [command-line reference](cli.md#cassiopeia-ngsi-v2-cursor)):
+
+~~~sh
+cassiopeia ngsi-v2 cursor list
+cassiopeia ngsi-v2 cursor show madrid-air
+cassiopeia ngsi-v2 cursor reset madrid-air --to 6h
+~~~
+
+`list` prints one row per NGSI-v2 cursor: its name, its API root, its tenant, its high-water mark, and how many entities it holds as seen. A cursor of the default tenant shows `-` for the tenant, and one without a position shows `-` for the mark. A cursor of another kind of input is left out.
+
+~~~text
+cursor      api root                      tenant     high-water mark           seen
+madrid-air  https://orion.example.org/v2  smartcity  2026-12-02T09:59:41.512Z  1
+~~~
+
+`show` prints one cursor, a line each: its API root, its tenant, the selection it recorded, its high-water mark, and how many entities it holds as seen. A cursor that has recorded no selection yet shows `-` for the selection.
+
+~~~text
+api root: https://orion.example.org/v2
+tenant: smartcity
+selection: {"servicePaths":["/Madrid/#"],"types":["AirQualityObserved"]}
+high-water mark: 2026-12-02T09:59:41.512Z
+seen: 1
+~~~
+
+`reset` changes where the next cycle starts:
+
+| Command | Effect |
+| --- | --- |
+| `reset <CURSOR>` | Removes the position. The next cycle starts at the input's `initial` point, or reads every selected entity when it has none. |
+| `reset <CURSOR> --to <INSTANT>` | Sets the high-water mark to the RFC 3339 instant and clears the seen entities. The next cycle starts a lookback behind it. |
+| `reset <CURSOR> --to <DURATION>` | The same, with the instant that long before now, as in `--to 6h`. |
+
+A reset keeps the cursor's API root, tenant and recorded selection, changes the cursor in one transaction, and prints the file name of the store it changed. An NGSI-v2 cursor holds one position, so `reset` has no option that narrows it. A target after now is refused, because the read would then skip everything until then without saying so.
+
+A reset changes the position, never the recorded selection. An input whose selection differs from the one its cursor recorded therefore still starts the read again at the next cycle, whatever the reset set, with a `collect-cursor-selection-changed` warning ([Reading what changed](#reading-what-changed)).
+
+A reset is the right tool when a destination has to receive again what it already had:
+
+- **A destination restored from a backup.** `reset --to` the time of the backup sends again every selected entity that changed since then.
+- **A mapping that gained an attribute.** `reset` without `--to` sends every selected entity again, modified since `initial`, which bounds how much is sent.
+
+Either way the read writes entities again. The operations that mirror a broker, `upsert`, `update` and `merge`, write the state of each again; the `temporal` operation stores one more instance of each attribute. Deleting the cursor's store instead would also forget which broker and tenant the cursor is for, which is what keeps its name from being reused for another broker by accident.
+
+A running job holds its cursor, so a cursor command against it fails with `cursor 'madrid-air' is in use by a running job` and changes nothing: stop the job first. `cursor list` reads every cursor in the folder, so it fails this way while any job runs. A name that holds no cursor fails naming it, and a cursor of another kind of input fails naming its kind. A cursor command that cannot use a cursor fails with `run-cursor-unusable`, as a run does.
 
 ### What a read sees
 
