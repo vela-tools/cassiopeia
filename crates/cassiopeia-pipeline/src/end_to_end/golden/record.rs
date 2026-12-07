@@ -73,8 +73,8 @@ impl ViewRecord {
             chain
         });
 
-        // A case declares no schema, so every entity type it writes reports one, and every case reads
-        // a mapping in format v4, so every run warns that the format is deprecated; neither says
+        // A case declares no schema, so every entity type it writes reports one, and a case that reads
+        // a mapping in format v4, as most do, warns that the format is deprecated; neither says
         // anything about what the mapping wrote.
         let mut diagnostics: Vec<ReportedDiagnostic> = outcome
             .diagnostics

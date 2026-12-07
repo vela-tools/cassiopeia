@@ -1,0 +1,10 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "../../../tests/fixtures/ngsi-v2/shadowed-builtins.jsonl",
+            format: "ngsi-v2",
+            mapping: "mapping.json5",
+        },
+    ],
+}

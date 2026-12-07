@@ -1,0 +1,248 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/legacy-locations/manifest.json5
+---
+[
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-1",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.6823,
+          40.4215
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-2",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.7122,
+          40.4238
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-3",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.7122,
+          40.4238
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-4",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.7122,
+          40.4238
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-5",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -3.0,
+            40.0
+          ],
+          [
+            -4.0,
+            41.0
+          ],
+          [
+            -5.0,
+            42.0
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-6",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -3.0,
+              40.0
+            ],
+            [
+              -3.0,
+              41.0
+            ],
+            [
+              -4.0,
+              41.0
+            ],
+            [
+              -3.0,
+              40.0
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-7",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -4.0,
+              40.0
+            ],
+            [
+              -3.0,
+              40.0
+            ],
+            [
+              -3.0,
+              41.0
+            ],
+            [
+              -4.0,
+              41.0
+            ],
+            [
+              -4.0,
+              40.0
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-8",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.6823,
+          40.4215
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-9",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.6823,
+          40.4215
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-10",
+    "type": "Zone",
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.6823,
+          40.4215
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-11",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-12",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-13",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-14",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-15",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-16",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-17",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-18",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-19",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-20",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-21",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-22",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-23",
+    "type": "Zone"
+  },
+  {
+    "id": "urn:ngsi-ld:Zone:Zone-24",
+    "type": "Zone"
+  }
+]

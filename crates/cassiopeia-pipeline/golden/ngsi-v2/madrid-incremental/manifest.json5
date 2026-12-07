@@ -1,0 +1,14 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "../../../tests/fixtures/ngsi-v2/madrid-air-incremental.jsonl",
+            format: "ngsi-v2",
+            mappings: [
+                { collection: "AirQualityObserved", mapping: "../../../tests/fixtures/ngsi-v2/air-quality-observed.json5" },
+                { collection: "Device", mapping: "../../../tests/fixtures/ngsi-v2/device.json5" },
+                { collection: "Alert", mapping: "../../../tests/fixtures/ngsi-v2/alert.json5" },
+            ],
+        },
+    ],
+}
