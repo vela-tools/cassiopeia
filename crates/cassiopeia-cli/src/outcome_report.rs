@@ -25,6 +25,8 @@ pub enum Outcome {
     SchemaDereferenced { schema: PathBuf },
     /// The position or positions of a cursor, of any kind of input, were reset in its store.
     CursorReset { store: PathBuf },
+    /// First mappings of NGSI-v2 entity types were written, beside the list that routes to them.
+    MappingsScaffolded { list: PathBuf },
 }
 
 impl Outcome {
@@ -39,6 +41,7 @@ impl Outcome {
             Outcome::MappingFormatted { path } => (path, None, "formatted", "JSON5 mapping"),
             Outcome::SchemaDereferenced { schema } => (schema, None, "dereferenced", "JSON Schema"),
             Outcome::CursorReset { store } => (store, None, "reset", "cursor store"),
+            Outcome::MappingsScaffolded { list } => (list, None, "scaffolded", "NGSI-v2 mappings"),
         }
     }
 }
@@ -88,6 +91,15 @@ mod tests {
             render_outcome(&outcome, Rendering::Plain),
             "config.toml \u{b7} 1.2 KiB\nwritten \u{b7} default configuration"
         );
+    }
+
+    #[test]
+    fn scaffolded_mappings_are_named_by_their_list() {
+        let outcome = Outcome::MappingsScaffolded {
+            list: PathBuf::from("out/mappings.json5"),
+        };
+
+        assert_eq!(render_outcome(&outcome, Rendering::Plain), "mappings.json5\nscaffolded \u{b7} NGSI-v2 mappings");
     }
 
     #[test]

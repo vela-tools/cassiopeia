@@ -1,5 +1,4 @@
 use crate::ngsi_v2::{
-    attribute_member::{GEOMETRY_MEMBER, attribute},
     entity_member::{MemberPlace, member_place},
     ingest_losses::{MisshapenEntity, NgsiV2Losses, UnreadableLocation},
     location_reading::{LocationReading, location_reading},
@@ -9,8 +8,9 @@ use cassiopeia_ir::record::Record;
 use cassiopeia_json_lines::line_number::LineNumber;
 use cassiopeia_ngsi_v2::{
     attribute_name::AttributeName,
-    entity::entity_id::EntityId,
+    entity::{attribute_member::attribute, entity_id::EntityId},
     location_type::LocationType,
+    record_member::{ATTRIBUTES_MEMBER, BROKER_MEMBER, ENTITY_MEMBER, GEOMETRY_MEMBER},
     served_member::{ID_MEMBER, TYPE_MEMBER, VALUE_MEMBER},
 };
 use serde_json::{Map, Value};
@@ -92,9 +92,9 @@ pub(super) fn entity_record(broker: Value, line: LineNumber, served: Map<String,
     entity.insert(TYPE_MEMBER.to_owned(), Value::String(kind));
     entity.extend(builtins);
     let mut data = Map::new();
-    data.insert("broker".to_owned(), broker);
-    data.insert("entity".to_owned(), Value::Object(entity));
-    data.insert("attributes".to_owned(), Value::Object(attributes));
+    data.insert(BROKER_MEMBER.to_owned(), broker);
+    data.insert(ENTITY_MEMBER.to_owned(), Value::Object(entity));
+    data.insert(ATTRIBUTES_MEMBER.to_owned(), Value::Object(attributes));
     Some(Record::new(Some(collection), data))
 }
 

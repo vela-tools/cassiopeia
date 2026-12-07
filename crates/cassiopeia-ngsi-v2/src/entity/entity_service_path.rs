@@ -10,6 +10,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into, Serialize, Deserialize)]
 pub struct EntityServicePath(String);
 
+impl EntityServicePath {
+    /// The service path as served.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::entity::entity_service_path::EntityServicePath;
@@ -19,6 +27,7 @@ mod tests {
     fn a_service_path_displays_as_served() {
         for text in ["/", "/Madrid/Stations", "Madrid"] {
             assert_eq!(EntityServicePath::from(text.to_owned()).to_string(), text);
+            assert_eq!(EntityServicePath::from(text.to_owned()).as_str(), text);
         }
     }
 }

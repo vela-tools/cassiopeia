@@ -20,6 +20,7 @@ cassiopeia-geometry.workspace = true
 cassiopeia-ir.workspace = true
 cassiopeia-json-lines.workspace = true
 cassiopeia-ngsi-v2.workspace = true
+cassiopeia-null-members.workspace = true
 cassiopeia-sensorthings.workspace = true
 cassiopeia-time-point.workspace = true
 convert_case = "0.12.0"

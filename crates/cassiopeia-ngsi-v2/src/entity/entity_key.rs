@@ -52,6 +52,12 @@ impl EntityKey {
     pub const fn service_path(&self) -> Option<&EntityServicePath> {
         self.service_path.as_ref()
     }
+
+    /// The service path, the type and the id, taken out of the key.
+    #[must_use]
+    pub fn into_parts(self) -> (Option<EntityServicePath>, EntityType, EntityId) {
+        (self.service_path, self.kind, self.id)
+    }
 }
 
 /// The words that name the service path `path` of a key, or none for a key without one.
@@ -90,6 +96,15 @@ mod tests {
         assert_eq!(key.kind().to_string(), "AirQualityObserved");
         assert_eq!(key.service_path().map(ToString::to_string), Some("/Madrid/Stations".to_owned()));
         assert_eq!(key.to_string(), "`Madrid-28079004` of type `AirQualityObserved` in `/Madrid/Stations`");
+    }
+
+    #[test]
+    fn a_key_parts_into_its_path_type_and_id() {
+        let (path, kind, id) = EntityKey::of(&entity(e1())).unwrap().into_parts();
+
+        assert_eq!(path.map(String::from), Some("/Madrid/Stations".to_owned()));
+        assert_eq!(String::from(kind), "AirQualityObserved");
+        assert_eq!(String::from(id), "Madrid-28079004");
     }
 
     #[test]

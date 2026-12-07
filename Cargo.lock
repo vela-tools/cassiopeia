@@ -592,6 +592,7 @@ dependencies = [
  "cassiopeia-ngsi-ld",
  "cassiopeia-ngsi-v2",
  "cassiopeia-ngsi-v2-cursor",
+ "cassiopeia-ngsi-v2-scaffold",
  "cassiopeia-pipeline",
  "cassiopeia-reporter",
  "cassiopeia-sensorthings",
@@ -661,6 +662,7 @@ dependencies = [
  "cassiopeia-ngsi-ld",
  "cassiopeia-ngsi-v2",
  "cassiopeia-ngsi-v2-cursor",
+ "cassiopeia-ngsi-v2-scaffold",
  "cassiopeia-paged-read",
  "cassiopeia-reporter",
  "cassiopeia-sensorthings",
@@ -669,6 +671,7 @@ dependencies = [
  "cassiopeia-terminal-style",
  "cassiopeia-time-point",
  "cassiopeia-tui",
+ "cassiopeia-writer",
  "cefact-units",
  "chrono",
  "clap",
@@ -966,6 +969,7 @@ dependencies = [
  "cassiopeia-ir",
  "cassiopeia-json-lines",
  "cassiopeia-ngsi-v2",
+ "cassiopeia-null-members",
  "cassiopeia-sensorthings",
  "cassiopeia-time-point",
  "convert_case 0.12.0",
@@ -1207,6 +1211,7 @@ version = "1.3.1"
 dependencies = [
  "cassiopeia-cursor-store",
  "cassiopeia-json-lines",
+ "cassiopeia-null-members",
  "cassiopeia-paged-read",
  "cassiopeia-query-value",
  "cassiopeia-time-point",
@@ -1242,6 +1247,34 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "url",
+]
+
+[[package]]
+name = "cassiopeia-ngsi-v2-scaffold"
+version = "1.3.1"
+dependencies = [
+ "cassiopeia-geometry",
+ "cassiopeia-mapping",
+ "cassiopeia-mapping-v5",
+ "cassiopeia-ngsi-ld",
+ "cassiopeia-ngsi-v2",
+ "derive_more",
+ "indexmap 2.14.2",
+ "lazy-regex",
+ "pretty_assertions",
+ "serde_json",
+ "serde_json5",
+ "strum",
+ "thiserror 2.0.21",
+ "vec1",
+]
+
+[[package]]
+name = "cassiopeia-null-members"
+version = "1.3.1"
+dependencies = [
+ "pretty_assertions",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,5 @@
+[
+    { collection: "AirQualityObserved", mapping: "AirQualityObserved.json5" },
+    { collection: "Alert", mapping: "Alert.json5" },
+    { collection: "Device", mapping: "Device.json5" },
+]

@@ -1,0 +1,14 @@
+{
+    version: "v5",
+    entities: {
+        Device: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+            type: "Device",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            name: { value: "{{ attributes.name.value }}" },
+            batteryLevel: { value: "{{ attributes.batteryLevel.value }}" },
+            comment: { value: "{{ attributes.comment.value }}" },
+            temperature_max: { value: "{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}" },
+        },
+    },
+}

@@ -22,6 +22,7 @@ cassiopeia-mapping-v4.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-ngsi-v2.workspace = true
 cassiopeia-ngsi-v2-cursor.workspace = true
+cassiopeia-ngsi-v2-scaffold.workspace = true
 cassiopeia-reporter.workspace = true
 cassiopeia-sensorthings.workspace = true
 cassiopeia-sensorthings-cursor.workspace = true
@@ -29,6 +30,7 @@ cassiopeia-smart-data-models.workspace = true
 cassiopeia-terminal-style.workspace = true
 cassiopeia-time-point.workspace = true
 cassiopeia-tui.workspace = true
+cassiopeia-writer.workspace = true
 chrono = "0.4.45"
 clap = { version = "4.6.10", features = ["derive"] }
 clap-markdown = "0.1.5"

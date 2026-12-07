@@ -8,7 +8,7 @@ use crate::{
         harness::{RunOutcome, RunSchemas, STORES, attempt_declared_end_to_end, attempt_file_end_to_end, entity_ids},
         mapping_v5::entity,
         mapping_v5_values::assert_silent,
-        ngsi_v2_fixtures::{EVERY_TYPE, TYPES, assert_madrid_air, e1_station, e2_station, e3_device, e4_device, fixture, mappings},
+        ngsi_v2_fixtures::{EVERY_TYPE, TYPES, assert_madrid_air, e1_station, e2_station, e3_device, e4_device, fixture, routed_input},
         sensorthings::{SERIES_OUTPUT, instant_times},
     },
     error::PipelineError,
@@ -17,16 +17,6 @@ use cassiopeia_common::store_kind::StoreKind;
 use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, expander_code::ExpanderCode, ingest_code::IngestCode};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
-
-/// The manifest input that reads the snapshot fixture `snapshot` as `ngsi-v2`, routing each entity
-/// type of `routes` to its mapping fixture.
-fn routed_input(snapshot: &str, routes: &[(&str, &str)]) -> String {
-    format!(
-        r#"{{ source: "{}", format: "ngsi-v2", mappings: {} }}"#,
-        fixture(snapshot).display(),
-        mappings(routes)
-    )
-}
 
 /// Runs the snapshot fixture `snapshot` on `store`, routing each entity type of `routes` to its
 /// mapping fixture, into files with `output_extra` spliced into the output.
