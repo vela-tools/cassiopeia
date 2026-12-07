@@ -1,6 +1,11 @@
 use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl, request_header::RequestHeaderError};
 use cassiopeia_json_lines::write_error::WriteError;
-use cassiopeia_ngsi_v2::{paging::entity_page::PageDefect, request::registrations_answer::RegistrationsDefect, tenancy::tenancy_header::TenancyHeader};
+use cassiopeia_ngsi_v2::{
+    paging::entity_page::PageDefect,
+    request::registrations_answer::RegistrationsDefect,
+    tenancy::tenancy_header::TenancyHeader,
+    types_listing::types_page::TypesDefect,
+};
 use cassiopeia_sensorthings::paging::{next_link::NextLinkError, page::PageError};
 use http::StatusCode;
 use std::{io, path::PathBuf};
@@ -172,6 +177,18 @@ pub enum CollectorError {
         /// What the body is not.
         #[source]
         defect: RegistrationsDefect,
+    },
+
+    /// A broker answered a request for the entity types it holds with a body that is no list of
+    /// entity types.
+    #[error("'{url}' answered with no list of entity types")]
+    NgsiV2TypesUnreadable {
+        /// The URL of the types request. Boxed so a URL does not enlarge every `Result` in the
+        /// collector.
+        url: Box<Url>,
+        /// What the body is not.
+        #[source]
+        defect: TypesDefect,
     },
 
     /// A header that names where in a broker a read reads could not be written into its requests.

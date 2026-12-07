@@ -11,6 +11,8 @@ pub(crate) enum BrokerResource {
     Entities,
     /// The broker's registrations of context providers, `{root}/registrations`.
     Registrations,
+    /// The entity types the broker holds, `{root}/types`.
+    Types,
 }
 
 impl BrokerResource {
@@ -50,6 +52,7 @@ mod tests {
             BrokerResource::Registrations.request(&root, "limit=1").as_str(),
             "https://h.example/v2/registrations?limit=1"
         );
+        assert_eq!(BrokerResource::Types.request(&root, "limit=3").as_str(), "https://h.example/v2/types?limit=3");
     }
 
     #[test]

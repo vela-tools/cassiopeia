@@ -57,7 +57,9 @@ mod tests {
         let Commands::NgsiV2(command) = Cli::try_parse_from(command_line(arguments)).unwrap().command else {
             panic!("expected the ngsi-v2 command");
         };
-        let NgsiV2Subcommand::Cursor(command) = command.command;
+        let NgsiV2Subcommand::Cursor(command) = command.command else {
+            panic!("expected the cursor command");
+        };
         command.command
     }
 

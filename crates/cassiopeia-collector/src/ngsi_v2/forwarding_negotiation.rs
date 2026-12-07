@@ -83,6 +83,7 @@ fn unlisted(broker: &NgsiV2Broker, failure: CollectorError) -> CollectorError {
         | CollectorError::NgsiV2Page { .. }
         | CollectorError::BrokerForwards { .. }
         | CollectorError::RegistrationsUnlisted { .. }
+        | CollectorError::NgsiV2TypesUnreadable { .. }
         | CollectorError::TenancyHeader { .. }
         | CollectorError::InvalidFileExtension { .. }) => other,
     }

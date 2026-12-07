@@ -14,6 +14,7 @@ pub mod migration_report;
 pub mod model_selection;
 pub mod ngsi_v2_cursors;
 pub mod ngsi_v2_cursors_table;
+pub mod ngsi_v2_types_table;
 pub mod outcome_report;
 pub mod profile_report;
 pub mod profiler;
