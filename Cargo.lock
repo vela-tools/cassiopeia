@@ -590,6 +590,7 @@ dependencies = [
  "cassiopeia-manifest",
  "cassiopeia-mapping-v4",
  "cassiopeia-ngsi-ld",
+ "cassiopeia-ngsi-v2",
  "cassiopeia-ngsi-v2-cursor",
  "cassiopeia-pipeline",
  "cassiopeia-reporter",

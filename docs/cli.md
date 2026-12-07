@@ -255,9 +255,9 @@ Generate a manifest file from command-line arguments
   - `xml`:
     Generic XML
   - `sensorthings`:
-    An OGC SensorThings API snapshot file: the readings one SensorThings read collected, as JSON Lines
+    An OGC SensorThings API server, read from its service root, or a snapshot file: the readings one SensorThings read collected, as JSON Lines
   - `ngsi-v2`:
-    An NGSI-v2 snapshot file: the entities one read of an NGSI-v2 context broker collected, as JSON Lines
+    An NGSI-v2 context broker, read from its API root, or a snapshot file: the entities one read of a broker collected, as JSON Lines
 
 * `--on-failure <MODE>` — How the run reacts to a failed cycle and what it exits with: abort (stop and exit non-zero), continue (run the rest, still exit non-zero), or ignore (run the rest, exit zero). Defaults to abort. Recorded on the generated manifest as `onFailure`
 * `-M`, `--manifest-output <FILE>` — Output path for the generated manifest
@@ -448,9 +448,9 @@ Map data to a Smart Data Model
   - `xml`:
     Generic XML
   - `sensorthings`:
-    An OGC SensorThings API snapshot file: the readings one SensorThings read collected, as JSON Lines
+    An OGC SensorThings API server, read from its service root, or a snapshot file: the readings one SensorThings read collected, as JSON Lines
   - `ngsi-v2`:
-    An NGSI-v2 snapshot file: the entities one read of an NGSI-v2 context broker collected, as JSON Lines
+    An NGSI-v2 context broker, read from its API root, or a snapshot file: the entities one read of a broker collected, as JSON Lines
 
 * `--var <KEY=VALUE>` — A run-level variable, written as `KEY=VALUE`; repeat for several. Every mapping in the run can read it as `{{ vars.KEY }}`. Valid alongside `--manifest`, where it overrides a manifest global `vars` of the same name (a per-input `vars` still wins). A repeated key keeps the last value
 * `--on-failure <MODE>` — How the run reacts to a failed cycle and what it exits with: abort (stop and exit non-zero), continue (run the rest, still exit non-zero), or ignore (run the rest, exit zero). Defaults to abort
