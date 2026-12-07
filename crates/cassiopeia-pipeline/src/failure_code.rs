@@ -57,7 +57,8 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
         // A stopped run, an incremental read without its cursor, a link that loops or leaves the
         // server, a page that is no collection or no page of entities, a broker that forwards queries
         // or cannot list its registrations, and a tenancy header that cannot be written all leave the
-        // source as unread as a refused download does.
+        // source as unread as a refused download does. No run lists a broker's entity types, so an
+        // unreadable list of them is classed with the broker's other unreadable answers.
         CollectorError::ClientInit { .. }
         | CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
@@ -72,6 +73,7 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
         | CollectorError::BrokerForwards { .. }
         | CollectorError::RegistrationsUnlisted { .. }
         | CollectorError::RegistrationsUnreadable { .. }
+        | CollectorError::NgsiV2TypesUnreadable { .. }
         | CollectorError::TenancyHeader { .. }
         | CollectorError::InvalidFileExtension { .. } => IngestCode::SourceUnavailable,
     }

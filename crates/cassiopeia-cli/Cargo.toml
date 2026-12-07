@@ -20,6 +20,7 @@ cassiopeia-manifest.workspace = true
 cassiopeia-mapping.workspace = true
 cassiopeia-mapping-v4.workspace = true
 cassiopeia-ngsi-ld.workspace = true
+cassiopeia-ngsi-v2.workspace = true
 cassiopeia-ngsi-v2-cursor.workspace = true
 cassiopeia-reporter.workspace = true
 cassiopeia-sensorthings.workspace = true
@@ -43,7 +44,6 @@ toml = "1.2.3"
 
 [dev-dependencies]
 cassiopeia-common.workspace = true
-cassiopeia-ngsi-v2.workspace = true
 cassiopeia-paged-read.workspace = true
 cefact-units = "1.0.0"
 encoding_rs = "0.8.44"

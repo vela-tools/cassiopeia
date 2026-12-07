@@ -1464,6 +1464,36 @@ A broker tells entities apart, inside a tenant, by id, type and service path tog
 
 On a broker older than Orion 3.11.0 an entity has no service path to read: the broker serves no `servicePath`, and its record has none. A read of several service paths then identifies each entity by its id and type alone, and the warning `collect-service-paths-unreported` counts the entities it wrote without their path.
 
+### Listing a broker's types
+
+Before writing mappings, list the entity types a broker holds:
+
+~~~sh
+cassiopeia ngsi-v2 types https://orion.example.org/v2 --tenant smartcity --service-path /Madrid/#
+~~~
+
+The command prints one row per entity type and attribute, sorted by type, then by attribute, with the columns aligned:
+
+~~~text
+type                entities  attribute  attribute types
+AirQualityObserved  12        NO2        Number
+AirQualityObserved  12        location   geo:json, geo:point
+AirQualityObserved  12        refDevice  Relationship
+Device              3         name       Text
+Marker              1         -          -
+~~~
+
+| Column | Content |
+| --- | --- |
+| `type` | The entity type, the collection an input's `mappings` entry routes to a mapping ([Reading a broker](#reading-a-broker)). |
+| `entities` | The number of entities of the type the broker counts in the tenant and the service paths listed. |
+| `attribute` | An attribute name the broker found on entities of the type. A type whose entities hold no attribute is one row with `-` in this column and the next. |
+| `attribute types` | Every type the broker found under the name, in the broker's order, joined by `, `. An attribute whose types are `geo:json` or one of the deprecated location types holds a location ([NGSI-v2 locations](#ngsi-v2-locations)). |
+
+`--tenant` names the tenant listed and `--service-path`, which may be given up to ten times, the service paths, each with the rules of the input settings `tenant` and `servicePaths` and refused with their messages. Without them the broker's default tenant is listed, in every service path. A tenant the broker does not hold is listed as a broker without types. `--input-header` sends a header with every request, as an input's `headers` do, and refuses `Fiware-Service` and `Fiware-ServicePath`, which the two flags send. The API root carries no credentials.
+
+The command asks for `{root}/types?limit=1000`, then `&offset=1000`, `&offset=2000` and on while each page holds 1000 types, with the retries, the masking and the errors of a run's requests ([Reading a broker](#reading-a-broker)). The broker orders the types by name and serves no other key, so the listing pages by offset, and a type created or removed while it is listed can be repeated or missed. The listing is a view of the broker, not a read: no run makes this request, and nothing is written. See the [command-line reference](cli.md#cassiopeia-ngsi-v2-types) for every option.
+
 ### Mapping an NGSI-v2 record
 
 A mapping in format v5 says what a record becomes, as for any input. This one maps the entity of the record above:

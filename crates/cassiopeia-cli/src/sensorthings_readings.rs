@@ -25,7 +25,7 @@ pub struct ReadingsListing {
 ///
 /// # Errors
 ///
-/// Returns [`CliError::SensorThingsRead`] for every failure a run's read of the server fails with,
+/// Returns [`CliError::RemoteRead`] for every failure a run's read of the server fails with,
 /// and [`CliError::OfferedReading`] for a data stream that names no reading.
 pub fn list_readings(service: &SensorThingsService, downloader: Downloader, shutdown: &'static AtomicBool) -> Result<ReadingsListing> {
     let mut catalog = ReadingCatalog::default();
@@ -124,7 +124,7 @@ mod tests {
 
         let error = list_readings(&service(&server, "{}"), downloader(), &RUNNING).unwrap_err();
 
-        assert!(matches!(&error, CliError::SensorThingsRead(CollectorError::HttpStatus { .. })), "{error:?}");
+        assert!(matches!(&error, CliError::RemoteRead(CollectorError::HttpStatus { .. })), "{error:?}");
         assert!(error.to_string().ends_with("answered 404 Not Found"), "{error}");
     }
 

@@ -1,4 +1,5 @@
 use derive_more::{Display, From, Into};
+use serde::Deserialize;
 
 /// The name of a member of an entity, as the broker serves it.
 ///
@@ -6,7 +7,7 @@ use derive_more::{Display, From, Into};
 /// attributes, each named by its key. The name is any text: NGSI-v2 restricts the characters a
 /// client may write in one, but a name a broker serves is kept as served, and read back by a mapping
 /// as it is.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Display, From, Into)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into, Deserialize)]
 pub struct AttributeName(String);
 
 impl AttributeName {

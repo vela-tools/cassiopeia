@@ -398,10 +398,16 @@ fn collector_of(
     headers: RequestHeaders,
     shutdown: &'static AtomicBool,
 ) -> Box<NgsiV2Collector> {
-    let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, shutdown);
+    let downloader = test_downloader(headers, shutdown);
     let broker = NgsiV2Broker::new(broker.root(), serde_json::from_str(settings).unwrap());
     let selection = Selection::of_input(broker.settings(), collections.iter().copied());
     Box::new(NgsiV2Collector::new(broker, selection, cursor, cycle_start(), downloader, shutdown))
+}
+
+/// A downloader that sends the input's request headers `headers` with every request, and stops once
+/// `shutdown` is set.
+pub(crate) fn test_downloader(headers: RequestHeaders, shutdown: &'static AtomicBool) -> Downloader {
+    Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, shutdown)
 }
 
 /// A collector of `broker` with the settings `settings`, an incremental read, for an input whose

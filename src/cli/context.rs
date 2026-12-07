@@ -1,4 +1,5 @@
 use cassiopeia_common::context::{kind::ContextType, mode::AtContextMode};
+use cassiopeia_ngsi_v2::tenancy::{service_paths::ServicePathsError, tenancy_header::TenancyHeader};
 use clap::Args;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -27,6 +28,27 @@ pub enum CliValidationError {
 
     #[error("a MAPPING or --manifest is required")]
     MissingMigrationSource,
+
+    /// `ngsi-v2 types` was given service paths one request cannot name: more than ten, or one path
+    /// twice.
+    #[error("the paths given with --service-path cannot be named by one request")]
+    ServicePaths(#[source] ServicePathsError),
+
+    /// `ngsi-v2 types` was given a header with `--input-header` that the command sends from a flag
+    /// of its own, which would reach the broker twice.
+    #[error("--input-header names '{header}', which the command sends from {flag}: give it with {flag}", flag = tenancy_flag(*header))]
+    TenancyInInputHeaders {
+        /// The header given.
+        header: TenancyHeader,
+    },
+}
+
+/// The flag of `ngsi-v2 types` that names what the tenancy header `header` names.
+const fn tenancy_flag(header: TenancyHeader) -> &'static str {
+    match header {
+        TenancyHeader::FiwareService => "--tenant",
+        TenancyHeader::FiwareServicePath => "--service-path",
+    }
 }
 
 /// Arguments controlling how the `@context` is attached to written entities.

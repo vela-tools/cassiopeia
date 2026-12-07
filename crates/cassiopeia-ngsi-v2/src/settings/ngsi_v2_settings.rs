@@ -6,6 +6,7 @@ use crate::{
 use cassiopeia_paged_read::request_delay::RequestDelay;
 use getset::{CopyGetters, Getters};
 use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
 
 /// How an input reads a broker: the `ngsiV2` settings of a manifest input. Every member is optional,
 /// and a member the settings do not know refuses them. Without the limits, a read stops at their
@@ -15,41 +16,53 @@ use serde::{Deserialize, Serialize};
 /// The tenant and the service paths are settings rather than request headers of the input, because
 /// the reader is not the only thing that needs them: the snapshot's header names them, and every
 /// record carries the tenant.
-#[derive(Debug, Clone, Default, PartialEq, Eq, CopyGetters, Getters, Serialize, Deserialize)]
+///
+/// A command that reads a broker without a manifest builds its settings with the builder, every member
+/// it leaves out at its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, CopyGetters, Getters, Serialize, Deserialize, TypedBuilder)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NgsiV2Settings {
     /// The tenant read, sent as `Fiware-Service`; none reads the broker's default tenant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default)]
     tenant: Option<Tenant>,
     /// The service paths read, sent as `Fiware-ServicePath`; none reads every path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default)]
     service_paths: Option<ServicePaths>,
     /// The entity types read, sent as `type`; none reads the types the input's collections name, or
     /// every type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default)]
     types: Option<SelectedTypes>,
     /// The pattern an entity's id matches, sent as `idPattern`; none reads every id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default)]
     id_pattern: Option<IdPattern>,
     /// The expression an entity satisfies, sent at the start of `q`; none reads every entity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default)]
     q: Option<QueryExpression>,
     /// The `limit` of every request.
     #[serde(default)]
     #[getset(get_copy = "pub")]
+    #[builder(default)]
     page_size: PageSize,
     /// The most pages one read reads and the most entities one cycle collects.
     #[serde(default)]
     #[getset(get_copy = "pub")]
+    #[builder(default)]
     limits: CollectLimits,
     /// The wait between two consecutive requests of a read; none when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[getset(get_copy = "pub")]
+    #[builder(default)]
     delay: Option<RequestDelay>,
     /// Which entities each cycle takes: every selected entity, unless an incremental read says
     /// otherwise.
     #[serde(default)]
     #[getset(get = "pub")]
+    #[builder(default)]
     read: ReadMode,
 }
 
@@ -92,7 +105,7 @@ impl NgsiV2Settings {
 mod tests {
     use crate::{
         selection::{entity_type_name::EntityTypeName, id_pattern::IdPattern, query_expression::QueryExpression},
-        settings::{ngsi_v2_settings::NgsiV2Settings, read_mode::ReadMode},
+        settings::{ngsi_v2_settings::NgsiV2Settings, page_size::PageSize, read_mode::ReadMode},
         tenancy::{service_path::ServicePath, tenant::Tenant},
     };
     use cassiopeia_cursor_store::cursor_name::CursorName;
@@ -153,6 +166,18 @@ mod tests {
     #[test]
     fn a_read_stated_current_is_the_read_of_no_read() {
         assert_eq!(settings(r#"{"read": "current"}"#).unwrap(), settings("{}").unwrap());
+    }
+
+    #[test]
+    fn built_settings_hold_what_they_were_given_and_default_the_rest() {
+        assert_eq!(NgsiV2Settings::builder().build(), NgsiV2Settings::default());
+        assert_eq!(
+            NgsiV2Settings::builder()
+                .tenant(Some(Tenant::try_from("smartcity".to_owned()).unwrap()))
+                .page_size(PageSize::try_from(2).unwrap())
+                .build(),
+            settings(r#"{"tenant": "smartcity", "pageSize": 2}"#).unwrap()
+        );
     }
 
     #[test]

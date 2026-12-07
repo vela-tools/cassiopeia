@@ -11,6 +11,8 @@
 //! registration of a context provider, as it is asked before the read's first page and after its
 //! last. A read stops at the first of its limits it meets, on the pages it reads and the entities it
 //! writes, and keeps what it wrote. What a read found that the run carries on past is its findings.
+//! The entity types a broker holds are listed for a command, with the pacing, the headers and the
+//! stop check of a read, and by no run.
 
 #[cfg(test)]
 mod bounded_reads;
@@ -35,5 +37,6 @@ pub mod service_paths_unreported;
 mod tenancy_headers;
 #[cfg(test)]
 mod test_collection;
+pub mod types_listing;
 mod undated_count;
 mod unreported_path_count;

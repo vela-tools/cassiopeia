@@ -5,6 +5,7 @@ mod config_overrides;
 mod error;
 mod failure_code;
 mod manifest_build;
+mod ngsi_v2_types_setup;
 mod pipeline_config;
 mod pipeline_setup;
 mod readings_setup;

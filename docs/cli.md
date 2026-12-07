@@ -30,6 +30,7 @@ This document contains the help content for the `cassiopeia` command-line progra
 * [`cassiopeia sensorthings cursor show`↴](#cassiopeia-sensorthings-cursor-show)
 * [`cassiopeia sensorthings cursor reset`↴](#cassiopeia-sensorthings-cursor-reset)
 * [`cassiopeia ngsi-v2`↴](#cassiopeia-ngsi-v2)
+* [`cassiopeia ngsi-v2 types`↴](#cassiopeia-ngsi-v2-types)
 * [`cassiopeia ngsi-v2 cursor`↴](#cassiopeia-ngsi-v2-cursor)
 * [`cassiopeia ngsi-v2 cursor list`↴](#cassiopeia-ngsi-v2-cursor-list)
 * [`cassiopeia ngsi-v2 cursor show`↴](#cassiopeia-ngsi-v2-cursor-show)
@@ -744,7 +745,28 @@ NGSI-v2 context broker operations
 
 ###### **Subcommands:**
 
+* `types` — List the entity types an NGSI-v2 broker holds
 * `cursor` — Inspect and reset the cursors of incremental reads
+
+
+
+## `cassiopeia ngsi-v2 types`
+
+List the entity types an NGSI-v2 broker holds.
+
+Prints one row per entity type and attribute, sorted by type, then by attribute: the type, the number of its entities the broker counts in the tenant and the service paths asked for, the attribute, and every type the broker found for the attribute, in its order. A type without attributes is one row with `-` in the last two columns. The listing asks the broker's `/types` page by page, by offset, so a type created or removed while it is listed can be repeated or missed: it is a view of the broker, not a read of it.
+
+**Usage:** `cassiopeia ngsi-v2 types [OPTIONS] <API_ROOT>`
+
+###### **Arguments:**
+
+* `<API_ROOT>` — The broker's API root, ending in `/v2`, such as `https://orion.example.org/v2`. It carries no credentials: send them with `--input-header`
+
+###### **Options:**
+
+* `--tenant <NAME>` — The tenant to list, sent as `Fiware-Service`, as the `tenant` setting of an `ngsi-v2` input names it; the broker's default tenant when absent
+* `--service-path <PATH>` — A service path to list, sent in `Fiware-ServicePath`, as the `servicePaths` setting of an `ngsi-v2` input names it, such as `/Madrid/#`; repeat for up to ten. Every path when absent
+* `--input-header <NAME: VALUE>` — Extra HTTP header sent when fetching a remote input, written as `Name: Value`; repeat for several. Typically carries an API key, e.g. `--input-header "X-Api-Key: <key>"`. Refused for a local input
 
 
 

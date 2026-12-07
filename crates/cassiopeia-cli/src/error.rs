@@ -111,9 +111,9 @@ pub enum CliError {
     #[error("The data profiler failed")]
     Profiler(#[from] DataProfilerError),
 
-    /// Reading a SensorThings server failed, as a run's read of it would.
+    /// Reading a SensorThings server or an NGSI-v2 broker failed, as a run's read of it would.
     #[error(transparent)]
-    SensorThingsRead(#[from] CollectorError),
+    RemoteRead(#[from] CollectorError),
 
     /// A SensorThings server served a Datastream that names no reading.
     #[error(transparent)]

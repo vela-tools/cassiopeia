@@ -5,6 +5,7 @@ use crate::{
     request::{
         broker_resource::BrokerResource,
         forwarding_guard::ForwardingGuard,
+        offset_parameter::offset_parameter,
         query_statements::query_statements,
         query_value::NGSI_V2_QUERY_VALUE,
         read_span::ReadSpan,
@@ -65,10 +66,7 @@ pub fn entities_request(root: &ApiRoot, selection: &Selection, span: &ReadSpan, 
     let statements = query_statements(selection.q(), span, position.seek()).map(|statements| parameter(SelectionParameter::Q, &statements));
     let selected = [types, pattern, statements].into_iter().flatten().collect::<String>();
     let attributes = BuiltinAttribute::iter().map(BuiltinAttribute::name).collect::<Vec<_>>().join(",");
-    let offset = match position.offset() {
-        0 => String::new(),
-        offset => format!("&offset={offset}"),
-    };
+    let offset = offset_parameter(position.offset());
     let options = match guard {
         ForwardingGuard::SkipForwarding => format!("&options={OPTIONS}"),
         ForwardingGuard::NoRegistrations => String::new(),

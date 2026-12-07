@@ -1,7 +1,8 @@
 use derive_more::{Display, Into};
 use serde::{Deserialize, Serialize};
+use std::str::FromStr;
 use thiserror::Error;
-use url::Url;
+use url::{ParseError, Url};
 
 /// The last path segment of every API root: the version of the API a broker serves under it.
 const API_VERSION_SEGMENT: &str = "v2";
@@ -23,6 +24,10 @@ pub struct ApiRoot {
 /// Why a URL is no NGSI-v2 API root.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ApiRootError {
+    /// The text is no absolute URL.
+    #[error("an NGSI-v2 API root is an absolute `http` or `https` URL: {0}")]
+    NotAUrl(ParseError),
+
     /// The URL's scheme is neither `http` nor `https`.
     #[error("an NGSI-v2 API root is an `http` or `https` URL, not a `{scheme}` one")]
     Scheme {
@@ -89,11 +94,20 @@ impl TryFrom<Url> for ApiRoot {
     }
 }
 
+impl FromStr for ApiRoot {
+    type Err = ApiRootError;
+
+    /// Reads an API root written as text, such as on the command line.
+    fn from_str(text: &str) -> Result<ApiRoot, ApiRootError> {
+        ApiRoot::try_from(Url::parse(text).map_err(ApiRootError::NotAUrl)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::api_root::{ApiRoot, ApiRootError};
     use pretty_assertions::assert_eq;
-    use url::Url;
+    use url::{ParseError, Url};
 
     fn root(text: &str) -> Result<ApiRoot, ApiRootError> {
         ApiRoot::try_from(Url::parse(text).unwrap())
@@ -145,5 +159,19 @@ mod tests {
         assert_eq!(serde_json::to_string(&root).unwrap(), r#""https://h.example/v2""#);
         assert_eq!(serde_json::from_str::<ApiRoot>(r#""https://h.example/v2""#).unwrap(), root);
         assert!(serde_json::from_str::<ApiRoot>(r#""https://h.example/v1""#).is_err());
+    }
+
+    #[test]
+    fn an_api_root_written_as_text_is_parsed_and_checked() {
+        assert_eq!("https://h.example/v2/".parse::<ApiRoot>().unwrap(), root("https://h.example/v2").unwrap());
+        assert_eq!(
+            "h.example/v2".parse::<ApiRoot>(),
+            Err(ApiRootError::NotAUrl(ParseError::RelativeUrlWithoutBase))
+        );
+        assert_eq!("https://h.example/orion".parse::<ApiRoot>(), Err(ApiRootError::NotV2));
+        assert_eq!(
+            ApiRootError::NotAUrl(ParseError::RelativeUrlWithoutBase).to_string(),
+            "an NGSI-v2 API root is an absolute `http` or `https` URL: relative URL without a base"
+        );
     }
 }

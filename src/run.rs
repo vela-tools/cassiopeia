@@ -16,6 +16,7 @@ use crate::{
     config_overrides::overrides_from_cli,
     error::{Error, Result},
     manifest_build::manifest_from_gen_args,
+    ngsi_v2_types_setup::list_broker_types,
     pipeline_setup::run_mapping,
     readings_setup::list_server_readings,
     reporter_setup::init_terminal_reporter,
@@ -35,6 +36,7 @@ use cassiopeia_cli::{
     migration_report::render_migration_report,
     ngsi_v2_cursors::{list_ngsi_v2_cursors, reset_ngsi_v2_cursor, show_ngsi_v2_cursor},
     ngsi_v2_cursors_table::{render_ngsi_v2_cursor, render_ngsi_v2_cursor_list},
+    ngsi_v2_types_table::render_types,
     outcome_report::{Outcome, render_outcome},
     profiler,
     readings_table::{render_limit_note, render_readings},
@@ -220,9 +222,14 @@ fn dispatch_cursor(command: &CursorSubcommand, cursors: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Dispatches an `ngsi-v2` subcommand, the `cursor` ones over the cursors folder `cursors`.
+/// Dispatches an `ngsi-v2` subcommand, the `cursor` ones over the cursors folder `cursors`. `types`
+/// writes its table to stdout, so a pipe sees it.
 fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path) -> Result<()> {
     match command {
+        NgsiV2Subcommand::Types(args) => {
+            println!("{}", render_types(&list_broker_types(args, shutdown::watch_stop_signals()?)?));
+            Ok(())
+        }
         NgsiV2Subcommand::Cursor(command) => dispatch_ngsi_v2_cursor(&command.command, cursors),
     }
 }
