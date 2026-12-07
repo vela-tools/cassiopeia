@@ -3,6 +3,7 @@ use cassiopeia_data_profiler::error::DataProfilerError;
 use cassiopeia_manifest::error::ManifestError;
 use cassiopeia_mapping_v4::migration::migration_error::MigrationError;
 use cassiopeia_ngsi_ld::data_model::DataModel;
+use cassiopeia_ngsi_v2_cursor::cursor_store_error::NgsiV2CursorError;
 use cassiopeia_sensorthings::offered_readings::error::OfferedReadingError;
 use cassiopeia_sensorthings_cursor::cursor_store_error::CursorStoreError;
 use cassiopeia_smart_data_models::{error::SdmError, schema_id::SchemaIdError};
@@ -122,8 +123,12 @@ pub enum CliError {
     #[error(transparent)]
     Cursor(#[from] CursorStoreError),
 
-    /// A cursor reset names a target after the moment of the reset.
-    #[error("`--to {to}` is after now, and a data stream reset to it would skip every reading made before it")]
+    /// A cursor of an incremental NGSI-v2 read could not be listed, opened, read or reset.
+    #[error(transparent)]
+    NgsiV2Cursor(#[from] NgsiV2CursorError),
+
+    /// A cursor reset, of any kind of input, names a target after the moment of the reset.
+    #[error("`--to {to}` is after now, and a cursor reset to it would skip everything before it")]
     ResetTargetAfterNow {
         /// The target, as the reset named it.
         to: TimePoint,

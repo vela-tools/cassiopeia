@@ -1,18 +1,14 @@
 use crate::{
     sensorthings_cursors::{CursorPositions, CursorSummary},
-    text_table::render_table,
+    text_table::{instant_or_unset, render_table},
 };
 use cassiopeia_time_point::instant_text::instant_text;
-use chrono::{DateTime, Utc};
 
 /// The headings of the cursor listing, in column order.
 const LIST_HEADINGS: [&str; 5] = ["cursor", "service root", "data streams", "oldest high water", "newest high water"];
 
 /// The headings of a cursor's positions, in column order.
 const POSITION_HEADINGS: [&str; 6] = ["kind", "id", "high water", "seen", "last listed", "missing since"];
-
-/// What a column shows for an instant a cursor does not hold.
-const UNSET: &str = "-";
 
 /// Renders `cursors` as a table: a heading row, then one row per cursor in the order given, with
 /// its name, the service root its positions were read from, how many data streams it holds a
@@ -53,11 +49,6 @@ pub fn render_cursor_positions(cursor: &CursorPositions) -> String {
         ]
     });
     format!("service root: {}\n{}", cursor.root(), render_table(POSITION_HEADINGS, rows))
-}
-
-/// `instant` as a reading time is written, or [`UNSET`] when there is none.
-fn instant_or_unset(instant: Option<DateTime<Utc>>) -> String {
-    instant.map_or_else(|| UNSET.to_owned(), instant_text)
 }
 
 #[cfg(test)]

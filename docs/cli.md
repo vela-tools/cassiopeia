@@ -29,6 +29,11 @@ This document contains the help content for the `cassiopeia` command-line progra
 * [`cassiopeia sensorthings cursor list`↴](#cassiopeia-sensorthings-cursor-list)
 * [`cassiopeia sensorthings cursor show`↴](#cassiopeia-sensorthings-cursor-show)
 * [`cassiopeia sensorthings cursor reset`↴](#cassiopeia-sensorthings-cursor-reset)
+* [`cassiopeia ngsi-v2`↴](#cassiopeia-ngsi-v2)
+* [`cassiopeia ngsi-v2 cursor`↴](#cassiopeia-ngsi-v2-cursor)
+* [`cassiopeia ngsi-v2 cursor list`↴](#cassiopeia-ngsi-v2-cursor-list)
+* [`cassiopeia ngsi-v2 cursor show`↴](#cassiopeia-ngsi-v2-cursor-show)
+* [`cassiopeia ngsi-v2 cursor reset`↴](#cassiopeia-ngsi-v2-cursor-reset)
 * [`cassiopeia bugreport`↴](#cassiopeia-bugreport)
 
 ## `cassiopeia`
@@ -49,6 +54,7 @@ Map and transform source data into standards-compliant NGSI-LD entities.
 * `wizard` — Author a mapping against a schema in the terminal
 * `profile` — Detect the source format of a data file
 * `sensorthings` — SensorThings API server operations
+* `ngsi-v2` — NGSI-v2 context broker operations
 * `bugreport` — Print a diagnostic report to attach when filing a bug
 
 ###### **Options:**
@@ -705,7 +711,7 @@ Prints the service root, then one row per position, Datastreams first, then `Mul
 
 ###### **Arguments:**
 
-* `<CURSOR>` — The cursor, as an input's `read.incremental.cursor` names it, such as `rivm-air`
+* `<CURSOR>` — The cursor, as an input's `read.incremental.cursor` names it, such as `air-quality`
 
 
 
@@ -719,14 +725,82 @@ Without `--to`, removes the positions, so the next cycle starts each data stream
 
 ###### **Arguments:**
 
-* `<CURSOR>` — The cursor, as an input's `read.incremental.cursor` names it, such as `rivm-air`
+* `<CURSOR>` — The cursor, as an input's `read.incremental.cursor` names it, such as `air-quality`
 
 ###### **Options:**
 
+* `--to <INSTANT|DURATION>` — Set the high-water mark of each position reset to this RFC 3339 instant, or to this span before now, such as `1h`, and forget what it has seen; without it, remove each position reset. A target after now is refused
 * `--datastream <ID>` — Reset only the Datastream with this id, as `cursor show` prints it; every data stream and Thing when none of this, `--multi-datastream` and `--thing` is given
 * `--multi-datastream <ID>` — Reset only the `MultiDatastream` with this id, as `cursor show` prints it. A Datastream with the same id keeps its position
 * `--thing <ID>` — Reset only the position of the `HistoricalLocations` of the Thing with this id, as `cursor show` prints it. The data streams of the Thing keep theirs
-* `--to <INSTANT|DURATION>` — Set the high-water marks to this RFC 3339 instant, or to this span before now, such as `1h`; remove the positions when absent. A target after now is refused
+
+
+
+## `cassiopeia ngsi-v2`
+
+NGSI-v2 context broker operations
+
+**Usage:** `cassiopeia ngsi-v2 <COMMAND>`
+
+###### **Subcommands:**
+
+* `cursor` — Inspect and reset the cursors of incremental reads
+
+
+
+## `cassiopeia ngsi-v2 cursor`
+
+Inspect and reset the cursors of incremental reads
+
+**Usage:** `cassiopeia ngsi-v2 cursor <COMMAND>`
+
+###### **Subcommands:**
+
+* `list` — List the NGSI-v2 cursors in the cursors folder
+* `show` — Show the broker, the selection and the position a cursor keeps
+* `reset` — Reset a cursor, so the next cycle reads the broker again from a chosen point
+
+
+
+## `cassiopeia ngsi-v2 cursor list`
+
+List the NGSI-v2 cursors in the cursors folder.
+
+Prints one row per cursor: its name, the API root and the tenant its position was read from, `-` for the default tenant, its high-water mark, `-` for a cursor without a position, and the number of entities it holds as seen. A cursor of another kind of input is left out.
+
+**Usage:** `cassiopeia ngsi-v2 cursor list`
+
+
+
+## `cassiopeia ngsi-v2 cursor show`
+
+Show the broker, the selection and the position a cursor keeps.
+
+Prints one line each for the API root, the tenant, the selection the cursor recorded, its high-water mark and the number of entities it holds as seen; `-` for the default tenant, for a selection not recorded yet and for a cursor without a position.
+
+**Usage:** `cassiopeia ngsi-v2 cursor show <CURSOR>`
+
+###### **Arguments:**
+
+* `<CURSOR>` — The cursor, as an input's `read.incremental.cursor` names it, such as `air-quality`
+
+
+
+## `cassiopeia ngsi-v2 cursor reset`
+
+Reset a cursor, so the next cycle reads the broker again from a chosen point.
+
+Without `--to`, removes the position, so the next cycle starts at the input's `initial` point, or reads every selected entity when it has none. With `--to`, sets the high-water mark to the target and forgets the entities seen, so the next cycle reads from the target minus the lookback. The cursor keeps its API root, its tenant and the selection it recorded, so an input whose selection differs from that one still starts the read again.
+
+**Usage:** `cassiopeia ngsi-v2 cursor reset [OPTIONS] <CURSOR>`
+
+###### **Arguments:**
+
+* `<CURSOR>` — The cursor, as an input's `read.incremental.cursor` names it, such as `air-quality`
+
+###### **Options:**
+
+* `--to <INSTANT|DURATION>` — Set the high-water mark of each position reset to this RFC 3339 instant, or to this span before now, such as `1h`, and forget what it has seen; without it, remove each position reset. A target after now is refused
 
 
 

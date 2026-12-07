@@ -5,10 +5,13 @@ use crate::{
     cursor_update::CursorUpdate,
     position::Position,
     position_tables::{POSITION, SEEN, read_position, write_position},
+    reset::reset,
     store_metadata::{NGSI_V2, record_broker, record_selection, recorded_broker, recorded_selection},
 };
 use cassiopeia_cursor_store::{
     cursor_name::CursorName,
+    cursors_folder::stores_of,
+    reset_target::ResetTarget,
     store_error::StoreError,
     store_file::{OpenedStore, StoreFile},
 };
@@ -27,6 +30,8 @@ use std::path::Path;
 pub struct NgsiV2CursorStore {
     /// The store's file, held open.
     file: StoreFile,
+    /// The broker and the tenant the store's position was read from.
+    broker: BrokerTenant,
 }
 
 impl NgsiV2CursorStore {
@@ -70,7 +75,53 @@ impl NgsiV2CursorStore {
                 file
             }
         };
-        Ok(NgsiV2CursorStore { file })
+        Ok(NgsiV2CursorStore { file, broker: requested })
+    }
+
+    /// Opens the cursor `cursor` in `folder`, which must already exist, whatever broker and tenant it
+    /// records, as an inspection does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NgsiV2CursorError::Store`] with [`StoreError::NotFound`] when `folder` holds no store
+    /// for `cursor`, and the errors of [`NgsiV2CursorStore::open`] but
+    /// [`NgsiV2CursorError::OtherBroker`] and [`StoreError::CreateFolder`].
+    pub fn open_existing(folder: &Path, cursor: CursorName) -> Result<NgsiV2CursorStore, NgsiV2CursorError> {
+        NgsiV2CursorStore::recorded(StoreFile::open_existing(folder, cursor, &NGSI_V2)?)
+    }
+
+    /// The NGSI-v2 cursor stores in `folder`, by ascending cursor name, each opened as
+    /// [`NgsiV2CursorStore::open_existing`] opens it when the iterator reaches it, so a caller that
+    /// drops each store before the next holds one at a time.
+    ///
+    /// A store of another kind of input is left out, and so is a file whose name names no cursor. A
+    /// folder that does not exist holds no store, as before the first incremental run.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NgsiV2CursorError::Store`] with [`StoreError::ReadFolder`] when the folder cannot be
+    /// read. Each store is then opened with the errors of [`NgsiV2CursorStore::open_existing`], but
+    /// [`StoreError::OtherKind`].
+    pub fn list(folder: &Path) -> Result<impl Iterator<Item = Result<NgsiV2CursorStore, NgsiV2CursorError>>, NgsiV2CursorError> {
+        Ok(stores_of(folder, &NGSI_V2)?.map(|file| NgsiV2CursorStore::recorded(file?)))
+    }
+
+    /// The cursor the store keeps.
+    #[must_use]
+    pub const fn cursor(&self) -> &CursorName {
+        self.file.cursor()
+    }
+
+    /// The store's file, `<folder>/<cursor>.redb`.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        self.file.path()
+    }
+
+    /// The broker and the tenant the store's position was read from.
+    #[must_use]
+    pub const fn broker(&self) -> &BrokerTenant {
+        &self.broker
     }
 
     /// What the store holds: its position and the selection it recorded, both as one read
@@ -111,6 +162,28 @@ impl NgsiV2CursorStore {
             write_cursor(transaction, position.as_ref(), &selection, cursor)
         })
     }
+
+    /// Resets the position the store holds to `target`, in one write transaction that writes the
+    /// position alone, so the store keeps its API root, its tenant and the selection it recorded.
+    ///
+    /// A reset to an instant gives a store that holds no position one, and a reset never reads the
+    /// position it replaces.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NgsiV2CursorError::UnwritablePosition`] when the position cannot be encoded, and
+    /// [`NgsiV2CursorError::Store`] with [`StoreError::Storage`] when the database fails. The store is
+    /// then left as it was.
+    pub fn reset(&self, target: ResetTarget) -> Result<(), NgsiV2CursorError> {
+        let cursor = self.file.cursor();
+        self.file.rewrite(|transaction| write_position(transaction, reset(target).as_ref(), cursor))
+    }
+
+    /// The NGSI-v2 store `file`, of the broker and the tenant it records.
+    fn recorded(file: StoreFile) -> Result<NgsiV2CursorStore, NgsiV2CursorError> {
+        let broker = recorded_broker(&file)?;
+        Ok(NgsiV2CursorStore { file, broker })
+    }
 }
 
 /// Writes `position`, or no position, and the selection it is true for, `selection`, into the store
@@ -129,6 +202,7 @@ fn write_cursor(
 #[cfg(test)]
 mod tests {
     use crate::{
+        broker_tenant::BrokerTenant,
         committed_cursor::CommittedCursor,
         cursor_store::{NgsiV2CursorStore, write_cursor},
         cursor_store_error::NgsiV2CursorError,
@@ -139,6 +213,7 @@ mod tests {
     use cassiopeia_cursor_store::{
         cursor_kind::{CursorKind, StoreFormat},
         cursor_name::CursorName,
+        reset_target::ResetTarget,
         store_error::StoreError,
     };
     use cassiopeia_ngsi_v2::{api_root::ApiRoot, selection::canonical_selection::CanonicalSelection, tenancy::tenant::Tenant};
@@ -210,14 +285,74 @@ mod tests {
         );
     }
 
+    /// Asserts that the store `madrid-air` of `folder` records the broker, the tenant and the
+    /// selection [`store_with_a_position`] gives it.
+    fn assert_records_its_broker_and_selection(folder: &Path) {
+        assert_eq!(
+            recorded(folder, &["api-root", "tenant", "selection"]),
+            [Some(ROOT), Some("smartcity"), Some(r#"{"types":["Device"]}"#)].map(|text| text.map(str::to_owned))
+        );
+    }
+
+    /// What a store with a position holds once a handle opened as the cursor commands open it has
+    /// reset it to `target`, after asserting that the reset kept its broker and its selection.
+    fn reset_to(target: ResetTarget) -> CommittedCursor {
+        let folder = tempfile::tempdir().unwrap();
+        drop(store_with_a_position(&folder));
+        let store = NgsiV2CursorStore::open_existing(folder.path(), cursor()).unwrap();
+
+        store.reset(target).unwrap();
+
+        let committed = store.committed().unwrap();
+        drop(store);
+        assert_records_its_broker_and_selection(folder.path());
+        committed
+    }
+
     #[test]
     fn a_store_records_its_broker_and_selection() {
         let folder = tempfile::tempdir().unwrap();
         drop(store_with_a_position(&folder));
 
+        assert_records_its_broker_and_selection(folder.path());
+    }
+
+    #[test]
+    fn an_existing_store_opens_as_the_broker_and_the_tenant_it_records() {
+        let folder = tempfile::tempdir().unwrap();
+        drop(open(folder.path()).unwrap());
+
+        let store = NgsiV2CursorStore::open_existing(folder.path(), cursor()).unwrap();
+
+        assert_eq!(store.cursor(), &cursor());
+        assert_eq!(store.path(), folder.path().join("madrid-air.redb"));
+        assert_eq!(store.broker(), &BrokerTenant::new(root(ROOT), Some(tenant("smartcity"))));
+    }
+
+    #[test]
+    fn a_reset_removes_the_position() {
+        assert_eq!(reset_to(ResetTarget::InitialPoint), CommittedCursor::new(None, Some(device())));
+    }
+
+    #[test]
+    fn a_reset_to_an_instant_gives_a_store_that_never_committed_a_position_without_a_selection() {
+        let folder = tempfile::tempdir().unwrap();
+        drop(open(folder.path()).unwrap());
+        let store = NgsiV2CursorStore::open_existing(folder.path(), cursor()).unwrap();
+
+        store.reset(ResetTarget::HighWater(at("09:00:00"))).unwrap();
+
         assert_eq!(
-            recorded(folder.path(), &["api-root", "tenant", "selection"]),
-            [Some(ROOT), Some("smartcity"), Some(r#"{"types":["Device"]}"#)].map(|text| text.map(str::to_owned))
+            store.committed().unwrap(),
+            CommittedCursor::new(Some(Position::new(at("09:00:00"), seen(&[]))), None)
+        );
+    }
+
+    #[test]
+    fn a_reset_to_an_instant_sets_the_mark_and_clears_what_was_seen() {
+        assert_eq!(
+            reset_to(ResetTarget::HighWater(at("09:00:00"))),
+            CommittedCursor::new(Some(Position::new(at("09:00:00"), seen(&[]))), Some(device()))
         );
     }
 

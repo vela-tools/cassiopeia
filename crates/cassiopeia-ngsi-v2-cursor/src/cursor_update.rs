@@ -54,7 +54,7 @@ impl CursorUpdate {
     ///
     /// Moving on past nothing written changes nothing. Replacing with nothing written leaves no
     /// position, so the next read starts at its initial point again. The selection is always given,
-    /// so a store never records a position without the selection it is true for.
+    /// so a committed update never leaves a position without the selection it is true for.
     #[must_use]
     pub fn apply(self, held: Option<Position>) -> (Option<Position>, CanonicalSelection) {
         let position = match (self.change, held) {

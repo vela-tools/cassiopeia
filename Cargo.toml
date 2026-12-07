@@ -50,6 +50,7 @@ url = "2.5.9"
 
 [dev-dependencies]
 cassiopeia-ngsi-ld.workspace = true
+cassiopeia-ngsi-v2-cursor.workspace = true
 cassiopeia-validator.workspace = true
 mockito = { version = "1.7.2", default-features = false }
 pretty_assertions = "1.4.1"

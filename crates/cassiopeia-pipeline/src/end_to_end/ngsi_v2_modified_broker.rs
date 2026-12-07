@@ -176,6 +176,11 @@ impl ModifiedBroker {
         self.answered.lock().unwrap().iter().map(|request| query(request).remove("type")).collect()
     }
 
+    /// The path and query of every request answered, in order, as it was sent.
+    pub(super) fn requests(&self) -> Vec<String> {
+        self.answered.lock().unwrap().clone()
+    }
+
     /// How many requests the broker answered.
     pub(super) fn answered(&self) -> usize {
         self.answered.lock().unwrap().len()

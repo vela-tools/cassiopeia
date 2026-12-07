@@ -3,12 +3,13 @@ use crate::{
     cursor_update::CursorUpdate,
     positions::Positions,
     positions_table::{POSITIONS, read_positions, write_positions},
-    reset::{ResetScope, ResetTarget, reset},
+    reset::{ResetScope, reset},
     store_metadata::{SENSORTHINGS, record_root, recorded_root},
 };
 use cassiopeia_cursor_store::{
     cursor_name::CursorName,
     cursors_folder::stores_of,
+    reset_target::ResetTarget,
     store_error::StoreError,
     store_file::{OpenedStore, StoreFile},
 };
@@ -168,12 +169,13 @@ mod tests {
         cursor_store_error::CursorStoreError,
         cursor_update::CursorUpdate,
         positions::Positions,
-        reset::{IdText, ResetScope, ResetTarget},
+        reset::{IdText, ResetScope},
         test_stores::create_store,
     };
     use cassiopeia_cursor_store::{
         cursor_kind::{CursorKind, StoreFormat},
         cursor_name::CursorName,
+        reset_target::ResetTarget,
         seen_entities::SeenEntities,
     };
     use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};

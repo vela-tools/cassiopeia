@@ -14,9 +14,9 @@ use crate::{
     cursor_store_error::CursorStoreError,
     cursor_update::CursorUpdate,
     positions::Positions,
-    reset::{IdText, ResetScope, ResetTarget},
+    reset::{IdText, ResetScope},
 };
-use cassiopeia_cursor_store::{cursor_name::CursorName, seen_entities::SeenEntities};
+use cassiopeia_cursor_store::{cursor_name::CursorName, reset_target::ResetTarget, seen_entities::SeenEntities};
 use cassiopeia_sensorthings::{entity_id::EntityId, read_stream::ReadStream, service_root::ServiceRoot, stream_id::StreamId};
 use chrono::{DateTime, Utc};
 use pretty_assertions::assert_eq;

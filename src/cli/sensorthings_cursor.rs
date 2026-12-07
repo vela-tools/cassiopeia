@@ -1,6 +1,5 @@
-use cassiopeia_cursor_store::cursor_name::CursorName;
+use crate::cli::cursor_args::{CursorArg, CursorResetArgs};
 use cassiopeia_sensorthings_cursor::reset::{IdText, ResetScope};
-use cassiopeia_time_point::time_point::TimePoint;
 use clap::{Args, Parser, Subcommand};
 
 /// The `sensorthings cursor` command group.
@@ -42,19 +41,12 @@ pub enum CursorSubcommand {
     Reset(ResetArgs),
 }
 
-/// The cursor a command applies to.
-#[derive(Args, Debug)]
-pub struct CursorArg {
-    /// The cursor, as an input's `read.incremental.cursor` names it, such as `rivm-air`.
-    #[arg(value_name = "CURSOR")]
-    pub cursor: CursorName,
-}
-
 /// The arguments of `sensorthings cursor reset`.
 #[derive(Args, Debug)]
 pub struct ResetArgs {
+    /// The cursor to reset and where its positions are left.
     #[command(flatten)]
-    pub cursor: CursorArg,
+    pub reset: CursorResetArgs,
 
     /// Reset only the Datastream with this id, as `cursor show` prints it; every data stream and
     /// Thing when none of this, `--multi-datastream` and `--thing` is given.
@@ -70,11 +62,6 @@ pub struct ResetArgs {
     /// show` prints it. The data streams of the Thing keep theirs.
     #[arg(long, value_name = "ID")]
     pub thing: Option<IdText>,
-
-    /// Set the high-water marks to this RFC 3339 instant, or to this span before now, such as `1h`;
-    /// remove the positions when absent. A target after now is refused.
-    #[arg(long, value_name = "INSTANT|DURATION")]
-    pub to: Option<TimePoint>,
 }
 
 impl ResetArgs {
@@ -147,11 +134,11 @@ mod tests {
     fn the_reset_command_reads_its_cursor_data_stream_and_target() {
         let args = reset_args(&["rivm-air", "--datastream", "t-5", "--to", "1h"]);
 
-        assert_eq!(args.cursor.cursor.as_str(), "rivm-air");
+        assert_eq!(args.reset.cursor.cursor.as_str(), "rivm-air");
         assert_eq!(args.scope(), ResetScope::Datastream(IdText::from("t-5".to_owned())));
-        assert_eq!(args.to, Some(TimePoint::Before(Duration::from_hours(1))));
+        assert_eq!(args.reset.to, Some(TimePoint::Before(Duration::from_hours(1))));
         assert_eq!(
-            reset_args(&["rivm-air", "--to", "2026-11-12T08:00:00Z"]).to.map(|to| to.to_string()),
+            reset_args(&["rivm-air", "--to", "2026-11-12T08:00:00Z"]).reset.to.map(|to| to.to_string()),
             Some("2026-11-12T08:00:00Z".to_owned())
         );
     }
@@ -178,7 +165,7 @@ mod tests {
         let args = reset_args(&["rivm-air"]);
 
         assert_eq!(args.scope(), ResetScope::Store);
-        assert_eq!(args.to, None);
+        assert_eq!(args.reset.to, None);
     }
 
     #[test]

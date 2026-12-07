@@ -27,6 +27,7 @@ pub fn overrides_from_cli(command: &Commands) -> Vec<ConfigOverride> {
         | Commands::Wizard { .. }
         | Commands::Profile { .. }
         | Commands::SensorThings(_)
+        | Commands::NgsiV2(_)
         | Commands::Bugreport
         | Commands::Markdown => Vec::new(),
     }

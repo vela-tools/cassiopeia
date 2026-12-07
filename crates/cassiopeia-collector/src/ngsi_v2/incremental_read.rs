@@ -115,6 +115,16 @@ mod tests {
     }
 
     #[test]
+    fn a_position_a_reset_gave_a_cursor_without_a_selection_is_moved_on() {
+        let committed = CommittedCursor::new(Some(position()), None);
+
+        assert_eq!(
+            resumed(committed, &selection(r#"{"types":["Device"]}"#)),
+            (Some(position()), PositionChange::Advance)
+        );
+    }
+
+    #[test]
     fn a_new_cursor_has_no_selection_to_differ_from() {
         assert_eq!(
             resumed(CommittedCursor::default(), &selection(r#"{"types":["Device"]}"#)),

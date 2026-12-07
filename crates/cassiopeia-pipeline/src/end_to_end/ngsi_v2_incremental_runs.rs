@@ -1,7 +1,7 @@
 //! Incremental reads of an NGSI-v2 broker end to end: scheduled cycles that write only what changed
 //! into a broker and into files, a cycle that fails or is stopped and commits nothing, the range each
 //! cycle reads up to, a cursor another run holds, a cursor of each kind in one run, a temporal mirror,
-//! and a changed selection.
+//! a changed selection, and a cursor reset between two runs.
 //!
 //! A scheduled cycle starts at the clock's whole second, so a range's end is asserted against the
 //! cycle it belongs to rather than as a fixed instant, while every start a mark gives is exact.
@@ -17,9 +17,9 @@ use crate::{
     error::PipelineError,
 };
 use cassiopeia_common::store_kind::StoreKind;
-use cassiopeia_cursor_store::store_error::StoreError;
+use cassiopeia_cursor_store::{reset_target::ResetTarget, store_error::StoreError};
 use cassiopeia_diagnostic::code::{collect_code::CollectCode, diagnostic_code::DiagnosticCode, run_code::RunCode};
-use cassiopeia_ngsi_v2_cursor::{cursor_store_error::NgsiV2CursorError, position::Position};
+use cassiopeia_ngsi_v2_cursor::{cursor_store::NgsiV2CursorStore, cursor_store_error::NgsiV2CursorError, position::Position};
 use chrono::{DateTime, SubsecRound, Utc};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -329,4 +329,34 @@ fn a_changed_selection_reads_every_entity_it_selects_once_with_one_warning() {
         [Some("Device".to_owned()), Some("Device,Alert".to_owned()), Some("Device,Alert".to_owned())]
     );
     assert_eq!(source.starts(), [None, None, Some(instant("2026-12-02T08:59:00Z"))]);
+}
+
+#[test]
+fn a_reset_cursor_is_read_from_a_lookback_behind_its_new_mark() {
+    let source = ModifiedBroker::madrid_air();
+    let cursors = TempDir::new().unwrap();
+    let schemas = RunSchemas::Permissive(&TYPES);
+    let setup = RunSetup {
+        cursors: Some(cursors.path()),
+        ..RunSetup::files(&schemas, "")
+    };
+
+    let (first, _) = attempt_setup_end_to_end(StoreKind::DashMap, &source.declared(""), &setup);
+    NgsiV2CursorStore::open_existing(cursors.path(), "madrid-air".parse().unwrap())
+        .unwrap()
+        .reset(ResetTarget::HighWater(instant("2026-12-02T09:00:00Z")))
+        .unwrap();
+    let (reset, outcome) = attempt_setup_end_to_end(StoreKind::DashMap, &source.declared(""), &setup);
+
+    first.unwrap();
+    reset.unwrap();
+    assert_eq!(source.starts(), [None, Some(instant("2026-12-02T08:59:00Z"))]);
+    let second = &source.requests()[1];
+    let q = second.split(['?', '&']).find(|parameter| parameter.starts_with("q="));
+    assert!(q.is_some_and(|q| q.starts_with("q=dateModified%3E%3D2026-12-02T08:59:00Z%3B")), "{second}");
+    assert!(
+        outcome.coded(DiagnosticCode::Collect(CollectCode::CursorSelectionChanged)).is_empty(),
+        "{:?}",
+        outcome.diagnostics
+    );
 }

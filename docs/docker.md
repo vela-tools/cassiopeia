@@ -153,7 +153,7 @@ docker run --rm \
 
 A running job holds each cursor it reads through, so a second container that reads through the same cursor in the same volume is refused before it sends any request. See [Reading new readings](source-formats.md#reading-new-readings) and [Reading what changed](source-formats.md#reading-what-changed).
 
-To list, show or reset the SensorThings cursors, run a cursor command against the same volume while no job holds them. Stop a scheduled job with `docker stop` first:
+To list, show or reset the cursors, run a cursor command against the same volume while no job holds them, `sensorthings cursor` for SensorThings cursors and `ngsi-v2 cursor` for NGSI-v2 ones. Stop a scheduled job with `docker stop` first:
 
 ```bash
 docker run --rm \
