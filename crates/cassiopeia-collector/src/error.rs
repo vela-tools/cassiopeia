@@ -191,6 +191,15 @@ pub enum CollectorError {
         defect: TypesDefect,
     },
 
+    /// A broker answered a request for a page of the entity types it holds with the page before it:
+    /// it, or a proxy before it, ignores the `offset`, so the listing would never end.
+    #[error("'{url}' answered with the entity types of the page before it, so the broker does not page its list of entity types by `offset`")]
+    NgsiV2TypesUnpaged {
+        /// The URL of the types request. Boxed so a URL does not enlarge every `Result` in the
+        /// collector.
+        url: Box<Url>,
+    },
+
     /// A header that names where in a broker a read reads could not be written into its requests.
     #[error("the `{header}` header of a read of a broker could not be written")]
     TenancyHeader {

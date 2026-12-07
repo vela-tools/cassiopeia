@@ -2,19 +2,18 @@
 //!
 //! An NGSI-v2 input crosses several stages: the collector reads a broker into a snapshot, the
 //! profiler recognizes it, and the ingestor turns it into records. Each of them speaks of the same
-//! things, so they live here, free of transport and of I/O beyond the reader and writer handed to the
-//! snapshot file: the API root a broker is addressed under and the settings it is read with, which
-//! entities each cycle takes and the range of modification times an incremental read asks for, the
-//! tenant and the service paths a read names and the headers that name them, the entity types, the id
-//! pattern and the query expression it selects, the selection they form and the canonical text a
-//! cursor records of it, what identifies an entity and the builtin attributes a broker serves it
-//! with, the name of an attribute, the type a broker serves it with and the types it holds a location
-//! under, the requests a read sends,
-//! by the key it orders and seeks by, and how they are encoded, whether a read
-//! keeps to the broker's own entities with an option or because the broker holds no registration, the
-//! pages and the registrations a broker answers with and the rule for what follows each page, the
-//! entity types a broker lists with the types of their attributes, and the snapshot file that is the
-//! boundary between transport and format.
+//! things, so they live here, free of transport and of I/O beyond the reader and writer handed to
+//! the snapshot file: the API root a broker is addressed under and the settings it is read with,
+//! which entities each cycle takes and the range of modification times an incremental read asks
+//! for, the tenant and the service paths a read names and the headers that name them, the entity
+//! types, the id pattern and the query expression it selects, the selection they form and the
+//! canonical text a cursor records of it, what identifies an entity and the builtin attributes a
+//! broker serves it with, the name of an attribute, the type a broker serves it with and the types
+//! it holds a location under, the requests a read sends, by the key it orders and seeks by, and how
+//! they are encoded, whether a read keeps to the broker's own entities with an option or because
+//! the broker holds no registration, the pages and the registrations a broker answers with and the
+//! rule for what follows each page, the entity types a broker lists with the types of their
+//! attributes, and the snapshot file that is the boundary between transport and format.
 
 pub mod api_root;
 pub mod attribute_name;

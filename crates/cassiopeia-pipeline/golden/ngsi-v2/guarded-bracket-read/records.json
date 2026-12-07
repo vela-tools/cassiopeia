@@ -1,0 +1,22 @@
+[
+    {
+        "entity": {
+            "id": "s-1"
+        },
+        "attributes": {
+            "temperature-max": {
+                "value": 41.5
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-2"
+        },
+        "attributes": {
+            "temperature-min": {
+                "value": 3.5
+            }
+        }
+    }
+]

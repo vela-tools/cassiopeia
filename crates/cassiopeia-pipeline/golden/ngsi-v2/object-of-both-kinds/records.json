@@ -1,0 +1,112 @@
+[
+    {
+        "entity": {
+            "id": "d-17"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "d-17"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "A^17"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "A^17"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "urn:example:7"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "urn:example:7"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "urn:ngsi-ld:Device:d-18"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "urn:ngsi-ld:Device:d-18"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "urn:ngsi-ld:Device:a%20b"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "urn:ngsi-ld:Device:a%20b"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "URN:NGSI-LD:Device:d-20"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "URN:NGSI-LD:Device:d-20"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-1"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "d-17"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-2"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship",
+                "value": "urn:ngsi-ld:Device:d-18"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-3"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "s-4"
+        },
+        "attributes": {
+            "refDevice": {
+                "type": "Relationship"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "urn:ngsi-ld:Device:a{b"
+        },
+        "attributes": {}
+    }
+]

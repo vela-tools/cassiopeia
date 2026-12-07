@@ -1,0 +1,12 @@
+// A `DateTime` value read from the text a broker writes, with milliseconds, as an instant.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            dateObserved: { value: "{{ attributes.dateObserved.value }}", valueType: "DateTime" },
+        },
+    },
+}

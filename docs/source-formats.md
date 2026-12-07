@@ -1469,7 +1469,7 @@ On a broker older than Orion 3.11.0 an entity has no service path to read: the b
 Before writing mappings, list the entity types a broker holds:
 
 ~~~sh
-cassiopeia ngsi-v2 types https://orion.example.org/v2 --tenant smartcity --service-path /Madrid/#
+cassiopeia ngsi-v2 types https://orion.example.org/v2 --tenant smartcity --service-path '/Madrid/#'
 ~~~
 
 The command prints one row per entity type and attribute, sorted by type, then by attribute, with the columns aligned:
@@ -1492,7 +1492,7 @@ Marker              1         -          -
 
 `--tenant` names the tenant listed and `--service-path`, which may be given up to ten times, the service paths, each with the rules of the input settings `tenant` and `servicePaths` and refused with their messages. Without them the broker's default tenant is listed, in every service path. A tenant the broker does not hold is listed as a broker without types. `--input-header` sends a header with every request, as an input's `headers` do, and refuses `Fiware-Service` and `Fiware-ServicePath`, which the two flags send. The API root carries no credentials.
 
-The command asks for `{root}/types?limit=1000`, then `&offset=1000`, `&offset=2000` and on while each page holds 1000 types, with the retries, the masking and the errors of a run's requests ([Reading a broker](#reading-a-broker)). The broker orders the types by name and serves no other key, so the listing pages by offset, and a type created or removed while it is listed can be repeated or missed. The listing is a view of the broker, not a read: no run makes this request, and nothing is written. See the [command-line reference](cli.md#cassiopeia-ngsi-v2-types) for every option.
+The command asks for `{root}/types?limit=1000`, then `&offset=1000`, `&offset=2000` and on while each page holds 1000 types, with the retries, the masking and the errors of a run's requests ([Reading a broker](#reading-a-broker)). The broker orders the types by name and serves no other key, so the listing pages by offset, and a type created or removed while it is listed can be repeated or missed. A broker, or a proxy before it, that answers a page with the page before it ignores the offset, and the command fails there, naming the request. The listing is a view of the broker, not a read: no run makes this request, and nothing is written. See the [command-line reference](cli.md#cassiopeia-ngsi-v2-types) for every option.
 
 ### Mapping an NGSI-v2 record
 

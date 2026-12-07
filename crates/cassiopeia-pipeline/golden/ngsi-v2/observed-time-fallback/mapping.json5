@@ -1,0 +1,17 @@
+// An observed time read from one metadata or another: `TimeInstant`, else `timestamp`. An
+// attribute with neither, or with no metadata, is written without `observedAt`, and a record
+// without the attribute writes none.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            NO2: {
+                value: "{{ attributes.NO2.value }}",
+                observedAt: "{% if attributes.NO2.metadata.TimeInstant %}{{ attributes.NO2.metadata.TimeInstant.value }}{% elif attributes.NO2.metadata.timestamp %}{{ attributes.NO2.metadata.timestamp.value }}{% endif %}",
+            },
+        },
+    },
+}

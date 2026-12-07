@@ -1,0 +1,119 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/object-of-both-kinds/manifest.json5
+---
+[
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:d-17",
+    "type": "AirQualityObserved",
+    "name": "d-17",
+    "refDevice": "urn:ngsi-ld:Device:d-17"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:A%5E17",
+    "type": "AirQualityObserved",
+    "name": "A^17",
+    "refDevice": "urn:ngsi-ld:Device:A%5E17"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:urn:example:7",
+    "type": "AirQualityObserved",
+    "name": "urn:example:7",
+    "refDevice": "urn:ngsi-ld:Device:urn:example:7"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:urn:ngsi-ld:Device:d-18",
+    "type": "AirQualityObserved",
+    "name": "urn:ngsi-ld:Device:d-18",
+    "refDevice": "urn:ngsi-ld:Device:d-18"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:urn:ngsi-ld:Device:a%2520b",
+    "type": "AirQualityObserved",
+    "name": "urn:ngsi-ld:Device:a%20b",
+    "refDevice": "urn:ngsi-ld:Device:a%20b"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:URN:NGSI-LD:Device:d-20",
+    "type": "AirQualityObserved",
+    "name": "URN:NGSI-LD:Device:d-20",
+    "refDevice": "urn:ngsi-ld:Device:URN:NGSI-LD:Device:d-20"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-1",
+    "type": "AirQualityObserved",
+    "name": "s-1",
+    "refDevice": "urn:ngsi-ld:Device:d-17"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-2",
+    "type": "AirQualityObserved",
+    "name": "s-2",
+    "refDevice": "urn:ngsi-ld:Device:d-18"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-3",
+    "type": "AirQualityObserved",
+    "name": "s-3"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-4",
+    "type": "AirQualityObserved",
+    "name": "s-4"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:urn:ngsi-ld:Device:a%7Bb",
+    "type": "AirQualityObserved",
+    "name": "urn:ngsi-ld:Device:a{b"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:d-17",
+    "type": "Device",
+    "name": "d-17"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:A%5E17",
+    "type": "Device",
+    "name": "A^17"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:urn:example:7",
+    "type": "Device",
+    "name": "urn:example:7"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:d-18",
+    "type": "Device",
+    "name": "urn:ngsi-ld:Device:d-18"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:a%20b",
+    "type": "Device",
+    "name": "urn:ngsi-ld:Device:a%20b"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:URN:NGSI-LD:Device:d-20",
+    "type": "Device",
+    "name": "URN:NGSI-LD:Device:d-20"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:s-1",
+    "type": "Device",
+    "name": "s-1"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:s-2",
+    "type": "Device",
+    "name": "s-2"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:s-3",
+    "type": "Device",
+    "name": "s-3"
+  },
+  {
+    "id": "urn:ngsi-ld:Device:s-4",
+    "type": "Device",
+    "name": "s-4"
+  }
+]

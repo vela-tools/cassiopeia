@@ -1,0 +1,29 @@
+[
+    {
+        "entity": {
+            "id": "s-1",
+            "servicePath": "/"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "s-2",
+            "servicePath": "/2026/Stations"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "s-3"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "s-4",
+            "servicePath": "/Madrid/Stations"
+        },
+        "attributes": {}
+    }
+]

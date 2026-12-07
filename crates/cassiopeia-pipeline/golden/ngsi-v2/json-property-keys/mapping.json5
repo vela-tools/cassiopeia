@@ -1,0 +1,13 @@
+// A JsonProperty keeps an attribute's value whole, keys a broker would expand included: its
+// `@context`, `id` and `type` are written as they were served.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            config: { type: "JsonProperty", json: "{{ attributes.config.value }}" },
+        },
+    },
+}

@@ -1,0 +1,38 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/modification-times/manifest.json5
+---
+[
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
+    "type": "AirQualityObserved",
+    "pm10": [
+      {
+        "value": 20,
+        "observedAt": "2026-12-02T09:25:00Z"
+      }
+    ],
+    "pm25": [
+      {
+        "value": 12,
+        "observedAt": "2026-12-02T09:59:41.512Z"
+      }
+    ]
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+    "type": "AirQualityObserved",
+    "pm10": [
+      {
+        "value": 31,
+        "observedAt": "2026-12-02T09:40:00Z"
+      }
+    ],
+    "pm25": [
+      {
+        "value": 18,
+        "observedAt": "2026-12-02T09:41:00Z"
+      }
+    ]
+  }
+]

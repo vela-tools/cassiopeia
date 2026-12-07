@@ -766,7 +766,7 @@ Prints one row per entity type and attribute, sorted by type, then by attribute:
 
 * `--tenant <NAME>` — The tenant to list, sent as `Fiware-Service`, as the `tenant` setting of an `ngsi-v2` input names it; the broker's default tenant when absent
 * `--service-path <PATH>` — A service path to list, sent in `Fiware-ServicePath`, as the `servicePaths` setting of an `ngsi-v2` input names it, such as `/Madrid/#`; repeat for up to ten. Every path when absent
-* `--input-header <NAME: VALUE>` — Extra HTTP header sent when fetching a remote input, written as `Name: Value`; repeat for several. Typically carries an API key, e.g. `--input-header "X-Api-Key: <key>"`. Refused for a local input
+* `--input-header <NAME: VALUE>` — Extra HTTP header sent with every request, written as `Name: Value`; repeat for several. Typically carries a token, e.g. `--input-header "X-Auth-Token: <token>"`. `Fiware-Service` and `Fiware-ServicePath` are refused: give them with `--tenant` and `--service-path`
 
 
 

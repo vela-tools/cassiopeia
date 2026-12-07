@@ -1,4 +1,4 @@
-use crate::cli::context::CliValidationError;
+use crate::cli::validation_error::CliValidationError;
 use cassiopeia_cli::migrate::{MigrationSource, MigrationTarget};
 use cassiopeia_mapping_v4::migration::migration_style::MigrationStyle;
 use clap::{ArgGroup, Args, Parser, Subcommand};

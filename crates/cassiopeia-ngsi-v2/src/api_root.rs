@@ -94,6 +94,7 @@ impl TryFrom<Url> for ApiRoot {
     }
 }
 
+// A root is parsed as a URL and then checked as one, which no derive expresses.
 impl FromStr for ApiRoot {
     type Err = ApiRootError;
 

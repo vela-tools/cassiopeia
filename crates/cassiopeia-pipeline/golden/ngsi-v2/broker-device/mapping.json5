@@ -1,0 +1,17 @@
+// One mapping of broker records with every template form at once: the id of both kinds, the
+// guarded scope, the guarded bracket read and the observed time from either metadata.
+{
+    version: "v5",
+    entities: {
+        device: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+            type: "Device",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            temperatureMax: { value: "{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}" },
+            NO2: {
+                value: "{{ attributes.NO2.value }}",
+                observedAt: "{% if attributes.NO2.metadata.TimeInstant %}{{ attributes.NO2.metadata.TimeInstant.value }}{% elif attributes.NO2.metadata.timestamp %}{{ attributes.NO2.metadata.timestamp.value }}{% endif %}",
+            },
+        },
+    },
+}

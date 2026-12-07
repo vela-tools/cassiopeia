@@ -1,0 +1,14 @@
+// The scope of an entity in its service path, written behind a test of its shape: only a path
+// whose every level starts with a letter is a legal scope (ETSI GS CIM 009 v1.9.1 clause 4.18), so
+// `/`, a path with a level that starts with a digit, and no path at all give no scope.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        },
+    },
+}

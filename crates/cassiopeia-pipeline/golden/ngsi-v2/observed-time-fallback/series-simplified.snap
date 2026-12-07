@@ -1,0 +1,47 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/observed-time-fallback/manifest.json5
+---
+[
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-1",
+    "type": "AirQualityObserved",
+    "name": "s-1",
+    "NO2": [
+      22
+    ]
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-2",
+    "type": "AirQualityObserved",
+    "name": "s-2",
+    "NO2": [
+      22
+    ]
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-3",
+    "type": "AirQualityObserved",
+    "name": "s-3",
+    "NO2": [
+      22
+    ]
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-4",
+    "type": "AirQualityObserved",
+    "name": "s-4",
+    "NO2": 22
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-5",
+    "type": "AirQualityObserved",
+    "name": "s-5",
+    "NO2": 22
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-6",
+    "type": "AirQualityObserved",
+    "name": "s-6"
+  }
+]

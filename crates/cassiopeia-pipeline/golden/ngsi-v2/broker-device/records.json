@@ -1,0 +1,44 @@
+[
+    {
+        "entity": {
+            "id": "d-17",
+            "type": "Device",
+            "servicePath": "/Madrid/Stations"
+        },
+        "attributes": {
+            "temperature-max": {
+                "type": "Number",
+                "value": 41.5
+            },
+            "NO2": {
+                "type": "Number",
+                "value": 22,
+                "metadata": {
+                    "TimeInstant": {
+                        "type": "DateTime",
+                        "value": "2026-12-02T09:50:00.000Z"
+                    }
+                }
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "urn:ngsi-ld:Device:a%20b",
+            "type": "Device",
+            "servicePath": "/"
+        },
+        "attributes": {
+            "NO2": {
+                "type": "Number",
+                "value": 31,
+                "metadata": {
+                    "timestamp": {
+                        "type": "DateTime",
+                        "value": "2026-12-02T09:55:00.000Z"
+                    }
+                }
+            }
+        }
+    }
+]

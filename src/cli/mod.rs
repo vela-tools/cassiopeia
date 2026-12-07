@@ -31,6 +31,7 @@ pub mod schema;
 pub mod sdm;
 pub mod sensorthings;
 pub mod sensorthings_cursor;
+pub mod validation_error;
 pub mod validator;
 pub mod version;
 pub mod writer;

@@ -1,0 +1,26 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/guarded-scope/manifest.json5
+---
+[
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-1",
+    "type": "AirQualityObserved",
+    "name": "s-1"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-2",
+    "type": "AirQualityObserved",
+    "name": "s-2"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-3",
+    "type": "AirQualityObserved",
+    "name": "s-3"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-4",
+    "type": "AirQualityObserved",
+    "name": "s-4"
+  }
+]

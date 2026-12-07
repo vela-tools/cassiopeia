@@ -260,20 +260,21 @@ pub(crate) fn ids(entities: &[Value]) -> Vec<&str> {
 pub(crate) struct MockBroker {
     /// The server the broker is served from.
     server: ServerGuard,
-    /// The headers every entities request must carry, or must not carry, by name.
+    /// The headers every request a mock of the broker's own answers must carry, or must not carry,
+    /// by name, the registrations request apart.
     required: Vec<(&'static str, Matcher)>,
     /// The requests answered, in order.
     requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl MockBroker {
-    /// A broker that serves nothing yet, and answers an entities request whatever its headers.
+    /// A broker that serves nothing yet, and answers a request whatever its headers.
     pub(crate) fn new() -> MockBroker {
         MockBroker::requiring(Vec::new())
     }
 
-    /// A broker that serves nothing yet, and answers only an entities request whose headers match
-    /// `required`.
+    /// A broker that serves nothing yet, and answers only a request whose headers match `required`,
+    /// the registrations request apart, which carries the headers its own mock asks for.
     pub(crate) fn requiring(required: Vec<(&'static str, Matcher)>) -> MockBroker {
         MockBroker {
             server: mockito::Server::new(),
