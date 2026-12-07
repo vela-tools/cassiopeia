@@ -1,6 +1,7 @@
-//! An entity as a broker serves it: what identifies it, its builtin attributes, and the instants a
-//! broker writes into them.
+//! An entity as a broker serves it: what identifies it, its builtin attributes, the instants a
+//! broker writes into them, and its members read as attributes.
 
+pub mod attribute_member;
 pub mod broker_instant;
 pub mod builtin_attribute;
 pub mod entity_id;

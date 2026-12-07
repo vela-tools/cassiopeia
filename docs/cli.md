@@ -31,6 +31,7 @@ This document contains the help content for the `cassiopeia` command-line progra
 * [`cassiopeia sensorthings cursor reset`↴](#cassiopeia-sensorthings-cursor-reset)
 * [`cassiopeia ngsi-v2`↴](#cassiopeia-ngsi-v2)
 * [`cassiopeia ngsi-v2 types`↴](#cassiopeia-ngsi-v2-types)
+* [`cassiopeia ngsi-v2 scaffold`↴](#cassiopeia-ngsi-v2-scaffold)
 * [`cassiopeia ngsi-v2 cursor`↴](#cassiopeia-ngsi-v2-cursor)
 * [`cassiopeia ngsi-v2 cursor list`↴](#cassiopeia-ngsi-v2-cursor-list)
 * [`cassiopeia ngsi-v2 cursor show`↴](#cassiopeia-ngsi-v2-cursor-show)
@@ -746,6 +747,7 @@ NGSI-v2 context broker operations
 ###### **Subcommands:**
 
 * `types` — List the entity types an NGSI-v2 broker holds
+* `scaffold` — Write a first mapping per entity type from an NGSI-v2 snapshot
 * `cursor` — Inspect and reset the cursors of incremental reads
 
 
@@ -767,6 +769,26 @@ Prints one row per entity type and attribute, sorted by type, then by attribute:
 * `--tenant <NAME>` — The tenant to list, sent as `Fiware-Service`, as the `tenant` setting of an `ngsi-v2` input names it; the broker's default tenant when absent
 * `--service-path <PATH>` — A service path to list, sent in `Fiware-ServicePath`, as the `servicePaths` setting of an `ngsi-v2` input names it, such as `/Madrid/#`; repeat for up to ten. Every path when absent
 * `--input-header <NAME: VALUE>` — Extra HTTP header sent with every request, written as `Name: Value`; repeat for several. Typically carries a token, e.g. `--input-header "X-Auth-Token: <token>"`. `Fiware-Service` and `Fiware-ServicePath` are refused: give them with `--tenant` and `--service-path`
+
+
+
+## `cassiopeia ngsi-v2 scaffold`
+
+Write a first mapping per entity type from an NGSI-v2 snapshot.
+
+Reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per entity type, `<DIRECTORY>/<type>.json5`, named after the NGSI-LD type the mapping writes, and `<DIRECTORY>/mappings.json5`, a `mappings` list ready to paste into an `ngsi-v2` input, whose `collection` is each type as the broker serves it. A file already there is never overwritten: the command fails naming it before it writes anything. It prints one line for each thing it could not decide or had to change, naming the entity type and the attribute or metadata, and exits with success: such a line is a note for whoever reads the mappings, not an error. The mappings are a starting point a person reads before they run.
+
+**Usage:** `cassiopeia ngsi-v2 scaffold [OPTIONS] --output <DIRECTORY> <SNAPSHOT>`
+
+###### **Arguments:**
+
+* `<SNAPSHOT>` — The snapshot to read, as an `ngsi-v2` input's run writes one: a header line, then one entity per line, as the broker served it
+
+###### **Options:**
+
+* `-o`, `--output <DIRECTORY>` — The folder the mappings and their list are written into, created when missing
+* `--type <TYPE>` — An entity type to write a mapping for, as the broker serves it, such as `Room-1`; repeat for several. Every type of the snapshot when absent. A type the snapshot holds no entity of is refused
+* `--percent-decode` — Read every value that was text through `percent_decode`: the value of a Property, a sub-attribute's value and a `unitCode`. For a broker whose producers percent-encode the characters Orion refuses in a value
 
 
 

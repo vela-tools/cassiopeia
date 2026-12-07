@@ -46,6 +46,16 @@ pub(super) fn mappings(routes: &[(&str, &str)]) -> String {
     format!("[{}]", mappings.join(", "))
 }
 
+/// The manifest input that reads the snapshot fixture `snapshot` as `ngsi-v2`, routing each entity
+/// type of `routes` to its mapping fixture.
+pub(super) fn routed_input(snapshot: &str, routes: &[(&str, &str)]) -> String {
+    format!(
+        r#"{{ source: "{}", format: "ngsi-v2", mappings: {} }}"#,
+        fixture(snapshot).display(),
+        mappings(routes)
+    )
+}
+
 /// What E1 of the fixtures becomes: its id wrapped, its scope its service path, its `NO2` with the
 /// time of its `TimeInstant`, its `location` the Point of its `geo:point`, its `refDevice` to the
 /// `Device` the other mapping writes for `d-17`.

@@ -9,6 +9,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, From, Into, Serialize, Deserialize)]
 pub struct EntityType(String);
 
+impl EntityType {
+    /// The type as served.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::entity::entity_type::EntityType;
@@ -26,6 +34,7 @@ mod tests {
         let kind = EntityType::from("Device".to_owned());
 
         assert_eq!(String::from(kind.clone()), "Device");
+        assert_eq!(kind.as_str(), "Device");
         assert!(kind != EntityType::from("device".to_owned()), "types are case-sensitive");
     }
 }

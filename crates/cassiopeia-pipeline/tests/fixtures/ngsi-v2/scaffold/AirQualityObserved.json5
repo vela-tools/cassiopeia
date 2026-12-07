@@ -1,0 +1,15 @@
+{
+    version: "v5",
+    entities: {
+        AirQualityObserved: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:AirQualityObserved:{{ entity.id }}{% endif %}",
+            type: "AirQualityObserved",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            NO2: { value: "{{ attributes.NO2.value }}", observedAt: "{% if attributes.NO2.metadata.TimeInstant %}{{ attributes.NO2.metadata.TimeInstant.value }}{% elif attributes.NO2.metadata.timestamp %}{{ attributes.NO2.metadata.timestamp.value }}{% endif %}", unitCode: "{{ attributes.NO2.metadata.unitCode.value }}" },
+            location: { type: "GeoProperty", value: "{{ attributes.location.geometry }}" },
+            refDevice: { type: "Relationship", object: "{% if attributes.refDevice.value %}{% if attributes.refDevice.value is starting_with(pat='urn:ngsi-ld:') %}{{ attributes.refDevice.value | safe }}{% else %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}{% endif %}", objectType: "Device" },
+            address: { value: "{{ attributes.address.value }}" },
+            dateObserved: { value: "{{ attributes.dateObserved.value }}", valueType: "DateTime" },
+        },
+    },
+}

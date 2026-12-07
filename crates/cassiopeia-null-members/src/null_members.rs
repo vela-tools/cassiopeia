@@ -7,7 +7,8 @@ use serde_json::{Map, Value};
 /// NGSI-LD admits no `null` (ETSI GS CIM 009 v1.9.1 clause 4.5.0), and a template that reads an
 /// absent member resolves to nothing, so a member a server sends as `null` is left out, at any depth.
 /// A `null` item of an array keeps its place, since the positions of an array carry its meaning.
-pub(crate) fn present(value: Value) -> Option<Value> {
+#[must_use]
+pub fn present(value: Value) -> Option<Value> {
     match value {
         Value::Null => None,
         other @ (Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) | Value::Object(_)) => Some(without_nested_nulls(other)),
@@ -15,7 +16,7 @@ pub(crate) fn present(value: Value) -> Option<Value> {
 }
 
 /// Moves the member `served` of `source` into `target` as `key`, when it is present.
-pub(crate) fn move_member(target: &mut Map<String, Value>, key: &str, source: &mut Map<String, Value>, served: &str) {
+pub fn move_member(target: &mut Map<String, Value>, key: &str, source: &mut Map<String, Value>, served: &str) {
     if let Some(value) = source.remove(served).and_then(present) {
         target.insert(key.to_owned(), value);
     }

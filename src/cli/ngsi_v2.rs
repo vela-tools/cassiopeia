@@ -1,13 +1,20 @@
 use crate::cli::{input_read::InputHeaderArgs, ngsi_v2_cursor::NgsiV2CursorCommand};
 use cassiopeia_ngsi_v2::{
     api_root::ApiRoot,
+    entity::entity_type::EntityType,
     tenancy::{
         service_path::{ServicePath, ServicePathError},
         tenancy_header::TenancyHeader,
         tenant::{Tenant, TenantError},
     },
 };
-use clap::{Args, Parser, Subcommand};
+use clap::{
+    Args,
+    Parser,
+    Subcommand,
+    builder::{StringValueParser, TypedValueParser},
+};
+use std::path::PathBuf;
 
 /// The `ngsi-v2` command group.
 #[derive(Parser, Debug)]
@@ -33,6 +40,19 @@ pub enum NgsiV2Subcommand {
         mut_arg("input_headers", |arg| arg.help(TYPES_INPUT_HEADER_HELP))
     )]
     Types(TypesArgs),
+
+    /// Write a first mapping per entity type from an NGSI-v2 snapshot.
+    ///
+    /// Reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per
+    /// entity type, `<DIRECTORY>/<type>.json5`, named after the NGSI-LD type the mapping writes, and
+    /// `<DIRECTORY>/mappings.json5`, a `mappings` list ready to paste into an `ngsi-v2` input, whose
+    /// `collection` is each type as the broker serves it. A file already there is never overwritten:
+    /// the command fails naming it before it writes anything. It prints one line for each thing it
+    /// could not decide or had to change, naming the entity type and the attribute or metadata, and
+    /// exits with success: such a line is a note for whoever reads the mappings, not an error. The
+    /// mappings are a starting point a person reads before they run.
+    #[command(arg_required_else_help = true)]
+    Scaffold(ScaffoldArgs),
 
     /// Inspect and reset the cursors of incremental reads.
     #[command(arg_required_else_help = true)]
@@ -61,6 +81,31 @@ pub struct TypesArgs {
     /// `--service-path`.
     #[command(flatten)]
     pub headers: InputHeaderArgs,
+}
+
+/// The arguments of `ngsi-v2 scaffold`.
+#[derive(Args, Debug)]
+pub struct ScaffoldArgs {
+    /// The snapshot to read, as an `ngsi-v2` input's run writes one: a header line, then one entity
+    /// per line, as the broker served it.
+    #[arg(value_name = "SNAPSHOT")]
+    pub snapshot: PathBuf,
+
+    /// The folder the mappings and their list are written into, created when missing.
+    #[arg(short, long, value_name = "DIRECTORY")]
+    pub output: PathBuf,
+
+    /// An entity type to write a mapping for, as the broker serves it, such as `Room-1`; repeat for
+    /// several. Every type of the snapshot when absent. A type the snapshot holds no entity of is
+    /// refused.
+    #[arg(long = "type", value_name = "TYPE", value_parser = StringValueParser::new().map(EntityType::from))]
+    pub types: Vec<EntityType>,
+
+    /// Read every value that was text through `percent_decode`: the value of a Property, a
+    /// sub-attribute's value and a `unitCode`. For a broker whose producers percent-encode the
+    /// characters Orion refuses in a value.
+    #[arg(long)]
+    pub percent_decode: bool,
 }
 
 /// The help of `--input-header` for `ngsi-v2 types`, which reads no input of a run and refuses the
@@ -113,18 +158,51 @@ pub(crate) mod test_types_command {
     }
 }
 
+/// What the tests of `ngsi-v2 scaffold` share: its command line, parsed.
+#[cfg(test)]
+pub(crate) mod test_scaffold_command {
+    use crate::cli::{
+        Cli,
+        Commands,
+        ngsi_v2::{NgsiV2Subcommand, ScaffoldArgs},
+    };
+    use clap::Parser;
+
+    /// The command line `cassiopeia ngsi-v2 scaffold` followed by `arguments`.
+    pub(crate) fn scaffold_command_line<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
+        [&["cassiopeia", "ngsi-v2", "scaffold"], arguments].concat()
+    }
+
+    /// The arguments of the command line `cassiopeia ngsi-v2 scaffold` followed by `arguments`,
+    /// which clap accepts.
+    pub(crate) fn scaffold_args(arguments: &[&str]) -> ScaffoldArgs {
+        let Commands::NgsiV2(command) = Cli::try_parse_from(scaffold_command_line(arguments)).unwrap().command else {
+            panic!("expected the ngsi-v2 command");
+        };
+        let NgsiV2Subcommand::Scaffold(args) = command.command else {
+            panic!("expected the scaffold command");
+        };
+        args
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::cli::{
         Cli,
         ngsi_v2::{
             TYPES_INPUT_HEADER_HELP,
+            test_scaffold_command::{scaffold_args, scaffold_command_line},
             test_types_command::{command_line, types_args},
         },
     };
-    use cassiopeia_ngsi_v2::tenancy::{service_path::ServicePath, tenant::Tenant};
+    use cassiopeia_ngsi_v2::{
+        entity::entity_type::EntityType,
+        tenancy::{service_path::ServicePath, tenant::Tenant},
+    };
     use clap::{CommandFactory, Parser};
     use pretty_assertions::assert_eq;
+    use std::path::PathBuf;
 
     /// The message the command line `cassiopeia ngsi-v2 types` followed by `arguments` is refused
     /// with.
@@ -196,5 +274,41 @@ mod tests {
         let header = types.get_arguments().find(|argument| argument.get_id() == "input_headers").unwrap();
 
         assert_eq!(header.get_help().map(ToString::to_string), Some(TYPES_INPUT_HEADER_HELP.to_owned()));
+    }
+
+    #[test]
+    fn the_scaffold_command_reads_its_snapshot_folder_types_and_flag() {
+        let args = scaffold_args(&[
+            "madrid-air-current.jsonl",
+            "--output",
+            "out",
+            "--type",
+            "Device",
+            "--type",
+            "Room-1",
+            "--percent-decode",
+        ]);
+
+        assert_eq!(args.snapshot, PathBuf::from("madrid-air-current.jsonl"));
+        assert_eq!(args.output, PathBuf::from("out"));
+        assert_eq!(args.types.iter().map(EntityType::as_str).collect::<Vec<_>>(), ["Device", "Room-1"]);
+        assert!(args.percent_decode);
+    }
+
+    #[test]
+    fn without_options_every_type_is_scaffolded_as_served() {
+        let args = scaffold_args(&["madrid-air-current.jsonl", "-o", "out"]);
+
+        assert_eq!(args.types, Vec::new());
+        assert!(!args.percent_decode);
+    }
+
+    #[test]
+    fn scaffold_requires_an_output_folder() {
+        let error = Cli::try_parse_from(scaffold_command_line(&["madrid-air-current.jsonl"]))
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("--output <DIRECTORY>"), "{error}");
     }
 }

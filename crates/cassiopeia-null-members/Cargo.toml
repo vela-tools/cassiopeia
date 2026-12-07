@@ -1,0 +1,17 @@
+[package]
+name = "cassiopeia-null-members"
+description = "Served JSON values as a record holds them: absent when null and without null members at any depth, since NGSI-LD admits no null and a template that reads an absent member resolves to nothing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+
+[lints]
+workspace = true

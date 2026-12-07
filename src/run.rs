@@ -16,6 +16,7 @@ use crate::{
     config_overrides::overrides_from_cli,
     error::{Error, Result},
     manifest_build::manifest_from_gen_args,
+    ngsi_v2_scaffold_setup::scaffold_mappings,
     ngsi_v2_types_setup::list_broker_types,
     pipeline_setup::run_mapping,
     readings_setup::list_server_readings,
@@ -140,7 +141,7 @@ fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig<'_>, rep
             Ok(ExitCode::SUCCESS)
         }
         Commands::SensorThings(command) => dispatch_sensorthings(&command.command, &config.cursors.folder).map(|()| ExitCode::SUCCESS),
-        Commands::NgsiV2(command) => dispatch_ngsi_v2(&command.command, &config.cursors.folder).map(|()| ExitCode::SUCCESS),
+        Commands::NgsiV2(command) => dispatch_ngsi_v2(&command.command, &config.cursors.folder, cli_config.schemas_folder).map(|()| ExitCode::SUCCESS),
         Commands::Bugreport => {
             bug_report::print_report();
             Ok(ExitCode::SUCCESS)
@@ -222,12 +223,21 @@ fn dispatch_cursor(command: &CursorSubcommand, cursors: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Dispatches an `ngsi-v2` subcommand, the `cursor` ones over the cursors folder `cursors`. `types`
-/// writes its table to stdout, so a pipe sees it.
-fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path) -> Result<()> {
+/// Dispatches an `ngsi-v2` subcommand, the `cursor` ones over the cursors folder `cursors`, and
+/// `scaffold` with the Smart Data Models catalog kept in `schemas`. `types` writes its table to
+/// stdout, so a pipe sees it, and `scaffold` its notes, one per line, and reports the list it wrote.
+fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path, schemas: &Path) -> Result<()> {
     match command {
         NgsiV2Subcommand::Types(args) => {
             println!("{}", render_types(&list_broker_types(args, shutdown::watch_stop_signals()?)?));
+            Ok(())
+        }
+        NgsiV2Subcommand::Scaffold(args) => {
+            let outcome = scaffold_mappings(args, schemas)?;
+            for note in &outcome.notes {
+                println!("{note}");
+            }
+            report_outcome(&Outcome::MappingsScaffolded { list: outcome.list });
             Ok(())
         }
         NgsiV2Subcommand::Cursor(command) => dispatch_ngsi_v2_cursor(&command.command, cursors),

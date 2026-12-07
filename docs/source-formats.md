@@ -1494,6 +1494,81 @@ Marker              1         -          -
 
 The command asks for `{root}/types?limit=1000`, then `&offset=1000`, `&offset=2000` and on while each page holds 1000 types, with the retries, the masking and the errors of a run's requests ([Reading a broker](#reading-a-broker)). The broker orders the types by name and serves no other key, so the listing pages by offset, and a type created or removed while it is listed can be repeated or missed. A broker, or a proxy before it, that answers a page with the page before it ignores the offset, and the command fails there, naming the request. The listing is a view of the broker, not a read: no run makes this request, and nothing is written. See the [command-line reference](cli.md#cassiopeia-ngsi-v2-types) for every option.
 
+### Writing mappings with the scaffold
+
+An `ngsi-v2` input needs a mapping for every entity type it reads, and a mapping in format v5 names each attribute it writes. Most of that follows from what a broker holds: whether an attribute is a Property, a Relationship or a GeoProperty follows from its type, whether a name is legal from a grammar, where the observed time is from the metadata. `cassiopeia ngsi-v2 scaffold` writes that part from a snapshot in the format of [The NGSI-v2 snapshot file](#the-ngsi-v2-snapshot-file), and says what it left to a person:
+
+~~~sh
+cassiopeia ngsi-v2 scaffold madrid-air-current.jsonl --output mappings
+~~~
+
+The command reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per entity type into the folder, by the rules of [Mapping an NGSI-v2 record](#mapping-an-ngsi-v2-record). It never runs a mapping and never writes an entity. Each mapping is named after the NGSI-LD type it writes, as the file output names a type's file, such as `mappings/AirQualityObserved.json5`, or `mappings/Room_1.json5` for the NGSI-v2 type `Room-1`. Beside them it writes `mappings/mappings.json5`, the `mappings` list of an input, sorted by type, ready to paste into a manifest ([Reading a broker](#reading-a-broker)):
+
+~~~json5
+[
+    { collection: "AirQualityObserved", mapping: "AirQualityObserved.json5" },
+    { collection: "Alert", mapping: "Alert.json5" },
+    { collection: "Device", mapping: "Device.json5" },
+]
+~~~
+
+Each `collection` is the type exactly as the broker serves it, since that is what an input's routing compares. Each `mapping` names the file beside the list, so a manifest elsewhere names it by its path from the manifest. A mapping the command writes loads, and runs over the snapshot it was written from; an entity is lost only where its own id is in the `urn:ngsi-ld:` namespace and is no URN.
+
+| Option | Effect |
+| --- | --- |
+| `--output <DIRECTORY>` | The folder written into, created when missing. A file already there is never overwritten: the command fails naming it, before it writes anything. |
+| `--type <TYPE>` | Writes the mapping of this type alone, named as the broker serves it, such as `Room-1`; repeat for several. A type the snapshot holds no entity of is refused, so a typo writes nothing. Relationships still point at every type of the snapshot. |
+| `--percent-decode` | Reads every value that was text through [`percent_decode`](templates.md#percent-decoding): the value of a Property, a sub-attribute's value and a `unitCode`. Numbers, objects, geometries, times, ids and relationship objects are read as served. It is for a broker whose producers percent-encode the characters Orion refuses in a value. |
+
+From the snapshot of the five entities above, the `Device` mapping is:
+
+~~~json5
+{
+    version: "v5",
+    entities: {
+        Device: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+            type: "Device",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            name: { value: "{{ attributes.name.value }}" },
+            batteryLevel: { value: "{{ attributes.batteryLevel.value }}" },
+            comment: { value: "{{ attributes.comment.value }}" },
+            temperature_max: { value: "{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}" },
+        },
+    },
+}
+~~~
+
+The command prints one line for each thing it could not decide or had to change, naming the entity type and the attribute or metadata, and exits with success. For the same snapshot:
+
+~~~text
+`AirQualityObserved`: `NO2` has its time under `TimeInstant` in some entities and `timestamp` in others; observedAt reads either
+`AirQualityObserved`: `refDevice` is taken to point at `Device`, by its name; check its object and objectType
+`Alert`: the service path `/` gives no scope
+`Device`: `temperature-max` is no NGSI-LD name; it is written as `temperature_max`
+~~~
+
+Such a line is a note for whoever reads the mapping, not an error:
+
+| Note | What to check |
+| --- | --- |
+| A name was repaired, or two names collided after repair | That consumers of the entities can live with the new name. |
+| A reserved name got an underscore | The same. |
+| An attribute has types of several kinds | Whether it should be a Property. |
+| An attribute of a geometry type other than the five location types, or of the type `Date` or `Time`, was written as a Property holding the value as served | Whether the value is needed as a geometry, a date or a time. |
+| An attribute was written as a JsonProperty, since a value holds a key a broker would expand | That consumers can read the value as raw JSON. |
+| An attribute was left out, since a value holds such a key and a value is no object or array of objects | How to write the value, or that it is not needed. |
+| An attribute was left out, since no template can read its name, which holds a `\` or both quotes | How to read it, or that it is not needed. |
+| A relationship's target type was guessed, or is unknown, or its values are arrays and ids outside the namespace | `object` and `objectType`. |
+| A relationship's `objectType` metadata names another type than its name, differs between entities, or is no legal type name | `object` and `objectType`. |
+| One id of a type is in more than one service path | Whether those entities are one entity, or need the id form that includes the service path, which the note gives. |
+| A service path gives no scope | Whether those entities need a scope written another way. |
+| An attribute has its time under `TimeInstant` in some entities and `timestamp` in others, or carries both | Nothing, unless `timestamp` means something else here. |
+| A metadata of a location type was written as a sub-Property holding its value as served | Whether the value is needed as a geometry. |
+| Smart Data Models of the type's name, when a catalog was downloaded with `cassiopeia sdm download` | Which one, if any, to bind with `dataModel`. |
+
+The mappings are a starting point a person reads before they run. The rules write what follows from the data and say what does not: which Smart Data Model a type is, what a relationship points at when its name does not say, whether a repaired name is acceptable. A scaffolded mapping is a file like any other, so every decision in it can be read, corrected and kept under version control, and running the scaffold again into another folder and comparing shows what a producer added since. See the [command-line reference](cli.md#cassiopeia-ngsi-v2-scaffold) for every option.
+
 ### Mapping an NGSI-v2 record
 
 A mapping in format v5 says what a record becomes, as for any input. This one maps the entity of the record above:
@@ -1522,21 +1597,84 @@ A mapping in format v5 says what a record becomes, as for any input. This one ma
 }
 ~~~
 
-A mapping of NGSI-v2 records follows these rules:
+A mapping of NGSI-v2 records follows these rules, which the scaffold applies. Clauses are those of ETSI GS CIM 009 v1.9.1.
 
-| What | Rule | Clause of ETSI GS CIM 009 v1.9.1 |
+**Identifiers.**
+
+| What | Rule | Clause |
 | --- | --- | --- |
-| The `id` | An id that starts with `urn:ngsi-ld:` is kept. Any other becomes `urn:ngsi-ld:<type>:<id>`, the id encoded as a [URI template](templates.md#uri-templates) encodes a value. When every id of a type is of one kind, the plain form is enough: `{{ entity.id }}`, or `urn:ngsi-ld:Device:{{ entity.id }}`. | 4.5.1: an id is a URI. Annex A.3 recommends this namespace. |
-| A Relationship's `object` | The same rule, with the type of the entity it points at, so that it names the entity the other mapping writes. | 4.5.3.2 |
-| The `scope` | The service path, when every level starts with a letter. `/`, and a path with a level that starts with a digit, give no scope. Never `scope: "{{ entity.servicePath }}"`: a scope that is no legal scope keeps its entity from being written. | 4.18 |
-| `observedAt` | The metadata `TimeInstant`, else the metadata `timestamp`. | 4.8 |
-| `unitCode` | The metadata `unitCode`, on a Property. A value that is no UN/CEFACT common code is reported by the `transform-unit-code-unknown` warning, and the attribute is written without it. The `cefact_unit` filter translates a unit notation into a code. | 4.5.2.2 |
-| `expiresAt` | `expiresAt: "{{ entity.dateExpires }}"` | 4.22 |
-| A location | A `GeoProperty` whose `value` reads `attributes.<name>.geometry`. See [NGSI-v2 locations](#ngsi-v2-locations). | 4.7.1: a GeoProperty's value is a GeoJSON geometry. |
-| `createdAt`, `modifiedAt` | Not written. They are generated by the system that stores the entity. | 4.5.2.2 |
-| A time value | A `Property` with `valueType: "DateTime"`. | 4.6.3 |
-| An attribute whose name is no plain name | Read by the guarded bracket read: `{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}`. | |
-| The NGSI-v2 attribute type | Not written. A mapping that wants it reads `attributes.<name>.type`. | |
+| The `id` | An id that starts with `urn:ngsi-ld:`, compared as written, in lowercase, is kept. Any other becomes `urn:ngsi-ld:<type>:<id>`, the id encoded as a [URI template](templates.md#uri-templates) encodes a value: `Madrid-28079004` gives `urn:ngsi-ld:AirQualityObserved:Madrid-28079004`, `A^17` gives `urn:ngsi-ld:Station:A%5E17` and `urn:example:7` gives `urn:ngsi-ld:Device:urn:example:7`. `<type>` is the NGSI-LD type the mapping writes. The template above tests each id, since an entity read later can have an id of the other kind, and an id in the namespace wrapped a second time is still a URN, so nothing would report it. When every id a type will ever have is of one kind, the plain form is enough: `{{ entity.id }}`, or `urn:ngsi-ld:Device:{{ entity.id }}`. | 4.5.1: an id is a URI. Annex A.3 recommends this namespace. |
+| One id of a type in several service paths | The id is built from the type and the NGSI-v2 id alone, so the entities of those paths are one entity, merged with a warning only where they disagree on a member the mapping reads. A mapping that keeps them apart puts the last level of the path in the id: `urn:ngsi-ld:<type>:{{ entity.servicePath \| split(pat='/') \| last }}:{{ entity.id }}`. | 4.5.1 |
+
+**Names.** Entity type names and attribute names are a letter followed by letters, numbers and `_`, optionally after one `prefix:` of the same shape. NGSI-v2 admits almost any ASCII character in both. The names the mapping reader keeps are compared exactly, as JSON-LD compares terms.
+
+| The NGSI-v2 name | The NGSI-LD name | Clause |
+| --- | --- | --- |
+| A legal name, such as `NO2`, `ns:temp` or `größe` | The same. | 4.6.2 |
+| An entity type that is an absolute IRI, such as `urn:phenomenon:temperature` | The same, since a type may be an IRI. | 4.5.1, 4.6.2 |
+| Any other | Repaired: the first `:` is kept when what stands before it is a legal prefix, every other character the grammar does not admit becomes `_`, and a name, or the part after the prefix, that does not start with a letter gets `x_` in front. `temperature-max` becomes `temperature_max`, `2ndFloor` becomes `x_2ndFloor`, `a:b:c` becomes `a:b_c` and `@context` becomes `x__context`. | 4.6.2 |
+| Two names of one type that repair to one name | The later one, in the order the snapshot first shows them, is written followed by `_2`, `_3` and so on. A name kept as served keeps it whatever repairs to it. | 4.6.2 |
+| An attribute named as a member of the entity or a directive of its template, `id`, `type`, `scope`, `expiresAt`, `each` or `dataModel`, or as a non-reified Property of the core context, `datasetId`, `instanceId`, `observedAt`, `createdAt`, `modifiedAt`, `deletedAt`, `lastUsedAt`, `unitCode`, `valueType` or `lang` | The name followed by `_`. The mapping reader would refuse the whole mapping. | 4.5.1 |
+| `location`, `observationSpace` or `operationSpace` on an attribute that is no location | The name followed by `_`. | 4.7.1 |
+| An attribute whose name is no plain name | Read by its original name through brackets behind a guard: `{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}`. A plain name is an ASCII identifier, which a reference reads with a dot. | |
+| The entity template's label | The NGSI-LD type name spelled as a label: letters outside ASCII written in ASCII, and every other character a label does not admit written as `_`, such as `urn_phenomenon_temperature`. | |
+
+**Scope and lifetime.**
+
+| NGSI-v2 | Written | Clause |
+| --- | --- | --- |
+| The service path | The guarded `scope` above: the path, when every level starts with a letter, and nothing otherwise, for `/` among them and a path with a level that starts with a digit. Never `scope: "{{ entity.servicePath }}"`: a scope that is no legal scope keeps its entity from being written. | 4.18 |
+| The builtin `dateExpires` | `expiresAt: "{{ entity.dateExpires }}"` | 4.22 |
+| The builtins `dateCreated` and `dateModified`, of the entity and of each attribute | Not written. `createdAt` and `modifiedAt` are generated by the system that stores the entity. | 4.5.2.2 |
+
+**Attribute kinds.** The NGSI-v2 attribute type decides. `Relationship`, `DateTime`, `ISO8601` and the names of the NGSI-LD attribute types are compared without regard to ASCII case. The five location types are compared exactly, as the broker and the record compare them, and so are the `GeoJSON` geometry types, `geo:multipoint`, `Date` and `Time`.
+
+| The NGSI-v2 type | The declaration | Clause |
+| --- | --- | --- |
+| `Relationship` | A Relationship, by the rules of relationships below. | 4.5.3.2 |
+| `geo:json`, `geo:point`, `geo:line`, `geo:box`, `geo:polygon` | A `GeoProperty` whose `value` reads `attributes.<name>.geometry`. See [NGSI-v2 locations](#ngsi-v2-locations). | 4.7.1: a GeoProperty's value is a GeoJSON geometry. |
+| `GeoProperty`, `Point`, `LineString`, `Polygon`, `MultiPoint`, `MultiLineString`, `MultiPolygon`, `geo:multipoint` | A Property whose `value` reads the value whole, as served: the record offers `geometry` for the five location types only. | 4.5.2.2 |
+| `DateTime`, `ISO8601` | A Property with `valueType: "DateTime"`, which reads the value as a time and writes it in UTC. | 4.5.2.2, 4.6.3 |
+| `Date`, `Time` | A Property whose `value` reads the text as served, with no `valueType`. | 4.5.2.2 |
+| `LanguageProperty`, `VocabProperty`, `ListProperty`, `ListRelationship`, `JsonProperty` | That attribute type, the value in `languageMap`, `vocab`, `valueList`, `objectList` or `json`. | 4.5.18, 4.5.20, 4.5.21, 4.5.22, 4.5.24 |
+| Any other: `Number`, `Text`, `Boolean`, `StructuredValue`, `TextUnrestricted`, a producer's own | A Property whose `value` reads the value whole, so it keeps the JSON type served. | 4.5.2.2 |
+| A type that would give a Property, when a value is an object or an array holding, at any depth, a key that starts with `@`, or a key `id` or `type` whose value is not text | A `JsonProperty` whose `json` reads the value whole: the core context maps `id` and `type` to `@id` and `@type`, and a broker that expands the entity refuses such a key. A value holding `"type": "PostalAddress"` stays a Property. | 4.5.1, 4.5.24 |
+| The same, when a value is no object and no array of objects, such as `[1, {"type": 3}]` | No declaration: a JsonProperty carries an object or an array of objects only. | 4.5.24.2 |
+| Types of several rows for one attribute, such as `Relationship` and `Text` | A Property: one declaration has one kind. | |
+| A `null` value | No attribute for that entity: the reference resolves to nothing. An attribute whose every value was `null` is still declared, for the values it gets later. | 4.5.0 |
+| The NGSI-v2 type itself | Not written. A mapping that wants it reads `attributes.<name>.type`. | |
+
+**Relationships.** A Relationship's `object` names the entity the target type's own mapping writes.
+
+| The values | Written | Clause |
+| --- | --- | --- |
+| Single values, with a known target type | The template that tests each value, as the `id` above, inside a guard for a record without the attribute, and `objectType`. It is written whatever values the snapshot holds, since a value read later can be of the other kind. | 4.5.3.2 |
+| Single ids that all start with `urn:ngsi-ld:`, with no known target type | `object: "{{ attributes.<name>.value }}"`. A value read later that is outside the namespace gives no object, under the `expander-object-not-a-uri` warning. | 4.5.3.2 |
+| Ids that start with `urn:ngsi-ld:`, some values arrays of them | `object: ["{{ attributes.<name>.value }}"]`, which gives one object per item of an array and one for a single id. | 4.5.3.2 |
+| Arrays among the values, and an id outside the namespace | A Property holding the value as served: a URI template inserts one value. [URI segments](templates.md#uri-segments) shows the expression that builds one target per item. | |
+| A value outside the namespace, or no value at all, with no known target type | A Property holding the value as served. | |
+
+The target type is not in the record's value. It comes from the attribute's `objectType` metadata, under which Lepus keeps a Relationship's target type, when every value of it names one type name; else from the attribute's name, by the convention that a relationship to a `Device` is called `refDevice`, when the snapshot holds a type of that name. When the metadata names one type and the name another, the metadata is used. When neither gives a type, the rules do not guess: a Relationship to an id built from a wrong type would be written without any warning, while a Property loses nothing and is easy to turn into a Relationship once the target is known.
+
+**Metadata.**
+
+| NGSI-v2 metadata | Written | Clause |
+| --- | --- | --- |
+| `TimeInstant`, else `timestamp` | `observedAt`: a plain reference when the type's entities use one of the two names, and the template above, which reads either, when they use both. An attribute that carries both is read from `TimeInstant`. | 4.8 |
+| `unitCode`, on an attribute written as a Property | `unitCode`. A value that is no UN/CEFACT common code is reported by the `transform-unit-code-unknown` warning, and the attribute is written without it. The `cefact_unit` filter translates a unit notation into a code. | 4.5.2.2 |
+| `unitCode`, on any other attribute | A sub-attribute `unitCode_`: a LanguageProperty, a VocabProperty and a JsonProperty carry no `unitCode`. | 4.5.1, 4.5.18.2, 4.5.20.2, 4.5.24.2 |
+| `objectType`, on an attribute of the type `Relationship` | The Relationship's `objectType`, by the rules of relationships above, and no sub-attribute. | 4.5.3.2 |
+| `dateCreated`, `dateModified` | Nothing. | 4.5.2.2 |
+| `ignoreType`, `evalPriority`, `TextUnrestricted` | Nothing. They instruct the broker and say nothing about the value. | |
+| Of a location type: `geo:json`, `geo:point`, `geo:line`, `geo:box`, `geo:polygon` | A sub-Property holding the value as served: the record offers `geometry` for attributes only. | 4.5.2.2 |
+| Any other | A sub-attribute of that name, of the kind its own type gives by the table of attribute kinds. Its name is repaired as an attribute's is, and followed by `_` where a declaration reads it as one of its members or directives, such as `value`, `object`, `json`, `type`, `id`, `observedAt`, `datasetId`, `expiresAt`, `valueType`, `as`, `geometry`, `each`, `createdAt`, `instanceId`, `previousValue`, `entity`, `ngsildproof`, `scope`, `lastUsedAt` or `lang`. Metadata has no metadata, so sub-attributes are one level deep. | 4.5.2.2 |
+
+**The data model.**
+
+| What | Written | Clause |
+| --- | --- | --- |
+| `@context` | None in the mapping. An NGSI-v2 entity has none, and the entities written get theirs as described below. | 4.4 |
+| `dataModel` | Not bound by the scaffold: a type name alone does not say which model is meant, since several subjects publish models of one name. A note lists the qualified identifiers of the downloaded catalog's models of the type's name, such as `dataModel.Environment/AirQualityObserved`. | |
 
 A plain reference keeps the type the broker served, and a record without the attribute resolves it to nothing, so the attribute is left out without a warning, as for any source (see [Read the record](templates.md#read-the-record)).
 

@@ -11,7 +11,6 @@ pub mod lone_array;
 pub mod loss_tally;
 pub mod netcdf;
 pub mod ngsi_v2;
-mod null_members;
 pub mod record_batches;
 pub mod sensorthings;
 pub mod shapefile;

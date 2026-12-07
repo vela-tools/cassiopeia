@@ -5,7 +5,6 @@
 //! no attribute name can shadow a member of the entity. A record's collection is its entity type,
 //! so a `mappings` list routes each type to the mapping written for it.
 
-mod attribute_member;
 mod broker_member;
 mod coordinate_text;
 #[cfg(test)]

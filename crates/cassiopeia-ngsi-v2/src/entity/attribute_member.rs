@@ -1,20 +1,20 @@
-use crate::null_members::present;
-use cassiopeia_ngsi_v2::served_member::{METADATA_MEMBER, TYPE_MEMBER, VALUE_MEMBER};
+use crate::served_member::{METADATA_MEMBER, TYPE_MEMBER, VALUE_MEMBER};
+use cassiopeia_null_members::null_members::present;
 use serde_json::{Map, Value};
 
-/// The member an attribute of a location type holds its value in as a `GeoJSON` geometry, when the
-/// value gives one.
-pub(super) const GEOMETRY_MEMBER: &str = "geometry";
-
-/// A member of an entity as the record's `attributes` holds it, or `None` for a member that is no
-/// attribute, since it is no object or has no text `type`.
+/// A member of a served entity read as an attribute, or `None` for a member that is no attribute,
+/// since it is no object or has no text `type`.
 ///
 /// The attribute keeps its `type`, its `value` unless it is `null`, and its `metadata` unless it has
 /// none, each metadata as served. Nothing is `null`: NGSI-LD admits none (ETSI GS CIM 009 v1.9.1
 /// clause 4.5.0), and a template that reads an absent member resolves to nothing. An attribute whose
 /// value is `null` is still an attribute, so a mapping can tell one without a value from one the entity
 /// does not have. Nothing is renamed, decoded or converted.
-pub(super) fn attribute(served: Value) -> Option<Map<String, Value>> {
+///
+/// This is the attribute a record of the entity holds, and the one a mapping written for the
+/// entity's type is written from, so both read a served entity alike.
+#[must_use]
+pub fn attribute(served: Value) -> Option<Map<String, Value>> {
     let Value::Object(mut served) = served else {
         return None;
     };
@@ -38,7 +38,7 @@ pub(super) fn attribute(served: Value) -> Option<Map<String, Value>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::ngsi_v2::attribute_member::attribute;
+    use crate::entity::attribute_member::attribute;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 

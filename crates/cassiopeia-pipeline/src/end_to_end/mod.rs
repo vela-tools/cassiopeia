@@ -34,6 +34,7 @@ mod ngsi_v2_fixtures;
 mod ngsi_v2_incremental_runs;
 mod ngsi_v2_modified_broker;
 mod ngsi_v2_record_templates;
+mod ngsi_v2_scaffolded_mappings;
 mod ngsi_v2_snapshots;
 mod observation_ranking;
 mod percent_decoding;

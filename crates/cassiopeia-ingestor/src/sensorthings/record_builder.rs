@@ -1,15 +1,13 @@
-use crate::{
-    null_members::{move_member, present},
-    sensorthings::{
-        error::{SensorThingsIngestError, StaEntity},
-        feature_of_interest::feature_of_interest,
-        ingest_losses::SensorThingsLosses,
-        location::ThingLocations,
-        served_id::optional_served_id,
-    },
+use crate::sensorthings::{
+    error::{SensorThingsIngestError, StaEntity},
+    feature_of_interest::feature_of_interest,
+    ingest_losses::SensorThingsLosses,
+    location::ThingLocations,
+    served_id::optional_served_id,
 };
 use cassiopeia_ir::record::Record;
 use cassiopeia_json_lines::line_number::LineNumber;
+use cassiopeia_null_members::null_members::{move_member, present};
 use cassiopeia_sensorthings::{
     entity_id::{EntityId, ID_MEMBER},
     observation_members::{CARRIED_OBSERVATION_MEMBERS, RESULT_MEMBER},
