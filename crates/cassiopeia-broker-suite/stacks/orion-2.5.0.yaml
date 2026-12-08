@@ -1,0 +1,33 @@
+name: broker-suite-orion-2-5-0
+
+services:
+  mongo:
+    image: mongo:3.6
+    command: --nojournal
+    healthcheck:
+      test: ["CMD", "mongo", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 2s
+      timeout: 10s
+      retries: 90
+
+  orion: &orion
+    image: telefonicaiot/fiware-orion:2.5.0
+    platform: linux/amd64
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:1026:1026"
+    entrypoint: ["/usr/bin/contextBroker", "-fg", "-ngsiv1Autocast"]
+    command: -dbhost mongo -multiservice
+    healthcheck:
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/1026 && printf "GET /version HTTP/1.0\r\n\r\n" >&3 && grep -q orion <&3']
+      interval: 2s
+      timeout: 10s
+      retries: 150
+
+  orion-single:
+    <<: *orion
+    ports:
+      - "127.0.0.1:1029:1026"
+    command: -dbhost mongo -db single

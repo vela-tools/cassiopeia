@@ -1,0 +1,13 @@
+{
+    id: "A15",
+    title: "A broker older than 2.0.0 serves a builtin's key twice, and the read keeps the builtin and drops the user's attribute",
+    brokers: { traits: { repeatedBuiltinKey: true, registrations: true } },
+    manifests: { "current.json5": { base: "builtin-names" } },
+    load: [{ dataset: "builtin-names" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: { diagnostics: ["collect-service-paths-unreported"], files: { snapshot: "files" } },
+        },
+    ],
+}

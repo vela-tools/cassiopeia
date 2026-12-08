@@ -1,0 +1,8 @@
+{
+    id: "A13",
+    title: "A broker that serves servicePath gives each entity of several paths its scope, without a warning",
+    brokers: { traits: { servicePath: true } },
+    manifests: { "current.json5": { base: "paths", set: { "/inputs/0/ngsiV2/servicePaths": ["/A/#", "/B"] } } },
+    load: [{ dataset: "paths" }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { files: { snapshot: "files" } } }],
+}

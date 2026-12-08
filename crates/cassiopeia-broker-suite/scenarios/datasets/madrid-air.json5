@@ -1,0 +1,69 @@
+{
+    entities: [
+        {
+            servicePath: "/Madrid/Stations",
+            entity: {
+                id: "Madrid-28079004",
+                type: "AirQualityObserved",
+                NO2: {
+                    type: "Number",
+                    value: 22,
+                    metadata: {
+                        unitCode: { type: "Text", value: "GQ" },
+                        TimeInstant: { type: "DateTime", value: "2026-12-02T09:50:00.000Z" },
+                    },
+                },
+                location: { type: "geo:point", value: "40.4238, -3.7122" },
+                refDevice: { type: "Relationship", value: "d-17" },
+                address: { type: "StructuredValue", value: { streetAddress: "Plaza de España", addressLocality: "Madrid" } },
+                dateObserved: { type: "DateTime", value: "2026-12-02T09:50:00.000Z" },
+            },
+        },
+        {
+            servicePath: "/Madrid/Stations",
+            entity: {
+                id: "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+                type: "AirQualityObserved",
+                NO2: {
+                    type: "Number",
+                    value: 31,
+                    metadata: {
+                        unitCode: { type: "Text", value: "GQ" },
+                        timestamp: { type: "DateTime", value: "2026-12-02T09:55:00.000Z" },
+                    },
+                },
+                location: { type: "geo:json", value: { type: "Point", coordinates: [-3.6823, 40.4215] } },
+                refDevice: { type: "Relationship", value: "urn:ngsi-ld:Device:d-18" },
+            },
+        },
+        {
+            servicePath: "/Madrid/Devices",
+            entity: {
+                id: "d-17",
+                type: "Device",
+                name: { type: "Text", value: "Sensor%20%3CA%3E" },
+                batteryLevel: { type: "Number", value: 0.8 },
+                comment: { type: "None", value: null },
+                "temperature-max": { type: "Number", value: 41.5 },
+            },
+        },
+        {
+            servicePath: "/Madrid/Devices",
+            entity: {
+                id: "urn:ngsi-ld:Device:d-18",
+                type: "Device",
+                name: { type: "Text", value: "Sensor B" },
+                batteryLevel: { type: "Number", value: 0.6 },
+            },
+        },
+        {
+            servicePath: "/",
+            entity: {
+                id: "alert-7",
+                type: "Alert",
+                dateExpires: { type: "DateTime", value: "2099-01-01T00:00:00.000Z" },
+                description: { type: "Text", value: "Road closed" },
+            },
+        },
+    ],
+}

@@ -1,0 +1,11 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "{root}",
+            format: "ngsi-v2",
+            ngsiV2: { tenant: "{tenant}" },
+        },
+    ],
+    output: { target: "file", directory: "{out}", context: "none", validation: { mode: "warn" } },
+}

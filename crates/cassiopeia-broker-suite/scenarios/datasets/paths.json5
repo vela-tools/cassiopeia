@@ -1,0 +1,10 @@
+{
+    entities: [
+        { servicePath: "/", entity: { id: "p-root", type: "Thing", level: { type: "Number", value: 1 } } },
+        { servicePath: "/A", entity: { id: "p-a", type: "Thing", level: { type: "Number", value: 2 } } },
+        { servicePath: "/A/x", entity: { id: "p-ax", type: "Thing", level: { type: "Number", value: 3 } } },
+        { servicePath: "/B", entity: { id: "p-b", type: "Thing", level: { type: "Number", value: 4 } } },
+        { servicePath: "/B/y", entity: { id: "p-by", type: "Thing", level: { type: "Number", value: 5 } } },
+        { servicePath: "/C", entity: { id: "p-c", type: "Thing", level: { type: "Number", value: 6 } } },
+    ],
+}

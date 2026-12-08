@@ -1,0 +1,8 @@
+{
+    id: "B03",
+    title: "The same entities written by batches of append, one per service path, read the same",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ batch: { from: "madrid-air", action: "append" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

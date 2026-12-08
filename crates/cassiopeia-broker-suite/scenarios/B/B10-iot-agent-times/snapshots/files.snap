@@ -1,0 +1,148 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Vehicle.json": [
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0001",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 1,
+        "observedAt": "2026-12-01T08:00:01Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:01Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0002",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 2,
+        "observedAt": "2026-12-01T08:00:02Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:02Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0003",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 3,
+        "observedAt": "2026-12-01T08:00:03Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:03Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0004",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 4,
+        "observedAt": "2026-12-01T08:00:04Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:04Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0005",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 5,
+        "observedAt": "2026-12-01T08:00:05Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:05Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0006",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 6,
+        "observedAt": "2026-12-01T08:00:06Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:06Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0007",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 7,
+        "observedAt": "2026-12-01T08:00:07Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:07Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0008",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 8,
+        "observedAt": "2026-12-01T08:00:08Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:08Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0009",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 9,
+        "observedAt": "2026-12-01T08:00:09Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:09Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:v-0010",
+      "type": "Vehicle",
+      "speed": {
+        "type": "Property",
+        "value": 10,
+        "observedAt": "2026-12-01T08:00:10Z"
+      },
+      "status": {
+        "type": "Property",
+        "value": "on",
+        "observedAt": "2026-12-01T08:00:10Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+    id: "A08",
+    title: "A registration in another service path refuses a read of one path, since the listing carries no Fiware-ServicePath",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air", set: { "/inputs/0/ngsiV2/servicePaths": ["/p2"] } } },
+    load: [
+        { dataset: { name: "madrid-air", servicePath: "/p2" } },
+        {
+            registration: {
+                servicePath: "/p1",
+                body: {
+                    description: "broker suite",
+                    dataProvided: { entities: [{ id: "r-1", type: "Room" }], attrs: ["temperature"] },
+                    provider: { http: { url: "{provider}/v2" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                exit: 1,
+                stderr: { contains: ["lists a registration of a context provider"] },
+                files: "empty",
+                requests: { snapshot: "requests" },
+            },
+        },
+    ],
+}

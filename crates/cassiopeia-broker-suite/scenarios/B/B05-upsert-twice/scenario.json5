@@ -1,0 +1,11 @@
+{
+    id: "B05",
+    title: "The same entities written twice with options=upsert read the same",
+    brokers: { traits: { upsertOption: true, registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { entities: { from: "madrid-air", options: "upsert" } },
+        { entities: { from: "madrid-air", options: "upsert" } },
+    ],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

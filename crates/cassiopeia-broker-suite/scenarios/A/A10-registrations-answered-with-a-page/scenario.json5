@@ -1,0 +1,31 @@
+{
+    id: "A10",
+    title: "A registrations listing answered with a sign-in page fails the read, naming the URL and that the body is no JSON",
+    known: "F1: the concise report of a registrations answer that is no JSON leaves out the line that says so",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    request: { method: "GET", urlPath: "/v2/registrations" },
+                    response: { status: 200, headers: { "Content-Type": "text/html" }, body: "<!DOCTYPE html><html><body>Sign in</body></html>" },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                exit: 1,
+                stderr: { contains: ["/v2/registrations?limit=1", "no JSON"] },
+                files: "empty",
+            },
+        },
+    ],
+}

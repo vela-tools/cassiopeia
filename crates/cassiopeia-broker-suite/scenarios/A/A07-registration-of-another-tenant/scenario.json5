@@ -1,0 +1,31 @@
+{
+    id: "A07",
+    title: "A registration in another tenant changes nothing for an Orion older than 3.1.0",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            registration: {
+                tenant: "{tenant}x",
+                body: {
+                    description: "broker suite",
+                    dataProvided: { entities: [{ id: "r-1", type: "Room" }], attrs: ["temperature"] },
+                    provider: { http: { url: "{provider}/v2" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: ["collect-service-paths-unreported"],
+                files: { sameAs: "B01" },
+                requests: { sameAs: "A02" },
+            },
+        },
+    ],
+}

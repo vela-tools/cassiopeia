@@ -1,0 +1,38 @@
+{
+    id: "A09",
+    title: "A registration made while an older Orion is read fails the read at its second listing, before anything is written",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder"],
+    manifests: {
+        "current.json5": { base: "fleet", set: { "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/delay": "200ms" } },
+    },
+    load: [{ dataset: { name: "fleet", count: 100 } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            while: [
+                {
+                    start: { recorded: { url: "^/v2/entities\\?", count: 4 } },
+                    steps: [
+                        {
+                            registration: {
+                                body: {
+                                    description: "broker suite",
+                                    dataProvided: { entities: [{ id: "r-1", type: "Room" }], attrs: ["temperature"] },
+                                    provider: { http: { url: "{provider}/v2" } },
+                                },
+                            },
+                        },
+                    ],
+                },
+            ],
+            expect: {
+                exit: 1,
+                stderr: { contains: ["lists a registration of a context provider"] },
+                files: "empty",
+                requests: { endsWith: [{ method: "GET", url: "^/v2/registrations\\?limit=1$", status: 200 }] },
+            },
+        },
+    ],
+}

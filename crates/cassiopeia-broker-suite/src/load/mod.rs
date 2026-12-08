@@ -1,0 +1,117 @@
+//! The steps that put data in a broker, each in a module of its own, and what they share.
+
+mod attribute_requests;
+mod batch_update;
+mod entity_requests;
+mod mongo_shell;
+mod ngsiv1;
+mod registration;
+pub(crate) mod stack_request;
+mod stub;
+pub(crate) mod tenant_reset;
+
+use crate::{
+    dataset::{Dataset, DatasetName},
+    harness_error::HarnessError,
+    ngsi_entity::{PlacedEntity, ServicePath},
+    placeholders::Placeholders,
+    stack::Stack,
+    stack_client::{StackClient, Tenancy},
+    step::{DatasetLoad, EntityOptions, Step},
+    suite_folders::SuiteFolders,
+    tenant::{Tenant, TenantChoice},
+    trial_failure::TrialCause,
+};
+use std::{path::Path, thread::sleep};
+
+/// What a step needs of its trial: the stack, the client that reaches it, the trial's tenant and
+/// placeholders, and where the scenario and the shared files are.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Loader<'t> {
+    /// The client every request goes through.
+    pub(crate) client: &'t StackClient,
+    /// The stack the trial runs on.
+    pub(crate) stack: &'t Stack,
+    /// The suite's folders.
+    pub(crate) folders: &'t SuiteFolders,
+    /// The scenario's own folder.
+    pub(crate) scenario_folder: &'t Path,
+    /// The trial's tenant.
+    pub(crate) tenant: &'t Tenant,
+    /// The placeholders of the trial.
+    pub(crate) placeholders: &'t Placeholders,
+}
+
+impl Loader<'_> {
+    /// Carries out `step`.
+    pub(crate) fn apply(&self, step: &Step) -> Result<(), TrialCause> {
+        match step {
+            Step::Dataset(load) => self.load_dataset(load)?,
+            Step::Entities(entities) => entity_requests::post_each(self, entities)?,
+            Step::Batch(batch) => batch_update::post_by_path(self, batch)?,
+            Step::Attributes(attributes) => attribute_requests::change_each(self, attributes)?,
+            Step::Delete(delete) => attribute_requests::delete_entity(self, delete)?,
+            Step::Ngsiv1(ngsiv1) => ngsiv1::append_by_path(self, ngsiv1)?,
+            Step::Registration(registration) => registration::register(self, registration)?,
+            Step::Mongo(mongo) => mongo_shell::run_step(self, mongo)?,
+            Step::Index(index) => mongo_shell::create_index(self, index)?,
+            Step::Request(request) => stack_request::send_checked(self, request)?,
+            Step::Stub(stub) => stub::set(self, stub)?,
+            Step::Wait(span) => sleep(span.duration()),
+        }
+        Ok(())
+    }
+
+    /// The tenancy headers of a step that chose `tenant` and names `service_path`.
+    fn tenancy(&self, tenant: &TenantChoice, service_path: Option<&ServicePath>) -> Result<Tenancy, HarnessError> {
+        Ok(Tenancy {
+            tenant: tenant.resolve(self.tenant, self.placeholders)?,
+            // The headers of a request own their values, and a step's path is a few bytes.
+            service_path: service_path.cloned(),
+        })
+    }
+
+    /// The entities of the listed dataset `name`, which `step` writes.
+    fn listed(&self, name: &DatasetName, step: &'static str) -> Result<Vec<PlacedEntity>, HarnessError> {
+        match Dataset::read(self.folders, name)? {
+            Dataset::Entities(entities) => Ok(entities),
+            Dataset::Generate(_) => Err(HarnessError::DatasetUse {
+                step,
+                dataset: name.to_string(),
+                reason: "it is generated, and only a `dataset` step generates entities",
+            }),
+        }
+    }
+
+    /// Writes a dataset the way it is written by default: a list one entity at a time, a template in
+    /// batches.
+    fn load_dataset(&self, load: &DatasetLoad) -> Result<(), HarnessError> {
+        let (count, service_path, tenant) = match load {
+            DatasetLoad::Named(_) => (None, None, &TenantChoice::Trial),
+            DatasetLoad::Detailed(spec) => (spec.count, spec.service_path.as_ref(), &spec.tenant),
+        };
+        let name = load.name();
+        let dataset = Dataset::read(self.folders, name)?;
+        let tenant = tenant.resolve(self.tenant, self.placeholders)?;
+        match (dataset, count) {
+            (Dataset::Entities(entities), None) => entity_requests::post_placed(self, &entities, tenant.as_ref(), service_path, EntityOptions::Normalized),
+            (Dataset::Generate(generator), Some(count)) => {
+                let entities = generator.entities(count.get()).map_err(|source| HarnessError::Generated {
+                    dataset: name.to_string(),
+                    source,
+                })?;
+                batch_update::append_generated(self, &entities, generator.batch_size(), tenant.as_ref(), service_path)
+            }
+            (Dataset::Entities(_), Some(_)) => Err(HarnessError::DatasetUse {
+                step: "a `dataset` step",
+                dataset: name.to_string(),
+                reason: "it lists its entities, so it takes no `count`",
+            }),
+            (Dataset::Generate(_), None) => Err(HarnessError::DatasetUse {
+                step: "a `dataset` step",
+                dataset: name.to_string(),
+                reason: "it generates its entities, so it needs a `count`",
+            }),
+        }
+    }
+}

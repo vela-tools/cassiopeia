@@ -1,0 +1,25 @@
+{
+    id: "A01",
+    title: "Orion 1.12.0, which cannot list its registrations, is refused before anything is written",
+    brokers: { releases: "=1.12.0" },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                exit: 1,
+                stderr: { contains: ["/v2/registrations?limit=1", "Orion 1.13.0"] },
+                files: "empty",
+                requests: {
+                    exactly: [
+                        { method: "GET", url: "^/v2/entities\\?.*options=skipForwarding$", status: 400 },
+                        { method: "GET", url: "^/v2/registrations\\?limit=1$", status: 400 },
+                    ],
+                },
+            },
+        },
+    ],
+}

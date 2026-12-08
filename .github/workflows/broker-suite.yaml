@@ -1,0 +1,102 @@
+name: broker-suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      stacks:
+        description: The stacks to run, a JSON array of stack names, every stack when empty
+        type: string
+        default: ""
+      profile:
+        description: The profile the binary under test is built in
+        type: choice
+        options:
+          - dev
+          - release
+        default: dev
+  schedule:
+    - cron: "43 3 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  STACKS: '["orion-1.12.0", "orion-1.13.0", "orion-1.15.0", "orion-2.0.0", "orion-2.4.0", "orion-2.5.0", "orion-3.0.0", "orion-3.1.0", "orion-3.10.1", "orion-3.11.0", "orion-4.0.0", "orion-4.7.0", "orion-4.7.0-mutex-none"]'
+
+jobs:
+  build:
+    name: build the binary and the suite
+    runs-on: ubuntu-latest
+    outputs:
+      stacks: ${{ steps.stacks.outputs.stacks }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/native-dependencies
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - id: stacks
+        run: echo "stacks=${INPUT_STACKS:-$STACKS}" >> "$GITHUB_OUTPUT"
+        env:
+          INPUT_STACKS: ${{ inputs.stacks }}
+      - run: cargo build --locked --profile "$PROFILE" --bin cassiopeia
+        env:
+          PROFILE: ${{ inputs.profile || 'dev' }}
+      - run: cargo test --locked -p cassiopeia-broker-suite --lib
+      - run: |
+          set -euo pipefail
+          suite="$(cargo test --locked -p cassiopeia-broker-suite --test scenarios --no-run --message-format json | jq -r 'select(.reason == "compiler-artifact" and .target.name == "scenarios" and .executable != null) | .executable')"
+          case "$PROFILE" in
+            dev) folder=debug ;;
+            *) folder="$PROFILE" ;;
+          esac
+          mkdir -p artefacts
+          cp "$suite" artefacts/scenarios
+          cp "target/$folder/cassiopeia" artefacts/cassiopeia
+        env:
+          PROFILE: ${{ inputs.profile || 'dev' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: broker-suite
+          path: artefacts/
+          retention-days: 3
+
+  stack:
+    name: ${{ matrix.stack }}
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: ${{ fromJSON(needs.build.outputs.stacks) }}
+    env:
+      BROKER_SUITE_STACK: ${{ matrix.stack }}
+      CASSIOPEIA_BIN: ${{ github.workspace }}/artefacts/cassiopeia
+      INSTA_UPDATE: new
+      INSTA_WORKSPACE_ROOT: ${{ github.workspace }}
+      COMPOSE_FILES: -f crates/cassiopeia-broker-suite/stacks/${{ matrix.stack }}.yaml -f crates/cassiopeia-broker-suite/stacks/shared.yaml --profile ld
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/native-dependencies
+      - uses: actions/download-artifact@v8
+        with:
+          name: broker-suite
+          path: artefacts
+      - run: chmod +x artefacts/scenarios artefacts/cassiopeia
+      - run: docker compose $COMPOSE_FILES up -d --wait
+      - run: artefacts/scenarios --ignored --skip serial::
+      - if: ${{ !cancelled() }}
+        run: artefacts/scenarios --ignored serial:: --test-threads=1
+      - if: failure()
+        run: |
+          mkdir -p failure
+          docker compose $COMPOSE_FILES logs --no-color > failure/compose.log 2>&1 || true
+          find crates/cassiopeia-broker-suite/scenarios -name '*.snap.new' -exec cp --parents {} failure/ \;
+          cp -r target/tmp/broker-suite failure/trials 2>/dev/null || true
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: broker-suite-${{ matrix.stack }}
+          path: failure/
+          retention-days: 14
+      - if: always()
+        run: docker compose $COMPOSE_FILES down -v

@@ -1,0 +1,13 @@
+{
+    id: "A14",
+    title: "A broker older than 3.11.0 serves no servicePath, so a read of several paths warns and writes no scope",
+    brokers: { traits: { servicePath: false, registrations: true } },
+    manifests: { "current.json5": { base: "paths", set: { "/inputs/0/ngsiV2/servicePaths": ["/A/#", "/B"] } } },
+    load: [{ dataset: "paths" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: { diagnostics: ["collect-service-paths-unreported"], files: { snapshot: "files" } },
+        },
+    ],
+}

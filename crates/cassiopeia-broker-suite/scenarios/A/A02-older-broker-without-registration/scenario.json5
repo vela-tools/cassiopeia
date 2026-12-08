@@ -1,0 +1,19 @@
+{
+    id: "A02",
+    title: "An Orion older than 3.1.0 without a registration is read without the option, its registrations listed before and after",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: ["collect-service-paths-unreported"],
+                files: { sameAs: "B01" },
+                requests: { snapshot: "requests" },
+            },
+        },
+    ],
+}

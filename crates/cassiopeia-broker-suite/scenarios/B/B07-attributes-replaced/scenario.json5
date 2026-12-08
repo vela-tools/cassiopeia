@@ -1,0 +1,11 @@
+{
+    id: "B07",
+    title: "Entities written with other values and their attributes replaced with PUT read the same",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air-earlier" },
+        { attributes: { from: "madrid-air", change: "put" } },
+    ],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

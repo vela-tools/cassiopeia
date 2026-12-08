@@ -1,0 +1,12 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "{root}",
+            format: "ngsi-v2",
+            mappings: [{ collection: "Vehicle", mapping: "{scenarios}/mappings/vehicle-observed.json5" }],
+            ngsiV2: { tenant: "{tenant}" },
+        },
+    ],
+    output: { target: "file", directory: "{out}", context: "none", validation: { mode: "warn" } },
+}

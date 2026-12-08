@@ -1,0 +1,30 @@
+{
+    id: "A11",
+    title: "An Orion that knows skipForwarding is read whole beside a registration, and never asked for its registrations",
+    brokers: { traits: { skipForwarding: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+                registration: {
+                    body: {
+                        description: "broker suite",
+                        dataProvided: { entities: [{ id: "r-1", type: "Room" }], attrs: ["temperature"] },
+                        provider: { http: { url: "{provider}/v2" } },
+                    },
+                },
+            },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { sameAs: "B01" },
+                requests: { excludes: "^/v2/registrations" },
+            },
+        },
+    ],
+}

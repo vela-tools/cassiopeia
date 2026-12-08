@@ -1,0 +1,8 @@
+{
+    id: "B12",
+    title: "The same entities written straight into the database, as the broker stores them, read the same",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ mongo: { dataset: "madrid-air" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

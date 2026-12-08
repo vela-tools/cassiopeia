@@ -1,0 +1,19 @@
+{
+    id: "A03",
+    title: "An Orion that knows skipForwarding is read with it in one request, and never asked for its registrations",
+    brokers: { traits: { skipForwarding: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { sameAs: "B01" },
+                requests: { exactly: [{ method: "GET", url: "^/v2/entities\\?.*&options=skipForwarding$", status: 200 }] },
+            },
+        },
+    ],
+}

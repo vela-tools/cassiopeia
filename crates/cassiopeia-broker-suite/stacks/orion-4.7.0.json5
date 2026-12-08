@@ -1,0 +1,5 @@
+{
+    release: "4.7.0",
+    project: "broker-suite-orion-4-7-0",
+    mongodb: "8.0",
+}

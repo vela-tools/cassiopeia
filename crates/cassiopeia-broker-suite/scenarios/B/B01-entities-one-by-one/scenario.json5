@@ -1,0 +1,9 @@
+{
+    id: "B01",
+    title: "The five entities of madrid-air, written one by one, are read and written as the scaffolded mappings say",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ dataset: "madrid-air" }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } } }],
+}
