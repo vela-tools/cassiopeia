@@ -1,0 +1,7 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Sensor`: the service path `/` gives no scope
+`Sensor`: `temperature` has its time under `TimeInstant` in some entities and `timestamp` in others; observedAt reads either
+`Sensor`: `temperature` carries both `TimeInstant` and `timestamp`; observedAt reads `TimeInstant`

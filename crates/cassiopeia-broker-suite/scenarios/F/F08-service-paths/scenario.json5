@@ -1,0 +1,29 @@
+{
+    id: "F08",
+    title: "servicePaths reads one path, a path and those below it, two paths, or the root alone",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: "paths" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            manifests: { "current.json5": { base: "paths", set: { "/inputs/0/ngsiV2/servicePaths": ["/A"] } } },
+            expect: { diagnostics: [], files: { snapshot: "a" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            manifests: { "current.json5": { base: "paths", set: { "/inputs/0/ngsiV2/servicePaths": ["/A/#"] } } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "a-and-below" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            manifests: { "current.json5": { base: "paths", set: { "/inputs/0/ngsiV2/servicePaths": ["/A", "/B"] } } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "a-and-b" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            manifests: { "current.json5": { base: "paths", set: { "/inputs/0/ngsiV2/servicePaths": ["/"] } } },
+            expect: { diagnostics: [], files: { snapshot: "root" } },
+        },
+    ],
+}

@@ -1,0 +1,25 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Blob.json5": {
+    "version": "v5",
+    "entities": {
+      "Blob": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Blob:{{ entity.id }}{% endif %}",
+        "type": "Blob",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "content": {
+          "value": "{{ attributes.content.value }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Blob",
+      "mapping": "Blob.json5"
+    }
+  ]
+}

@@ -3,10 +3,10 @@
 //! Every step writes in the trial's tenant unless it names another with `tenant`, and sends
 //! `Fiware-ServicePath` when it, or the entity it writes, names a service path.
 
-use crate::{dataset::DatasetName, ngsi_entity::ServicePath, request_expectation::HttpMethod, service::Service, span::Span, tenant::TenantChoice};
+use crate::{dataset::DatasetName, ngsi_entity::ServicePath, request_step::RequestStep, service::Service, span::Span, tenant::TenantChoice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::{collections::BTreeMap, num::NonZeroU32};
+use std::num::NonZeroU32;
 use thiserror::Error;
 
 /// One step, named by its one member.
@@ -69,12 +69,40 @@ pub(crate) struct DatasetLoadSpec {
     /// How many entities a generated dataset generates; required for one, refused for a list.
     #[serde(default)]
     pub(crate) count: Option<NonZeroU32>,
+    /// The number of the first entity a generated dataset generates, 1 unless named, so a later step
+    /// can add entities after those an earlier one wrote.
+    #[serde(default)]
+    pub(crate) first: Option<NonZeroU32>,
     /// The service path every entity is written in, in place of the dataset's own.
     #[serde(default)]
     pub(crate) service_path: Option<ServicePath>,
     /// The tenant written to.
     #[serde(default)]
     pub(crate) tenant: TenantChoice,
+    /// The broker written to.
+    #[serde(default)]
+    pub(crate) broker: TargetBroker,
+}
+
+/// The Orion of the stack a step writes to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum TargetBroker {
+    /// The Orion run with `-multiservice`.
+    #[default]
+    Orion,
+    /// The Orion run without it, which keeps every entity in one database whatever the tenant.
+    OrionSingle,
+}
+
+impl TargetBroker {
+    /// The service the broker answers as.
+    pub(crate) const fn service(self) -> Service {
+        match self {
+            TargetBroker::Orion => Service::Orion,
+            TargetBroker::OrionSingle => Service::OrionSingle,
+        }
+    }
 }
 
 /// How `POST /v2/entities` writes each entity.
@@ -216,13 +244,17 @@ pub(crate) enum MongoScript {
 }
 
 /// A script run in the tenant's database by the stack's Mongo shell. Before it the shell defines
-/// `NOW`, the time of the step as the broker stores an entity's `creDate` and `modDate`, and `D(x)`,
-/// which stores a number as a double, as the broker stores a `DateTime` value.
+/// `NOW`, the time of the step as the broker stores an entity's `creDate` and `modDate`; `S`, the
+/// whole seconds of that time; `T(x)`, which stores the seconds `x` as the broker stores a creation
+/// or modification time; `D(x)`, which stores a number as a double, as the broker stores a `DateTime`
+/// value; and `COUNT`, when the step names a `count`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "MongoStepMembers")]
 pub(crate) struct MongoStep {
     /// The script.
     pub(crate) script: MongoScript,
+    /// How many entities a script that writes as many as it is asked for writes, as `COUNT`.
+    pub(crate) count: Option<NonZeroU32>,
     /// The tenant whose database the script runs in.
     pub(crate) tenant: TenantChoice,
 }
@@ -237,6 +269,8 @@ struct MongoStepMembers {
     file: Option<String>,
     #[serde(default)]
     eval: Option<String>,
+    #[serde(default)]
+    count: Option<NonZeroU32>,
     #[serde(default)]
     tenant: TenantChoice,
 }
@@ -253,6 +287,7 @@ impl TryFrom<MongoStepMembers> for MongoStep {
         };
         Ok(MongoStep {
             script,
+            count: members.count,
             tenant: members.tenant,
         })
     }
@@ -283,41 +318,6 @@ pub(crate) struct IndexStep {
     /// The tenant whose database holds it.
     #[serde(default)]
     pub(crate) tenant: TenantChoice,
-}
-
-/// A request to a service of the stack and the answer it must get.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct RequestStep {
-    /// The service asked.
-    #[serde(default = "orion")]
-    pub(crate) target: Service,
-    /// The method.
-    pub(crate) method: HttpMethod,
-    /// The path and query, with placeholders.
-    pub(crate) path: String,
-    /// Headers sent beside the tenancy headers.
-    #[serde(default)]
-    pub(crate) headers: BTreeMap<String, String>,
-    /// The JSON body.
-    #[serde(default)]
-    pub(crate) body: Option<Value>,
-    /// The service path sent.
-    #[serde(default)]
-    pub(crate) service_path: Option<ServicePath>,
-    /// The tenant sent.
-    #[serde(default)]
-    pub(crate) tenant: TenantChoice,
-    /// The status the answer must have.
-    pub(crate) status: u16,
-    /// Ids of entities the answer, a JSON array of entities, must hold.
-    #[serde(default)]
-    pub(crate) holds: Vec<String>,
-}
-
-/// The service a request goes to when it names none.
-const fn orion() -> Service {
-    Service::Orion
 }
 
 /// The `WireMock` a stub is set on.

@@ -1,0 +1,22 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "b-1",
+                type: "Building",
+                refOwner: { type: "Relationship", value: "urn:ngsi-ld:Organization:o-1", metadata: { objectType: { type: "Text", value: "Organization" } } },
+                refManager: { type: "Relationship", value: "urn:ngsi-ld:Person:m-1", metadata: { objectType: { type: "Text", value: "Person" } } },
+                refRoom: { type: "Relationship", value: "urn:ngsi-ld:Room:r-1", metadata: { objectType: { type: "Text", value: "Room-1" } } },
+            },
+        },
+        {
+            entity: {
+                id: "b-2",
+                type: "Building",
+                refOwner: { type: "Relationship", value: "urn:ngsi-ld:Organization:o-2", metadata: { objectType: { type: "Text", value: "Organization" } } },
+                refManager: { type: "Relationship", value: "urn:ngsi-ld:Organization:o-3", metadata: { objectType: { type: "Text", value: "Organization" } } },
+                refRoom: { type: "Relationship", value: "urn:ngsi-ld:Room:r-2", metadata: { objectType: { type: "Text", value: "Room-1" } } },
+            },
+        },
+    ],
+}

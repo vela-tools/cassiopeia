@@ -1,0 +1,6 @@
+{
+    generate: {
+        template: { id: "v-{n:04}", type: "Vehicle", readings: { type: "StructuredValue", value: "{list:2000}" } },
+        batchSize: 10,
+    },
+}

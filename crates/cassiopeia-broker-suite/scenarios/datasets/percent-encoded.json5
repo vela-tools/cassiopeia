@@ -1,0 +1,14 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "d-1",
+                type: "Device",
+                name: { type: "Text", value: "Sensor%20%3CA%3E" },
+                formula: { type: "Text", value: "a%3Db%3Bc" },
+                quoted: { type: "Text", value: "%22on%22%20%28it%27s%20daily%29" },
+                count: { type: "Number", value: 3 },
+            },
+        },
+    ],
+}

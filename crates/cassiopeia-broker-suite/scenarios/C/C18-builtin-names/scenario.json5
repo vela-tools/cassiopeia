@@ -1,0 +1,15 @@
+{
+    id: "C18",
+    title: "Attributes of the user named like builtins are read as attributes with their metadata; u-3, whose dateCreated is the user's, is undated, and u-4, whose servicePath is the user's, has no path",
+    brokers: { traits: { repeatedBuiltinKey: false } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: "builtin-names" }],
+    run: [
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } } },
+        {
+            command: ["map", "--manifest", "{dir}/scaffolded.json5"],
+            manifests: { "scaffolded.json5": { base: "scaffolded", mappingsFrom: "m" } },
+            expect: { diagnostics: ["collect-entities-undated", "collect-service-paths-unreported"], files: { snapshot: "files" } },
+        },
+    ],
+}

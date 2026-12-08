@@ -1,6 +1,7 @@
 //! Checking what a run did against what it expects.
 
 use crate::{
+    broker_ids::check_ids,
     catalogue::{Catalogue, SnapshotKind},
     command::CommandOutcome,
     diagnostics::reason_codes,
@@ -8,17 +9,19 @@ use crate::{
     harness_error::HarnessError,
     mismatch::{Mismatch, OutputStream},
     normalisation::Normalisation,
-    recorder::{RecordedRequest, recorded_requests},
+    recorder::{RecordedRequest, journalled, recorded_requests},
     request_expectation::{RequestMatch, RequestsExpectation},
     scenario_id::ScenarioId,
     service::Service,
     snapshot_check::SnapshotPlace,
+    span::Span,
     stack::Stack,
     stack_client::StackClient,
     tenant::Tenant,
     trial_failure::TrialCause,
     wiremock::count,
     written_files::written_files,
+    written_folder::folder_documents,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
@@ -34,6 +37,8 @@ pub(crate) struct CheckContext<'t> {
     pub(crate) client: &'t StackClient,
     /// The trial's tenant.
     pub(crate) tenant: &'t Tenant,
+    /// The trial's folder.
+    pub(crate) folder: &'t Path,
     /// The trial's output folder.
     pub(crate) out: &'t Path,
     /// The trial's replacements.
@@ -43,13 +48,20 @@ pub(crate) struct CheckContext<'t> {
 }
 
 /// Checks what a run did against `expect`: a command's outcome when the run ran one, then the files,
-/// the journal and the provider.
+/// the ids written, the trial's other folder, the journal and the provider.
 pub(crate) fn check(expect: &Expectation, outcome: Option<&CommandOutcome>, context: &CheckContext<'_>) -> Result<(), TrialCause> {
     if let Some(outcome) = outcome {
         check_outcome(expect, outcome, context)?;
     }
     if let Some(files) = &expect.files {
         check_files(files, context)?;
+    }
+    if expect.ids.is_some() {
+        check_ids(context.client, context.tenant, &written_files(context.out)?)?;
+    }
+    if let Some(folder) = &expect.folder {
+        let documents = folder_documents(&context.folder.join(&folder.path))?;
+        context.place.assert_json(&folder.snapshot, &Value::Object(documents));
     }
     if let Some(requests) = &expect.requests {
         check_requests(requests, context)?;
@@ -145,6 +157,7 @@ fn check_requests(expected: &RequestsExpectation, context: &CheckContext<'_>) ->
             let tail = recorded.get(recorded.len().saturating_sub(matches.len())..).unwrap_or_default();
             requests_match(matches, tail, tail.len() == matches.len())
         }
+        RequestsExpectation::Apart(least) => requests_apart(*least, context),
         RequestsExpectation::Excludes(pattern) => match recorded.iter().find(|request| pattern.matches(&request.url)) {
             Some(request) => Err(Mismatch::RequestPresent {
                 pattern: pattern.to_string(),
@@ -154,6 +167,30 @@ fn check_requests(expected: &RequestsExpectation, context: &CheckContext<'_>) ->
             .into()),
             None => Ok(()),
         },
+    }
+}
+
+/// Checks that every journalled request of the trial was received at least `least` after the one
+/// before it.
+fn requests_apart(least: Span, context: &CheckContext<'_>) -> Result<(), TrialCause> {
+    let events = journalled(context.client, Some(context.tenant))?;
+    let least = least.duration().as_millis();
+    let close = events.windows(2).find_map(|pair| match pair {
+        [earlier, later] => {
+            let apart = later.request.logged_date.saturating_sub(earlier.request.logged_date);
+            (u128::from(apart) < least).then_some((earlier, later, apart))
+        }
+        _ => None,
+    });
+    match close {
+        Some((earlier, later, apart)) => Err(Mismatch::RequestsTooClose {
+            earlier: context.normalisation.url(&earlier.request.url),
+            later: context.normalisation.url(&later.request.url),
+            apart,
+            least,
+        }
+        .into()),
+        None => Ok(()),
     }
 }
 

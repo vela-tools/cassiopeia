@@ -1,0 +1,17 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Thing.json": [
+    {
+      "id": "urn:ngsi-ld:Thing:p-a",
+      "type": "Thing",
+      "scope": "/A",
+      "level": {
+        "type": "Property",
+        "value": 2
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+    id: "E04",
+    title: "Entities stored microseconds apart at the turn of a millisecond are read as the guide's table of uncovered cases says, entity by entity",
+    brokers: { traits: { mongo6: true } },
+    serial: true,
+    services: ["recorder"],
+    manifests: {
+        "current.json5": {
+            base: "fleet-speed",
+            set: { "/inputs/0/mappings": [{ collection: "Probe", mapping: "{dir}/probe.json5" }], "/inputs/0/ngsiV2/pageSize": 2 },
+        },
+    },
+    load: [{ mongo: { file: "probes.js" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { files: { snapshot: "files" }, requests: { snapshot: "requests" } } }],
+}

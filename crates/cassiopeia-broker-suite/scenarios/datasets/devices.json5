@@ -1,0 +1,6 @@
+{
+    generate: {
+        template: { id: "d-{n}", type: "Device", name: { type: "Text", value: "device {n}" } },
+        batchSize: 100,
+    },
+}

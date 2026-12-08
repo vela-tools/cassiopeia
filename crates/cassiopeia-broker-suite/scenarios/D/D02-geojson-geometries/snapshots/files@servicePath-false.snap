@@ -1,0 +1,176 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Place.json": [
+    {
+      "id": "urn:ngsi-ld:Place:g-1",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.7122,
+            40.4238
+          ]
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Place:g-2",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              -3.0,
+              40.0
+            ],
+            [
+              -4.0,
+              41.0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Place:g-3",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -3.0,
+                40.0
+              ],
+              [
+                -3.0,
+                41.0
+              ],
+              [
+                -4.0,
+                41.0
+              ],
+              [
+                -3.0,
+                40.0
+              ]
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Place:g-4",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "MultiPoint",
+          "coordinates": [
+            [
+              -3.0,
+              40.0
+            ],
+            [
+              -4.0,
+              41.0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Place:g-5",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "MultiLineString",
+          "coordinates": [
+            [
+              [
+                -3.0,
+                40.0
+              ],
+              [
+                -4.0,
+                41.0
+              ]
+            ],
+            [
+              [
+                -5.0,
+                42.0
+              ],
+              [
+                -6.0,
+                43.0
+              ]
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Place:g-6",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -3.0,
+                  40.0
+                ],
+                [
+                  -3.0,
+                  41.0
+                ],
+                [
+                  -4.0,
+                  41.0
+                ],
+                [
+                  -3.0,
+                  40.0
+                ]
+              ]
+            ],
+            [
+              [
+                [
+                  -5.0,
+                  42.0
+                ],
+                [
+                  -5.0,
+                  43.0
+                ],
+                [
+                  -6.0,
+                  43.0
+                ],
+                [
+                  -5.0,
+                  42.0
+                ]
+              ]
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

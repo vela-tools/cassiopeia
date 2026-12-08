@@ -5,14 +5,14 @@ use crate::{
     catalogue::{Catalogue, SnapshotKind, snapshot_named},
     catalogue_problem::CatalogueProblem,
     dataset::{Dataset, DatasetName},
-    expectation::{Expectation, ExpectedDiagnostics, FilesExpectation, TextExpectation},
+    expectation::FilesExpectation,
     format_error::{Document, FormatError},
     request_expectation::RequestsExpectation,
     scenario::ScenarioFolder,
     scenario_id::{Family, ScenarioId},
     scenario_run::{RunAction, Via},
     service::Service,
-    snapshot_check::{SnapshotName, SnapshotPlace},
+    snapshot_check::SnapshotPlace,
     stack::Stack,
     step::{MongoScript, Step},
 };
@@ -24,7 +24,7 @@ use std::{
 use strum::IntoEnumIterator;
 
 /// The families built so far: each holds every scenario of the list, and every other family none.
-const BUILT_FAMILIES: [Family; 2] = [Family::A, Family::B];
+const BUILT_FAMILIES: [Family; 6] = [Family::A, Family::B, Family::C, Family::D, Family::E, Family::F];
 
 /// The catalogue and every stack it is checked against.
 struct CheckedCatalogue<'c> {
@@ -102,11 +102,14 @@ impl CheckedCatalogue<'_> {
                 problems.push(CatalogueProblem::File { id, problem });
             }
         }
-        let concurrent_steps = scenario.run.iter().flat_map(|run| match &run.action {
-            RunAction::Command(command) => command.concurrent.iter().flat_map(|concurrent| concurrent.steps.iter()).collect::<Vec<_>>(),
-            RunAction::Request(_) => Vec::new(),
+        let run_steps = scenario.run.iter().flat_map(|run| {
+            let concurrent = match &run.action {
+                RunAction::Command(command) => command.concurrent.iter().flat_map(|concurrent| concurrent.steps.iter()).collect::<Vec<_>>(),
+                RunAction::Request(_) => Vec::new(),
+            };
+            run.before.iter().chain(concurrent)
         });
-        for step in scenario.load.iter().chain(concurrent_steps) {
+        for step in scenario.load.iter().chain(run_steps) {
             problems.extend(self.step_problems(folder, step));
         }
         let mut names = BTreeSet::new();
@@ -114,7 +117,7 @@ impl CheckedCatalogue<'_> {
             let number = number + 1;
             match &run.action {
                 RunAction::Command(command) => {
-                    if !asserts_beyond_exit(&run.expect) {
+                    if !run.expect.asserts_beyond_exit() {
                         problems.push(CatalogueProblem::ExitAlone { id, run: number });
                     }
                     if run.expect.requests.is_some() && command.via != Via::Recorder {
@@ -130,12 +133,12 @@ impl CheckedCatalogue<'_> {
                     }
                 }
                 RunAction::Request(_) => {
-                    if !reads_only_the_stack(&run.expect) {
+                    if !run.expect.reads_only_the_stack() {
                         problems.push(CatalogueProblem::RequestExpectsCommand { id, run: number });
                     }
                 }
             }
-            for name in snapshot_names(&run.expect) {
+            for name in run.expect.snapshot_names() {
                 if !names.insert(name) {
                     problems.push(CatalogueProblem::SnapshotTwice { id, name: name.to_string() });
                 }
@@ -150,7 +153,8 @@ impl CheckedCatalogue<'_> {
                     RequestsExpectation::Snapshot(_)
                     | RequestsExpectation::Exactly(_)
                     | RequestsExpectation::EndsWith(_)
-                    | RequestsExpectation::Excludes(_) => None,
+                    | RequestsExpectation::Excludes(_)
+                    | RequestsExpectation::Apart(_) => None,
                 }),
             ];
             for (other, kind) in compared.into_iter().flatten() {
@@ -207,7 +211,7 @@ impl CheckedCatalogue<'_> {
                         scenario
                             .run
                             .iter()
-                            .flat_map(|run| snapshot_names(&run.expect))
+                            .flat_map(|run| run.expect.snapshot_names())
                             .map(|name| place.file(name))
                             .collect::<Vec<_>>()
                     })
@@ -241,47 +245,6 @@ impl CheckedCatalogue<'_> {
     }
 }
 
-/// Whether no stack is expected to count any reason.
-fn names_no_reason(diagnostics: &ExpectedDiagnostics) -> bool {
-    match diagnostics {
-        ExpectedDiagnostics::Always(codes) => codes.is_empty(),
-        ExpectedDiagnostics::ByTraits(entries) => entries.iter().all(|entry| entry.codes.is_empty()),
-    }
-}
-
-/// Whether the expectation asserts something beyond the exit status, as every command's must.
-fn asserts_beyond_exit(expect: &Expectation) -> bool {
-    !names_no_reason(&expect.diagnostics)
-        || expect.stdout.is_some()
-        || expect.stderr.is_some()
-        || expect.files.is_some()
-        || expect.requests.is_some()
-        || expect.provider.is_some()
-}
-
-/// Whether the expectation reads only what a stack holds, as a run of a request's must: no exit
-/// status, diagnostics, output or files, which only a command has.
-fn reads_only_the_stack(expect: &Expectation) -> bool {
-    expect.exit == 0 && names_no_reason(&expect.diagnostics) && expect.stdout.is_none() && expect.stderr.is_none() && expect.files.is_none()
-}
-
-/// The names of the snapshots the expectation compares with.
-fn snapshot_names(expect: &Expectation) -> Vec<&SnapshotName> {
-    let texts = [&expect.stdout, &expect.stderr].into_iter().flatten().filter_map(|text| match text {
-        TextExpectation::Snapshot(name) => Some(name),
-        TextExpectation::Contains(_) => None,
-    });
-    let files = expect.files.iter().filter_map(|files| match files {
-        FilesExpectation::Snapshot(name) => Some(name),
-        FilesExpectation::Empty | FilesExpectation::SameAs(_) => None,
-    });
-    let requests = expect.requests.iter().filter_map(|requests| match requests {
-        RequestsExpectation::Snapshot(name) => Some(name),
-        RequestsExpectation::SameAs(_) | RequestsExpectation::Exactly(_) | RequestsExpectation::EndsWith(_) | RequestsExpectation::Excludes(_) => None,
-    });
-    texts.chain(files).chain(requests).collect()
-}
-
 /// The id a scenario's folder is named after, the part of its name before the first `-`.
 fn named_id(folder: &ScenarioFolder) -> &str {
     folder.name.split_once('-').map_or(folder.name.as_str(), |(id, _)| id)
@@ -304,14 +267,7 @@ fn parse_json5(path: &Path) -> Result<(), FormatError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        catalogue::Catalogue,
-        catalogue_check::{CheckedCatalogue, asserts_beyond_exit, reads_only_the_stack, snapshot_names},
-        expectation::Expectation,
-        stack::Stack,
-        suite_folders::SuiteFolders,
-    };
-    use pretty_assertions::assert_eq;
+    use crate::{catalogue::Catalogue, catalogue_check::CheckedCatalogue, stack::Stack, suite_folders::SuiteFolders};
 
     #[test]
     fn every_scenario_dataset_stack_and_snapshot_of_the_suite_is_whole() {
@@ -326,35 +282,5 @@ mod tests {
         let problems: Vec<String> = checked.problems().iter().map(ToString::to_string).collect();
 
         assert!(problems.is_empty(), "the catalogue has problems:\n{}", problems.join("\n"));
-    }
-
-    #[test]
-    fn an_expectation_names_its_snapshots_and_what_it_compares_with() {
-        let expectation: Expectation = serde_json5::from_str(
-            r#"{
-                exit: 1,
-                diagnostics: ["ingest-source-unavailable"],
-                stdout: { snapshot: "notes" },
-                stderr: { contains: ["Orion 1.13.0"] },
-                files: "empty",
-                requests: { snapshot: "requests" },
-            }"#,
-        )
-        .unwrap();
-
-        assert_eq!(
-            snapshot_names(&expectation).iter().map(ToString::to_string).collect::<Vec<_>>(),
-            ["notes", "requests"]
-        );
-        assert!(asserts_beyond_exit(&expectation));
-        assert!(!reads_only_the_stack(&expectation));
-    }
-
-    #[test]
-    fn an_expectation_of_the_exit_status_alone_asserts_nothing_more() {
-        let expectation: Expectation = serde_json5::from_str("{ exit: 0 }").unwrap();
-
-        assert!(!asserts_beyond_exit(&expectation));
-        assert!(reads_only_the_stack(&expectation));
     }
 }

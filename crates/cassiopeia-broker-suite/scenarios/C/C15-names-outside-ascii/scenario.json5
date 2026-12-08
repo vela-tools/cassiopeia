@@ -1,0 +1,15 @@
+{
+    id: "C15",
+    title: "Names outside ASCII, which the broker refuses and are written into its database, are repaired and read through brackets",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ mongo: { file: "names-outside-ascii.js" } }],
+    run: [
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } } },
+        {
+            command: ["map", "--manifest", "{dir}/scaffolded.json5"],
+            manifests: { "scaffolded.json5": { base: "scaffolded", mappingsFrom: "m" } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } },
+        },
+    ],
+}

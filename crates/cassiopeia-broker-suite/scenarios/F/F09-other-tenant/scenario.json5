@@ -1,0 +1,8 @@
+{
+    id: "F09",
+    title: "A read of a tenant reads its own entities alone, beside another tenant's",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ dataset: "madrid-air" }, { dataset: { name: "fleet", count: 5, tenant: "{tenant}x" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

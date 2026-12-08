@@ -1,0 +1,23 @@
+{
+    id: "E06",
+    title: "limits.entities stops a read once it has written that many, and warns only when entities were left unread",
+    brokers: { traits: { registrations: true } },
+    load: [{ mongo: { dataset: "fleet", count: 25 } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/limits": { entities: 20 } } } },
+            expect: { diagnostics: [{ traits: {}, codes: ["collect-limit-reached"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], stderr: { contains: ["`limits.entities: 20`"] }, files: { snapshot: "twenty" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/limits": { entities: 25 } } } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "twenty-five" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/limits": { entities: 30 } } } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "thirty" } },
+        },
+    ],
+}

@@ -1,0 +1,15 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "t-1",
+                type: "Thing",
+                name: { type: "LanguageProperty", value: { en: "Bridge", es: "Puente" } },
+                category: { type: "VocabProperty", value: "bridge" },
+                readings: { type: "ListProperty", value: [1, 2, 3] },
+                refParts: { type: "ListRelationship", value: ["urn:ngsi-ld:Part:p-1", "urn:ngsi-ld:Part:p-2"] },
+                config: { type: "JsonProperty", value: { mode: "auto", level: 2 } },
+            },
+        },
+    ],
+}

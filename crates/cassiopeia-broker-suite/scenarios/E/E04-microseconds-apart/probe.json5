@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        Probe: {
+            id: "urn:ngsi-ld:Probe:{{ entity.id }}",
+            type: "Probe",
+            level: { value: "{{ attributes.level.value }}" },
+        },
+    },
+}

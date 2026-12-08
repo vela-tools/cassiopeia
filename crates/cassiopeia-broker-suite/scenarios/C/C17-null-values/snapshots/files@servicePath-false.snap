@@ -1,0 +1,36 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Device.json": [
+    {
+      "id": "urn:ngsi-ld:Device:d-1",
+      "type": "Device",
+      "name": {
+        "type": "Property",
+        "value": "first"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Device:d-2",
+      "type": "Device",
+      "name": {
+        "type": "Property",
+        "value": "second"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Device:d-3",
+      "type": "Device",
+      "name": {
+        "type": "Property",
+        "value": "third"
+      },
+      "status": {
+        "type": "Property",
+        "value": ""
+      }
+    }
+  ]
+}

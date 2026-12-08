@@ -1,0 +1,15 @@
+{
+    id: "C10",
+    title: "objectType metadata names the Relationship objectType, and metadata that differs or is no legal type name is noted",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: "object-types" }],
+    run: [
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } } },
+        {
+            command: ["map", "--manifest", "{dir}/scaffolded.json5"],
+            manifests: { "scaffolded.json5": { base: "scaffolded", mappingsFrom: "m" } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } },
+        },
+    ],
+}

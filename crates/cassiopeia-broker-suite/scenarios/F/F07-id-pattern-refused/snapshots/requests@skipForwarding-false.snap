@@ -1,0 +1,38 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=AirQualityObserved,Alert,Device&idPattern=(&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=1000&options=skipForwarding",
+    "status": 400,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=AirQualityObserved,Alert,Device&idPattern=(&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=1000",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  }
+]

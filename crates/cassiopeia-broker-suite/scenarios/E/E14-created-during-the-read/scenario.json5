@@ -1,0 +1,39 @@
+{
+    id: "E14",
+    title: "Entities created while a read pages are ahead of it and read, and every entity that existed throughout is written once",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/delay": "1s" } } },
+    load: [{ dataset: { name: "fleet", count: 100 } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            while: [
+                {
+                    start: { after: "1s" },
+                    steps: [
+                        { dataset: { name: "fleet", count: 5, first: 101 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 106 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 111 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 116 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 121 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 126 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 131 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 136 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 141 } },
+                        { wait: "1s" },
+                        { dataset: { name: "fleet", count: 5, first: 146 } },
+                    ],
+                },
+            ],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" },
+        },
+    ],
+}

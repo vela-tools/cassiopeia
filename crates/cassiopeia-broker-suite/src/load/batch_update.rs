@@ -5,13 +5,11 @@
 
 use crate::{
     harness_error::HarnessError,
-    load::Loader,
+    load::{Destination, Loader},
     ngsi_entity::{NgsiEntity, PlacedEntity, ServicePath},
     request_expectation::HttpMethod,
-    service::Service,
-    stack_client::{StackRequest, Tenancy},
+    stack_client::StackRequest,
     step::{BatchAction, BatchStep},
-    tenant::Tenant,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -28,26 +26,25 @@ struct BatchBody<'b> {
 /// Writes the step's dataset with its action, one batch per service path.
 pub(super) fn post_by_path(loader: &Loader<'_>, step: &BatchStep) -> Result<(), HarnessError> {
     let entities = loader.listed(&step.from, "a `batch` step")?;
-    let tenant = step.tenant.resolve(loader.tenant, loader.placeholders)?;
+    let destination = Destination::orion(step.tenant.resolve(loader.tenant, loader.placeholders)?);
     for (service_path, group) in by_path(&entities) {
-        post_batch(loader, step.action, &group, tenant.as_ref(), service_path)?;
+        post_batch(loader, step.action, &group, &destination, service_path)?;
     }
     Ok(())
 }
 
-/// Appends generated entities in batches of `batch_size`, in `service_path` when one is given and in
-/// the generator's own otherwise.
+/// Appends generated entities to `destination` in batches of `batch_size`, in the destination's
+/// service path when it names one and in the generator's own otherwise.
 pub(super) fn append_generated(
     loader: &Loader<'_>,
     entities: &[PlacedEntity],
     batch_size: NonZeroUsize,
-    tenant: Option<&Tenant>,
-    service_path: Option<&ServicePath>,
+    destination: &Destination,
 ) -> Result<(), HarnessError> {
     for chunk in entities.chunks(batch_size.get()) {
-        let path = service_path.or_else(|| chunk.first().and_then(|placed| placed.service_path.as_ref()));
+        let own = chunk.first().and_then(|placed| placed.service_path.as_ref());
         let group: Vec<&NgsiEntity> = chunk.iter().map(|placed| &placed.entity).collect();
-        post_batch(loader, BatchAction::Append, &group, tenant, path)?;
+        post_batch(loader, BatchAction::Append, &group, destination, own)?;
     }
     Ok(())
 }
@@ -66,25 +63,21 @@ fn by_path(entities: &[PlacedEntity]) -> Vec<(Option<&ServicePath>, Vec<&NgsiEnt
         })
 }
 
-/// Sends one batch.
+/// Sends one batch to `destination`, in its service path, or in `own` when it names none.
 fn post_batch(
     loader: &Loader<'_>,
     action: BatchAction,
     entities: &[&NgsiEntity],
-    tenant: Option<&Tenant>,
-    service_path: Option<&ServicePath>,
+    destination: &Destination,
+    own: Option<&ServicePath>,
 ) -> Result<(), HarnessError> {
     let body = BatchBody {
         action_type: action,
         entities: entities.iter().map(|entity| entity.members()).collect(),
     };
-    let tenancy = Tenancy {
-        // The headers of a request own their values, and a tenant and a path are a few bytes.
-        tenant: tenant.cloned(),
-        service_path: service_path.cloned(),
-    };
+    let tenancy = destination.tenancy(own);
     let request = StackRequest {
-        service: Service::Orion,
+        service: destination.service,
         method: HttpMethod::Post,
         path: "/v2/op/update",
         tenancy: &tenancy,

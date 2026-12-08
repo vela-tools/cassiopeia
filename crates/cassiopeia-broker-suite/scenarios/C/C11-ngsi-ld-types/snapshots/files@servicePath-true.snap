@@ -1,0 +1,49 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Thing.json": [
+    {
+      "id": "urn:ngsi-ld:Thing:t-1",
+      "type": "Thing",
+      "category": {
+        "type": "VocabProperty",
+        "vocab": "bridge"
+      },
+      "config": {
+        "type": "JsonProperty",
+        "json": {
+          "mode": "auto",
+          "level": 2
+        }
+      },
+      "name": {
+        "type": "LanguageProperty",
+        "languageMap": {
+          "en": "Bridge",
+          "es": "Puente"
+        }
+      },
+      "readings": {
+        "type": "ListProperty",
+        "valueList": [
+          1,
+          2,
+          3
+        ]
+      },
+      "refParts": {
+        "type": "ListRelationship",
+        "objectList": [
+          {
+            "object": "urn:ngsi-ld:Part:p-1"
+          },
+          {
+            "object": "urn:ngsi-ld:Part:p-2"
+          }
+        ]
+      }
+    }
+  ]
+}

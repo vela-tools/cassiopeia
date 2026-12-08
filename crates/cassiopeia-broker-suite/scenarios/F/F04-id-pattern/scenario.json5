@@ -1,0 +1,10 @@
+{
+    id: "F04",
+    title: "idPattern is sent as written and selects the 29 vehicles whose ids it matches",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/idPattern": "^v-00[0-2]" } } },
+    load: [{ dataset: { name: "fleet", count: 50 } }, { dataset: { name: "devices", count: 5 } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" }, requests: { snapshot: "requests" } } }],
+}

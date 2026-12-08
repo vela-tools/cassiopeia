@@ -1,0 +1,10 @@
+{
+    id: "F05",
+    title: "q selects the entities it matches, and the read joins its seek statement to it once it seeks",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/q": "speed<60", "/inputs/0/ngsiV2/pageSize": 20 } } },
+    load: [{ mongo: { dataset: "fleet", count: 120 } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" }, requests: { snapshot: "requests" } } }],
+}

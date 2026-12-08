@@ -1,0 +1,16 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "r-1",
+                type: "Room",
+                "temperature-max": { type: "Number", value: 24 },
+                "2ndFloor": { type: "Boolean", value: true },
+                "a.b": { type: "Text", value: "dotted" },
+                scope: { type: "Text", value: "upstairs" },
+                location: { type: "Text", value: "north wing" },
+                observedAt: { type: "Text", value: "noon" },
+            },
+        },
+    ],
+}

@@ -1,0 +1,58 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Bus.json": [
+    {
+      "id": "urn:ngsi-ld:Bus:b-1",
+      "type": "Bus",
+      "line": {
+        "type": "Property",
+        "value": "B1"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Bus:b-2",
+      "type": "Bus",
+      "line": {
+        "type": "Property",
+        "value": "B2"
+      }
+    }
+  ],
+  "Tram.json": [
+    {
+      "id": "urn:ngsi-ld:Tram:t-1",
+      "type": "Tram",
+      "line": {
+        "type": "Property",
+        "value": "T1"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Tram:t-2",
+      "type": "Tram",
+      "line": {
+        "type": "Property",
+        "value": "T2"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Tram:t-3",
+      "type": "Tram",
+      "line": {
+        "type": "Property",
+        "value": "T3"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Tram:t-4",
+      "type": "Tram",
+      "line": {
+        "type": "Property",
+        "value": "T4"
+      }
+    }
+  ]
+}

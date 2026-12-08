@@ -1,0 +1,10 @@
+{
+    id: "F11",
+    title: "A broker run without -multiservice ignores the tenant, and a read of any tenant reads its one database",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    services: ["orion-single"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ dataset: { name: "madrid-air", tenant: "-", broker: "orion-single" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "orion-single", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

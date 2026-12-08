@@ -1,0 +1,44 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Device.json5": {
+    "version": "v5",
+    "entities": {
+      "Device": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+        "type": "Device",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "name": {
+          "value": "{{ attributes.name.value }}"
+        }
+      }
+    }
+  },
+  "Sensor.json5": {
+    "version": "v5",
+    "entities": {
+      "Sensor": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Sensor:{{ entity.id }}{% endif %}",
+        "type": "Sensor",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "refDevice": {
+          "type": "Relationship",
+          "object": "{% if attributes.refDevice.value %}{% if attributes.refDevice.value is starting_with(pat='urn:ngsi-ld:') %}{{ attributes.refDevice.value | safe }}{% else %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}{% endif %}",
+          "objectType": "Device"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Device",
+      "mapping": "Device.json5"
+    },
+    {
+      "collection": "Sensor",
+      "mapping": "Sensor.json5"
+    }
+  ]
+}

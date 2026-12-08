@@ -4,8 +4,9 @@ use crate::{
     concurrent_steps::ConcurrentSteps,
     expectation::Expectation,
     manifest_spec::{ManifestSpec, TrialPath},
+    request_step::RequestStep,
     service::Service,
-    step::RequestStep,
+    step::Step,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -59,6 +60,8 @@ pub(crate) enum RunAction {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "ScenarioRunMembers")]
 pub(crate) struct ScenarioRun {
+    /// Steps carried out before the run, such as an index the run reads with.
+    pub(crate) before: Vec<Step>,
     /// What the run does.
     pub(crate) action: RunAction,
     /// Manifests written into the trial's folder before this run, beside the scenario's own.
@@ -71,6 +74,8 @@ pub(crate) struct ScenarioRun {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ScenarioRunMembers {
+    #[serde(default)]
+    before: Vec<Step>,
     #[serde(default)]
     command: Option<Vec<String>>,
     #[serde(default)]
@@ -99,6 +104,7 @@ impl TryFrom<ScenarioRunMembers> for ScenarioRun {
             (Some(_), Some(_)) | (None, None) => return Err(ScenarioRunError::NotOneAction),
         };
         Ok(ScenarioRun {
+            before: members.before,
             action,
             manifests: members.manifests,
             expect: members.expect,

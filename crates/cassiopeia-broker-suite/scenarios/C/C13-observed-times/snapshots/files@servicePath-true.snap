@@ -1,0 +1,35 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Sensor.json": [
+    {
+      "id": "urn:ngsi-ld:Sensor:s-1",
+      "type": "Sensor",
+      "temperature": {
+        "type": "Property",
+        "value": 21,
+        "observedAt": "2026-12-01T08:00:00Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Sensor:s-2",
+      "type": "Sensor",
+      "temperature": {
+        "type": "Property",
+        "value": 22,
+        "observedAt": "2026-12-01T09:00:00Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Sensor:s-3",
+      "type": "Sensor",
+      "temperature": {
+        "type": "Property",
+        "value": 23,
+        "observedAt": "2026-12-01T10:00:00Z"
+      }
+    }
+  ]
+}

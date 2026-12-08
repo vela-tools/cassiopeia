@@ -1,0 +1,6 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Sensor`: the service path `/` gives no scope
+`Sensor`: `refDevices` holds arrays and ids outside the `urn:ngsi-ld:` namespace; it is written as a Property holding the value as served

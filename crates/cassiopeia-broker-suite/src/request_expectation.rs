@@ -1,6 +1,6 @@
 //! What a run expects of the requests the recorder journalled and the provider received.
 
-use crate::{scenario_id::ScenarioId, snapshot_check::SnapshotName};
+use crate::{scenario_id::ScenarioId, snapshot_check::SnapshotName, span::Span};
 use lazy_regex::{Regex, regex::Error};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -96,6 +96,9 @@ pub(crate) enum RequestsExpectation {
     EndsWith(Vec<RequestMatch>),
     /// No journalled request matches this pattern.
     Excludes(UrlPattern),
+    /// Every journalled request after the first was received at least this long after the one
+    /// before it.
+    Apart(Span),
 }
 
 /// How many requests the provider must have received for the trial.

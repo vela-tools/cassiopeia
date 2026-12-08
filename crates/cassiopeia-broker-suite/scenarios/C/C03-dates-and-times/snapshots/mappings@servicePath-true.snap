@@ -1,0 +1,28 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Schedule.json5": {
+    "version": "v5",
+    "entities": {
+      "Schedule": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Schedule:{{ entity.id }}{% endif %}",
+        "type": "Schedule",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "day": {
+          "value": "{{ attributes.day.value }}"
+        },
+        "hour": {
+          "value": "{{ attributes.hour.value }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Schedule",
+      "mapping": "Schedule.json5"
+    }
+  ]
+}

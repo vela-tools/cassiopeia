@@ -1,0 +1,13 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "t-1",
+                type: "Thing",
+                withId: { type: "StructuredValue", value: { "@id": "urn:ngsi-ld:Thing:t-9", name: "linked" } },
+                withType: { type: "StructuredValue", value: { type: 3, name: "typed" } },
+                mixed: { type: "StructuredValue", value: [{ "@id": "urn:ngsi-ld:Thing:t-9" }, 5] },
+            },
+        },
+    ],
+}

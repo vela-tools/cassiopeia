@@ -1,0 +1,36 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Unit.json5": {
+    "version": "v5",
+    "entities": {
+      "Unit": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Unit:{{ entity.id }}{% endif %}",
+        "type": "Unit",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "dateModified": {
+          "value": "{{ attributes.dateModified.value }}",
+          "valueType": "DateTime"
+        },
+        "level": {
+          "value": "{{ attributes.level.value }}"
+        },
+        "dateCreated": {
+          "value": "{{ attributes.dateCreated.value }}",
+          "valueType": "DateTime"
+        },
+        "servicePath": {
+          "value": "{{ attributes.servicePath.value }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Unit",
+      "mapping": "Unit.json5"
+    }
+  ]
+}

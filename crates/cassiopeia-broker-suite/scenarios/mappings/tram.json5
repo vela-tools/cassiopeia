@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        Tram: {
+            id: "urn:ngsi-ld:Tram:{{ entity.id }}",
+            type: "Tram",
+            line: { value: "{{ attributes.line.value }}" },
+        },
+    },
+}

@@ -1,0 +1,40 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Room.json5": {
+    "version": "v5",
+    "entities": {
+      "Room": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Room:{{ entity.id }}{% endif %}",
+        "type": "Room",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "x_2ndFloor": {
+          "value": "{% if attributes['2ndFloor'] %}{{ attributes['2ndFloor'].value }}{% endif %}"
+        },
+        "a_b": {
+          "value": "{% if attributes['a.b'] %}{{ attributes['a.b'].value }}{% endif %}"
+        },
+        "location_": {
+          "value": "{{ attributes.location.value }}"
+        },
+        "observedAt_": {
+          "value": "{{ attributes.observedAt.value }}"
+        },
+        "scope_": {
+          "value": "{{ attributes.scope.value }}"
+        },
+        "temperature_max": {
+          "value": "{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Room",
+      "mapping": "Room.json5"
+    }
+  ]
+}

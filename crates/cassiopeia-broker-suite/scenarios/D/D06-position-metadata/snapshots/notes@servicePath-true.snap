@@ -1,0 +1,6 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Sensor`: the service path `/` gives no scope
+`Sensor`: the metadata `position` of `temperature` is of the type `geo:point`, and the record reads a geometry of attributes only; it is written as a sub-Property holding the value as served

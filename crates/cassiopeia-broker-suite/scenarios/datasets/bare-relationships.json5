@@ -1,0 +1,8 @@
+{
+    entities: [
+        { entity: { id: "s-1", type: "Sensor", refDevice: { type: "Relationship", value: "d-1" } } },
+        { entity: { id: "s-2", type: "Sensor", refDevice: { type: "Relationship", value: "d-2" } } },
+        { entity: { id: "d-1", type: "Device", name: { type: "Text", value: "first" } } },
+        { entity: { id: "d-2", type: "Device", name: { type: "Text", value: "second" } } },
+    ],
+}

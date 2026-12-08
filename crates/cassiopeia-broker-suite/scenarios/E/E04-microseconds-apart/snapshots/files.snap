@@ -1,0 +1,64 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Probe.json": [
+    {
+      "id": "urn:ngsi-ld:Probe:a-1",
+      "type": "Probe",
+      "level": {
+        "type": "Property",
+        "value": "x"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Probe:a-2",
+      "type": "Probe",
+      "level": {
+        "type": "Property",
+        "value": "x"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Probe:a-3",
+      "type": "Probe",
+      "level": {
+        "type": "Property",
+        "value": "x"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Probe:a-4",
+      "type": "Probe",
+      "level": {
+        "type": "Property",
+        "value": "x"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Probe:b-1",
+      "type": "Probe",
+      "level": {
+        "type": "Property",
+        "value": "x"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Probe:b-4",
+      "type": "Probe",
+      "level": {
+        "type": "Property",
+        "value": "x"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Probe:b-5",
+      "type": "Probe",
+      "level": {
+        "type": "Property",
+        "value": "x"
+      }
+    }
+  ]
+}

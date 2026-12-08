@@ -1,0 +1,12 @@
+{
+    id: "E12",
+    title: "On MongoDB 4.4 the sort of 1100 entities of 110 KB without an index fails the read after three attempts, and the creDate index lets it read every entity",
+    brokers: { releases: ">=3.0.0, <=3.10.1" },
+    serial: true,
+    manifests: { "current.json5": { base: "fleet-speed" } },
+    load: [{ dataset: { name: "large-fleet", count: 1100 } }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/current.json5"], expect: { exit: 1, stderr: { contains: ["500", "<orion>/v2/entities?"] }, files: "empty" } },
+        { before: [{ index: { key: "creDate" } }], command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: ["collect-service-paths-unreported"], ids: "every-entity" } },
+    ],
+}

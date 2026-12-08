@@ -1,0 +1,8 @@
+{
+    id: "E08",
+    title: "Entities stored without a creation or a modification time are read once each, and counted under one warning",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "fleet-speed" } },
+    load: [{ mongo: { file: "undated.js" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: {}, codes: ["collect-entities-undated"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], stderr: { contains: ["served 2 entities without the builtin `dateCreated`"] }, files: { snapshot: "files" } } }],
+}

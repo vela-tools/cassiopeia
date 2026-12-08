@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        Vehicle: {
+            id: "urn:ngsi-ld:Vehicle:{{ entity.id }}",
+            type: "Vehicle",
+            speed: { value: "{{ attributes.speed.value }}" },
+        },
+    },
+}

@@ -1,0 +1,16 @@
+{
+    id: "F12",
+    title: "Two service paths in one header select the same entities with a space after the comma and without one",
+    brokers: { traits: { registrations: true } },
+    load: [{ dataset: "paths" }],
+    run: [
+        {
+            request: { method: "GET", path: "/v2/entities?type=Thing", headers: { "Fiware-ServicePath": "/A,/B" }, status: 200, holds: { exactly: ["p-a", "p-b"] } },
+            expect: {},
+        },
+        {
+            request: { method: "GET", path: "/v2/entities?type=Thing", headers: { "Fiware-ServicePath": "/A, /B" }, status: 200, holds: { exactly: ["p-a", "p-b"] } },
+            expect: {},
+        },
+    ],
+}

@@ -1,0 +1,6 @@
+{
+    entities: [
+        { entity: { id: "s-1", type: "Schedule", day: { type: "Date", value: "2026-12-01" }, hour: { type: "Time", value: "08:30:00" } } },
+        { entity: { id: "s-2", type: "Schedule", day: { type: "Date", value: "2026-12-02" }, hour: { type: "Time", value: "17:45:00" } } },
+    ],
+}

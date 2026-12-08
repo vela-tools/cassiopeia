@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        Auto: {
+            id: "urn:ngsi-ld:Auto:{{ entity.id }}",
+            type: "Auto",
+            line: { value: "{{ attributes.line.value }}" },
+        },
+    },
+}

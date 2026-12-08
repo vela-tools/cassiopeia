@@ -1,0 +1,7 @@
+{
+    entities: [
+        { entity: { id: "p-1", type: "Place", location: { type: "geo:point", value: "40.4238, -3.7122" } } },
+        { entity: { id: "p-2", type: "Place", location: { type: "geo:point", value: "40.4238,-3.7122" } } },
+        { entity: { id: "p-3", type: "Place", location: { type: "geo:point", value: " 40.4238 , -3.7122 " } } },
+    ],
+}

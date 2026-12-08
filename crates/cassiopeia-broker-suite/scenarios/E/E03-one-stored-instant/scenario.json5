@@ -1,0 +1,21 @@
+{
+    id: "E03",
+    title: "Twenty entities stored at one instant are read once each, by offsets inside it, in the order of their ids, then their types",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: {
+        "current.json5": {
+            base: "fleet-speed",
+            set: {
+                "/inputs/0/mappings": [
+                    { collection: "Auto", mapping: "{dir}/auto.json5" },
+                    { collection: "Tram", mapping: "{scenarios}/mappings/tram.json5" },
+                ],
+                "/inputs/0/ngsiV2/pageSize": 3,
+            },
+        },
+    },
+    load: [{ mongo: { file: "one-instant.js" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity", requests: { snapshot: "requests" } } }],
+}

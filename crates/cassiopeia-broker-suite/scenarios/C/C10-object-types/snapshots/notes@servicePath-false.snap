@@ -1,0 +1,6 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Building`: the objectType metadata of `refManager` differs between entities; it is not written
+`Building`: the objectType metadata `Room-1` of `refRoom` is no type name; it is not written

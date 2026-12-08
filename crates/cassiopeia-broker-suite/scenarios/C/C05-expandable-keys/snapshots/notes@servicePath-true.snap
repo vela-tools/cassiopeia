@@ -1,0 +1,8 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Thing`: the service path `/` gives no scope
+`Thing`: a value of `mixed` is an array holding a key a broker would expand and an item that is no object; it is left out
+`Thing`: a value of `withId` holds a key a broker would expand; it is written as a JsonProperty
+`Thing`: a value of `withType` holds a key a broker would expand; it is written as a JsonProperty

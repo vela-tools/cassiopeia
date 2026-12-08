@@ -182,6 +182,7 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
         stack,
         client: &client,
         tenant: &tenant,
+        folder: trial_folder.path(),
         out: &trial_folder.out(),
         normalisation: &normalisation,
         place: &place,
@@ -198,6 +199,9 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
             ..loader
         };
         let fail = at(TrialStage::Run(number, describe(run)), trial_folder.path());
+        for step in &run.before {
+            loader.apply(step).map_err(&fail)?;
+        }
         let manifests = scenario.manifests.iter().chain(&run.manifests);
         write_trial_files(folder, manifests, &trial_folder, &run_placeholders, folders).map_err(|error| fail(error.into()))?;
         let outcome = match &run.action {

@@ -15,14 +15,47 @@ use crate::{
     harness_error::HarnessError,
     ngsi_entity::{PlacedEntity, ServicePath},
     placeholders::Placeholders,
+    service::Service,
     stack::Stack,
     stack_client::{StackClient, Tenancy},
-    step::{DatasetLoad, EntityOptions, Step},
+    step::{DatasetLoad, EntityOptions, Step, TargetBroker},
     suite_folders::SuiteFolders,
     tenant::{Tenant, TenantChoice},
     trial_failure::TrialCause,
 };
-use std::{path::Path, thread::sleep};
+use std::{num::NonZeroU32, path::Path, thread::sleep};
+
+/// Where a step writes: the broker, the tenant and the service path every entity is written in, or
+/// each entity's own when there is none.
+#[derive(Debug, Clone)]
+pub(crate) struct Destination {
+    /// The broker's service.
+    pub(crate) service: Service,
+    /// The tenant, the broker's default when `None`.
+    pub(crate) tenant: Option<Tenant>,
+    /// The service path every entity is written in.
+    pub(crate) service_path: Option<ServicePath>,
+}
+
+impl Destination {
+    /// The destination of a step that writes to Orion in `tenant`, each entity in its own path.
+    pub(crate) const fn orion(tenant: Option<Tenant>) -> Destination {
+        Destination {
+            service: Service::Orion,
+            tenant,
+            service_path: None,
+        }
+    }
+
+    /// The tenancy headers of an entity whose own service path is `own`.
+    pub(crate) fn tenancy(&self, own: Option<&ServicePath>) -> Tenancy {
+        Tenancy {
+            // The headers of a request own their values, and a tenant and a path are a few bytes.
+            tenant: self.tenant.clone(),
+            service_path: self.service_path.as_ref().or(own).cloned(),
+        }
+    }
+}
 
 /// What a step needs of its trial: the stack, the client that reaches it, the trial's tenant and
 /// placeholders, and where the scenario and the shared files are.
@@ -86,28 +119,39 @@ impl Loader<'_> {
     /// Writes a dataset the way it is written by default: a list one entity at a time, a template in
     /// batches.
     fn load_dataset(&self, load: &DatasetLoad) -> Result<(), HarnessError> {
-        let (count, service_path, tenant) = match load {
-            DatasetLoad::Named(_) => (None, None, &TenantChoice::Trial),
-            DatasetLoad::Detailed(spec) => (spec.count, spec.service_path.as_ref(), &spec.tenant),
+        let (count, first, service_path, tenant, broker) = match load {
+            DatasetLoad::Named(_) => (None, None, None, &TenantChoice::Trial, TargetBroker::Orion),
+            DatasetLoad::Detailed(spec) => (spec.count, spec.first, spec.service_path.as_ref(), &spec.tenant, spec.broker),
         };
         let name = load.name();
         let dataset = Dataset::read(self.folders, name)?;
-        let tenant = tenant.resolve(self.tenant, self.placeholders)?;
-        match (dataset, count) {
-            (Dataset::Entities(entities), None) => entity_requests::post_placed(self, &entities, tenant.as_ref(), service_path, EntityOptions::Normalized),
-            (Dataset::Generate(generator), Some(count)) => {
-                let entities = generator.entities(count.get()).map_err(|source| HarnessError::Generated {
+        let destination = Destination {
+            service: broker.service(),
+            tenant: tenant.resolve(self.tenant, self.placeholders)?,
+            // The destination owns its path, which every request of the step sends.
+            service_path: service_path.cloned(),
+        };
+        match (dataset, count, first) {
+            (Dataset::Entities(entities), None, None) => entity_requests::post_placed(self, &entities, &destination, EntityOptions::Normalized),
+            (Dataset::Generate(generator), Some(count), first) => {
+                let first = first.map_or(1, NonZeroU32::get);
+                let entities = generator.entities(first, count.get()).map_err(|source| HarnessError::Generated {
                     dataset: name.to_string(),
                     source,
                 })?;
-                batch_update::append_generated(self, &entities, generator.batch_size(), tenant.as_ref(), service_path)
+                batch_update::append_generated(self, &entities, generator.batch_size(), &destination)
             }
-            (Dataset::Entities(_), Some(_)) => Err(HarnessError::DatasetUse {
+            (Dataset::Entities(_), None, Some(_)) => Err(HarnessError::DatasetUse {
+                step: "a `dataset` step",
+                dataset: name.to_string(),
+                reason: "it lists its entities, so it takes no `first`",
+            }),
+            (Dataset::Entities(_), Some(_), _) => Err(HarnessError::DatasetUse {
                 step: "a `dataset` step",
                 dataset: name.to_string(),
                 reason: "it lists its entities, so it takes no `count`",
             }),
-            (Dataset::Generate(_), None) => Err(HarnessError::DatasetUse {
+            (Dataset::Generate(_), None, _) => Err(HarnessError::DatasetUse {
                 step: "a `dataset` step",
                 dataset: name.to_string(),
                 reason: "it generates its entities, so it needs a `count`",

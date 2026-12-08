@@ -1,0 +1,16 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Blob.json": [
+    {
+      "id": "urn:ngsi-ld:Blob:big-1",
+      "type": "Blob",
+      "content": {
+        "type": "Property",
+        "value": "<text of 900000 characters>"
+      }
+    }
+  ]
+}

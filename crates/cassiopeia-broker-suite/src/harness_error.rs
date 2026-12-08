@@ -173,6 +173,21 @@ pub(crate) enum HarnessError {
         #[source]
         source: serde_json::Error,
     },
+    /// A file a command wrote into a folder of the trial is no JSON5 document.
+    #[error("`{}` is no JSON5 document", path.display())]
+    WrittenDocument {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        #[source]
+        source: serde_json5::Error,
+    },
+    /// The broker served an entity without a text `id` or `type` to the harness.
+    #[error("`{url}` served an entity without a text `id` and `type`")]
+    EntityKey {
+        /// The URL asked.
+        url: String,
+    },
     /// A snapshot cannot be read.
     #[error("the snapshot `{}` cannot be read: {reason}", path.display())]
     Snapshot {

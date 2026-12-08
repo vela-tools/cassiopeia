@@ -1,0 +1,29 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Sensor.json": [
+    {
+      "id": "urn:ngsi-ld:Sensor:s-1",
+      "type": "Sensor",
+      "refDevices": {
+        "type": "Property",
+        "value": [
+          "d-1",
+          "d-2"
+        ]
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Sensor:s-2",
+      "type": "Sensor",
+      "refDevices": {
+        "type": "Property",
+        "value": [
+          "d-3"
+        ]
+      }
+    }
+  ]
+}

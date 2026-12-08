@@ -1,0 +1,10 @@
+{
+    id: "E01",
+    title: "A read of 2500 entities takes three pages, each seeking from the last creation time of the page before",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "fleet-speed" } },
+    load: [{ mongo: { dataset: "fleet", count: 2500 } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity", requests: { snapshot: "requests" } } }],
+}
