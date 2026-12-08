@@ -1,0 +1,8 @@
+{
+    id: "B10",
+    title: "Measures written as an IoT Agent writes them keep the TimeInstant the load set as their observedAt",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "fleet-iot" } },
+    load: [{ dataset: { name: "fleet-iot", count: 10 } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } } }],
+}

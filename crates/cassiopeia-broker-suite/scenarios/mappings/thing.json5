@@ -1,0 +1,11 @@
+{
+    version: "v5",
+    entities: {
+        Thing: {
+            id: "urn:ngsi-ld:Thing:{{ entity.id }}",
+            type: "Thing",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            level: { value: "{{ attributes.level.value }}" },
+        },
+    },
+}

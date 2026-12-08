@@ -1,0 +1,19 @@
+{
+    id: "A16",
+    title: "Entities stored in one whole second are read once each, by offsets inside that second",
+    brokers: { traits: { milliseconds: false, registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "paths", set: { "/inputs/0/ngsiV2/pageSize": 1 } } },
+    load: [{ mongo: { file: "one-second.js" } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: ["collect-service-paths-unreported"],
+                files: { snapshot: "files" },
+                requests: { snapshot: "requests" },
+            },
+        },
+    ],
+}

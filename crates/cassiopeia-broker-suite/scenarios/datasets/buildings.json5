@@ -1,0 +1,44 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "b-1",
+                type: "Building",
+                name: { type: "Text", value: "Town hall" },
+                refOwner: { type: "Relationship", value: "urn:ngsi-ld:Organization:o-1", metadata: { objectType: { type: "Text", value: "Organization" } } },
+            },
+        },
+        {
+            entity: {
+                id: "b-2",
+                type: "Building",
+                name: { type: "Text", value: "Library" },
+                refOwner: { type: "Relationship", value: "urn:ngsi-ld:Organization:o-1", metadata: { objectType: { type: "Text", value: "Organization" } } },
+            },
+        },
+        {
+            entity: {
+                id: "b-3",
+                type: "Building",
+                name: { type: "Text", value: "School" },
+                refOwner: { type: "Relationship", value: "o-2", metadata: { objectType: { type: "Text", value: "Organization" } } },
+            },
+        },
+        {
+            entity: {
+                id: "b-4",
+                type: "Building",
+                name: { type: "Text", value: "Market" },
+                refOwner: { type: "Relationship", value: "o-2", metadata: { objectType: { type: "Text", value: "Organization" } } },
+            },
+        },
+        {
+            entity: {
+                id: "b-5",
+                type: "Building",
+                name: { type: "Text", value: "Station" },
+                refOwner: { type: "Relationship", value: "urn:ngsi-ld:Organization:o-3", metadata: { objectType: { type: "Text", value: "Organization" } } },
+            },
+        },
+    ],
+}

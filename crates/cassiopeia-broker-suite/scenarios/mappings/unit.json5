@@ -1,0 +1,14 @@
+{
+    version: "v5",
+    entities: {
+        Unit: {
+            id: "urn:ngsi-ld:Unit:{{ entity.id }}",
+            type: "Unit",
+            scope: "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+            level: { value: "{{ attributes.level.value }}" },
+            usersDateModified: { value: "{% if attributes.dateModified %}{{ attributes.dateModified.value }}{% endif %}" },
+            usersDateCreated: { value: "{% if attributes.dateCreated %}{{ attributes.dateCreated.value }}{% endif %}" },
+            usersServicePath: { value: "{% if attributes.servicePath %}{{ attributes.servicePath.value }}{% endif %}" },
+        },
+    },
+}

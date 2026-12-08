@@ -1,0 +1,8 @@
+{
+    id: "B04",
+    title: "The same entities written by batches of appendStrict, one per service path, read the same",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ batch: { from: "madrid-air", action: "appendStrict" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

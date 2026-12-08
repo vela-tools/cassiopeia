@@ -1,0 +1,12 @@
+{
+    id: "B08",
+    title: "An attribute added and deleted again leaves nothing of it to read",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        { attributes: { from: "madrid-air", change: { post: { junk: { type: "Text", value: "to be deleted" } } } } },
+        { attributes: { from: "madrid-air", change: { delete: "junk" } } },
+    ],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } }],
+}

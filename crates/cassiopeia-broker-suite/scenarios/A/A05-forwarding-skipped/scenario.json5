@@ -1,0 +1,42 @@
+{
+    id: "A05",
+    title: "A read sends skipForwarding, so a registered provider's entities are not read and the provider is never asked",
+    brokers: { traits: { skipForwarding: true } },
+    services: ["provider"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            registration: {
+                body: {
+                    description: "broker suite",
+                    dataProvided: { entities: [{ idPattern: ".*", type: "Device" }], attrs: ["name"] },
+                    provider: { http: { url: "{provider}/v2" } },
+                },
+            },
+        },
+        {
+            stub: {
+                on: "provider",
+                mapping: {
+                    request: { method: "POST", urlPath: "/{tenant}/v2/op/query" },
+                    response: {
+                        status: 200,
+                        headers: { "Content-Type": "application/json" },
+                        jsonBody: [{ id: "p-1", type: "Device", name: { type: "Text", value: "From the provider", metadata: {} } }],
+                    },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: {
+                diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { sameAs: "B01" },
+                provider: { exactly: 0 },
+            },
+        },
+    ],
+}

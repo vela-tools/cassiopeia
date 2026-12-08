@@ -1,0 +1,37 @@
+{
+    id: "A04",
+    title: "An Orion older than 3.1.0 that holds a registration is refused, and its provider never asked",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder", "provider"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+                registration: {
+                    body: {
+                        description: "broker suite",
+                        dataProvided: { entities: [{ id: "r-1", type: "Room" }], attrs: ["temperature"] },
+                        provider: { http: { url: "{provider}/v2" } },
+                    },
+                },
+            },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                exit: 1,
+                stderr: { contains: ["lists a registration of a context provider", "Orion 3.1.0", "skipForwarding"] },
+                files: "empty",
+                requests: {
+                    exactly: [
+                        { method: "GET", url: "^/v2/entities\\?.*options=skipForwarding$", status: 400 },
+                        { method: "GET", url: "^/v2/registrations\\?limit=1$", status: 200 },
+                    ],
+                },
+                provider: { exactly: 0 },
+            },
+        },
+    ],
+}

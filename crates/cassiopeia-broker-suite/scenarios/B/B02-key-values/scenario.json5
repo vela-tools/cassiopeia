@@ -1,0 +1,12 @@
+{
+    id: "B02",
+    title: "Entities written with keyValues get the types the broker infers, so their locations are text and they carry no metadata",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ entities: { from: "madrid-air", options: "keyValues" } }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } } },
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" } } },
+    ],
+}

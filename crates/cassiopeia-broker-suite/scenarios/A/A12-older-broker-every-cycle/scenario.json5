@@ -1,0 +1,22 @@
+{
+    id: "A12",
+    title: "A scheduled read of an older Orion lists its registrations before and after the read in every cycle",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder"],
+    manifests: {
+        "current.json5": { base: "madrid-air", set: { "/schedule": { mode: "every", value: "1s", repeat: 3 } } },
+    },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: ["collect-service-paths-unreported"],
+                stderr: { contains: ["#00001", "#00002", "#00003"] },
+                files: { sameAs: "B01" },
+                requests: { snapshot: "requests" },
+            },
+        },
+    ],
+}

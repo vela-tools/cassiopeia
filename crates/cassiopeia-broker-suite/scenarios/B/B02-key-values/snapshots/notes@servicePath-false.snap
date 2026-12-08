@@ -1,0 +1,6 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`AirQualityObserved`: `location` is written as `location_`: it is no location, while NGSI-LD makes an attribute of that name a GeoProperty
+`Device`: `temperature-max` is no NGSI-LD name; it is written as `temperature_max`

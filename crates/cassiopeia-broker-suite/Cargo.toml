@@ -1,0 +1,33 @@
+[package]
+name = "cassiopeia-broker-suite"
+description = "Scenarios that run the cassiopeia binary against real NGSI-v2 brokers, excluded from the default test run"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
+humantime = "2.4.0"
+insta = { version = "1.49.0", features = ["json"] }
+lazy-regex = "3.6.2"
+libtest-mimic = "0.8.2"
+reqwest = { version = "0.13.5", features = ["blocking", "json"] }
+semver = { version = "1.0.28", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json5 = "0.2.1"
+strum = { version = "0.28.0", features = ["derive"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+
+[[test]]
+name = "scenarios"
+harness = false
+
+[lints]
+workspace = true

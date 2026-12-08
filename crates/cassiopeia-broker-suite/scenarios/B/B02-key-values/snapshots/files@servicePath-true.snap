@@ -1,0 +1,90 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "AirQualityObserved.json": [
+    {
+      "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
+      "type": "AirQualityObserved",
+      "scope": "/Madrid/Stations",
+      "NO2": {
+        "type": "Property",
+        "value": 22
+      },
+      "refDevice": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Device:d-17",
+        "objectType": "Device"
+      },
+      "address": {
+        "type": "Property",
+        "value": {
+          "streetAddress": "Plaza de España",
+          "addressLocality": "Madrid"
+        }
+      },
+      "dateObserved": {
+        "type": "Property",
+        "value": "2026-12-02T09:50:00Z",
+        "valueType": "DateTime"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+      "type": "AirQualityObserved",
+      "scope": "/Madrid/Stations",
+      "NO2": {
+        "type": "Property",
+        "value": 31
+      },
+      "refDevice": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Device:d-18",
+        "objectType": "Device"
+      }
+    }
+  ],
+  "Alert.json": [
+    {
+      "id": "urn:ngsi-ld:Alert:alert-7",
+      "type": "Alert",
+      "description": {
+        "type": "Property",
+        "value": "Road closed"
+      }
+    }
+  ],
+  "Device.json": [
+    {
+      "id": "urn:ngsi-ld:Device:d-17",
+      "type": "Device",
+      "scope": "/Madrid/Devices",
+      "name": {
+        "type": "Property",
+        "value": "Sensor%20%3CA%3E"
+      },
+      "batteryLevel": {
+        "type": "Property",
+        "value": 0.8
+      },
+      "temperature_max": {
+        "type": "Property",
+        "value": 41.5
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Device:d-18",
+      "type": "Device",
+      "scope": "/Madrid/Devices",
+      "name": {
+        "type": "Property",
+        "value": "Sensor B"
+      },
+      "batteryLevel": {
+        "type": "Property",
+        "value": 0.6
+      }
+    }
+  ]
+}

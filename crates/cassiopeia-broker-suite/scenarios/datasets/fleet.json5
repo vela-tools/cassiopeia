@@ -1,0 +1,13 @@
+{
+    generate: {
+        template: {
+            id: "v-{n:04}",
+            type: "Vehicle",
+            speed: { type: "Number", value: "{n%120}" },
+            status: { type: "Text", value: "on" },
+            location: { type: "geo:point", value: "40.4{n:04}, -3.7{n:04}" },
+            refDevice: { type: "Relationship", value: "d-{n%10}" },
+        },
+        batchSize: 100,
+    },
+}

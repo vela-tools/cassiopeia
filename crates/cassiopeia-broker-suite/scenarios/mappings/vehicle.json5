@@ -1,0 +1,17 @@
+{
+    version: "v5",
+    entities: {
+        Vehicle: {
+            id: "urn:ngsi-ld:Vehicle:{{ entity.id }}",
+            type: "Vehicle",
+            speed: { value: "{{ attributes.speed.value }}" },
+            status: { value: "{{ attributes.status.value }}" },
+            location: { type: "GeoProperty", value: "{{ attributes.location.geometry }}" },
+            refDevice: {
+                type: "Relationship",
+                object: "{% if attributes.refDevice.value %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}",
+                objectType: "Device",
+            },
+        },
+    },
+}

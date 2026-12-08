@@ -1,0 +1,20 @@
+{
+    generate: {
+        template: {
+            id: "v-{n:04}",
+            type: "Vehicle",
+            TimeInstant: { type: "DateTime", value: "2026-12-01T08:00:{n:02}.000Z" },
+            speed: {
+                type: "Number",
+                value: "{n%120}",
+                metadata: { TimeInstant: { type: "DateTime", value: "2026-12-01T08:00:{n:02}.000Z" } },
+            },
+            status: {
+                type: "Text",
+                value: "on",
+                metadata: { TimeInstant: { type: "DateTime", value: "2026-12-01T08:00:{n:02}.000Z" } },
+            },
+        },
+        batchSize: 100,
+    },
+}

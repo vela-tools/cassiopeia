@@ -1,0 +1,37 @@
+{
+    id: "A06",
+    title: "The control of A05: a query without skipForwarding is forwarded, and the provider's entity is in the answer",
+    brokers: { traits: { skipForwarding: true } },
+    services: ["provider"],
+    load: [
+        { dataset: "madrid-air" },
+        {
+            registration: {
+                body: {
+                    description: "broker suite",
+                    dataProvided: { entities: [{ idPattern: ".*", type: "Device" }], attrs: ["name"] },
+                    provider: { http: { url: "{provider}/v2" } },
+                },
+            },
+        },
+        {
+            stub: {
+                on: "provider",
+                mapping: {
+                    request: { method: "POST", urlPath: "/{tenant}/v2/op/query" },
+                    response: {
+                        status: 200,
+                        headers: { "Content-Type": "application/json" },
+                        jsonBody: [{ id: "p-1", type: "Device", name: { type: "Text", value: "From the provider", metadata: {} } }],
+                    },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            request: { method: "GET", path: "/v2/entities?type=Device", status: 200, holds: ["p-1", "d-17"] },
+            expect: { provider: { atLeast: 1 } },
+        },
+    ],
+}

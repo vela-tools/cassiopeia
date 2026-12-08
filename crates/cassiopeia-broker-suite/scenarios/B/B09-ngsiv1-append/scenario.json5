@@ -1,0 +1,20 @@
+{
+    id: "B09",
+    title: "The same entities written with NGSIv1 updateContext and APPEND read as the broker keeps them: the leaves of a structured value and a null as text",
+    brokers: { traits: { ngsiv1: true, registrations: true } },
+    snapshotBy: ["servicePath"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [{ ngsiv1: { from: "madrid-air" } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: {
+                diagnostics: [
+                    { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] },
+                    { traits: {}, codes: ["ingest-locations-unreadable"] },
+                ],
+                files: { snapshot: "files" },
+            },
+        },
+    ],
+}

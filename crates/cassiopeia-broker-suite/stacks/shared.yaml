@@ -1,0 +1,54 @@
+services:
+  recorder:
+    image: wiremock/wiremock:3.13.2
+    command: ["--port", "8080", "--proxy-all=http://orion:1026", "--preserve-host-header", "--disable-banner"]
+    depends_on:
+      orion:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:1027:8080"
+    healthcheck:
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /__admin/health HTTP/1.0\r\n\r\n" >&3 && grep -q healthy <&3']
+      interval: 2s
+      timeout: 10s
+      retries: 60
+
+  provider:
+    image: wiremock/wiremock:3.13.2
+    command: ["--port", "8080", "--disable-banner"]
+    ports:
+      - "127.0.0.1:1028:8080"
+    healthcheck:
+      test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /__admin/health HTTP/1.0\r\n\r\n" >&3 && grep -q healthy <&3']
+      interval: 2s
+      timeout: 10s
+      retries: 60
+
+  postgresql:
+    image: ghcr.io/mskvarc/postgresql:18.6-timescaledb2.31.0-postgis3.6.4-tsl
+    profiles: ["ld"]
+    environment:
+      POSTGRES_USER: andromeda
+      POSTGRES_PASSWORD: andromeda
+      POSTGRES_DB: andromeda
+    mem_limit: 2g
+    cpus: 2
+    shm_size: 512mb
+
+  andromeda:
+    image: ghcr.io/mskvarc/andromeda:1.1.0
+    profiles: ["ld"]
+    stop_grace_period: 70s
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      ANDROMEDA__DATABASE__CONNECTION: postgres://andromeda:andromeda@postgresql:5432/andromeda
+    ports:
+      - "127.0.0.1:1056:1056"
+    healthcheck:
+      test: ["CMD", "andromeda", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s

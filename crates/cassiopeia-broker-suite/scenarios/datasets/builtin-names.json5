@@ -1,0 +1,30 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "u-1",
+                type: "Unit",
+                dateModified: { type: "DateTime", value: "2050-01-01T00:00:00.000Z" },
+                level: { type: "Number", value: 1 },
+            },
+        },
+        { entity: { id: "u-2", type: "Unit", level: { type: "Number", value: 2 } } },
+        {
+            entity: {
+                id: "u-3",
+                type: "Unit",
+                dateCreated: { type: "DateTime", value: "1990-01-01T00:00:00.000Z" },
+                level: { type: "Number", value: 3 },
+            },
+        },
+        {
+            servicePath: "/real",
+            entity: {
+                id: "u-4",
+                type: "Unit",
+                servicePath: { type: "Text", value: "/elsewhere" },
+                level: { type: "Number", value: 4 },
+            },
+        },
+    ],
+}

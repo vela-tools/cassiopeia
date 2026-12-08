@@ -1,0 +1,73 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Building.json": [
+    {
+      "id": "urn:ngsi-ld:Building:b-1",
+      "type": "Building",
+      "name": {
+        "type": "Property",
+        "value": "Town hall"
+      },
+      "refOwner": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Organization:o-1",
+        "objectType": "Organization"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Building:b-2",
+      "type": "Building",
+      "name": {
+        "type": "Property",
+        "value": "Library"
+      },
+      "refOwner": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Organization:o-1",
+        "objectType": "Organization"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Building:b-3",
+      "type": "Building",
+      "name": {
+        "type": "Property",
+        "value": "School"
+      },
+      "refOwner": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Organization:o-2",
+        "objectType": "Organization"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Building:b-4",
+      "type": "Building",
+      "name": {
+        "type": "Property",
+        "value": "Market"
+      },
+      "refOwner": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Organization:o-2",
+        "objectType": "Organization"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Building:b-5",
+      "type": "Building",
+      "name": {
+        "type": "Property",
+        "value": "Station"
+      },
+      "refOwner": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Organization:o-3",
+        "objectType": "Organization"
+      }
+    }
+  ]
+}
