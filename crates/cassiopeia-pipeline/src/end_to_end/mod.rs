@@ -29,6 +29,7 @@ mod mapping_v5;
 mod mapping_v5_identifiers;
 mod mapping_v5_values;
 mod multi_datastreams;
+mod ngsi_v2_bracket_reads;
 mod ngsi_v2_broker;
 mod ngsi_v2_fixtures;
 mod ngsi_v2_incremental_runs;

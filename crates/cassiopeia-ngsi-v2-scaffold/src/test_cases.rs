@@ -57,6 +57,15 @@ pub fn all() -> Vec<Case> {
         paths_without_scope(),
         type_with_models(),
         decoded_device(),
+        types_of_one_repair(),
+        mixed_json_values(),
+        unreadable_name(),
+        repaired_metadata_name(),
+        decoded_bracket_names(),
+        bracketed_relationships(),
+        list_relationship_with_a_known_target(),
+        object_type_of_a_relationship_written_as_a_property(),
+        object_types_that_differ_without_a_target(),
     ]
     .into()
 }
@@ -432,4 +441,124 @@ pub fn decoded_device() -> Case {
         "n": with_metadata("Number", json!(22), json!({"unitCode": {"type": "Text", "value": "GQ"}, "source": {"type": "Text", "value": "a%3Bb"}}))
     }))
     .decoded()
+}
+
+/// The entity types `Room-1` and `Room_1`, the first of which repairs to the second.
+pub fn types_of_one_repair() -> Case {
+    Case::new(
+        "Room-1",
+        [
+            entity("Room-1", "r-1", json!({"floor": attribute("Number", json!(1))})),
+            entity("Room_1", "r-2", json!({"floor": attribute("Number", json!(2))})),
+        ],
+    )
+}
+
+/// Values holding keys a broker would expand beside values of other kinds, in two entities.
+pub fn mixed_json_values() -> Case {
+    Case::new(
+        "Device",
+        [
+            entity(
+                "Device",
+                "d-17",
+                json!({"config": attribute("StructuredValue", json!({"type": 3})), "parts": attribute("StructuredValue", json!([{"id": 5}]))}),
+            ),
+            entity(
+                "Device",
+                "d-18",
+                json!({"config": attribute("StructuredValue", json!(5)), "parts": attribute("StructuredValue", json!([{"a": 1}, "x"]))}),
+            ),
+        ],
+    )
+}
+
+/// A name no template can read, beside one any can.
+pub fn unreadable_name() -> Case {
+    device(json!({"a'b\"c": attribute("Number", json!(1)), "n": attribute("Number", json!(2))}))
+}
+
+/// A metadata whose name is no NGSI-LD name.
+pub fn repaired_metadata_name() -> Case {
+    number_with(json!({"accuracy-pct": {"type": "Number", "value": 0.5}}))
+}
+
+/// Text values, decoded, of names read through brackets, one with a `unitCode`.
+pub fn decoded_bracket_names() -> Case {
+    device(json!({
+        "display-name": attribute("Text", json!("A%20B")),
+        "t-max": with_metadata("Number", json!(41.5), json!({"unitCode": {"type": "Text", "value": "CEL"}}))
+    }))
+    .decoded()
+}
+
+/// Relationships, a list relationship and a vocabulary property whose names are read through
+/// brackets, in two entities: `ns:hasPart` with an id in the namespace and an array of them,
+/// `ns:madeBy` with ids in the namespace and no type `Maker`, `has-device` with the `objectType`
+/// `Device`, `has-parts` of the type `ListRelationship` and `ns:category` of the type
+/// `VocabProperty`.
+pub fn bracketed_relationships() -> Case {
+    Case::new(
+        "Device",
+        [
+            ("d-17", json!("urn:ngsi-ld:Part:p-1"), "urn:ngsi-ld:Maker:m-1"),
+            ("d-18", json!(["urn:ngsi-ld:Part:p-2", "urn:ngsi-ld:Part:p-3"]), "urn:ngsi-ld:Maker:m-2"),
+        ]
+        .map(|(id, part, maker)| {
+            entity(
+                "Device",
+                id,
+                json!({
+                    "ns:hasPart": attribute("Relationship", part),
+                    "ns:madeBy": attribute("Relationship", json!(maker)),
+                    "has-device": with_metadata("Relationship", json!("d-17"), json!({"objectType": {"type": "Text", "value": "Device"}})),
+                    "has-parts": attribute("ListRelationship", json!(["urn:ngsi-ld:Part:p-1"])),
+                    "ns:category": attribute("VocabProperty", json!("sensor"))
+                }),
+            )
+        }),
+    )
+}
+
+/// `refDevice` with an id in the namespace and an array of them, and a type `Device`.
+pub fn list_relationship_with_a_known_target() -> Case {
+    values_of(
+        "refDevice",
+        "Relationship",
+        &[json!("urn:ngsi-ld:Device:d-18"), json!(["urn:ngsi-ld:Device:d-19"])],
+    )
+}
+
+/// Relationships written as Properties that carry `objectType`: `refDevice` holding an array of bare
+/// ids, with `objectType` `Sensor` and a type `Device`, and `refStation` holding a bare id, with
+/// `objectType` `Station` in one entity and `Halt` in the other, and no type of either name.
+pub fn object_type_of_a_relationship_written_as_a_property() -> Case {
+    Case::new(
+        "Device",
+        [("d-17", "Station"), ("d-18", "Halt")].map(|(id, station)| {
+            entity(
+                "Device",
+                id,
+                json!({
+                    "refDevice": with_metadata("Relationship", json!(["d-17", "d-18"]), json!({"objectType": {"type": "Text", "value": "Sensor"}})),
+                    "refStation": with_metadata("Relationship", json!("s-1"), json!({"objectType": {"type": "Text", "value": station}}))
+                }),
+            )
+        }),
+    )
+}
+
+/// `refPart` with ids in the namespace whose `objectType` is `Part` in one entity and `Piece` in
+/// another, and no type of either name.
+pub fn object_types_that_differ_without_a_target() -> Case {
+    Case::new(
+        "Device",
+        [("d-17", "Part"), ("d-18", "Piece")].map(|(id, object_type)| {
+            entity(
+                "Device",
+                id,
+                json!({"refPart": with_metadata("Relationship", json!("urn:ngsi-ld:Part:p-1"), json!({"objectType": {"type": "Text", "value": object_type}}))}),
+            )
+        }),
+    )
 }

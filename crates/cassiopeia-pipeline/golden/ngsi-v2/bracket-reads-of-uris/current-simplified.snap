@@ -1,0 +1,39 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/bracket-reads-of-uris/manifest.json5
+---
+[
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-1",
+    "type": "AirQualityObserved",
+    "name": "s-1",
+    "hasPart": "urn:ngsi-ld:Part:p-1",
+    "madeBy": "urn:ngsi-ld:Maker:a%20b",
+    "displayName": "A B",
+    "temperatureMax": 41.5
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-2",
+    "type": "AirQualityObserved",
+    "name": "s-2",
+    "hasPart": [
+      "urn:ngsi-ld:Part:p-2",
+      "urn:ngsi-ld:Part:p-3"
+    ]
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-3",
+    "type": "AirQualityObserved",
+    "name": "s-3"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-4",
+    "type": "AirQualityObserved",
+    "name": "s-4"
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-5",
+    "type": "AirQualityObserved",
+    "name": "s-5"
+  }
+]

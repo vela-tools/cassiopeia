@@ -11,9 +11,10 @@ use std::path::Path;
 ///
 /// # Errors
 ///
-/// Returns every [`CliError`](cassiopeia_cli::error::CliError) the scaffold fails with: a snapshot that cannot be read, a `--type`
-/// the snapshot does not hold, a catalog that is there and cannot be read, a file that is there
-/// already, and a file that cannot be written.
+/// Returns every [`CliError`](cassiopeia_cli::error::CliError) the scaffold fails with: a snapshot
+/// that cannot be read, a `--type` the snapshot does not hold, a catalog that is there and cannot be
+/// read, a mapping the rules cannot write, a file that is there already, and a file that cannot be
+/// written.
 pub fn scaffold_mappings(args: &ScaffoldArgs, schemas_folder: &Path) -> Result<ScaffoldOutcome> {
     let decoding = if args.percent_decode {
         PercentDecoding::Decoded

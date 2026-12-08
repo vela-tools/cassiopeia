@@ -1,22 +1,31 @@
 use crate::{
     error::ScaffoldError,
-    name_allocation::{Candidate, allocate},
+    name_allocation::{Candidate, NameComparison, Standing, allocate},
     name_repair::{RepairedName, repaired_name},
 };
-use cassiopeia_ngsi_ld::entity::{name::NameBuf, type_name::TypeName};
+use cassiopeia_ngsi_ld::entity::{error::NgsiLdError, name::NameBuf, type_name::TypeName};
 use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
 use indexmap::IndexMap;
+
+/// Why an entity type is written under a type name other than the type as served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeNameOrigin {
+    /// It is not: the served type is a type name or an absolute IRI (ETSI GS CIM 009 v1.9.1 clauses
+    /// 4.6.2 and 4.5.1).
+    Kept,
+    /// The served type is neither and was repaired.
+    Repaired,
+    /// The served type was repaired to the type name another type took first, and numbered.
+    Collided(EntityType),
+}
 
 /// The NGSI-LD type name one NGSI-v2 entity type is written as, and why it is not the served type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedType {
-    /// The type name: the served type when it is a type name or an absolute IRI (ETSI GS CIM 009
-    /// v1.9.1 clauses 4.6.2 and 4.5.1), else its repair.
+    /// The type name: the served type when it is a type name or an absolute IRI, else its repair.
     pub name: TypeName,
-    /// Whether the served type is neither and was repaired.
-    pub repaired: bool,
-    /// The served type that took the name first, when this one had to be numbered.
-    pub collided_with: Option<EntityType>,
+    /// Why it is not the served type.
+    pub origin: TypeNameOrigin,
 }
 
 /// The NGSI-LD type name of every entity type known, whether a mapping is written for it or not:
@@ -32,43 +41,48 @@ impl TypeNaming {
     /// to a type kept as served, is numbered, as names of attributes are.
     ///
     /// # Errors
-    /// Returns [`ScaffoldError::Name`] for a type the rules make no type name, which they never do.
+    /// Returns [`ScaffoldError::TypeName`] for a type the rules make no type name, which they never
+    /// do.
     pub fn new<'t>(types: impl IntoIterator<Item = &'t EntityType>) -> Result<TypeNaming, ScaffoldError> {
-        let types: Vec<&EntityType> = types.into_iter().collect();
-        let mut candidates = Vec::with_capacity(types.len());
-        let mut repaired = Vec::with_capacity(types.len());
-        for served in &types {
-            let served = served.as_str();
-            let (text, kept) = match TypeName::new(served) {
-                Ok(_) => (served.to_owned(), true),
-                Err(_) => match repaired_name(served)? {
-                    RepairedName::Kept(name) | RepairedName::Repaired(name) => (name.to_string(), false),
-                },
-            };
-            repaired.push(!kept);
-            candidates.push(Candidate { served, text, kept });
-        }
-        let named = allocate(candidates)
+        let candidates = types
             .into_iter()
-            .zip(&types)
-            .zip(repaired)
-            .map(|((allocated, served), repaired)| {
-                let name = if repaired || allocated.collided_with.is_some() {
-                    NameBuf::new(allocated.text).map(TypeName::Name)
-                } else {
-                    TypeName::new(&allocated.text)
-                }
-                .map_err(|source| ScaffoldError::Name {
-                    served: served.as_str().into(),
-                    source,
-                })?;
+            .map(|served| {
+                Ok(match TypeName::new(served.as_str()) {
+                    Ok(_) => Candidate {
+                        text: served.as_str().to_owned(),
+                        standing: Standing::Kept,
+                        owner: served,
+                    },
+                    Err(_) => Candidate {
+                        text: match repaired_name(served.as_str()).map_err(no_type_name(served))? {
+                            RepairedName::Kept(name) | RepairedName::Repaired(name) => name.to_string(),
+                        },
+                        standing: Standing::Numbered,
+                        owner: served,
+                    },
+                })
+            })
+            .collect::<Result<Vec<Candidate<&EntityType>>, ScaffoldError>>()?;
+        let asked: Vec<(Standing, &EntityType)> = candidates.iter().map(|candidate| (candidate.standing, candidate.owner)).collect();
+        let named = allocate(candidates, NameComparison::Exact)
+            .into_iter()
+            .zip(asked)
+            .map(|(allocated, (standing, served))| {
+                let (name, origin) = match (standing, allocated.collided_with) {
+                    (Standing::Kept, None | Some(_)) => (TypeName::new(&allocated.text), TypeNameOrigin::Kept),
+                    (Standing::Numbered, None) => (NameBuf::new(allocated.text).map(TypeName::Name), TypeNameOrigin::Repaired),
+                    (Standing::Numbered, Some(first)) => (
+                        NameBuf::new(allocated.text).map(TypeName::Name),
+                        // The note names the type that took the name first apart from the observation.
+                        TypeNameOrigin::Collided(first.clone()),
+                    ),
+                };
                 let named = NamedType {
-                    name,
-                    repaired,
-                    collided_with: allocated.collided_with.map(|first| EntityType::from(first.to_owned())),
+                    name: name.map_err(no_type_name(served))?,
+                    origin,
                 };
                 // The naming keys each type by its served form, which the observation keeps too.
-                Ok(((*served).clone(), named))
+                Ok((served.clone(), named))
             })
             .collect::<Result<IndexMap<EntityType, NamedType>, ScaffoldError>>()?;
         Ok(TypeNaming { types: named })
@@ -81,11 +95,20 @@ impl TypeNaming {
     }
 }
 
+/// What makes the error of the type `served` the rules give no type name.
+fn no_type_name(served: &EntityType) -> impl FnOnce(NgsiLdError) -> ScaffoldError + '_ {
+    move |source| ScaffoldError::TypeName {
+        // The error names the type apart from the observation it was read from.
+        entity_type: served.clone(),
+        source,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
-        test_cases::{illegal_entity_type, iri_entity_type},
-        type_naming::TypeNaming,
+        test_cases::{illegal_entity_type, iri_entity_type, types_of_one_repair},
+        type_naming::{TypeNameOrigin, TypeNaming},
     };
     use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
     use pretty_assertions::assert_eq;
@@ -105,7 +128,10 @@ mod tests {
             named.iter().map(|named| named.name.as_str()).collect::<Vec<_>>(),
             ["AirQualityObserved", "urn:phenomenon:temperature", "Room_1"]
         );
-        assert_eq!(named.iter().map(|named| named.repaired).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!(
+            named.iter().map(|named| named.origin.clone()).collect::<Vec<_>>(),
+            [TypeNameOrigin::Kept, TypeNameOrigin::Kept, TypeNameOrigin::Repaired]
+        );
     }
 
     #[test]
@@ -115,7 +141,7 @@ mod tests {
 
         let repaired = naming.get(&served[0]).unwrap();
         assert_eq!(repaired.name.as_str(), "Room_1_2");
-        assert_eq!(repaired.collided_with, Some(served[1].clone()));
+        assert_eq!(repaired.origin, TypeNameOrigin::Collided(served[1].clone()));
         assert_eq!(naming.get(&served[1]).unwrap().name.as_str(), "Room_1");
     }
 
@@ -150,6 +176,21 @@ mod tests {
             "{:?}",
             scaffolded.member("id")
         );
-        assert_eq!(scaffolded.notes(), ["`Room-1` is no NGSI-LD type name; its entities are written as `Room_1`"]);
+        assert_eq!(
+            scaffolded.notes(),
+            ["`Room-1`: the type is no NGSI-LD type name; its entities are written as `Room_1`"]
+        );
+    }
+
+    #[test]
+    fn an_entity_type_that_repairs_to_a_kept_type_is_numbered_with_a_note() {
+        let scaffolded = types_of_one_repair().scaffolded();
+
+        assert_eq!(scaffolded.member("type"), Some(&json!("Room_1_2")));
+        assert_eq!(scaffolded.label, "Room_1_2");
+        assert_eq!(
+            scaffolded.notes(),
+            ["`Room-1`: the type repairs to the type name of `Room_1`; its entities are written as `Room_1_2`"]
+        );
     }
 }

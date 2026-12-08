@@ -1,0 +1,69 @@
+---
+source: crates/cassiopeia-pipeline/src/end_to_end/golden/mod.rs
+input_file: crates/cassiopeia-pipeline/golden/ngsi-v2/bracket-reads-of-uris/manifest.json5
+---
+[
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-1",
+    "type": "AirQualityObserved",
+    "name": {
+      "type": "Property",
+      "value": "s-1"
+    },
+    "hasPart": {
+      "type": "Relationship",
+      "object": "urn:ngsi-ld:Part:p-1"
+    },
+    "madeBy": {
+      "type": "Relationship",
+      "object": "urn:ngsi-ld:Maker:a%20b"
+    },
+    "displayName": {
+      "type": "Property",
+      "value": "A B"
+    },
+    "temperatureMax": {
+      "type": "Property",
+      "value": 41.5
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-2",
+    "type": "AirQualityObserved",
+    "name": {
+      "type": "Property",
+      "value": "s-2"
+    },
+    "hasPart": {
+      "type": "Relationship",
+      "object": [
+        "urn:ngsi-ld:Part:p-2",
+        "urn:ngsi-ld:Part:p-3"
+      ]
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-3",
+    "type": "AirQualityObserved",
+    "name": {
+      "type": "Property",
+      "value": "s-3"
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-4",
+    "type": "AirQualityObserved",
+    "name": {
+      "type": "Property",
+      "value": "s-4"
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:s-5",
+    "type": "AirQualityObserved",
+    "name": {
+      "type": "Property",
+      "value": "s-5"
+    }
+  }
+]

@@ -1,5 +1,4 @@
 use crate::{
-    attribute_kind::TypeRow,
     attribute_reading::{ReadingLevel, RuleContext},
     declaration_building::declaration,
     error::ScaffoldError,
@@ -12,7 +11,6 @@ use crate::{
 };
 use cassiopeia_mapping::document::{attribute_instances::AttributeInstances, template_form::Written};
 use cassiopeia_ngsi_ld::entity::name::NameBuf;
-use cassiopeia_ngsi_v2::attribute_name::AttributeName;
 use indexmap::IndexMap;
 
 /// The attribute declarations of the entity template of the type `observed` describes, keyed by the
@@ -34,27 +32,23 @@ pub fn attribute_declarations(
         .map(|(served, attribute)| {
             plan_member(
                 context,
-                // The note names the attribute apart from what was observed of it.
+                // The plan names the attribute apart from what was observed of it.
                 NotedMember::Attribute(served.clone()),
-                served.as_str(),
                 attribute.values(),
                 attribute.object_type(),
-                RecordReference::attribute(served.as_str()),
+                RecordReference::attribute(served),
                 ReadingLevel::Attribute,
             )
         })
         .collect();
-    let named = name_plans(context.entity_type, plans, NamingLevel::Entity, |first| {
-        NotedMember::Attribute(AttributeName::from(first.to_owned()))
-    })?;
+    let named = name_plans(context.entity_type, plans, NamingLevel::Entity)?;
     let mut declarations = IndexMap::with_capacity(named.len());
     for (named, (served, attribute)) in named.into_iter().zip(observed.attributes()) {
         notes.extend(named.plan.notes);
         let (Some(name), Some(reference)) = (named.name, named.plan.reference) else {
             continue;
         };
-        let row = TypeRow::of_all(attribute.values().types());
-        let members = attribute_members(context, served, attribute, &reference, (&named.plan.decision, row), notes)?;
+        let members = attribute_members(context, served, attribute, &reference, &named.plan.decision, notes)?;
         if let Some(declaration) = declaration(context.entity_type, named.plan.decision, &reference, members)? {
             declarations.insert(name, AttributeInstances::Single(Box::new(declaration)));
         }

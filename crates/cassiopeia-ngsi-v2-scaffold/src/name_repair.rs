@@ -1,5 +1,4 @@
-use crate::error::ScaffoldError;
-use cassiopeia_ngsi_ld::entity::name::NameBuf;
+use cassiopeia_ngsi_ld::entity::{error::NgsiLdError, name::NameBuf};
 use lazy_regex::{regex_is_match, regex_replace_all};
 
 /// What a name an NGSI-v2 broker served became under the NGSI-LD name grammar: a letter followed by
@@ -32,13 +31,14 @@ impl RepairedName {
 /// becomes `x__context`.
 ///
 /// # Errors
-/// Returns [`ScaffoldError::Name`] when the repair is no legal name, which the repair never gives.
-pub fn repaired_name(served: &str) -> Result<RepairedName, ScaffoldError> {
+/// Returns the [`NgsiLdError`] of a repair that is no legal name, which the repair never gives.
+pub fn repaired_name(served: &str) -> Result<RepairedName, NgsiLdError> {
     if let Ok(name) = NameBuf::new(served) {
         return Ok(RepairedName::Kept(name));
     }
+    // Text with no `:` that is a legal name is a legal prefix, as the grammar the name owns says.
     let (prefix, rest) = match served.split_once(':') {
-        Some((prefix, rest)) if regex_is_match!(r"^\p{L}[\p{L}\p{N}_]*$", prefix) => (Some(prefix), rest),
+        Some((prefix, rest)) if NameBuf::new(prefix).is_ok() => (Some(prefix), rest),
         Some(_) | None => (None, served),
     };
     let rest = lettered(&regex_replace_all!(r"[^\p{L}\p{N}_]", rest, "_"));
@@ -46,9 +46,7 @@ pub fn repaired_name(served: &str) -> Result<RepairedName, ScaffoldError> {
         Some(prefix) => format!("{prefix}:{rest}"),
         None => rest,
     };
-    NameBuf::new(repaired)
-        .map(RepairedName::Repaired)
-        .map_err(|source| ScaffoldError::Name { served: served.into(), source })
+    NameBuf::new(repaired).map(RepairedName::Repaired)
 }
 
 /// `text`, with `x_` in front when it does not start with a letter.

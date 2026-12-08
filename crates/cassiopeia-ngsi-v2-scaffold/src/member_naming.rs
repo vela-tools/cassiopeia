@@ -1,94 +1,119 @@
 use crate::{
     error::ScaffoldError,
-    name_allocation::{Candidate, allocate},
+    name_allocation::{Candidate, NameComparison, Standing, allocate},
     name_repair::{RepairedName, repaired_name},
     reservation::{NamingLevel, Reservation},
+    scaffold_note::NotedMember,
 };
-use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, name::NameBuf};
+use cassiopeia_ngsi_ld::entity::{attribute::NgsiLdAttributeKind, error::NgsiLdError, name::NameBuf};
+use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
+
+/// Why an attribute, or a metadata, is written under a name other than its served name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameChange<'m> {
+    /// It is not: the served name is an NGSI-LD name the mapping reader keeps no other meaning for.
+    Kept,
+    /// The served name is no NGSI-LD name and was repaired.
+    Repaired,
+    /// The served name is one the mapping reader keeps, and is followed by `_`.
+    Reserved(Reservation),
+    /// The served name was repaired to a name the mapping reader keeps, and followed by `_`.
+    RepairedAndReserved(Reservation),
+    /// The name it was given was taken first by this member, and it was numbered.
+    Collided(&'m NotedMember),
+}
 
 /// The name one attribute, or one metadata, is written under, and why it is not its served name.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemberNaming<'s> {
+pub struct MemberNaming<'m> {
     /// The name.
     pub name: NameBuf,
-    /// Whether the served name is no NGSI-LD name and was repaired.
-    pub repaired: bool,
-    /// Why the name is followed by `_`, if it is.
-    pub reservation: Option<Reservation>,
-    /// The served name that took the name first, when this one had to be numbered.
-    pub collided_with: Option<&'s str>,
+    /// Why it is not the served name.
+    pub change: NameChange<'m>,
 }
 
-/// The names the members `members`, each a served name with the type of its declaration, are
-/// written under at `level`, in their order: each repaired, followed by `_` where the mapping reader
-/// keeps the name, and numbered where two served names give one name.
+/// The names the members `members` of the type `entity_type`, each with the type of its
+/// declaration, are written under at `level`, in their order: each repaired, followed by `_` where
+/// the mapping reader keeps the name, and numbered where two served names give one name.
 ///
 /// # Errors
 /// Returns [`ScaffoldError::Name`] for a name the rules make no NGSI-LD name, which they never do.
-pub fn name_members<'s>(level: NamingLevel, members: &[(&'s str, NgsiLdAttributeKind)]) -> Result<Vec<MemberNaming<'s>>, ScaffoldError> {
+pub fn name_members<'m>(
+    entity_type: &EntityType,
+    level: NamingLevel,
+    members: &[(&'m NotedMember, NgsiLdAttributeKind)],
+) -> Result<Vec<MemberNaming<'m>>, ScaffoldError> {
     let mut asked = Vec::with_capacity(members.len());
     let mut candidates = Vec::with_capacity(members.len());
-    for &(served, kind) in members {
-        let repaired = repaired_name(served)?;
+    for &(member, kind) in members {
+        let repaired = repaired_name(member.served()).map_err(no_name(entity_type, member))?;
         let reservation = level.reservation(repaired.name(), kind);
-        let (text, kept) = match (&repaired, reservation) {
-            (RepairedName::Kept(name), None) => (name.to_string(), true),
-            (RepairedName::Repaired(name), None) => (name.to_string(), false),
-            (RepairedName::Kept(name) | RepairedName::Repaired(name), Some(_)) => (format!("{name}_"), false),
+        let (text, standing, change) = match (&repaired, reservation) {
+            (RepairedName::Kept(name), None) => (name.to_string(), Standing::Kept, NameChange::Kept),
+            (RepairedName::Repaired(name), None) => (name.to_string(), Standing::Numbered, NameChange::Repaired),
+            (RepairedName::Kept(name), Some(reservation)) => (format!("{name}_"), Standing::Numbered, NameChange::Reserved(reservation)),
+            (RepairedName::Repaired(name), Some(reservation)) => (format!("{name}_"), Standing::Numbered, NameChange::RepairedAndReserved(reservation)),
         };
-        asked.push((matches!(repaired, RepairedName::Repaired(_)), reservation));
-        candidates.push(Candidate { served, text, kept });
+        asked.push((member, change));
+        candidates.push(Candidate { text, standing, owner: member });
     }
-    allocate(candidates)
+    allocate(candidates, NameComparison::Exact)
         .into_iter()
         .zip(asked)
-        .zip(members)
-        .map(|((allocated, (repaired, reservation)), (served, _))| {
+        .map(|(allocated, (member, change))| {
             Ok(MemberNaming {
-                name: NameBuf::new(allocated.text).map_err(|source| ScaffoldError::Name {
-                    served: (*served).into(),
-                    source,
-                })?,
-                repaired,
-                reservation,
-                collided_with: allocated.collided_with,
+                name: NameBuf::new(allocated.text).map_err(no_name(entity_type, member))?,
+                change: allocated.collided_with.map_or(change, NameChange::Collided),
             })
         })
         .collect()
 }
 
+/// What makes the error of the member `member` of `entity_type` the rules give no name.
+fn no_name<'e>(entity_type: &'e EntityType, member: &'e NotedMember) -> impl FnOnce(NgsiLdError) -> ScaffoldError + 'e {
+    move |source| ScaffoldError::Name {
+        // The error names the type and the member apart from the observation they were read from.
+        entity_type: entity_type.clone(),
+        member: member.clone(),
+        source,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
-        member_naming::name_members,
+        member_naming::{NameChange, name_members},
         reservation::{NamingLevel, Reservation},
+        scaffold_note::NotedMember,
         test_cases::{illegal_names, legal_names, names_of_one_repair},
     };
     use cassiopeia_ngsi_ld::entity::attribute::NgsiLdAttributeKind;
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, entity::entity_type::EntityType};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
     #[test]
     fn a_name_is_repaired_reserved_and_numbered_where_it_has_to_be() {
-        let named = name_members(
-            NamingLevel::Entity,
-            &[
-                ("NO2", NgsiLdAttributeKind::Property),
-                ("temperature-max", NgsiLdAttributeKind::Property),
-                ("scope", NgsiLdAttributeKind::Property),
-                ("a-b", NgsiLdAttributeKind::Property),
-                ("a.b", NgsiLdAttributeKind::Property),
-            ],
-        )
-        .unwrap();
+        let members = ["NO2", "temperature-max", "scope", "a-b", "a.b", "@scope"].map(|name| NotedMember::Attribute(AttributeName::from(name.to_owned())));
+        let declared: Vec<(&NotedMember, NgsiLdAttributeKind)> = members.iter().map(|member| (member, NgsiLdAttributeKind::Property)).collect();
+
+        let named = name_members(&EntityType::from("Device".to_owned()), NamingLevel::Entity, &declared).unwrap();
 
         assert_eq!(
             named.iter().map(|naming| naming.name.as_str()).collect::<Vec<_>>(),
-            ["NO2", "temperature_max", "scope_", "a_b", "a_b_2"]
+            ["NO2", "temperature_max", "scope_", "a_b", "a_b_2", "x__scope"]
         );
-        assert_eq!(named[2].reservation, Some(Reservation::EntityMember));
-        assert!(named[1].repaired && !named[0].repaired);
-        assert_eq!(named[4].collided_with, Some("a-b"));
+        assert_eq!(
+            named.iter().map(|naming| naming.change).collect::<Vec<_>>(),
+            [
+                NameChange::Kept,
+                NameChange::Repaired,
+                NameChange::Reserved(Reservation::EntityMember),
+                NameChange::Repaired,
+                NameChange::Collided(&members[3]),
+                NameChange::Repaired,
+            ]
+        );
     }
 
     #[test]

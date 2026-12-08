@@ -23,7 +23,7 @@ pub mod identifier_shape;
 pub mod member_naming;
 pub mod member_plan;
 pub mod metadata_reading;
-mod name_allocation;
+pub mod name_allocation;
 pub mod name_repair;
 pub mod object_type_metadata;
 pub mod observed_attribute;
@@ -44,4 +44,5 @@ mod test_case;
 #[cfg(test)]
 mod test_cases;
 pub mod type_naming;
+pub mod type_notes;
 pub mod value_facts;

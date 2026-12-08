@@ -44,9 +44,11 @@ pub enum NgsiV2Subcommand {
     /// Write a first mapping per entity type from an NGSI-v2 snapshot.
     ///
     /// Reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per
-    /// entity type, `<DIRECTORY>/<type>.json5`, named after the NGSI-LD type the mapping writes, and
-    /// `<DIRECTORY>/mappings.json5`, a `mappings` list ready to paste into an `ngsi-v2` input, whose
-    /// `collection` is each type as the broker serves it. A file already there is never overwritten:
+    /// entity type, `<DIRECTORY>/<type>.json5`, named after the NGSI-LD type the mapping writes and
+    /// followed by `_2`, `_3` and so on where the list, or a mapping before it, has that file name
+    /// compared without regard to case, and `<DIRECTORY>/mappings.json5`, a `mappings` list ready to
+    /// paste into an `ngsi-v2` input, whose `collection` is each type as the broker serves it, and
+    /// whose `mapping` names its file. A file already there is never overwritten:
     /// the command fails naming it before it writes anything. It prints one line for each thing it
     /// could not decide or had to change, naming the entity type and the attribute or metadata, and
     /// exits with success: such a line is a note for whoever reads the mappings, not an error. The

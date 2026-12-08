@@ -1,4 +1,8 @@
-use cassiopeia_ngsi_ld::{entity::error::NgsiLdError, qualified_data_model::QualifiedDataModel};
+use cassiopeia_ngsi_ld::{
+    data_model::DataModelRepository,
+    entity::{error::NgsiLdError, name::NameBuf},
+    qualified_data_model::QualifiedDataModel,
+};
 use derive_more::Display;
 use lazy_regex::regex_is_match;
 use serde_with::{DeserializeFromStr, SerializeDisplay};
@@ -124,6 +128,28 @@ impl TryFrom<&QualifiedDataModel> for SchemaId {
     }
 }
 
+// Manual because a schema names a model only when it belongs to a subject repository, and its
+// repository and name are each validated as the model's, which no derive expresses.
+impl TryFrom<&SchemaId> for QualifiedDataModel {
+    type Error = NgsiLdError;
+
+    /// The Smart Data Model the schema `id` describes.
+    ///
+    /// # Errors
+    /// Returns [`NgsiLdError::UnqualifiedDataModel`] for a shared schema, such as `common-schema`,
+    /// which belongs to no subject repository and so describes no model, and the [`NgsiLdError`] of
+    /// a repository or a name that is no model's.
+    fn try_from(id: &SchemaId) -> Result<QualifiedDataModel, NgsiLdError> {
+        let repository = id.repository().ok_or_else(|| NgsiLdError::UnqualifiedDataModel {
+            rejected: id.name().as_str().into(),
+        })?;
+        Ok(QualifiedDataModel::new(
+            DataModelRepository::new(repository.as_str())?,
+            NameBuf::new(id.name().as_str())?,
+        ))
+    }
+}
+
 impl FromStr for SchemaId {
     type Err = SchemaIdError;
 
@@ -141,6 +167,16 @@ mod tests {
     use cassiopeia_ngsi_ld::qualified_data_model::QualifiedDataModel;
     use pretty_assertions::assert_eq;
     use std::str::FromStr;
+
+    #[test]
+    fn a_schema_of_a_subject_repository_names_its_model_and_any_other_none() {
+        let model = QualifiedDataModel::try_from(&SchemaId::from_str("dataModel.Environment/AirQualityObserved").unwrap()).unwrap();
+
+        assert_eq!(model.to_string(), "dataModel.Environment/AirQualityObserved");
+        for schema in ["common-schema", "dataModel.OCF/2nd"] {
+            assert!(QualifiedDataModel::try_from(&SchemaId::from_str(schema).unwrap()).is_err(), "{schema}");
+        }
+    }
 
     #[test]
     fn a_qualified_identifier_keeps_its_repository() {

@@ -1,3 +1,4 @@
+use crate::scaffold_note::NotedMember;
 use cassiopeia_mapping::{
     error::MappingError,
     template::{TemplateSource, uri::uri_template_error::UriTemplateError},
@@ -21,12 +22,22 @@ pub enum ScaffoldError {
         /// The entity type, as served.
         entity_type: EntityType,
     },
-    /// A name the rules repaired is still no NGSI-LD name.
-    #[error("the name `{served}` cannot be written as an NGSI-LD name")]
+    /// The name the rules gave an attribute, or a metadata, is still no NGSI-LD name.
+    #[error("the name of {member} of the entity type `{entity_type}` cannot be written as an NGSI-LD name")]
     Name {
-        /// The name, as served.
-        served: Box<str>,
-        /// Why the repair is no name.
+        /// The entity type, as served.
+        entity_type: EntityType,
+        /// The attribute or metadata.
+        member: NotedMember,
+        /// Why the name is no name.
+        source: NgsiLdError,
+    },
+    /// The type name the rules gave an entity type is still no NGSI-LD type name.
+    #[error("the entity type `{entity_type}` cannot be written as an NGSI-LD type name")]
+    TypeName {
+        /// The entity type, as served.
+        entity_type: EntityType,
+        /// Why the type name is no type name.
         source: NgsiLdError,
     },
     /// A template the rules wrote can never render a URI.

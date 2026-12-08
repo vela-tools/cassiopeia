@@ -36,14 +36,13 @@ pub fn entity_template(
     entity_type: &TypeName,
     notes: &mut Vec<ScaffoldNote>,
 ) -> Result<EntityTemplate, ScaffoldError> {
-    note_ids(context, observed, entity_type, notes);
+    note_ids(observed, entity_type, notes);
     notes.extend(
         observed
             .service_paths()
             .iter()
             .filter(|path| !gives_scope(path))
             .map(|path| ScaffoldNote::NoScope {
-                entity_type: context.entity_type.clone(),
                 // The note names the path apart from what was observed.
                 path: path.clone(),
             }),
@@ -84,16 +83,15 @@ fn gives_scope(path: &EntityServicePath) -> bool {
 /// Adds the note on the ids of the type `observed` describes that were seen in more than one service
 /// path: their records merge into one entity, since the id is built from the type and the NGSI-v2 id
 /// alone. One note names the first such id and counts the others.
-fn note_ids(context: RuleContext<'_>, observed: &ObservedType, entity_type: &TypeName, notes: &mut Vec<ScaffoldNote>) {
+fn note_ids(observed: &ObservedType, entity_type: &TypeName, notes: &mut Vec<ScaffoldNote>) {
     let mut several = observed.ids().iter().filter(|(_, paths)| paths.len() > 1);
     if let Some((id, paths)) = several.next() {
         notes.push(ScaffoldNote::IdInSeveralPaths {
-            entity_type: context.entity_type.clone(),
             // The note names the id and its paths apart from what was observed.
             id: id.clone(),
             paths: paths.iter().cloned().collect(),
             more: several.count(),
-            id_form: TemplateSource::new(id_with_service_path(entity_type)),
+            id_form: id_with_service_path(entity_type),
         });
     }
 }

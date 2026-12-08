@@ -91,6 +91,7 @@ mod tests {
     use crate::{
         attribute_kind::TypeRow,
         identifier_shape::object,
+        record_reference::{ReadMember, RecordReference},
         test_cases::{
             date_and_time,
             location,
@@ -103,7 +104,7 @@ mod tests {
         },
     };
     use cassiopeia_ngsi_ld::entity::type_name::TypeName;
-    use cassiopeia_ngsi_v2::attribute_type::AttributeType;
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, attribute_type::AttributeType};
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 
@@ -171,7 +172,13 @@ mod tests {
             scaffolded.member("refDevice"),
             Some(&json!({
                 "type": "Relationship",
-                "object": object("attributes.refDevice.value", &TypeName::new("Device").unwrap()),
+                "object": object(
+                    &RecordReference::attribute(&AttributeName::from("refDevice".to_owned()))
+                        .unwrap()
+                        .expression(ReadMember::Value),
+                    &TypeName::new("Device").unwrap()
+                )
+                .as_str(),
                 "objectType": "Device"
             }))
         );

@@ -54,62 +54,63 @@ pub enum Unwritable {
     TargetUnknown,
 }
 
-/// The type the relationship `member`, served as `served` in `entity_type`, points at: the type its
-/// `objectType` metadata names when every value of it names one type name, else the type its name
-/// names among the known types, else none. Every note the metadata calls for is added to `notes`;
-/// a guess from the name is noted where the guess is used.
-pub fn target(
-    entity_type: &EntityType,
-    member: &NotedMember,
-    served: &str,
-    object_type: &ObjectTypeMetadata,
-    naming: &TypeNaming,
-    notes: &mut Vec<ScaffoldNote>,
-) -> Option<KnownTarget> {
-    let by_name = served
+/// The type a relationship points at, if one is known, and the note its `objectType` metadata
+/// calls for where the relationship is written as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundTarget {
+    /// The type.
+    pub known: Option<KnownTarget>,
+    /// The note on the metadata: it names another type than the name, differs between entities, or
+    /// is no type name.
+    pub metadata_note: Option<ScaffoldNote>,
+}
+
+/// The type the relationship `member` points at: the type its `objectType` metadata names when every
+/// value of it names one type name, else the type its name names among the known types, else none.
+/// A guess from the name is noted where the guess is used, and the note on the metadata where the
+/// relationship is written as one: an attribute written as a Property keeps its metadata as a
+/// sub-attribute.
+#[must_use]
+pub fn target(member: &NotedMember, object_type: &ObjectTypeMetadata, naming: &TypeNaming) -> FoundTarget {
+    let by_name = member
+        .served()
         .strip_prefix(REFERENCE_PREFIX)
         .and_then(|named| naming.get(&EntityType::from(named.to_owned())))
         // The target names the type apart from the naming of every known type.
         .map(|named| named.name.clone());
-    let by_name = match object_type {
-        ObjectTypeMetadata::One(named) => {
-            if let Some(by_name) = by_name.filter(|by_name| by_name != named) {
-                notes.push(ScaffoldNote::ObjectTypeAgainstName {
-                    entity_type: entity_type.clone(),
-                    member: member.clone(),
-                    // The note names the type apart from the target written.
-                    object_type: named.clone(),
-                    by_name,
-                });
-            }
-            return Some(KnownTarget {
-                // The target names the type apart from the metadata observed.
+    // Each note owns the member and the types it names, as every note does: notes outlive the
+    // observation they are made from.
+    let (known, metadata_note) = match object_type {
+        ObjectTypeMetadata::One(named) => (
+            Some(KnownTarget {
                 name: named.clone(),
                 source: TargetSource::ObjectType,
-            });
-        }
-        ObjectTypeMetadata::Differs => {
-            notes.push(ScaffoldNote::ObjectTypeDiffers {
-                entity_type: entity_type.clone(),
+            }),
+            by_name.filter(|by_name| by_name != named).map(|by_name| ScaffoldNote::ObjectTypeAgainstName {
                 member: member.clone(),
-            });
-            by_name
-        }
-        ObjectTypeMetadata::Illegal(served) => {
-            notes.push(ScaffoldNote::ObjectTypeIllegal {
-                entity_type: entity_type.clone(),
+                object_type: named.clone(),
+                by_name,
+            }),
+        ),
+        ObjectTypeMetadata::Differs => (by_name.map(guessed), Some(ScaffoldNote::ObjectTypeDiffers { member: member.clone() })),
+        ObjectTypeMetadata::Illegal(served) => (
+            by_name.map(guessed),
+            Some(ScaffoldNote::ObjectTypeIllegal {
                 member: member.clone(),
-                // The note quotes the value apart from the metadata observed.
                 served: served.clone(),
-            });
-            by_name
-        }
-        ObjectTypeMetadata::Absent => by_name,
+            }),
+        ),
+        ObjectTypeMetadata::Absent => (by_name.map(guessed), None),
     };
-    by_name.map(|name| KnownTarget {
+    FoundTarget { known, metadata_note }
+}
+
+/// The target `name`, guessed from a relationship's name.
+const fn guessed(name: TypeName) -> KnownTarget {
+    KnownTarget {
         name,
         source: TargetSource::Name,
-    })
+    }
 }
 
 /// How a relationship whose values gave `facts`, pointing at `target`, writes its `object`, or why
@@ -146,16 +147,21 @@ mod tests {
     use crate::{
         identifier_shape::object,
         object_type_metadata::ObjectTypeMetadata,
-        relationship_target::{KnownTarget, ObjectForm, TargetSource, Unwritable, object_form, target},
-        scaffold_note::{NotedMember, ScaffoldNote},
+        record_reference::{ReadMember, RecordReference},
+        relationship_target::{FoundTarget, KnownTarget, ObjectForm, TargetSource, Unwritable, object_form, target},
+        scaffold_note::NotedMember,
         test_cases::{
             bare_relationship,
+            bracketed_relationships,
+            list_relationship_with_a_known_target,
             namespaced_relationship_without_target,
             namespaced_relationships,
             object_type_against_the_name,
             object_type_in_every_entity,
+            object_type_of_a_relationship_written_as_a_property,
             object_type_that_is_no_type_name,
             object_types_that_differ,
+            object_types_that_differ_without_a_target,
             relationship_to_bare_ids,
             relationship_with_an_array,
             relationship_without_target,
@@ -184,13 +190,10 @@ mod tests {
         }
     }
 
-    fn found(served: &str, object_type: &ObjectTypeMetadata) -> (Option<KnownTarget>, Vec<ScaffoldNote>) {
+    fn found(served: &str, object_type: &ObjectTypeMetadata) -> FoundTarget {
         let types = [EntityType::from("Device".to_owned())];
         let naming = TypeNaming::new(&types).unwrap();
-        let mut notes = Vec::new();
-        let member = NotedMember::Attribute(AttributeName::from(served.to_owned()));
-        let found = target(&EntityType::from("T".to_owned()), &member, served, object_type, &naming, &mut notes);
-        (found, notes)
+        target(&NotedMember::Attribute(AttributeName::from(served.to_owned())), object_type, &naming)
     }
 
     #[test]
@@ -230,37 +233,48 @@ mod tests {
 
     #[test]
     fn the_object_type_metadata_wins_over_the_name_with_a_note() {
-        let (found, notes) = found("refDevice", &ObjectTypeMetadata::One(TypeName::new("Sensor").unwrap()));
+        let found = found("refDevice", &ObjectTypeMetadata::One(TypeName::new("Sensor").unwrap()));
 
         assert_eq!(
-            found.map(|target| (target.name.to_string(), target.source)),
+            found.known.map(|target| (target.name.to_string(), target.source)),
             Some(("Sensor".to_owned(), TargetSource::ObjectType))
         );
-        assert_eq!(notes.len(), 1);
+        assert!(found.metadata_note.is_some());
     }
 
     #[test]
     fn metadata_that_differs_or_is_illegal_falls_back_to_the_name_with_a_note() {
-        for object_type in [ObjectTypeMetadata::Differs, ObjectTypeMetadata::Illegal("Room-1".to_owned())] {
-            let (found, notes) = found("refDevice", &object_type);
+        for object_type in [ObjectTypeMetadata::Differs, ObjectTypeMetadata::Illegal(json!("Room-1"))] {
+            let found = found("refDevice", &object_type);
 
-            assert_eq!(found, Some(device()), "{object_type:?}");
-            assert_eq!(notes.len(), 1, "{object_type:?}");
+            assert_eq!(found.known, Some(device()), "{object_type:?}");
+            assert!(found.metadata_note.is_some(), "{object_type:?}");
         }
     }
 
     #[test]
     fn a_name_that_names_no_known_type_gives_no_target() {
-        assert_eq!(found("refStation", &ObjectTypeMetadata::Absent), (None, Vec::new()));
-        assert_eq!(found("hasDevice", &ObjectTypeMetadata::Absent), (None, Vec::new()));
+        for served in ["refStation", "hasDevice"] {
+            assert_eq!(
+                found(served, &ObjectTypeMetadata::Absent),
+                FoundTarget {
+                    known: None,
+                    metadata_note: None
+                },
+                "{served}"
+            );
+        }
     }
 
     /// The declaration of a Relationship `name` to entities of `target`, by the template that tests
     /// each value.
     fn tested(name: &str, target: &str) -> Value {
+        let value = RecordReference::attribute(&AttributeName::from(name.to_owned()))
+            .unwrap()
+            .expression(ReadMember::Value);
         json!({
             "type": "Relationship",
-            "object": object(&format!("attributes.{name}.value"), &TypeName::new(target).unwrap()),
+            "object": object(&value, &TypeName::new(target).unwrap()).as_str(),
             "objectType": target
         })
     }
@@ -360,5 +374,101 @@ mod tests {
             assert_eq!(scaffolded.member("refDevice"), Some(&tested("refDevice", "Device")));
             assert_eq!(scaffolded.notes(), [metadata_note.to_owned(), guessed("refDevice", "Device")]);
         }
+    }
+
+    #[test]
+    fn a_name_read_through_brackets_is_one_optional_expression_in_every_uri_position() {
+        let scaffolded = bracketed_relationships().scaffolded();
+
+        assert_eq!(
+            scaffolded.member("ns:hasPart"),
+            Some(&json!({"type": "Relationship", "object": ["{{ attributes?['ns:hasPart']?.value or none }}"]}))
+        );
+        assert_eq!(
+            scaffolded.member("ns:madeBy"),
+            Some(&json!({"type": "Relationship", "object": "{{ attributes?['ns:madeBy']?.value or none }}"}))
+        );
+        let has_device = RecordReference::attribute(&AttributeName::from("has-device".to_owned()))
+            .unwrap()
+            .expression(ReadMember::Value);
+        assert_eq!(
+            scaffolded.member("has_device"),
+            Some(&json!({
+                "type": "Relationship",
+                "object": object(&has_device, &TypeName::new("Device").unwrap()).as_str(),
+                "objectType": "Device"
+            }))
+        );
+        assert_eq!(
+            scaffolded.member("has_parts"),
+            Some(&json!({"type": "ListRelationship", "objectList": "{{ attributes?['has-parts']?.value or none }}"}))
+        );
+        assert_eq!(
+            scaffolded.member("ns:category"),
+            Some(&json!({"type": "VocabProperty", "vocab": "{{ attributes?['ns:category']?.value or none }}"}))
+        );
+        assert_eq!(
+            scaffolded.notes(),
+            [
+                "`Device`: `has-device` is no NGSI-LD name; it is written as `has_device`",
+                "`Device`: `has-parts` is no NGSI-LD name; it is written as `has_parts`"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relationship_in_list_form_with_a_known_target_names_it() {
+        let scaffolded = list_relationship_with_a_known_target().scaffolded();
+
+        assert_eq!(
+            scaffolded.member("refDevice"),
+            Some(&json!({"type": "Relationship", "object": ["{{ attributes.refDevice.value }}"], "objectType": "Device"}))
+        );
+        assert_eq!(scaffolded.notes(), [guessed("refDevice", "Device")]);
+    }
+
+    #[test]
+    fn the_object_type_of_a_relationship_written_as_a_property_is_a_sub_attribute() {
+        let scaffolded = object_type_of_a_relationship_written_as_a_property().scaffolded();
+
+        for name in ["refDevice", "refStation"] {
+            assert_eq!(
+                scaffolded.member(name),
+                Some(&json!({
+                    "value": format!("{{{{ attributes.{name}.value }}}}"),
+                    "objectType_": {"value": format!("{{{{ attributes.{name}.metadata.objectType.value }}}}")}
+                })),
+                "{name}"
+            );
+        }
+        let reserved = |name: &str| {
+            format!(
+                "`Device`: the metadata `objectType` of `{name}` is written as `objectType_`: the mapping reader reads it inside a declaration as a member or a directive"
+            )
+        };
+        assert_eq!(
+            scaffolded.notes(),
+            [
+                "`Device`: `refDevice` holds arrays and ids outside the `urn:ngsi-ld:` namespace; it is written as a Property holding the value as served"
+                    .to_owned(),
+                reserved("refDevice"),
+                "`Device`: the type `refStation` points at is unknown; it is written as a Property holding the value as served".to_owned(),
+                reserved("refStation"),
+            ]
+        );
+    }
+
+    #[test]
+    fn object_type_metadata_that_differs_is_noted_on_a_relationship_without_a_target() {
+        let scaffolded = object_types_that_differ_without_a_target().scaffolded();
+
+        assert_eq!(
+            scaffolded.member("refPart"),
+            Some(&json!({"type": "Relationship", "object": "{{ attributes.refPart.value }}"}))
+        );
+        assert_eq!(
+            scaffolded.notes(),
+            ["`Device`: the objectType metadata of `refPart` differs between entities; it is not written"]
+        );
     }
 }

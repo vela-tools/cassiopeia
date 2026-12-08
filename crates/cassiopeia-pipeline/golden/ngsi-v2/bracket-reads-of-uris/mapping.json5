@@ -1,0 +1,19 @@
+// Names that are no plain names read as the NGSI-v2 scaffold reads them: a Relationship's object as
+// one expression whose every read is optional, which gives one object per item of an array, keeps an
+// id as written, and gives nothing where the record lacks the member or holds it as `null`; and a
+// value behind a guard, decoded behind a guard on the value itself, which gives nothing, without a
+// warning, where the record lacks the value or holds it as `null`.
+{
+    version: "v5",
+    entities: {
+        station: {
+            id: "urn:ngsi-ld:AirQualityObserved:{{ entity.id }}",
+            type: "AirQualityObserved",
+            name: { value: "{{ entity.id }}" },
+            hasPart: { type: "Relationship", object: ["{{ attributes?['ns:hasPart']?.value or none }}"] },
+            madeBy: { type: "Relationship", object: "{{ attributes?['ns:madeBy']?.value or none }}" },
+            displayName: { value: "{% if attributes['display-name'].value %}{{ attributes['display-name'].value | percent_decode }}{% endif %}" },
+            temperatureMax: { value: "{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}" },
+        },
+    },
+}

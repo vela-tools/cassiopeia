@@ -1,0 +1,87 @@
+[
+    {
+        "entity": {
+            "id": "s-1"
+        },
+        "attributes": {
+            "ns:hasPart": {
+                "type": "Relationship",
+                "value": "urn:ngsi-ld:Part:p-1"
+            },
+            "ns:madeBy": {
+                "type": "Relationship",
+                "value": "urn:ngsi-ld:Maker:a%20b"
+            },
+            "display-name": {
+                "type": "Text",
+                "value": "A%20B"
+            },
+            "temperature-max": {
+                "type": "Number",
+                "value": 41.5
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-2"
+        },
+        "attributes": {
+            "ns:hasPart": {
+                "type": "Relationship",
+                "value": [
+                    "urn:ngsi-ld:Part:p-2",
+                    "urn:ngsi-ld:Part:p-3"
+                ]
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-3"
+        },
+        "attributes": {}
+    },
+    {
+        "entity": {
+            "id": "s-4"
+        },
+        "attributes": {
+            "ns:hasPart": {
+                "type": "Relationship"
+            },
+            "ns:madeBy": {
+                "type": "Relationship"
+            },
+            "display-name": {
+                "type": "Text"
+            },
+            "temperature-max": {
+                "type": "Number"
+            }
+        }
+    },
+    {
+        "entity": {
+            "id": "s-5"
+        },
+        "attributes": {
+            "ns:hasPart": {
+                "type": "Relationship",
+                "value": null
+            },
+            "ns:madeBy": {
+                "type": "Relationship",
+                "value": null
+            },
+            "display-name": {
+                "type": "Text",
+                "value": null
+            },
+            "temperature-max": {
+                "type": "Number",
+                "value": null
+            }
+        }
+    }
+]
