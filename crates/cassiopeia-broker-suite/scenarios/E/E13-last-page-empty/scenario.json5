@@ -1,0 +1,10 @@
+{
+    id: "E13",
+    title: "A read of exactly one page asks for a second, which holds only the entity it already wrote, and warns of nothing",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "fleet-speed" } },
+    load: [{ mongo: { dataset: "fleet", count: 1000 } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity", requests: { snapshot: "requests" } } }],
+}

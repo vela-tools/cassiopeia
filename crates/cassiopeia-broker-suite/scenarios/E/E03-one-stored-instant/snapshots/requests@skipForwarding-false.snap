@@ -1,0 +1,94 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3&options=skipForwarding",
+    "status": 400,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&q=dateCreated%3E%3D<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&q=dateCreated%3E%3D<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3&offset=3",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&q=dateCreated%3E%3D<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3&offset=6",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&q=dateCreated%3E%3D<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3&offset=9",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&q=dateCreated%3E%3D<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3&offset=12",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&q=dateCreated%3E%3D<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3&offset=15",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Auto,Tram&q=dateCreated%3E%3D<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=3&offset=18",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  }
+]

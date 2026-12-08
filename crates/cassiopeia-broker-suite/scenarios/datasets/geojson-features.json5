@@ -1,0 +1,34 @@
+{
+    entities: [
+        { entity: { id: "f-1", type: "Place", location: { type: "geo:json", value: { type: "Feature", geometry: { type: "Point", coordinates: [13.4, 52.5] }, properties: { name: "Berlin" } } } } },
+        {
+            entity: {
+                id: "f-2",
+                type: "Place",
+                location: { type: "geo:json", value: { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [13.4, 52.5] }, properties: {} }] } },
+            },
+        },
+        {
+            entity: {
+                id: "f-3",
+                type: "Place",
+                location: {
+                    type: "geo:json",
+                    value: { type: "Feature", geometry: { type: "Point", coordinates: [13.4, 52.5] }, properties: { name: "Berlin" } },
+                    metadata: { ignoreType: { type: "Boolean", value: true } },
+                },
+            },
+        },
+        {
+            entity: {
+                id: "f-4",
+                type: "Place",
+                location: {
+                    type: "geo:json",
+                    value: { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [13.4, 52.5] }, properties: {} }] },
+                    metadata: { ignoreType: { type: "Boolean", value: true } },
+                },
+            },
+        },
+    ],
+}

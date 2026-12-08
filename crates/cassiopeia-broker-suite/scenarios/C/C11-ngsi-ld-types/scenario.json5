@@ -1,0 +1,15 @@
+{
+    id: "C11",
+    title: "Attributes typed with the NGSI-LD attribute types are written as those types, each value in its member",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: "ngsi-ld-types" }],
+    run: [
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } } },
+        {
+            command: ["map", "--manifest", "{dir}/scaffolded.json5"],
+            manifests: { "scaffolded.json5": { base: "scaffolded", mappingsFrom: "m" } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } },
+        },
+    ],
+}

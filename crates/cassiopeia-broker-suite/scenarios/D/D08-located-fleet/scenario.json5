@@ -1,0 +1,8 @@
+{
+    id: "D08",
+    title: "A thousand vehicles with the location index Orion makes are each written once",
+    brokers: { traits: { mongo6: true } },
+    manifests: { "current.json5": { base: "fleet" } },
+    load: [{ dataset: { name: "fleet", count: 1000 } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { ids: "every-entity" } }],
+}

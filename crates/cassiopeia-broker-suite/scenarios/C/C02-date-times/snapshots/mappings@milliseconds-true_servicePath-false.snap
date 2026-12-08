@@ -1,0 +1,38 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Event.json5": {
+    "version": "v5",
+    "entities": {
+      "Event": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Event:{{ entity.id }}{% endif %}",
+        "type": "Event",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "end": {
+          "value": "{{ attributes.end.value }}",
+          "valueType": "DateTime"
+        },
+        "legacy": {
+          "value": "{{ attributes.legacy.value }}",
+          "valueType": "DateTime"
+        },
+        "precise": {
+          "value": "{{ attributes.precise.value }}",
+          "valueType": "DateTime"
+        },
+        "start": {
+          "value": "{{ attributes.start.value }}",
+          "valueType": "DateTime"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Event",
+      "mapping": "Event.json5"
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Place.json": [
+    {
+      "id": "urn:ngsi-ld:Place:p-1",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.7122,
+            40.4238
+          ]
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Place:p-2",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.7122,
+            40.4238
+          ]
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Place:p-3",
+      "type": "Place",
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.7122,
+            40.4238
+          ]
+        }
+      }
+    }
+  ]
+}

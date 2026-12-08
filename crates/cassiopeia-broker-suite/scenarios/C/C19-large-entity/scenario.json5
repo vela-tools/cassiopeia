@@ -1,0 +1,15 @@
+{
+    id: "C19",
+    title: "One entity of about 900 KB, below Orion's default request limit, is read whole on a page of one",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: { name: "large-entity", count: 1 } }],
+    run: [
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } } },
+        {
+            command: ["map", "--manifest", "{dir}/scaffolded.json5"],
+            manifests: { "scaffolded.json5": { base: "scaffolded", mappingsFrom: "m", set: { "/inputs/0/ngsiV2/pageSize": 1 } } },
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } },
+        },
+    ],
+}

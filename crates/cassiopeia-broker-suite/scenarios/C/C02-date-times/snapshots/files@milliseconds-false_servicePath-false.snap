@@ -1,0 +1,32 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Event.json": [
+    {
+      "id": "urn:ngsi-ld:Event:e-1",
+      "type": "Event",
+      "end": {
+        "type": "Property",
+        "value": "2026-12-01T08:30:00Z",
+        "valueType": "DateTime"
+      },
+      "legacy": {
+        "type": "Property",
+        "value": "2026-12-01T06:00:00Z",
+        "valueType": "DateTime"
+      },
+      "precise": {
+        "type": "Property",
+        "value": "2026-12-01T08:00:00Z",
+        "valueType": "DateTime"
+      },
+      "start": {
+        "type": "Property",
+        "value": "2026-12-01T08:00:00Z",
+        "valueType": "DateTime"
+      }
+    }
+  ]
+}

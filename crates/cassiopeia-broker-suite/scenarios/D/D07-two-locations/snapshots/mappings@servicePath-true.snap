@@ -1,0 +1,30 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Place.json5": {
+    "version": "v5",
+    "entities": {
+      "Place": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Place:{{ entity.id }}{% endif %}",
+        "type": "Place",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "location": {
+          "type": "GeoProperty",
+          "value": "{{ attributes.location.geometry }}"
+        },
+        "origin": {
+          "type": "GeoProperty",
+          "value": "{{ attributes.origin.geometry }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Place",
+      "mapping": "Place.json5"
+    }
+  ]
+}

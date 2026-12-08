@@ -1,0 +1,9 @@
+{
+    id: "F14",
+    title: "A collection outside ASCII turns the type filter off, so every type is read and those no mapping names are left unmapped",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "three-types", set: { "/inputs/0/mappings": [{ collection: "Bus", mapping: "{scenarios}/mappings/bus.json5" }, { collection: "Bús", mapping: "{scenarios}/mappings/bus.json5" }] } } },
+    load: [{ batch: { from: "three-types", action: "append" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: {}, codes: ["expander-collection-unmatched"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" }, requests: { excludes: "[?&]type=" } } }],
+}

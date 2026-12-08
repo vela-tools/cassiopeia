@@ -1,7 +1,8 @@
 //! A request a scenario sends to the stack, and what its answer must be.
 
-use crate::{load::Loader, mismatch::Mismatch, stack_client::StackRequest, step::RequestStep, trial_failure::TrialCause};
+use crate::{load::Loader, mismatch::Mismatch, request_step::RequestStep, stack_client::StackRequest, trial_failure::TrialCause};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// Sends the step's request and checks its answer: its status, and the entities it must hold.
 pub(crate) fn send_checked(loader: &Loader<'_>, step: &RequestStep) -> Result<(), TrialCause> {
@@ -32,21 +33,22 @@ pub(crate) fn send_checked(loader: &Loader<'_>, step: &RequestStep) -> Result<()
         }
         .into());
     }
-    if step.holds.is_empty() {
+    let Some(holds) = &step.holds else {
         return Ok(());
-    }
+    };
     let entities = answer.json()?;
-    let ids: Vec<&str> = entities
+    let ids: BTreeSet<&str> = entities
         .as_array()
         .map(|entities| entities.iter().filter_map(|entity| entity.get("id").and_then(Value::as_str)).collect())
         .unwrap_or_default();
-    match step.holds.iter().find(|id| !ids.contains(&id.as_str())) {
-        Some(id) => Err(Mismatch::AnswerLacks {
-            url: answer.url,
-            // The failure outlives the step it reports.
-            id: id.clone(),
-        }
-        .into()),
-        None => Ok(()),
+    if holds.admits(&ids) {
+        return Ok(());
     }
+    Err(Mismatch::AnswerIds {
+        url: answer.url,
+        // The failure outlives the step it reports.
+        expected: holds.clone(),
+        found: ids.into_iter().collect::<Vec<_>>().join(", "),
+    }
+    .into())
 }

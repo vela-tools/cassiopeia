@@ -1,0 +1,1 @@
+db.entities.insertOne({_id: {id: 'ab-1', type: 'A,B', servicePath: '/p1'}, attrNames: ['line'], attrs: {line: {type: 'Text', value: 'AB1', creDate: NOW, modDate: NOW, mdNames: []}}, creDate: NOW, modDate: NOW, lastCorrelator: 'broker-suite'});

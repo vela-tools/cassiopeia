@@ -1,0 +1,6 @@
+{
+    entities: [
+        { entity: { id: "d-1", type: "Device", count: { type: "Number", value: 3 }, label: { type: "Text", value: "first" }, active: { type: "Boolean", value: true }, note: { type: "None", value: null } } },
+        { entity: { id: "d-2", type: "Device", count: { type: "Number", value: 2.5 }, label: { type: "Text", value: "second" }, active: { type: "Boolean", value: false }, note: { type: "None", value: null } } },
+    ],
+}

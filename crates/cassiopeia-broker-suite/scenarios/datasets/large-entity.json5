@@ -1,0 +1,6 @@
+{
+    generate: {
+        template: { id: "big-{n}", type: "Blob", content: { type: "Text", value: "{text:900000}" } },
+        batchSize: 1,
+    },
+}

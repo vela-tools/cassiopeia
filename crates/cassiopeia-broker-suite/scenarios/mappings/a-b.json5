@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        A_B: {
+            id: "urn:ngsi-ld:A_B:{{ entity.id }}",
+            type: "A_B",
+            line: { value: "{{ attributes.line.value }}" },
+        },
+    },
+}

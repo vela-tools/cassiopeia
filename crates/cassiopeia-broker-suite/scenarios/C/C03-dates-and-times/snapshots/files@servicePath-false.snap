@@ -1,0 +1,32 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Schedule.json": [
+    {
+      "id": "urn:ngsi-ld:Schedule:s-1",
+      "type": "Schedule",
+      "day": {
+        "type": "Property",
+        "value": "2026-12-01"
+      },
+      "hour": {
+        "type": "Property",
+        "value": "08:30:00"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Schedule:s-2",
+      "type": "Schedule",
+      "day": {
+        "type": "Property",
+        "value": "2026-12-02"
+      },
+      "hour": {
+        "type": "Property",
+        "value": "17:45:00"
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Device.json": [
+    {
+      "id": "urn:ngsi-ld:Device:d-1",
+      "type": "Device",
+      "count": {
+        "type": "Property",
+        "value": 3
+      },
+      "formula": {
+        "type": "Property",
+        "value": "a=b;c"
+      },
+      "name": {
+        "type": "Property",
+        "value": "Sensor <A>"
+      },
+      "quoted": {
+        "type": "Property",
+        "value": "\"on\" (it's daily)"
+      }
+    }
+  ]
+}

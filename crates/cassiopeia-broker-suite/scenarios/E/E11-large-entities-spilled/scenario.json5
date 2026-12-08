@@ -1,0 +1,12 @@
+{
+    id: "E11",
+    title: "On MongoDB 6.0 and later 1100 entities of 110 KB are read whole without an index and with one, the sort spilled to disk",
+    brokers: { traits: { mongo6: true } },
+    serial: true,
+    manifests: { "current.json5": { base: "fleet-speed" } },
+    load: [{ dataset: { name: "large-fleet", count: 1100 } }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/current.json5"], expect: { ids: "every-entity" } },
+        { before: [{ index: { key: "creDate" } }], command: ["map", "--manifest", "{dir}/current.json5"], expect: { ids: "every-entity" } },
+    ],
+}

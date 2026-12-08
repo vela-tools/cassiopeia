@@ -1,0 +1,31 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Room.json5": {
+    "version": "v5",
+    "entities": {
+      "Room": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Room:{{ entity.id }}{% endif %}",
+        "type": "Room",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "größe": {
+          "value": "{% if attributes['größe'] %}{{ attributes['größe'].value }}{% endif %}"
+        },
+        "name": {
+          "value": "{{ attributes.name.value }}"
+        },
+        "naïve": {
+          "value": "{% if attributes['naïve'] %}{{ attributes['naïve'].value }}{% endif %}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Room",
+      "mapping": "Room.json5"
+    }
+  ]
+}

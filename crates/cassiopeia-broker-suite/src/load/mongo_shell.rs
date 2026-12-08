@@ -28,7 +28,8 @@ pub(super) fn run_step(loader: &Loader<'_>, step: &MongoStep) -> Result<(), Harn
     };
     let tenant = step.tenant.resolve(loader.tenant, loader.placeholders)?;
     let database = tenant.map_or_else(|| DEFAULT_DATABASE.to_owned(), |tenant| tenant.database());
-    eval(loader.stack, &database, &loader.placeholders.expand(&script))?;
+    let count = step.count.map(|count| format!("var COUNT = {count}; ")).unwrap_or_default();
+    eval(loader.stack, &database, &format!("{count}{}", loader.placeholders.expand(&script)))?;
     Ok(())
 }
 
@@ -49,15 +50,23 @@ pub(crate) const DEFAULT_DATABASE: &str = "orion";
 
 /// Runs `script` in `database` with the stack's Mongo shell and returns what it printed.
 ///
-/// Before the script the shell defines `NOW`, the time as the broker stores an entity's or an
-/// attribute's `creDate` and `modDate`: seconds since the epoch, a 32-bit integer on a broker that
-/// keeps seconds and a double on one that keeps milliseconds, since a broker reads no other type
-/// there; and `D(x)`, which stores `x` as a double, as a broker stores a `DateTime` value, where the
-/// shell would store an integer.
+/// Before the script the shell defines `D(x)`, which stores `x` as a double, as a broker stores a
+/// `DateTime` value, where the shell would store an integer; `T(x)`, which stores the seconds since
+/// the epoch `x` as the broker stores an entity's or an attribute's `creDate` and `modDate`, a 32-bit
+/// integer of whole seconds on a broker that keeps seconds and a double on one that keeps
+/// milliseconds, since a broker reads no other type there; `S`, the whole seconds of now; and `NOW`,
+/// now as the broker stores it, with its milliseconds where the broker keeps them.
 pub(crate) fn eval(stack: &Stack, database: &str, script: &str) -> Result<String, HarnessError> {
+    // A clock before the epoch cannot happen on a host that runs containers; it would write 0.
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let (stored, now) = if stack.traits().holds(TraitName::Milliseconds) {
+        ("D(x)", format!("D({}.{:03})", elapsed.as_secs(), elapsed.subsec_millis()))
+    } else {
+        ("NumberInt(Math.floor(x))", format!("NumberInt({})", elapsed.as_secs()))
+    };
     let prelude = format!(
-        "var D = (typeof Double === 'function') ? function (x) {{ return Double(x); }} : function (x) {{ return x; }}; var NOW = {};",
-        now(stack)
+        "var D = (typeof Double === 'function') ? function (x) {{ return Double(x); }} : function (x) {{ return x; }}; function T(x) {{ return {stored}; }} var S = {}; var NOW = {now};",
+        elapsed.as_secs()
     );
     let [own, shared] = stack.compose_files();
     let output = Command::new("docker")
@@ -87,18 +96,6 @@ pub(crate) fn eval(stack: &Stack, database: &str, script: &str) -> Result<String
             status: output.status.to_string(),
             output: printed,
         })
-    }
-}
-
-/// The time as the stack's broker stores it, as the shell's expression of a number of seconds since
-/// the epoch: a double with milliseconds, or a 32-bit integer of whole seconds.
-fn now(stack: &Stack) -> String {
-    // A clock before the epoch cannot happen on a host that runs containers; it would write 0.
-    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    if stack.traits().holds(TraitName::Milliseconds) {
-        format!("D({}.{:03})", elapsed.as_secs(), elapsed.subsec_millis())
-    } else {
-        format!("NumberInt({})", elapsed.as_secs())
     }
 }
 

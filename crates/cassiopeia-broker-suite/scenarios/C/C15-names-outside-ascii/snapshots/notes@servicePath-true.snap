@@ -1,0 +1,5 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Room`: the service path `/` gives no scope

@@ -1,4 +1,8 @@
 //! What a run wrote into its output folder, as one value a scenario compares.
+//!
+//! A text longer than 10000 characters is compared by its length, as `<text of 900000 characters>`,
+//! and an array of more than 1000 items by its count, as `<array of 2000 items>`, so a scenario about
+//! large values keeps a snapshot a person can read.
 
 use crate::harness_error::{HarnessError, IoAction};
 use serde_json::{Map, Value};
@@ -36,6 +40,12 @@ pub(crate) fn written_files(out: &Path) -> Result<Map<String, Value>, HarnessErr
         .collect()
 }
 
+/// The longest text compared whole.
+const LONGEST_TEXT: usize = 10_000;
+
+/// The most items of an array compared one by one.
+const MOST_ITEMS: usize = 1000;
+
 /// The entities of one file, sorted by id.
 fn entities(path: &Path) -> Result<Vec<Value>, HarnessError> {
     let text = read_to_string(path).map_err(|source| HarnessError::Io {
@@ -57,7 +67,18 @@ fn entities(path: &Path) -> Result<Vec<Value>, HarnessError> {
             .collect::<Result<_, _>>()?,
     };
     entities.sort_by(|left, right| id_of(left).cmp(id_of(right)));
-    Ok(entities)
+    Ok(entities.into_iter().map(summarised).collect())
+}
+
+/// `value` with every long text and every long array replaced by what it holds.
+fn summarised(value: Value) -> Value {
+    match value {
+        Value::String(text) if text.chars().count() > LONGEST_TEXT => Value::String(format!("<text of {} characters>", text.chars().count())),
+        Value::Array(items) if items.len() > MOST_ITEMS => Value::String(format!("<array of {} items>", items.len())),
+        Value::Array(items) => Value::Array(items.into_iter().map(summarised).collect()),
+        Value::Object(members) => Value::Object(members.into_iter().map(|(name, member)| (name, summarised(member))).collect()),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value,
+    }
 }
 
 /// An entity's id, or nothing to sort by when it has none.
@@ -88,6 +109,23 @@ mod tests {
         assert_eq!(
             Value::Object(files),
             json!({ "Alert.jsonl": [{"id": "urn:y"}, {"id": "urn:z"}], "Device.json": [{"id": "urn:a"}, {"id": "urn:b"}] })
+        );
+        remove_dir_all(&out).unwrap();
+    }
+
+    #[test]
+    fn a_long_text_and_a_long_array_are_compared_by_their_size() {
+        let out = temp_dir().join("cassiopeia-broker-suite-summarised-files");
+        let _ = remove_dir_all(&out);
+        create_dir_all(&out).unwrap();
+        let entity = json!({ "id": "urn:a", "blob": "x".repeat(10_001), "items": (1..=1001).collect::<Vec<u32>>(), "short": [1, 2] });
+        write(out.join("Thing.json"), Value::Array(vec![entity]).to_string()).unwrap();
+
+        let files = written_files(&out).unwrap();
+
+        assert_eq!(
+            Value::Object(files),
+            json!({ "Thing.json": [{ "id": "urn:a", "blob": "<text of 10001 characters>", "items": "<array of 1001 items>", "short": [1, 2] }] })
         );
         remove_dir_all(&out).unwrap();
     }

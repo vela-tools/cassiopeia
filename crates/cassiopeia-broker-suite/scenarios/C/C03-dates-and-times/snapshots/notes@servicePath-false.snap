@@ -1,0 +1,6 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Schedule`: `day` is of the type `Date`; it is written as a Property holding the text as served, not read as a date or a time
+`Schedule`: `hour` is of the type `Time`; it is written as a Property holding the text as served, not read as a date or a time

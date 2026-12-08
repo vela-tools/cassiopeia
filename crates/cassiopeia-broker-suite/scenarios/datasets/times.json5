@@ -1,0 +1,14 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "e-1",
+                type: "Event",
+                start: { type: "DateTime", value: "2026-12-01T08:00:00Z" },
+                end: { type: "DateTime", value: "2026-12-01T10:30:00+02:00" },
+                precise: { type: "DateTime", value: "2026-12-01T08:00:00.123Z" },
+                legacy: { type: "ISO8601", value: "2026-12-01T08:00:00.5+02:00" },
+            },
+        },
+    ],
+}

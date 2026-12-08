@@ -1,0 +1,28 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Sensor.json5": {
+    "version": "v5",
+    "entities": {
+      "Sensor": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Sensor:{{ entity.id }}{% endif %}",
+        "type": "Sensor",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "temperature": {
+          "value": "{{ attributes.temperature.value }}",
+          "position": {
+            "value": "{{ attributes.temperature.metadata.position.value }}"
+          }
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Sensor",
+      "mapping": "Sensor.json5"
+    }
+  ]
+}

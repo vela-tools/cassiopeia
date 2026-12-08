@@ -1,0 +1,19 @@
+{
+    entities: [
+        { entity: { id: "g-1", type: "Place", location: { type: "geo:json", value: { type: "Point", coordinates: [-3.7122, 40.4238] } } } },
+        { entity: { id: "g-2", type: "Place", location: { type: "geo:json", value: { type: "LineString", coordinates: [[-3.0, 40.0], [-4.0, 41.0]] } } } },
+        { entity: { id: "g-3", type: "Place", location: { type: "geo:json", value: { type: "Polygon", coordinates: [[[-3.0, 40.0], [-3.0, 41.0], [-4.0, 41.0], [-3.0, 40.0]]] } } } },
+        { entity: { id: "g-4", type: "Place", location: { type: "geo:json", value: { type: "MultiPoint", coordinates: [[-3.0, 40.0], [-4.0, 41.0]] } } } },
+        { entity: { id: "g-5", type: "Place", location: { type: "geo:json", value: { type: "MultiLineString", coordinates: [[[-3.0, 40.0], [-4.0, 41.0]], [[-5.0, 42.0], [-6.0, 43.0]]] } } } },
+        {
+            entity: {
+                id: "g-6",
+                type: "Place",
+                location: {
+                    type: "geo:json",
+                    value: { type: "MultiPolygon", coordinates: [[[[-3.0, 40.0], [-3.0, 41.0], [-4.0, 41.0], [-3.0, 40.0]]], [[[-5.0, 42.0], [-5.0, 43.0], [-6.0, 43.0], [-5.0, 42.0]]]] },
+                },
+            },
+        },
+    ],
+}

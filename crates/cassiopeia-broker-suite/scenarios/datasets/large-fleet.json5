@@ -1,0 +1,6 @@
+{
+    generate: {
+        template: { id: "v-{n:04}", type: "Vehicle", speed: { type: "Number", value: "{n%120}" }, payload: { type: "Text", value: "{text:110000}" } },
+        batchSize: 8,
+    },
+}

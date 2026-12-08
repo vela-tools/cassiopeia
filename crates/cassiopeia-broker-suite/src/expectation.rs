@@ -2,11 +2,13 @@
 //! and sends.
 
 use crate::{
+    broker_ids::IdsExpectation,
     broker_traits::{BrokerTraits, TraitRequirements},
     diagnostics::ReasonCode,
     request_expectation::{CountExpectation, RequestsExpectation},
     scenario_id::ScenarioId,
     snapshot_check::SnapshotName,
+    written_folder::FolderSnapshot,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -32,12 +34,68 @@ pub(crate) struct Expectation {
     /// What the output folder holds.
     #[serde(default)]
     pub(crate) files: Option<FilesExpectation>,
+    /// Which entities the output folder holds, compared with what the broker holds.
+    #[serde(default)]
+    pub(crate) ids: Option<IdsExpectation>,
+    /// What a folder of the trial other than the output holds, such as the mappings a scaffold wrote.
+    #[serde(default)]
+    pub(crate) folder: Option<FolderSnapshot>,
     /// The requests the recorder journalled for the trial.
     #[serde(default)]
     pub(crate) requests: Option<RequestsExpectation>,
     /// How many requests the provider received for the trial.
     #[serde(default)]
     pub(crate) provider: Option<CountExpectation>,
+}
+
+// What the catalogue check, which runs with the tests alone, asks of an expectation.
+#[cfg(test)]
+impl Expectation {
+    /// Whether the expectation asserts something beyond the exit status, as every command's must.
+    pub(crate) fn asserts_beyond_exit(&self) -> bool {
+        !self.diagnostics.names_none()
+            || self.stdout.is_some()
+            || self.stderr.is_some()
+            || self.files.is_some()
+            || self.ids.is_some()
+            || self.folder.is_some()
+            || self.requests.is_some()
+            || self.provider.is_some()
+    }
+
+    /// Whether the expectation reads only what a stack holds, as a run of a request's must: no exit
+    /// status, diagnostics, output or files, which only a command has.
+    pub(crate) fn reads_only_the_stack(&self) -> bool {
+        self.exit == 0
+            && self.diagnostics.names_none()
+            && self.stdout.is_none()
+            && self.stderr.is_none()
+            && self.files.is_none()
+            && self.ids.is_none()
+            && self.folder.is_none()
+    }
+
+    /// The names of the snapshots the expectation compares with.
+    pub(crate) fn snapshot_names(&self) -> Vec<&SnapshotName> {
+        let texts = [&self.stdout, &self.stderr].into_iter().flatten().filter_map(|text| match text {
+            TextExpectation::Snapshot(name) => Some(name),
+            TextExpectation::Contains(_) => None,
+        });
+        let files = self.files.iter().filter_map(|files| match files {
+            FilesExpectation::Snapshot(name) => Some(name),
+            FilesExpectation::Empty | FilesExpectation::SameAs(_) => None,
+        });
+        let folder = self.folder.iter().map(|folder| &folder.snapshot);
+        let requests = self.requests.iter().filter_map(|requests| match requests {
+            RequestsExpectation::Snapshot(name) => Some(name),
+            RequestsExpectation::SameAs(_)
+            | RequestsExpectation::Exactly(_)
+            | RequestsExpectation::EndsWith(_)
+            | RequestsExpectation::Excludes(_)
+            | RequestsExpectation::Apart(_) => None,
+        });
+        texts.chain(files).chain(folder).chain(requests).collect()
+    }
 }
 
 /// The reason codes a run summary counts, the same on every stack or by the stack's traits.
@@ -54,6 +112,18 @@ impl Default for ExpectedDiagnostics {
     // No reason is expected unless one is named; an empty list is the `Always` form.
     fn default() -> ExpectedDiagnostics {
         ExpectedDiagnostics::Always(BTreeSet::new())
+    }
+}
+
+// What the catalogue check, which runs with the tests alone, asks of the diagnostics expected.
+#[cfg(test)]
+impl ExpectedDiagnostics {
+    /// Whether no stack is expected to count any reason.
+    pub(crate) fn names_none(&self) -> bool {
+        match self {
+            ExpectedDiagnostics::Always(codes) => codes.is_empty(),
+            ExpectedDiagnostics::ByTraits(entries) => entries.iter().all(|entry| entry.codes.is_empty()),
+        }
     }
 }
 
@@ -132,5 +202,44 @@ mod tests {
         assert_eq!(expectation.exit, 1);
         assert_eq!(expectation.files, Some(FilesExpectation::Empty));
         assert_eq!(expectation.stderr, Some(TextExpectation::Contains(vec!["Orion 1.13.0".to_owned()])));
+    }
+
+    #[test]
+    fn an_expectation_names_its_snapshots_and_what_it_compares_with() {
+        let expectation: Expectation = serde_json5::from_str(
+            r#"{
+                exit: 1,
+                diagnostics: ["ingest-source-unavailable"],
+                stdout: { snapshot: "notes" },
+                stderr: { contains: ["Orion 1.13.0"] },
+                files: "empty",
+                folder: { path: "m", snapshot: "mappings" },
+                requests: { snapshot: "requests" },
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            expectation.snapshot_names().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["notes", "mappings", "requests"]
+        );
+        assert!(expectation.asserts_beyond_exit());
+        assert!(!expectation.reads_only_the_stack());
+    }
+
+    #[test]
+    fn an_expectation_of_the_exit_status_alone_asserts_nothing_more() {
+        let expectation: Expectation = serde_json5::from_str("{ exit: 0 }").unwrap();
+
+        assert!(!expectation.asserts_beyond_exit());
+        assert!(expectation.reads_only_the_stack());
+    }
+
+    #[test]
+    fn the_ids_alone_assert_what_a_command_wrote() {
+        let expectation: Expectation = serde_json5::from_str(r#"{ ids: "every-entity" }"#).unwrap();
+
+        assert!(expectation.asserts_beyond_exit());
+        assert!(!expectation.reads_only_the_stack());
     }
 }

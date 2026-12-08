@@ -1,0 +1,7 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Device`: the service path `/` gives no scope
+`Sensor`: the service path `/` gives no scope
+`Sensor`: `refDevice` is taken to point at `Device`, by its name; check its object and objectType

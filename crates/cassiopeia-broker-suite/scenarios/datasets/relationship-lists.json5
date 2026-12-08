@@ -1,0 +1,6 @@
+{
+    entities: [
+        { entity: { id: "s-1", type: "Sensor", refDevices: { type: "Relationship", value: ["urn:ngsi-ld:Device:d-1", "urn:ngsi-ld:Device:d-2"] } } },
+        { entity: { id: "s-2", type: "Sensor", refDevices: { type: "Relationship", value: ["urn:ngsi-ld:Device:d-3"] } } },
+    ],
+}

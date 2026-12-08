@@ -83,7 +83,13 @@ pub(crate) fn snapshot_named(folder: &ScenarioFolder, kind: SnapshotKind) -> Opt
         },
         SnapshotKind::Requests => match &run.expect.requests {
             Some(RequestsExpectation::Snapshot(name)) => Some(name),
-            Some(RequestsExpectation::SameAs(_) | RequestsExpectation::Exactly(_) | RequestsExpectation::EndsWith(_) | RequestsExpectation::Excludes(_))
+            Some(
+                RequestsExpectation::SameAs(_)
+                | RequestsExpectation::Exactly(_)
+                | RequestsExpectation::EndsWith(_)
+                | RequestsExpectation::Excludes(_)
+                | RequestsExpectation::Apart(_),
+            )
             | None => None,
         },
     })

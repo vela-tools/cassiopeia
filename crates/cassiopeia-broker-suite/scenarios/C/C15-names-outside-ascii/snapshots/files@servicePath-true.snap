@@ -1,0 +1,40 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Room.json": [
+    {
+      "id": "urn:ngsi-ld:Room:r-1",
+      "type": "Room",
+      "größe": {
+        "type": "Property",
+        "value": 3
+      },
+      "name": {
+        "type": "Property",
+        "value": "first"
+      },
+      "naïve": {
+        "type": "Property",
+        "value": "yes"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Room:r-2",
+      "type": "Room",
+      "größe": {
+        "type": "Property",
+        "value": 4
+      },
+      "name": {
+        "type": "Property",
+        "value": "second"
+      },
+      "naïve": {
+        "type": "Property",
+        "value": "no"
+      }
+    }
+  ]
+}

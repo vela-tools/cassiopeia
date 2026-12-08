@@ -1,0 +1,10 @@
+{
+    id: "F01",
+    title: "A read asks for the types its mappings name, and writes the entities of those",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "three-types" } },
+    load: [{ batch: { from: "three-types", action: "append" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" }, requests: { snapshot: "requests" } } }],
+}

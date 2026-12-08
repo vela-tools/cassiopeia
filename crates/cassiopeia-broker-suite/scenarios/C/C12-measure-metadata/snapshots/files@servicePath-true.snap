@@ -1,0 +1,25 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Sensor.json": [
+    {
+      "id": "urn:ngsi-ld:Sensor:s-1",
+      "type": "Sensor",
+      "temperature": {
+        "type": "Property",
+        "value": 21.5,
+        "unitCode": "CEL",
+        "accuracy": {
+          "type": "Property",
+          "value": 0.1
+        },
+        "measuredBy": {
+          "type": "Relationship",
+          "object": "urn:ngsi-ld:Device:d-1"
+        }
+      }
+    }
+  ]
+}

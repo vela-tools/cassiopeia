@@ -2,13 +2,11 @@
 
 use crate::{
     harness_error::HarnessError,
-    load::Loader,
-    ngsi_entity::{PlacedEntity, ServicePath},
+    load::{Destination, Loader},
+    ngsi_entity::PlacedEntity,
     request_expectation::HttpMethod,
-    service::Service,
-    stack_client::{StackRequest, Tenancy},
+    stack_client::StackRequest,
     step::{EntitiesStep, EntityOptions},
-    tenant::Tenant,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -16,25 +14,15 @@ use std::collections::BTreeMap;
 /// Writes each entity of the step's dataset, in its own service path, with the step's option.
 pub(super) fn post_each(loader: &Loader<'_>, step: &EntitiesStep) -> Result<(), HarnessError> {
     let entities = loader.listed(&step.from, "an `entities` step")?;
-    let tenant = step.tenant.resolve(loader.tenant, loader.placeholders)?;
-    post_placed(loader, &entities, tenant.as_ref(), None, step.options)
+    let destination = Destination::orion(step.tenant.resolve(loader.tenant, loader.placeholders)?);
+    post_placed(loader, &entities, &destination, step.options)
 }
 
-/// Writes each of `entities` into `tenant`, in `service_path` when one is given and in the entity's
-/// own otherwise.
-pub(super) fn post_placed(
-    loader: &Loader<'_>,
-    entities: &[PlacedEntity],
-    tenant: Option<&Tenant>,
-    service_path: Option<&ServicePath>,
-    options: EntityOptions,
-) -> Result<(), HarnessError> {
+/// Writes each of `entities` to `destination`, in the destination's service path when it names one
+/// and in the entity's own otherwise.
+pub(super) fn post_placed(loader: &Loader<'_>, entities: &[PlacedEntity], destination: &Destination, options: EntityOptions) -> Result<(), HarnessError> {
     for placed in entities {
-        let tenancy = Tenancy {
-            // The headers of a request own their values, and a tenant and a path are a few bytes.
-            tenant: tenant.cloned(),
-            service_path: service_path.or(placed.service_path.as_ref()).cloned(),
-        };
+        let tenancy = destination.tenancy(placed.service_path.as_ref());
         let key_values;
         let (path, body): (&str, &Map<String, Value>) = match options {
             EntityOptions::Normalized => ("/v2/entities", placed.entity.members()),
@@ -45,7 +33,7 @@ pub(super) fn post_placed(
             }
         };
         let request = StackRequest {
-            service: Service::Orion,
+            service: destination.service,
             method: HttpMethod::Post,
             path,
             tenancy: &tenancy,

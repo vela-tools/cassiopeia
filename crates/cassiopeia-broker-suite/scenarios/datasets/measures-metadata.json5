@@ -1,0 +1,19 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "s-1",
+                type: "Sensor",
+                temperature: {
+                    type: "Number",
+                    value: 21.5,
+                    metadata: {
+                        unitCode: { type: "Text", value: "CEL" },
+                        accuracy: { type: "Number", value: 0.1 },
+                        measuredBy: { type: "Relationship", value: "urn:ngsi-ld:Device:d-1" },
+                    },
+                },
+            },
+        },
+    ],
+}

@@ -28,6 +28,9 @@ pub(crate) struct LoggedRequest {
     pub(crate) url: String,
     /// The method, as received.
     pub(crate) method: String,
+    /// When it was received, in milliseconds since the epoch.
+    #[serde(rename = "loggedDate")]
+    pub(crate) logged_date: u64,
     /// The headers, each a text, or a list of texts when it was sent more than once.
     #[serde(default)]
     pub(crate) headers: Map<String, Value>,

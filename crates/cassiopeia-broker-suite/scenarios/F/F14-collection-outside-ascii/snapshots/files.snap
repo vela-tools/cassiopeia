@@ -1,0 +1,24 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Bus.json": [
+    {
+      "id": "urn:ngsi-ld:Bus:b-1",
+      "type": "Bus",
+      "line": {
+        "type": "Property",
+        "value": "B1"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Bus:b-2",
+      "type": "Bus",
+      "line": {
+        "type": "Property",
+        "value": "B2"
+      }
+    }
+  ]
+}

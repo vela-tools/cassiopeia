@@ -1,0 +1,7 @@
+{
+    id: "F10",
+    title: "A tenant never written to reads as an empty broker, without an error",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air", set: { "/inputs/0/ngsiV2/tenant": "{tenant}nothing" } } },
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { files: "empty" } }],
+}

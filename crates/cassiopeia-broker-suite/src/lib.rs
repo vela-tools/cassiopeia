@@ -11,6 +11,7 @@
 //! The crate depends on no crate of the pipeline: it reads only the binary it runs, the files it
 //! writes and what the brokers and the recorder hold.
 
+mod broker_ids;
 mod broker_selection;
 mod broker_traits;
 mod catalogue;
@@ -35,6 +36,7 @@ mod normalisation;
 mod placeholders;
 mod recorder;
 mod request_expectation;
+mod request_step;
 mod scenario;
 mod scenario_id;
 mod scenario_run;
@@ -51,3 +53,4 @@ mod trial_failure;
 mod trial_folder;
 mod wiremock;
 mod written_files;
+mod written_folder;

@@ -1,0 +1,36 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Room.json": [
+    {
+      "id": "urn:ngsi-ld:Room:r-1",
+      "type": "Room",
+      "x_2ndFloor": {
+        "type": "Property",
+        "value": true
+      },
+      "a_b": {
+        "type": "Property",
+        "value": "dotted"
+      },
+      "location_": {
+        "type": "Property",
+        "value": "north wing"
+      },
+      "observedAt_": {
+        "type": "Property",
+        "value": "noon"
+      },
+      "scope_": {
+        "type": "Property",
+        "value": "upstairs"
+      },
+      "temperature_max": {
+        "type": "Property",
+        "value": 24
+      }
+    }
+  ]
+}

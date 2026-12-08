@@ -1,6 +1,6 @@
 //! What a trial found other than its scenario expects.
 
-use crate::{catalogue::SnapshotKind, request_expectation::CountExpectation, scenario_id::ScenarioId};
+use crate::{catalogue::SnapshotKind, request_expectation::CountExpectation, request_step::AnswerIds, scenario_id::ScenarioId};
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -106,13 +106,45 @@ pub(crate) enum Mismatch {
         /// The body.
         body: String,
     },
-    /// The answer to a request of the scenario lacks an entity.
-    #[error("`{url}` answered without the entity `{id}`")]
-    AnswerLacks {
+    /// The answer to a request of the scenario holds other entities.
+    #[error("`{url}` answered with the entities [{found}], not {expected}")]
+    AnswerIds {
         /// The URL asked.
         url: String,
+        /// The ids expected.
+        expected: AnswerIds,
+        /// The ids answered, joined.
+        found: String,
+    },
+    /// Two journalled requests are closer together than the run expects.
+    #[error("`{later}` was journalled {apart} ms after `{earlier}`, not at least {least} ms")]
+    RequestsTooClose {
+        /// The earlier request.
+        earlier: String,
+        /// The later request.
+        later: String,
+        /// How far apart they were, in milliseconds.
+        apart: u64,
+        /// How far apart they must be, in milliseconds.
+        least: u128,
+    },
+    /// The run wrote one entity twice.
+    #[error("the entity `{id}` was written twice")]
+    IdWrittenTwice {
         /// The entity's id.
         id: String,
+    },
+    /// The run wrote other entities than the broker holds.
+    #[error("the run wrote {written} entities and the broker holds {held}: missing {missing}; more {more}")]
+    IdsDiffer {
+        /// How many the run wrote.
+        written: usize,
+        /// How many the broker holds.
+        held: usize,
+        /// The first the run did not write.
+        missing: String,
+        /// The first the run wrote that the broker does not hold.
+        more: String,
     },
     /// A scenario marked as a known failure passed.
     #[error("the scenario passes, though it is marked as the known failure `{finding}`: remove `known`")]

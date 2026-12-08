@@ -1,0 +1,11 @@
+{
+    entities: [
+        { servicePath: "/p1", entity: { id: "t-1", type: "Tram", line: { type: "Text", value: "T1" } } },
+        { servicePath: "/p1", entity: { id: "t-2", type: "Tram", line: { type: "Text", value: "T2" } } },
+        { servicePath: "/p1", entity: { id: "t-3", type: "Tram", line: { type: "Text", value: "T3" } } },
+        { servicePath: "/p2", entity: { id: "t-4", type: "Tram", line: { type: "Text", value: "T4" } } },
+        { servicePath: "/p2", entity: { id: "f-1", type: "Ferry", line: { type: "Text", value: "F1" } } },
+        { servicePath: "/p1", entity: { id: "b-1", type: "Bus", line: { type: "Text", value: "B1" } } },
+        { servicePath: "/p1", entity: { id: "b-2", type: "Bus", line: { type: "Text", value: "B2" } } },
+    ],
+}

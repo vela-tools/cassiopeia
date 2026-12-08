@@ -1,0 +1,10 @@
+{
+    id: "F13",
+    title: "The ;, =, > and < of q reach the broker as it reads them, and select the entities the expression does",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/q": "status==on;speed>=10" } } },
+    load: [{ dataset: { name: "fleet", count: 20 } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" }, requests: { snapshot: "requests" } } }],
+}

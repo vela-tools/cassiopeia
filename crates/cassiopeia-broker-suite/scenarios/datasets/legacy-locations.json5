@@ -1,0 +1,11 @@
+{
+    entities: [
+        { entity: { id: "Zone-1", type: "Zone", location: { type: "geo:json", value: { type: "Point", coordinates: [-3.6823, 40.4215] } } } },
+        { entity: { id: "Zone-2", type: "Zone", location: { type: "geo:point", value: "40.4238, -3.7122" } } },
+        { entity: { id: "Zone-3", type: "Zone", location: { type: "geo:point", value: " 40.4238 ,  -3.7122 " } } },
+        { entity: { id: "Zone-4", type: "Zone", location: { type: "geo:point", value: "40.4238,-3.7122" } } },
+        { entity: { id: "Zone-5", type: "Zone", location: { type: "geo:line", value: ["40.0, -3.0", "41.0, -4.0", "42.0, -5.0"] } } },
+        { entity: { id: "Zone-6", type: "Zone", location: { type: "geo:polygon", value: ["40.0, -3.0", "41.0, -3.0", "41.0, -4.0", "40.0, -3.0"] } } },
+        { entity: { id: "Zone-7", type: "Zone", location: { type: "geo:box", value: ["41.0, -3.0", "40.0, -4.0"] } } },
+    ],
+}

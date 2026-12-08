@@ -30,7 +30,7 @@
     ],
     run: [
         {
-            request: { method: "GET", path: "/v2/entities?type=Device", status: 200, holds: ["p-1", "d-17"] },
+            request: { method: "GET", path: "/v2/entities?type=Device", status: 200, holds: { atLeast: ["p-1", "d-17"] } },
             expect: { provider: { atLeast: 1 } },
         },
     ],

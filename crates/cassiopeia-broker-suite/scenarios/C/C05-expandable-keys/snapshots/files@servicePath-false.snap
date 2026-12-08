@@ -1,0 +1,26 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Thing.json": [
+    {
+      "id": "urn:ngsi-ld:Thing:t-1",
+      "type": "Thing",
+      "withId": {
+        "type": "JsonProperty",
+        "json": {
+          "@id": "urn:ngsi-ld:Thing:t-9",
+          "name": "linked"
+        }
+      },
+      "withType": {
+        "type": "JsonProperty",
+        "json": {
+          "type": 3,
+          "name": "typed"
+        }
+      }
+    }
+  ]
+}

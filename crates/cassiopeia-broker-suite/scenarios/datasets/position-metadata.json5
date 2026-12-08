@@ -1,0 +1,5 @@
+{
+    entities: [
+        { entity: { id: "s-1", type: "Sensor", temperature: { type: "Number", value: 21, metadata: { position: { type: "geo:point", value: "40.4238, -3.7122" } } } } },
+    ],
+}

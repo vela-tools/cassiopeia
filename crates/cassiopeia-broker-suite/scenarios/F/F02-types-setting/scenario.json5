@@ -1,0 +1,10 @@
+{
+    id: "F02",
+    title: "The types setting wins over the mappings, and an entity of a type no mapping names is left unmapped",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "three-types", set: { "/inputs/0/ngsiV2/types": ["Ferry"] } } },
+    load: [{ batch: { from: "three-types", action: "append" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: {}, codes: ["expander-collection-unmatched"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: "empty", requests: { snapshot: "requests" } } }],
+}
