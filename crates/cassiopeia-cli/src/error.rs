@@ -221,13 +221,6 @@ pub enum CliError {
         entity_type: EntityType,
     },
 
-    /// Two of the files a scaffold writes would be one file.
-    #[error("Two of the files the scaffold writes would be '{}'", path.display())]
-    ScaffoldTargetTwice {
-        /// The file.
-        path: PathBuf,
-    },
-
     /// The rules could not write a mapping of an entity type that loads as printed.
     #[error("Failed to scaffold a mapping")]
     Scaffold(#[from] ScaffoldError),

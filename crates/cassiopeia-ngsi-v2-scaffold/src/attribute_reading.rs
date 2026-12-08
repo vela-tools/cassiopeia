@@ -3,7 +3,7 @@ use crate::{
     object_type_metadata::ObjectTypeMetadata,
     observed_values::ObservedValues,
     percent_decoding::PercentDecoding,
-    relationship_target::{ObjectForm, TargetSource, Unwritable, object_form, target},
+    relationship_target::{FoundTarget, ObjectForm, TargetSource, Unwritable, object_form, target},
     scaffold_note::{NotedMember, ScaffoldNote},
     type_naming::TypeNaming,
     value_facts::ValueFact,
@@ -84,55 +84,54 @@ pub struct RuleContext<'r> {
     pub decoding: PercentDecoding,
 }
 
-/// What `member`, served as `served` with the types and values of `values` and, for an attribute,
-/// the `objectType` metadata `object_type`, is written as at `level`, every note on the way added to
+/// What `member`, served with the types and values of `values` and, for an attribute, the
+/// `objectType` metadata `object_type`, is written as at `level`, every note on the way added to
 /// `notes`.
 ///
 /// The NGSI-v2 type decides by the table of attribute kinds; types of several rows give a Property.
-/// A Property any of whose values holds a key a broker would expand is a `JsonProperty`, or left out
-/// when a value is no object and no array of objects.
+/// A Property a value of which holds a key a broker would expand is a `JsonProperty`, or left out
+/// when such a value is an array that also holds an item that is no object.
 pub fn decide(
     context: RuleContext<'_>,
     member: &NotedMember,
-    served: &str,
     values: &ObservedValues,
     object_type: &ObjectTypeMetadata,
     level: ReadingLevel,
     notes: &mut Vec<ScaffoldNote>,
 ) -> Decision {
     let as_served = Decision::Property(PropertyReading::AsServed(PercentDecoding::AsServed));
-    let note_on = |note: fn(EntityType, NotedMember) -> ScaffoldNote| note(context.entity_type.clone(), member.clone());
+    // Each note owns what it names, the member, its types or its target, as every note does: notes
+    // outlive the observation they are made from.
+    let note_on = |note: fn(NotedMember) -> ScaffoldNote| note(member.clone());
     let decision = match TypeRow::of_all(values.types()) {
         None => {
             notes.push(ScaffoldNote::SeveralKinds {
-                entity_type: context.entity_type.clone(),
                 member: member.clone(),
                 types: values.types().iter().cloned().collect(),
             });
             Decision::Property(PropertyReading::AsServed(decoding(context, values)))
         }
         Some(TypeRow::Relationship) => {
-            let target = target(context.entity_type, member, served, object_type, context.naming, notes);
-            match object_form(values.facts(), target) {
+            let FoundTarget { known, metadata_note } = target(member, object_type, context.naming);
+            match object_form(values.facts(), known) {
                 Ok(form) => {
+                    notes.extend(metadata_note);
                     if let ObjectForm::Tested(target) | ObjectForm::List(Some(target)) = &form
                         && target.source == TargetSource::Name
                     {
                         notes.push(ScaffoldNote::TargetGuessed {
-                            entity_type: context.entity_type.clone(),
                             member: member.clone(),
-                            // The note names the type apart from the object written.
                             target: target.name.clone(),
                         });
                     }
                     Decision::Relationship(form)
                 }
                 Err(Unwritable::IdsOutsideNamespace) => {
-                    notes.push(note_on(|entity_type, member| ScaffoldNote::IdsOutsideNamespace { entity_type, member }));
+                    notes.push(note_on(|member| ScaffoldNote::IdsOutsideNamespace { member }));
                     as_served
                 }
                 Err(Unwritable::TargetUnknown) => {
-                    notes.push(note_on(|entity_type, member| ScaffoldNote::TargetUnknown { entity_type, member }));
+                    notes.push(note_on(|member| ScaffoldNote::TargetUnknown { member }));
                     as_served
                 }
             }
@@ -141,7 +140,6 @@ pub fn decide(
             ReadingLevel::Attribute => Decision::GeoProperty,
             ReadingLevel::Metadata => {
                 notes.extend(first_type(values).map(|served| ScaffoldNote::LocationMetadata {
-                    entity_type: context.entity_type.clone(),
                     member: member.clone(),
                     served,
                 }));
@@ -150,7 +148,6 @@ pub fn decide(
         },
         Some(TypeRow::OtherGeometry) => {
             notes.extend(first_type(values).map(|served| ScaffoldNote::GeometryAsServed {
-                entity_type: context.entity_type.clone(),
                 member: member.clone(),
                 served,
             }));
@@ -158,7 +155,6 @@ pub fn decide(
         }
         Some(TypeRow::DateOrTime) => {
             notes.extend(first_type(values).map(|served| ScaffoldNote::DateOrTimeAsServed {
-                entity_type: context.entity_type.clone(),
                 member: member.clone(),
                 served,
             }));
@@ -174,11 +170,11 @@ pub fn decide(
     };
     match decision {
         Decision::Property(_) if values.facts().seen(ValueFact::ExpandedKey) => {
-            if values.facts().seen(ValueFact::NoJsonObject) {
-                notes.push(note_on(|entity_type, member| ScaffoldNote::LeftOut { entity_type, member }));
+            if values.facts().seen(ValueFact::ExpandedKeyAmidNonObjects) {
+                notes.push(note_on(|member| ScaffoldNote::LeftOut { member }));
                 Decision::LeftOut
             } else {
-                notes.push(note_on(|entity_type, member| ScaffoldNote::JsonProperty { entity_type, member }));
+                notes.push(note_on(|member| ScaffoldNote::JsonProperty { member }));
                 Decision::JsonProperty
             }
         }
@@ -211,7 +207,7 @@ fn first_type(values: &ObservedValues) -> Option<AttributeType> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_cases::{decoded_device, mixed_array, text_type_key, values_a_broker_would_expand};
+    use crate::test_cases::{decoded_bracket_names, decoded_device, mixed_array, mixed_json_values, text_type_key, values_a_broker_would_expand};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -240,7 +236,43 @@ mod tests {
         assert_eq!(scaffolded.attributes(), Vec::<&str>::new());
         assert_eq!(
             scaffolded.notes(),
-            ["`Device`: a value of `mixed` holds a key a broker would expand and is no object or array of objects; it is left out"]
+            ["`Device`: a value of `mixed` is an array holding a key a broker would expand and an item that is no object; it is left out"]
+        );
+    }
+
+    #[test]
+    fn values_beside_one_a_broker_could_not_expand_leave_it_a_json_property() {
+        let scaffolded = mixed_json_values().scaffolded();
+
+        for name in ["config", "parts"] {
+            assert_eq!(
+                scaffolded.member(name),
+                Some(&json!({"type": "JsonProperty", "json": format!("{{{{ attributes.{name}.value }}}}")})),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            scaffolded.notes(),
+            ["config", "parts"].map(|name| format!("`Device`: a value of `{name}` holds a key a broker would expand; it is written as a JsonProperty"))
+        );
+    }
+
+    #[test]
+    fn a_decoded_name_read_through_brackets_is_guarded_by_its_value() {
+        let scaffolded = decoded_bracket_names().scaffolded();
+
+        assert_eq!(
+            scaffolded.member("display_name"),
+            Some(&json!({
+                "value": "{% if attributes['display-name'].value %}{{ attributes['display-name'].value | percent_decode }}{% endif %}"
+            }))
+        );
+        assert_eq!(
+            scaffolded.member("t_max"),
+            Some(&json!({
+                "value": "{% if attributes['t-max'] %}{{ attributes['t-max'].value }}{% endif %}",
+                "unitCode": "{% if attributes['t-max'].metadata.unitCode.value %}{{ attributes['t-max'].metadata.unitCode.value | percent_decode }}{% endif %}"
+            }))
         );
     }
 

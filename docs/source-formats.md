@@ -1502,7 +1502,7 @@ An `ngsi-v2` input needs a mapping for every entity type it reads, and a mapping
 cassiopeia ngsi-v2 scaffold madrid-air-current.jsonl --output mappings
 ~~~
 
-The command reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per entity type into the folder, by the rules of [Mapping an NGSI-v2 record](#mapping-an-ngsi-v2-record). It never runs a mapping and never writes an entity. Each mapping is named after the NGSI-LD type it writes, as the file output names a type's file, such as `mappings/AirQualityObserved.json5`, or `mappings/Room_1.json5` for the NGSI-v2 type `Room-1`. Beside them it writes `mappings/mappings.json5`, the `mappings` list of an input, sorted by type, ready to paste into a manifest ([Reading a broker](#reading-a-broker)):
+The command reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per entity type into the folder, by the rules of [Mapping an NGSI-v2 record](#mapping-an-ngsi-v2-record). It never runs a mapping and never writes an entity. Each mapping is named after the NGSI-LD type it writes, as the file output names a type's file, such as `mappings/AirQualityObserved.json5`, or `mappings/Room_1.json5` for the NGSI-v2 type `Room-1`. A file name that the list, or a mapping of a type before it, already has, compared without regard to case, since a file system may not tell `Device.json5` from `device.json5`, is followed by `_2`, `_3` and so on: the types `Device` and `device` give `Device.json5` and `device_2.json5`, and a type `mappings` gives `mappings_2.json5`. Beside them it writes `mappings/mappings.json5`, the `mappings` list of an input, sorted by type, ready to paste into a manifest ([Reading a broker](#reading-a-broker)):
 
 ~~~json5
 [
@@ -1557,10 +1557,10 @@ Such a line is a note for whoever reads the mapping, not an error:
 | An attribute has types of several kinds | Whether it should be a Property. |
 | An attribute of a geometry type other than the five location types, or of the type `Date` or `Time`, was written as a Property holding the value as served | Whether the value is needed as a geometry, a date or a time. |
 | An attribute was written as a JsonProperty, since a value holds a key a broker would expand | That consumers can read the value as raw JSON. |
-| An attribute was left out, since a value holds such a key and a value is no object or array of objects | How to write the value, or that it is not needed. |
+| An attribute was left out, since a value is an array that holds such a key and an item that is no object | How to write the value, or that it is not needed. |
 | An attribute was left out, since no template can read its name, which holds a `\` or both quotes | How to read it, or that it is not needed. |
 | A relationship's target type was guessed, or is unknown, or its values are arrays and ids outside the namespace | `object` and `objectType`. |
-| A relationship's `objectType` metadata names another type than its name, differs between entities, or is no legal type name | `object` and `objectType`. |
+| A relationship written as one has `objectType` metadata that names another type than its name, differs between entities, or is no legal type name | `object` and `objectType`. |
 | One id of a type is in more than one service path | Whether those entities are one entity, or need the id form that includes the service path, which the note gives. |
 | A service path gives no scope | Whether those entities need a scope written another way. |
 | An attribute has its time under `TimeInstant` in some entities and `timestamp` in others, or carries both | Nothing, unless `timestamp` means something else here. |
@@ -1616,7 +1616,8 @@ A mapping of NGSI-v2 records follows these rules, which the scaffold applies. Cl
 | Two names of one type that repair to one name | The later one, in the order the snapshot first shows them, is written followed by `_2`, `_3` and so on. A name kept as served keeps it whatever repairs to it. | 4.6.2 |
 | An attribute named as a member of the entity or a directive of its template, `id`, `type`, `scope`, `expiresAt`, `each` or `dataModel`, or as a non-reified Property of the core context, `datasetId`, `instanceId`, `observedAt`, `createdAt`, `modifiedAt`, `deletedAt`, `lastUsedAt`, `unitCode`, `valueType` or `lang` | The name followed by `_`. The mapping reader would refuse the whole mapping. | 4.5.1 |
 | `location`, `observationSpace` or `operationSpace` on an attribute that is no location | The name followed by `_`. | 4.7.1 |
-| An attribute whose name is no plain name | Read by its original name through brackets behind a guard: `{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}`. A plain name is an ASCII identifier, which a reference reads with a dot. | |
+| An attribute whose name is no plain name | Read by its original name through brackets behind a guard: `{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}`. A value read through `percent_decode` is guarded by the value itself, `{% if attributes['display-name'].value %}{{ attributes['display-name'].value \| percent_decode }}{% endif %}`, since the filter fails on a value the record lacks, as it lacks a value served as `null`. A plain name is an ASCII identifier, which a reference reads with a dot. | |
+| An `object`, `objectList` or `vocab` read through brackets | One expression, with every read beneath `attributes` optional: `{{ attributes?['ns:hasPart']?.value or none }}`. A URI template that is one expression and nothing else gives one URI per item of an array and keeps a value as written, and an optional read gives nothing, without a warning, where the record lacks the member or holds it as `null`. A guard around it would make it a template the engine renders, which gives one text, its values encoded. | 4.5.3.2 |
 | The entity template's label | The NGSI-LD type name spelled as a label: letters outside ASCII written in ASCII, and every other character a label does not admit written as `_`, such as `urn_phenomenon_temperature`. | |
 
 **Scope and lifetime.**
@@ -1638,10 +1639,10 @@ A mapping of NGSI-v2 records follows these rules, which the scaffold applies. Cl
 | `Date`, `Time` | A Property whose `value` reads the text as served, with no `valueType`. | 4.5.2.2 |
 | `LanguageProperty`, `VocabProperty`, `ListProperty`, `ListRelationship`, `JsonProperty` | That attribute type, the value in `languageMap`, `vocab`, `valueList`, `objectList` or `json`. | 4.5.18, 4.5.20, 4.5.21, 4.5.22, 4.5.24 |
 | Any other: `Number`, `Text`, `Boolean`, `StructuredValue`, `TextUnrestricted`, a producer's own | A Property whose `value` reads the value whole, so it keeps the JSON type served. | 4.5.2.2 |
-| A type that would give a Property, when a value is an object or an array holding, at any depth, a key that starts with `@`, or a key `id` or `type` whose value is not text | A `JsonProperty` whose `json` reads the value whole: the core context maps `id` and `type` to `@id` and `@type`, and a broker that expands the entity refuses such a key. A value holding `"type": "PostalAddress"` stays a Property. | 4.5.1, 4.5.24 |
-| The same, when a value is no object and no array of objects, such as `[1, {"type": 3}]` | No declaration: a JsonProperty carries an object or an array of objects only. | 4.5.24.2 |
+| A type that would give a Property, when a value is an object or an array holding, at any depth, a key that starts with `@`, or a key `id` or `type` whose value is not text | A `JsonProperty` whose `json` reads the value whole: the core context maps `id` and `type` to `@id` and `@type`, and a broker that expands the entity refuses such a key. A value holding `"type": "PostalAddress"` stays a Property. Other values of the attribute, such as `5`, are no object and are reported when the mapping runs, while the values that are objects are written. | 4.5.1, 4.5.24 |
+| The same, when such a value is an array that holds an item that is no object, such as `[1, {"type": 3}]` | No declaration: a JsonProperty carries an object or an array of objects only, and no attribute type carries that value as served. | 4.5.24.2 |
 | Types of several rows for one attribute, such as `Relationship` and `Text` | A Property: one declaration has one kind. | |
-| A `null` value | No attribute for that entity: the reference resolves to nothing. An attribute whose every value was `null` is still declared, for the values it gets later. | 4.5.0 |
+| A `null` value | No attribute for that entity: the reference resolves to nothing, and so do the guards and optional reads of a name read through brackets. An attribute whose every value was `null` is still declared, for the values it gets later. | 4.5.0 |
 | The NGSI-v2 type itself | Not written. A mapping that wants it reads `attributes.<name>.type`. | |
 
 **Relationships.** A Relationship's `object` names the entity the target type's own mapping writes.
@@ -1654,7 +1655,7 @@ A mapping of NGSI-v2 records follows these rules, which the scaffold applies. Cl
 | Arrays among the values, and an id outside the namespace | A Property holding the value as served: a URI template inserts one value. [URI segments](templates.md#uri-segments) shows the expression that builds one target per item. | |
 | A value outside the namespace, or no value at all, with no known target type | A Property holding the value as served. | |
 
-The target type is not in the record's value. It comes from the attribute's `objectType` metadata, under which Lepus keeps a Relationship's target type, when every value of it names one type name; else from the attribute's name, by the convention that a relationship to a `Device` is called `refDevice`, when the snapshot holds a type of that name. When the metadata names one type and the name another, the metadata is used. When neither gives a type, the rules do not guess: a Relationship to an id built from a wrong type would be written without any warning, while a Property loses nothing and is easy to turn into a Relationship once the target is known.
+The target type is not in the record's value. It comes from the attribute's `objectType` metadata, under which Lepus keeps a Relationship's target type, when every value of it names one type name; else from the attribute's name, by the convention that a relationship to a `Device` is called `refDevice`, when the snapshot holds a type of that name. When the metadata names one type and the name another, the metadata is used. A relationship written as a Property keeps its metadata as the sub-attribute `objectType_`. When neither gives a type, the rules do not guess: a Relationship to an id built from a wrong type would be written without any warning, while a Property loses nothing and is easy to turn into a Relationship once the target is known.
 
 **Metadata.**
 
@@ -1663,7 +1664,8 @@ The target type is not in the record's value. It comes from the attribute's `obj
 | `TimeInstant`, else `timestamp` | `observedAt`: a plain reference when the type's entities use one of the two names, and the template above, which reads either, when they use both. An attribute that carries both is read from `TimeInstant`. | 4.8 |
 | `unitCode`, on an attribute written as a Property | `unitCode`. A value that is no UN/CEFACT common code is reported by the `transform-unit-code-unknown` warning, and the attribute is written without it. The `cefact_unit` filter translates a unit notation into a code. | 4.5.2.2 |
 | `unitCode`, on any other attribute | A sub-attribute `unitCode_`: a LanguageProperty, a VocabProperty and a JsonProperty carry no `unitCode`. | 4.5.1, 4.5.18.2, 4.5.20.2, 4.5.24.2 |
-| `objectType`, on an attribute of the type `Relationship` | The Relationship's `objectType`, by the rules of relationships above, and no sub-attribute. | 4.5.3.2 |
+| `objectType`, on an attribute written as a Relationship | The Relationship's `objectType`, by the rules of relationships above, and no sub-attribute. | 4.5.3.2 |
+| `objectType`, on any other attribute, an attribute of the type `Relationship` written as a Property among them | A sub-attribute `objectType_`, so the type it names is kept: a Property carries no `objectType`. | 4.5.2.2, 4.5.3.2 |
 | `dateCreated`, `dateModified` | Nothing. | 4.5.2.2 |
 | `ignoreType`, `evalPriority`, `TextUnrestricted` | Nothing. They instruct the broker and say nothing about the value. | |
 | Of a location type: `geo:json`, `geo:point`, `geo:line`, `geo:box`, `geo:polygon` | A sub-Property holding the value as served: the record offers `geometry` for attributes only. | 4.5.2.2 |

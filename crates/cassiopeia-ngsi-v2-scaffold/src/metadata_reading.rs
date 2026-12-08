@@ -1,13 +1,12 @@
 use crate::{
-    attribute_kind::TypeRow,
     attribute_reading::Decision,
     object_type_metadata::OBJECT_TYPE,
     observed_time::{ObservedAtSource, TIME_INSTANT, TIMESTAMP},
     percent_decoding::PercentDecoding,
-    record_reference::RecordReference,
+    record_reference::{ReadMember, RecordReference},
 };
 use cassiopeia_mapping::template::TemplateSource;
-use cassiopeia_ngsi_v2::{entity::builtin_attribute::BuiltinAttribute, metadata_name::MetadataName, served_member::VALUE_MEMBER};
+use cassiopeia_ngsi_v2::{entity::builtin_attribute::BuiltinAttribute, metadata_name::MetadataName};
 
 /// The metadata Smart Data Models write a value's unit under, read into a Property's `unitCode`.
 pub(crate) const UNIT_CODE: &str = "unitCode";
@@ -25,21 +24,21 @@ pub enum MetadataReading {
     ObservedAt,
     /// The Property's `unitCode` (clause 4.5.2.2).
     UnitCode,
-    /// Read by the rule of relationships into the Relationship's `objectType` (clause 4.5.3.2).
+    /// The Relationship's `objectType`, by the rule of relationships (clause 4.5.3.2).
     ObjectType,
     /// A sub-attribute of the kind its own type gives (clause 4.5.2.2).
     SubAttribute,
 }
 
 impl MetadataReading {
-    /// What the metadata `name` of an attribute written as `parent`, whose types fall in `row`, is
-    /// written as.
+    /// What the metadata `name` of an attribute written as `parent` is written as.
     ///
-    /// `unitCode` is a member of a Property only, so on any other attribute it is a sub-attribute,
-    /// which the names reserved inside a declaration rename. `objectType` is the relationship's
-    /// whenever the attribute is of the type `Relationship`, whether or not it gave the target.
+    /// `unitCode` is a member of a Property only, and `objectType` of a Relationship only, so on any
+    /// other attribute each is a sub-attribute, which the names reserved inside a declaration rename:
+    /// an attribute of the type `Relationship` written as a Property keeps the type its metadata
+    /// names.
     #[must_use]
-    pub fn of(name: &MetadataName, parent: &Decision, row: Option<TypeRow>) -> MetadataReading {
+    pub fn of(name: &MetadataName, parent: &Decision) -> MetadataReading {
         let name = name.as_str();
         if name == BuiltinAttribute::DateCreated.name() || name == BuiltinAttribute::DateModified.name() || BROKER_INSTRUCTIONS.contains(&name) {
             MetadataReading::NotWritten
@@ -47,7 +46,7 @@ impl MetadataReading {
             MetadataReading::ObservedAt
         } else if name == UNIT_CODE && matches!(parent, Decision::Property(_)) {
             MetadataReading::UnitCode
-        } else if name == OBJECT_TYPE && row == Some(TypeRow::Relationship) {
+        } else if name == OBJECT_TYPE && matches!(parent, Decision::Relationship(_)) {
             MetadataReading::ObjectType
         } else {
             MetadataReading::SubAttribute
@@ -60,51 +59,51 @@ impl MetadataReading {
 /// where an entity carries it and `timestamp` else.
 #[must_use]
 pub fn observed_at(attribute: &RecordReference, source: ObservedAtSource) -> Option<TemplateSource> {
-    let read = |name| attribute.metadata(name).map(|metadata| metadata.read(VALUE_MEMBER, PercentDecoding::AsServed));
+    let time_instant = || attribute.metadata(&MetadataName::from(TIME_INSTANT.to_owned()));
+    let timestamp = || attribute.metadata(&MetadataName::from(TIMESTAMP.to_owned()));
+    let read = |metadata: RecordReference| metadata.read(ReadMember::Value, PercentDecoding::AsServed);
     match source {
         ObservedAtSource::None => None,
-        ObservedAtSource::TimeInstant => read(TIME_INSTANT),
-        ObservedAtSource::Timestamp => read(TIMESTAMP),
+        ObservedAtSource::TimeInstant => time_instant().map(read),
+        ObservedAtSource::Timestamp => timestamp().map(read),
         ObservedAtSource::Either => {
-            let time_instant = attribute.metadata(TIME_INSTANT)?;
-            let timestamp = attribute.metadata(TIMESTAMP)?;
-            Some(format!(
+            let time_instant = time_instant()?;
+            let timestamp = timestamp()?;
+            Some(TemplateSource::new(format!(
                 "{{% if {} %}}{{{{ {} }}}}{{% elif {} %}}{{{{ {} }}}}{{% endif %}}",
                 time_instant.path(),
-                time_instant.expression(VALUE_MEMBER),
+                time_instant.expression(ReadMember::Value),
                 timestamp.path(),
-                timestamp.expression(VALUE_MEMBER)
-            ))
+                timestamp.expression(ReadMember::Value)
+            )))
         }
     }
-    .map(TemplateSource::new)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        attribute_kind::TypeRow,
         attribute_reading::{Decision, PropertyReading},
         metadata_reading::{MetadataReading, observed_at},
         observed_time::ObservedAtSource,
         percent_decoding::PercentDecoding,
         record_reference::RecordReference,
         relationship_target::ObjectForm,
-        test_cases::{both_observed_times, location_metadata, other_metadata, timestamp_alone, unit_codes, unwritten_metadata},
+        test_cases::{both_observed_times, location_metadata, other_metadata, repaired_metadata_name, timestamp_alone, unit_codes, unwritten_metadata},
     };
-    use cassiopeia_ngsi_v2::metadata_name::MetadataName;
+    use cassiopeia_ngsi_v2::{attribute_name::AttributeName, metadata_name::MetadataName};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
-    fn reading(name: &str, parent: &Decision, row: Option<TypeRow>) -> MetadataReading {
-        MetadataReading::of(&MetadataName::from(name.to_owned()), parent, row)
+    fn reading(name: &str, parent: &Decision) -> MetadataReading {
+        MetadataReading::of(&MetadataName::from(name.to_owned()), parent)
     }
 
     #[test]
     fn builtin_and_control_metadata_are_read_as_nothing() {
         let property = Decision::Property(PropertyReading::AsServed(PercentDecoding::AsServed));
         for name in ["dateCreated", "dateModified", "ignoreType", "evalPriority", "TextUnrestricted"] {
-            assert_eq!(reading(name, &property, Some(TypeRow::Plain)), MetadataReading::NotWritten, "{name}");
+            assert_eq!(reading(name, &property), MetadataReading::NotWritten, "{name}");
         }
     }
 
@@ -112,29 +111,45 @@ mod tests {
     fn unit_code_is_read_into_a_property_only() {
         let property = Decision::Property(PropertyReading::AsServed(PercentDecoding::AsServed));
 
-        assert_eq!(reading("unitCode", &property, Some(TypeRow::Plain)), MetadataReading::UnitCode);
-        assert_eq!(
-            reading("unitCode", &Decision::GeoProperty, Some(TypeRow::Location)),
-            MetadataReading::SubAttribute
-        );
+        assert_eq!(reading("unitCode", &property), MetadataReading::UnitCode);
+        assert_eq!(reading("unitCode", &Decision::GeoProperty), MetadataReading::SubAttribute);
     }
 
     #[test]
-    fn object_type_is_the_relationships_and_any_other_metadata_a_sub_attribute() {
+    fn object_type_is_read_into_a_relationship_only() {
         let relationship = Decision::Relationship(ObjectForm::Whole);
 
-        assert_eq!(reading("objectType", &relationship, Some(TypeRow::Relationship)), MetadataReading::ObjectType);
+        assert_eq!(reading("objectType", &relationship), MetadataReading::ObjectType);
+        for parent in [
+            Decision::Property(PropertyReading::DateTime),
+            Decision::Property(PropertyReading::AsServed(PercentDecoding::AsServed)),
+        ] {
+            assert_eq!(reading("objectType", &parent), MetadataReading::SubAttribute, "{parent:?}");
+        }
+        assert_eq!(reading("accuracy", &relationship), MetadataReading::SubAttribute);
+        assert_eq!(reading("TimeInstant", &relationship), MetadataReading::ObservedAt);
+    }
+
+    #[test]
+    fn a_repaired_metadata_name_is_a_sub_attribute_read_by_its_served_name() {
+        let scaffolded = repaired_metadata_name().scaffolded();
+
         assert_eq!(
-            reading("objectType", &Decision::Property(PropertyReading::DateTime), Some(TypeRow::DateTime)),
-            MetadataReading::SubAttribute
+            scaffolded.member("n"),
+            Some(&json!({
+                "value": "{{ attributes.n.value }}",
+                "accuracy_pct": {"value": "{% if attributes.n.metadata['accuracy-pct'] %}{{ attributes.n.metadata['accuracy-pct'].value }}{% endif %}"}
+            }))
         );
-        assert_eq!(reading("accuracy", &relationship, Some(TypeRow::Relationship)), MetadataReading::SubAttribute);
-        assert_eq!(reading("TimeInstant", &relationship, Some(TypeRow::Relationship)), MetadataReading::ObservedAt);
+        assert_eq!(
+            scaffolded.notes(),
+            ["`Device`: the metadata `accuracy-pct` of `n` is no NGSI-LD name; it is written as `accuracy_pct`"]
+        );
     }
 
     #[test]
     fn the_observed_time_reads_one_metadata_or_either() {
-        let no2 = RecordReference::attribute("NO2").unwrap();
+        let no2 = RecordReference::attribute(&AttributeName::from("NO2".to_owned())).unwrap();
 
         assert_eq!(
             observed_at(&no2, ObservedAtSource::Timestamp).map(|template| template.to_string()),

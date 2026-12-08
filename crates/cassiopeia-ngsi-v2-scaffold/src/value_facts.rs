@@ -23,9 +23,10 @@ pub enum ValueFact {
     /// `type` whose value is not text, which a broker that expands the entity refuses (ETSI GS CIM 009
     /// v1.9.1 clause 4.5.1).
     ExpandedKey,
-    /// A value that is neither an object nor an array of objects alone, which no `JsonProperty`
-    /// carries (clause 4.5.24.2).
-    NoJsonObject,
+    /// An array holding such a key and an item that is no object: no attribute type carries it as
+    /// served, since a `JsonProperty` carries an object or an array of objects only (clause
+    /// 4.5.24.2).
+    ExpandedKeyAmidNonObjects,
 }
 
 /// Every fact the values of an attribute, or of a metadata, were seen to give.
@@ -35,14 +36,12 @@ pub struct ValueFacts(BTreeSet<ValueFact>);
 impl ValueFacts {
     /// Adds the facts `value` gives.
     pub(crate) fn observe(&mut self, value: &Value) {
+        let expanded = holds_expanded_key(value);
         match value {
             Value::String(text) => {
-                self.0.extend([ValueFact::Text, ValueFact::NoJsonObject, id_fact(text)]);
+                self.0.extend([ValueFact::Text, id_fact(text)]);
             }
-            Value::Null | Value::Bool(_) | Value::Number(_) => {
-                self.0.extend([ValueFact::NotText, ValueFact::OtherId, ValueFact::NoJsonObject]);
-            }
-            Value::Object(_) => {
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {
                 self.0.extend([ValueFact::NotText, ValueFact::OtherId]);
             }
             Value::Array(items) => {
@@ -52,12 +51,12 @@ impl ValueFacts {
                 } else {
                     ValueFact::OtherIds
                 });
-                if !items.iter().all(Value::is_object) {
-                    self.0.insert(ValueFact::NoJsonObject);
+                if expanded && !items.iter().all(Value::is_object) {
+                    self.0.insert(ValueFact::ExpandedKeyAmidNonObjects);
                 }
             }
         }
-        if holds_expanded_key(value) {
+        if expanded {
             self.0.insert(ValueFact::ExpandedKey);
         }
     }
@@ -154,12 +153,19 @@ mod tests {
     }
 
     #[test]
-    fn only_an_object_or_an_array_of_objects_is_a_json_object() {
-        for value in [json!({"a": 1}), json!([{"a": 1}, {"b": 2}]), json!([])] {
-            assert!(!facts(slice::from_ref(&value)).seen(ValueFact::NoJsonObject), "{value}");
+    fn only_an_array_holding_such_a_key_and_an_item_that_is_no_object_is_left_to_a_person() {
+        for value in [json!([1, {"type": 3}]), json!([[{"@id": "x"}]]), json!(["a", {"id": 5}])] {
+            assert!(facts(slice::from_ref(&value)).seen(ValueFact::ExpandedKeyAmidNonObjects), "{value}");
         }
-        for value in [json!([1, {"type": 3}]), json!(5), json!("a"), json!([[{}]])] {
-            assert!(facts(slice::from_ref(&value)).seen(ValueFact::NoJsonObject), "{value}");
+        for value in [
+            json!({"type": 3}),
+            json!([{"id": 5}, {"a": 1}]),
+            json!([1, {"type": "PostalAddress"}]),
+            json!([1, 2]),
+            json!(5),
+            json!("a"),
+        ] {
+            assert!(!facts(slice::from_ref(&value)).seen(ValueFact::ExpandedKeyAmidNonObjects), "{value}");
         }
     }
 

@@ -16,8 +16,8 @@ pub enum ObjectTypeMetadata {
     One(TypeName),
     /// Its values named more than one type.
     Differs,
-    /// A value of it was no type name, written as served, such as `Room-1`.
-    Illegal(String),
+    /// A value of it was no type name, such as `Room-1` or `5`, as served.
+    Illegal(Value),
 }
 
 impl ObjectTypeMetadata {
@@ -28,8 +28,8 @@ impl ObjectTypeMetadata {
         *self = match (mem::take(self), read) {
             (illegal @ ObjectTypeMetadata::Illegal(_), Some(_) | None) => illegal,
             (ObjectTypeMetadata::Absent | ObjectTypeMetadata::One(_) | ObjectTypeMetadata::Differs, None) => {
-                // The note quotes the value as it was served.
-                ObjectTypeMetadata::Illegal(value.as_str().map_or_else(|| value.to_string(), str::to_owned))
+                // The note quotes the value as served, which the entity it was read from keeps.
+                ObjectTypeMetadata::Illegal(value.clone())
             }
             (ObjectTypeMetadata::Absent, Some(named)) => ObjectTypeMetadata::One(named),
             (ObjectTypeMetadata::One(held), Some(named)) if held == named => ObjectTypeMetadata::One(held),
@@ -72,10 +72,7 @@ mod tests {
 
     #[test]
     fn a_value_that_is_no_type_name_is_kept_as_served() {
-        assert_eq!(observed(&[json!("Room-1")]), ObjectTypeMetadata::Illegal("Room-1".to_owned()));
-        assert_eq!(
-            observed(&[json!("Sensor"), json!(5), json!("Gauge")]),
-            ObjectTypeMetadata::Illegal("5".to_owned())
-        );
+        assert_eq!(observed(&[json!("Room-1")]), ObjectTypeMetadata::Illegal(json!("Room-1")));
+        assert_eq!(observed(&[json!("Sensor"), json!(5), json!("Gauge")]), ObjectTypeMetadata::Illegal(json!(5)));
     }
 }

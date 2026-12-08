@@ -13,14 +13,14 @@ use cassiopeia_ngsi_ld::qualified_data_model::QualifiedDataModel;
 use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
 use serde_json::{Map, Value, json};
 
-/// The entities to scaffold one type of, the models of the type's name and the decoding asked for.
+/// The entities to scaffold one type of, the catalog of Smart Data Models and the decoding asked for.
 pub struct Case {
     /// The type scaffolded, as served.
     entity_type: &'static str,
     /// The entities, as a broker serves them, of this type and of any other.
     entities: Vec<Value>,
-    /// The Smart Data Models of the type's name.
-    data_models: Vec<QualifiedDataModel>,
+    /// The Smart Data Models of the catalog.
+    catalog: Vec<QualifiedDataModel>,
     /// The decoding asked for.
     decoding: PercentDecoding,
 }
@@ -31,14 +31,14 @@ impl Case {
         Case {
             entity_type,
             entities: entities.into_iter().collect(),
-            data_models: Vec::new(),
+            catalog: Vec::new(),
             decoding: PercentDecoding::AsServed,
         }
     }
 
-    /// This case, with `models` of the type's name in the catalog.
+    /// This case, with `models` in the catalog.
     pub fn with_models(mut self, models: &[&str]) -> Case {
-        self.data_models = models.iter().map(|model| model.parse().unwrap()).collect();
+        self.catalog = models.iter().map(|model| model.parse().unwrap()).collect();
         self
     }
 
@@ -61,7 +61,7 @@ impl Case {
         let mapping = scaffold(
             observed.get(&EntityType::from(self.entity_type.to_owned())).unwrap(),
             &naming,
-            &self.data_models,
+            &self.catalog,
             self.decoding,
         )
         .unwrap();
@@ -100,7 +100,7 @@ impl Scaffolded {
 
     /// The notes, as printed.
     pub fn notes(&self) -> Vec<String> {
-        self.mapping.notes().iter().map(ToString::to_string).collect()
+        self.mapping.notes().lines().map(|line| line.to_string()).collect()
     }
 }
 

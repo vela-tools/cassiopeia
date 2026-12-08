@@ -3,7 +3,7 @@ use crate::{
     error::ScaffoldError,
     identifier_shape::object,
     percent_decoding::PercentDecoding,
-    record_reference::RecordReference,
+    record_reference::{ReadMember, RecordReference},
     relationship_target::{KnownTarget, ObjectForm},
 };
 use cassiopeia_geometry::{policy::GeometryPolicy, target::GeometryTarget};
@@ -35,7 +35,7 @@ use cassiopeia_ngsi_ld::{
     entity::{entity_types::EntityTypes, value_type::ValueType},
     value::types::TemporalValueType,
 };
-use cassiopeia_ngsi_v2::{entity::entity_type::EntityType, record_member::GEOMETRY_MEMBER, served_member::VALUE_MEMBER};
+use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
 use vec1::{Vec1, vec1};
 
 /// What a declaration holds besides its value member.
@@ -66,14 +66,14 @@ pub fn declaration(
         unit_code,
         sub_attributes,
     } = members;
-    let value = || reference.read(VALUE_MEMBER, PercentDecoding::AsServed);
+    let value = || reference.read(ReadMember::Value, PercentDecoding::AsServed);
     let qualifiers = Qualifiers::new(None, observed_at.map(text_qualifier), None);
     Ok(Some(match decision {
         Decision::Property(reading) => AttributeDeclaration::Property(property(reference, reading, unit_code, qualifiers, sub_attributes)),
         Decision::GeoProperty => AttributeDeclaration::GeoProperty(
             GeoPropertyDeclaration::builder()
                 .value(GeoPropertyValue::new(
-                    whole(reference.read(GEOMETRY_MEMBER, PercentDecoding::AsServed)),
+                    whole(reference.read(ReadMember::Geometry, PercentDecoding::AsServed)),
                     GeometryTarget::Preserve,
                     GeometryPolicy::default(),
                     CoordinateReading::FromText,
@@ -93,7 +93,7 @@ pub fn declaration(
         Decision::VocabProperty => AttributeDeclaration::VocabProperty(
             VocabPropertyDeclaration::builder()
                 .value(VocabPropertyValue::Terms {
-                    terms: vec1![VocabTemplate::Template(uri(entity_type, value())?)],
+                    terms: vec1![VocabTemplate::Template(uri(entity_type, reference.uri_read(ReadMember::Value))?)],
                     reading: None,
                 })
                 .qualifiers(qualifiers)
@@ -113,7 +113,7 @@ pub fn declaration(
         ),
         Decision::ListRelationship => AttributeDeclaration::ListRelationship(
             ListRelationshipDeclaration::builder()
-                .object_list(ObjectListDeclaration::Template(uri(entity_type, value())?))
+                .object_list(ObjectListDeclaration::Template(uri(entity_type, reference.uri_read(ReadMember::Value))?))
                 .qualifiers(qualifiers)
                 .sub_attributes(sub_attributes)
                 .build(),
@@ -145,7 +145,7 @@ fn property(
     };
     PropertyDeclaration::builder()
         .value(PropertyValue::new(
-            whole(reference.read(VALUE_MEMBER, decoding)),
+            whole(reference.read(ReadMember::Value, decoding)),
             PropertyConversion::named(None, time, GeometryTarget::Preserve),
             GeometryPolicy::default(),
         ))
@@ -168,10 +168,10 @@ fn relationship(
     qualifiers: Qualifiers<Written>,
     sub_attributes: SubAttributes<Written>,
 ) -> Result<RelationshipDeclaration<Written>, ScaffoldError> {
-    let whole = || uri(entity_type, reference.read(VALUE_MEMBER, PercentDecoding::AsServed));
+    let whole = || uri(entity_type, reference.uri_read(ReadMember::Value));
     let (object, target) = match form {
         ObjectForm::Tested(target) => (
-            RelationshipObjects::One(uri(entity_type, object(&reference.expression(VALUE_MEMBER), &target.name))?),
+            RelationshipObjects::One(uri(entity_type, object(&reference.expression(ReadMember::Value), &target.name))?),
             Some(target),
         ),
         ObjectForm::Whole => (RelationshipObjects::One(whole()?), None),
@@ -185,22 +185,22 @@ fn relationship(
         .build())
 }
 
-/// The URI template the text `text` written for `entity_type` is.
+/// The URI template `template` written for `entity_type` is.
 ///
 /// # Errors
-/// Returns [`ScaffoldError::UriTemplate`] for text that can never render a URI.
-pub fn uri(entity_type: &EntityType, text: String) -> Result<UriTemplate, ScaffoldError> {
-    let template = TemplateSource::new(text);
+/// Returns [`ScaffoldError::UriTemplate`] for a template that can never render a URI.
+pub fn uri(entity_type: &EntityType, template: TemplateSource) -> Result<UriTemplate, ScaffoldError> {
     UriTemplate::classify(&template, TemplateNamespaces::Entities).map_err(|source| ScaffoldError::UriTemplate {
+        // The error names the type apart from the observation it was read from.
         entity_type: entity_type.clone(),
         template,
         source,
     })
 }
 
-/// A value read whole from the template `text`.
-fn whole(text: String) -> ValueDeclaration<Written> {
-    ValueDeclaration::Structured(StructuredValue::Template(TemplateSource::new(text)))
+/// A value read whole from `template`.
+const fn whole(template: TemplateSource) -> ValueDeclaration<Written> {
+    ValueDeclaration::Structured(StructuredValue::Template(template))
 }
 
 /// A qualifier read as text from `template`, as the mapping reader reads `observedAt` and `unitCode`.

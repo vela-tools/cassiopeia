@@ -1,4 +1,4 @@
-use crate::scaffold_note::ScaffoldNote;
+use crate::type_notes::TypeNotes;
 use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
 
 /// A first mapping of one NGSI-v2 entity type: the NGSI-LD type its entities are written as, the
@@ -10,13 +10,13 @@ pub struct ScaffoldedMapping {
     /// The mapping, printed as mapping format v5, which reads back as the mapping printed.
     text: String,
     /// The notes, in the order the rules met them.
-    notes: Vec<ScaffoldNote>,
+    notes: TypeNotes,
 }
 
 impl ScaffoldedMapping {
     /// The mapping printed as `text`, writing entities of `entity_types`, with `notes`.
     #[must_use]
-    pub(crate) const fn new(entity_types: EntityTypes, text: String, notes: Vec<ScaffoldNote>) -> ScaffoldedMapping {
+    pub(crate) const fn new(entity_types: EntityTypes, text: String, notes: TypeNotes) -> ScaffoldedMapping {
         ScaffoldedMapping { entity_types, text, notes }
     }
 
@@ -34,13 +34,13 @@ impl ScaffoldedMapping {
 
     /// The notes, in the order the rules met them.
     #[must_use]
-    pub fn notes(&self) -> &[ScaffoldNote] {
+    pub const fn notes(&self) -> &TypeNotes {
         &self.notes
     }
 
     /// The NGSI-LD type, the printed mapping and the notes, taken out of the mapping.
     #[must_use]
-    pub fn into_parts(self) -> (EntityTypes, String, Vec<ScaffoldNote>) {
+    pub fn into_parts(self) -> (EntityTypes, String, TypeNotes) {
         (self.entity_types, self.text, self.notes)
     }
 }

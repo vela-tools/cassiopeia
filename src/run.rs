@@ -50,6 +50,7 @@ use cassiopeia_cli::{
 use cassiopeia_configuration::{config::Config, loader::ConfigLoader};
 use cassiopeia_diagnostic::verbosity::Verbosity;
 use cassiopeia_directories::locations::config_file;
+use cassiopeia_ngsi_v2_scaffold::type_notes::TypeNotes;
 use cassiopeia_reporter::reporter::Reporter;
 use cassiopeia_terminal_style::rendering::{Stream, detect_rendering};
 use clap::Parser;
@@ -234,8 +235,8 @@ fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path, schemas: &Path) 
         }
         NgsiV2Subcommand::Scaffold(args) => {
             let outcome = scaffold_mappings(args, schemas)?;
-            for note in &outcome.notes {
-                println!("{note}");
+            for line in outcome.notes.iter().flat_map(TypeNotes::lines) {
+                println!("{line}");
             }
             report_outcome(&Outcome::MappingsScaffolded { list: outcome.list });
             Ok(())

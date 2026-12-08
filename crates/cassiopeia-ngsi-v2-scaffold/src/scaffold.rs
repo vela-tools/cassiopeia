@@ -6,7 +6,8 @@ use crate::{
     percent_decoding::PercentDecoding,
     scaffold_note::ScaffoldNote,
     scaffolded_mapping::ScaffoldedMapping,
-    type_naming::{NamedType, TypeNaming},
+    type_naming::{NamedType, TypeNameOrigin, TypeNaming},
+    type_notes::TypeNotes,
 };
 use cassiopeia_mapping::{
     document::{entity_label::EntityLabel, mapping_document::MappingDocument},
@@ -14,7 +15,6 @@ use cassiopeia_mapping::{
 };
 use cassiopeia_mapping_v5::{print::print, read::read};
 use cassiopeia_ngsi_ld::{entity::entity_types::EntityTypes, qualified_data_model::QualifiedDataModel};
-use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
 use indexmap::IndexMap;
 use std::path::PathBuf;
 use vec1::Vec1;
@@ -24,9 +24,9 @@ use vec1::Vec1;
 /// rules, printed as mapping format v5.
 ///
 /// `naming` names every known type, the one written for among them, since a relationship points at
-/// the entity another type's own mapping writes. `data_models` are the Smart Data Models of the type
-/// name, which a note lists and the mapping binds none of, since a name alone does not say which is
-/// meant. `decoding` says whether text values are percent-decoded.
+/// the entity another type's own mapping writes. `catalog` holds the Smart Data Models known: a note
+/// lists those of the type name, and the mapping binds none of them, since a name alone does not say
+/// which is meant. `decoding` says whether text values are percent-decoded.
 ///
 /// The mapping is printed and read back before it is given, and the two must be equal, so a mapping
 /// that does not load is never written.
@@ -37,21 +37,21 @@ use vec1::Vec1;
 pub fn scaffold(
     observed: &ObservedType,
     naming: &TypeNaming,
-    data_models: &[QualifiedDataModel],
+    catalog: &[QualifiedDataModel],
     decoding: PercentDecoding,
 ) -> Result<ScaffoldedMapping, ScaffoldError> {
     let entity_type = observed.entity_type();
+    // Each error names the type apart from the observation it was read from.
     let named = naming.get(entity_type).ok_or_else(|| ScaffoldError::Unnamed {
         entity_type: entity_type.clone(),
     })?;
-    let mut notes = type_notes(entity_type, named);
+    let mut notes = type_notes(named);
     let context = RuleContext { entity_type, naming, decoding };
     let template = entity_template(context, observed, &named.name, &mut notes)?;
-    if !data_models.is_empty() {
-        notes.push(ScaffoldNote::DataModels {
-            entity_type: entity_type.clone(),
-            models: data_models.to_vec(),
-        });
+    // The note lists the models apart from the catalog they were found in.
+    let models: Vec<QualifiedDataModel> = catalog.iter().filter(|model| model.names(&named.name)).cloned().collect();
+    if !models.is_empty() {
+        notes.push(ScaffoldNote::DataModels { models });
     }
     let mut entities = IndexMap::with_capacity(1);
     entities.insert(EntityLabel::spelled_from(named.name.as_str()), template);
@@ -69,24 +69,26 @@ pub fn scaffold(
             entity_type: entity_type.clone(),
         });
     }
-    // The mapping names its type apart from the naming of every known type.
-    Ok(ScaffoldedMapping::new(EntityTypes::from(Vec1::new(named.name.clone())), text, notes))
+    Ok(ScaffoldedMapping::new(
+        // The mapping names its type apart from the naming of every known type.
+        EntityTypes::from(Vec1::new(named.name.clone())),
+        text,
+        // The notes name the type apart from the observation, which the caller may drop before
+        // reading them.
+        TypeNotes::new(entity_type.clone(), notes),
+    ))
 }
 
-/// The notes on the type name `named` gives `entity_type`.
-fn type_notes(entity_type: &EntityType, named: &NamedType) -> Vec<ScaffoldNote> {
+/// The notes on the type name `named`.
+fn type_notes(named: &NamedType) -> Vec<ScaffoldNote> {
     // Each note names the type and its name apart from the naming that keeps them.
-    match &named.collided_with {
-        Some(first) => vec![ScaffoldNote::TypeCollided {
-            entity_type: entity_type.clone(),
+    match &named.origin {
+        TypeNameOrigin::Kept => Vec::new(),
+        TypeNameOrigin::Repaired => vec![ScaffoldNote::TypeRepaired { written: named.name.clone() }],
+        TypeNameOrigin::Collided(first) => vec![ScaffoldNote::TypeCollided {
             first: first.clone(),
             written: named.name.clone(),
         }],
-        None if named.repaired => vec![ScaffoldNote::TypeRepaired {
-            entity_type: entity_type.clone(),
-            written: named.name.clone(),
-        }],
-        None => Vec::new(),
     }
 }
 
@@ -104,6 +106,10 @@ mod tests {
         assert_eq!(
             scaffolded.notes(),
             ["`AirQualityObserved`: Smart Data Models of its name, which dataModel could name: `dataModel.Environment/AirQualityObserved`"]
+        );
+        assert_eq!(
+            type_with_models().with_models(&["dataModel.Weather/WeatherObserved"]).scaffolded().notes(),
+            Vec::<String>::new()
         );
         assert_eq!(scaffolded.member("dataModel"), None);
     }
