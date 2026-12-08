@@ -1,5 +1,5 @@
 use crate::{
-    selection::{id_pattern::IdPattern, query_expression::QueryExpression, selected_types::SelectedTypes},
+    selection::{entity_type_name::EntityTypeName, id_pattern::IdPattern, query_expression::QueryExpression, selected_types::SelectedTypes},
     settings::ngsi_v2_settings::NgsiV2Settings,
     tenancy::service_paths::ServicePaths,
 };
@@ -44,6 +44,22 @@ impl Selection {
             types: settings.types().cloned().or_else(|| collection_types(collections)),
             id_pattern: settings.id_pattern().cloned(),
             q: settings.q().cloned(),
+        }
+    }
+
+    /// The selection of the entities of `entity_type` alone, in the service paths of `settings`:
+    /// what a command asks a broker for to sample one type, whatever else the settings select.
+    ///
+    /// The type is an [`EntityTypeName`], so it is asked for as one type: a type that holds a comma,
+    /// or a character a broker refuses, cannot be sampled.
+    #[must_use]
+    pub fn of_type(settings: &NgsiV2Settings, entity_type: EntityTypeName) -> Selection {
+        // The selection owns its paths, while the settings keep their own.
+        Selection {
+            service_paths: settings.service_paths().cloned(),
+            types: Some(SelectedTypes::from(entity_type)),
+            id_pattern: None,
+            q: None,
         }
     }
 
@@ -145,6 +161,19 @@ mod tests {
         for bad in ["A,B", "A<B", "Área", long.as_str()] {
             assert_eq!(types(&selection("{}", &[bad, "Device"])), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_selection_of_one_type_keeps_the_paths_of_the_settings_and_nothing_else() {
+        let settings: NgsiV2Settings =
+            serde_json::from_str(r#"{"servicePaths": ["/Madrid/#"], "types": ["Alert"], "idPattern": "^d-", "q": "batteryLevel<0.5"}"#).unwrap();
+
+        let selected = Selection::of_type(&settings, EntityTypeName::try_from("Device".to_owned()).unwrap());
+
+        assert_eq!(types(&selected), Some(vec!["Device"]));
+        assert_eq!(selected.service_paths(), settings.service_paths());
+        assert_eq!(selected.id_pattern(), None);
+        assert_eq!(selected.q(), None);
     }
 
     #[test]

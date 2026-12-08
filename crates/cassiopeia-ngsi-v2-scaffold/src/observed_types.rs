@@ -1,10 +1,13 @@
-use crate::observed_type::ObservedType;
-use cassiopeia_ngsi_v2::entity::{entity_key::EntityKey, entity_type::EntityType};
+use crate::{observed_type::ObservedType, type_request::TypeRequest};
+use cassiopeia_ngsi_v2::{
+    entity::{entity_key::EntityKey, entity_type::EntityType},
+    types_listing::listed_type::ListedType,
+};
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
-/// What was seen of every entity type of a snapshot, or of a broker's sample, in the order each
-/// type was first seen.
+/// What was seen of every entity type of a snapshot, or of a broker's sample and its listing of its
+/// entity types, in the order each type was first seen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObservedTypes {
     /// What was seen of each type, keyed by the type as served.
@@ -26,7 +29,21 @@ impl ObservedTypes {
             .fold(id, service_path, entity);
     }
 
-    /// What was seen of `entity_type`, if any of its entities was seen.
+    /// Adds what the broker's listing of its entity types tells of the type `listed`, once every
+    /// entity of its sample was folded: the type, when no entity of it was, its count, and its
+    /// attributes and their types (see [`ObservedType`]), with `request`, whether a request could ask
+    /// for its sample. Every type the listing names is known so, whether a mapping is written for it
+    /// or not.
+    pub fn add_listed(&mut self, listed: ListedType, request: TypeRequest) {
+        let (entity_type, count, attributes) = listed.into_parts();
+        self.types
+            // What was seen of the type names it, apart from the key it is found by.
+            .entry(entity_type)
+            .or_insert_with_key(|entity_type| ObservedType::new(entity_type.clone()))
+            .add_listed(count, attributes, request);
+    }
+
+    /// What was seen of `entity_type`, if any of its entities was seen or the listing names it.
     #[must_use]
     pub fn get(&self, entity_type: &EntityType) -> Option<&ObservedType> {
         self.types.get(entity_type)
@@ -37,7 +54,7 @@ impl ObservedTypes {
         self.types.values()
     }
 
-    /// The types seen, in the order each was first seen.
+    /// The types seen or listed, in the order each was first seen.
     pub fn entity_types(&self) -> impl Iterator<Item = &EntityType> {
         self.types.keys()
     }

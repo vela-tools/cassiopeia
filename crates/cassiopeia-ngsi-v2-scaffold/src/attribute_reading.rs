@@ -1,5 +1,7 @@
 use crate::{
     attribute_kind::TypeRow,
+    coverage::Coverage,
+    known_from::KnownFrom,
     object_type_metadata::ObjectTypeMetadata,
     observed_values::ObservedValues,
     percent_decoding::PercentDecoding,
@@ -73,7 +75,7 @@ pub enum ReadingLevel {
 }
 
 /// What the rules are given besides the attribute itself: the type its entities are of, the names
-/// of every known type, and the decoding asked for.
+/// of every known type, the decoding asked for, and how many of the type's entities were seen.
 #[derive(Debug, Clone, Copy)]
 pub struct RuleContext<'r> {
     /// The entity type, as served.
@@ -82,6 +84,8 @@ pub struct RuleContext<'r> {
     pub naming: &'r TypeNaming,
     /// Whether text values are percent-decoded.
     pub decoding: PercentDecoding,
+    /// How many of the type's entities were folded, as far as the broker's listing tells.
+    pub coverage: Coverage,
 }
 
 /// What `member`, served with the types and values of `values` and, for an attribute, the
@@ -91,6 +95,11 @@ pub struct RuleContext<'r> {
 /// The NGSI-v2 type decides by the table of attribute kinds; types of several rows give a Property.
 /// A Property a value of which holds a key a broker would expand is a `JsonProperty`, or left out
 /// when such a value is an array that also holds an item that is no object.
+///
+/// An attribute the broker's listing alone names is decided by its types, as any other is, except a
+/// Relationship: none of its values was seen to write an object from, so it is a Property holding
+/// the value as served. A note says what is unknown of it, unless no entity of the type was seen at
+/// all, which the type's own note says once for every attribute.
 pub fn decide(
     context: RuleContext<'_>,
     member: &NotedMember,
@@ -103,7 +112,8 @@ pub fn decide(
     // Each note owns what it names, the member, its types or its target, as every note does: notes
     // outlive the observation they are made from.
     let note_on = |note: fn(NotedMember) -> ScaffoldNote| note(member.clone());
-    let decision = match TypeRow::of_all(values.types()) {
+    let row = TypeRow::of_all(values.types());
+    let decision = match row {
         None => {
             notes.push(ScaffoldNote::SeveralKinds {
                 member: member.clone(),
@@ -111,6 +121,7 @@ pub fn decide(
             });
             Decision::Property(PropertyReading::AsServed(decoding(context, values)))
         }
+        Some(TypeRow::Relationship) if values.known_from() == KnownFrom::ListingAlone => as_served,
         Some(TypeRow::Relationship) => {
             let FoundTarget { known, metadata_note } = target(member, object_type, context.naming);
             match object_form(values.facts(), known) {
@@ -168,6 +179,7 @@ pub fn decide(
         Some(TypeRow::JsonProperty) => Decision::JsonProperty,
         Some(TypeRow::Plain) => Decision::Property(PropertyReading::AsServed(decoding(context, values))),
     };
+    notes.extend(listing_note(context, member, values, row));
     match decision {
         Decision::Property(_) if values.facts().seen(ValueFact::ExpandedKey) => {
             if values.facts().seen(ValueFact::ExpandedKeyAmidNonObjects) {
@@ -190,6 +202,34 @@ pub fn decide(
     }
 }
 
+/// The note on `member`, served with `values` of the types of `row`, when the broker's listing alone
+/// names it and an entity of its type was seen: its metadata and its values are unknown, and a
+/// Relationship is a Property. Where no entity of the type was seen, the type's own note says so
+/// once for every attribute.
+fn listing_note(context: RuleContext<'_>, member: &NotedMember, values: &ObservedValues, row: Option<TypeRow>) -> Option<ScaffoldNote> {
+    // The note owns the member it names, as every note does: notes outlive the observation.
+    let member = || member.clone();
+    match (values.known_from(), context.coverage) {
+        (KnownFrom::Sample, Coverage::Whole | Coverage::Partial { .. } | Coverage::ListingAlone) | (KnownFrom::ListingAlone, Coverage::ListingAlone) => None,
+        (KnownFrom::ListingAlone, Coverage::Whole | Coverage::Partial { .. }) => Some(match row {
+            Some(TypeRow::Relationship) => ScaffoldNote::ListedRelationship { member: member() },
+            Some(
+                TypeRow::Location
+                | TypeRow::OtherGeometry
+                | TypeRow::DateTime
+                | TypeRow::DateOrTime
+                | TypeRow::LanguageProperty
+                | TypeRow::VocabProperty
+                | TypeRow::ListProperty
+                | TypeRow::ListRelationship
+                | TypeRow::JsonProperty
+                | TypeRow::Plain,
+            )
+            | None => ScaffoldNote::ListedOnly { member: member() },
+        }),
+    }
+}
+
 /// Whether a value read as served is decoded: where the decoding asks it and every value was text.
 pub(crate) fn decoding(context: RuleContext<'_>, values: &ObservedValues) -> PercentDecoding {
     match context.decoding {
@@ -207,9 +247,58 @@ fn first_type(values: &ObservedValues) -> Option<AttributeType> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_cases::{decoded_bracket_names, decoded_device, mixed_array, mixed_json_values, text_type_key, values_a_broker_would_expand};
+    use crate::{
+        listed_cases::{attributes_in_the_sample_order_then_the_listing_order, kinds_widened_by_the_listing, unsampled_attribute, unsampled_relationship},
+        test_cases::{decoded_bracket_names, decoded_device, mixed_array, mixed_json_values, text_type_key, values_a_broker_would_expand},
+    };
     use pretty_assertions::assert_eq;
     use serde_json::json;
+
+    /// The note on the attribute `name` the listing alone names, as printed.
+    fn listed_only(name: &str) -> String {
+        format!("`Device`: `{name}` is named by the listing of the types alone, so its metadata and the shape of its values are unknown")
+    }
+
+    #[test]
+    fn unsampled_attributes_are_written_from_the_listing() {
+        let scaffolded = unsampled_attribute().scaffolded();
+
+        assert_eq!(scaffolded.attributes(), ["name", "humidity"]);
+        assert_eq!(scaffolded.member("humidity"), Some(&json!({"value": "{{ attributes.humidity.value }}"})));
+        assert_eq!(scaffolded.notes(), [listed_only("humidity")]);
+    }
+
+    #[test]
+    fn an_unsampled_relationship_is_a_property_though_its_target_is_known() {
+        let scaffolded = unsampled_relationship().scaffolded();
+
+        assert_eq!(scaffolded.member("refGateway"), Some(&json!({"value": "{{ attributes.refGateway.value }}"})));
+        assert_eq!(
+            scaffolded.notes(),
+            [
+                "`Device`: `refGateway` is named by the listing of the types alone, as a Relationship: none of its values was seen, so it is written as a Property holding the value as served, and its metadata is unknown"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_types_the_listing_finds_widen_those_sampled() {
+        let scaffolded = kinds_widened_by_the_listing().scaffolded();
+
+        assert_eq!(scaffolded.member("owner"), Some(&json!({"value": "{{ attributes.owner.value }}"})));
+        assert_eq!(
+            scaffolded.notes(),
+            ["`Device`: `owner` is served as `Text` and `Relationship`, types of several kinds; it is written as a Property"]
+        );
+    }
+
+    #[test]
+    fn sampled_attributes_keep_their_order_and_listed_ones_follow_in_the_listing_s() {
+        let scaffolded = attributes_in_the_sample_order_then_the_listing_order().scaffolded();
+
+        assert_eq!(scaffolded.attributes(), ["name", "batteryLevel", "alpha", "humidity"]);
+        assert_eq!(scaffolded.notes(), [listed_only("alpha"), listed_only("humidity")]);
+    }
 
     #[test]
     fn a_value_a_broker_could_not_expand_is_a_json_property() {

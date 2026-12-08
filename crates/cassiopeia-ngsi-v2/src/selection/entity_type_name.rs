@@ -20,7 +20,7 @@ const MAX_LENGTH: usize = 256;
 pub struct EntityTypeName(Box<str>);
 
 /// Why a text is no entity type a selection can name.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum EntityTypeNameError {
     /// The text is empty or longer than 256 characters.
     #[error("the entity type '{name}' has {length} characters, but a type a read selects has 1 to 256")]

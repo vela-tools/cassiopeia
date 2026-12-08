@@ -1,12 +1,16 @@
 //! The cases the rule tests scaffold, one per row of the rules, shared with the test that prints
 //! every case and loads it.
 
-use crate::test_case::{Case, attribute, device, entity, number_with, values_of, with_metadata};
+use crate::{
+    listed_cases::all_listed,
+    test_case::{Case, attribute, device, entity, number_with, values_of, with_metadata},
+};
 use serde_json::{Value, json};
 
-/// Every case of the rule tests, which each prints as mapping format v5 and loads.
+/// Every case of the rule tests, a broker's listing among them, which each prints as mapping format
+/// v5 and loads.
 pub fn all() -> Vec<Case> {
-    [
+    let snapshot_cases = [
         ids_in_the_namespace(),
         ids_outside_the_namespace(),
         ids_of_both_kinds(),
@@ -66,8 +70,8 @@ pub fn all() -> Vec<Case> {
         list_relationship_with_a_known_target(),
         object_type_of_a_relationship_written_as_a_property(),
         object_types_that_differ_without_a_target(),
-    ]
-    .into()
+    ];
+    snapshot_cases.into_iter().chain(all_listed()).collect()
 }
 
 /// `Device` ids in the NGSI-LD namespace.

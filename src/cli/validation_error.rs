@@ -1,4 +1,4 @@
-use crate::cli::ngsi_v2::tenancy_flag;
+use crate::cli::broker_option::BrokerOption;
 use cassiopeia_ngsi_v2::tenancy::{service_paths::ServicePathsError, tenancy_header::TenancyHeader};
 use thiserror::Error;
 
@@ -29,23 +29,31 @@ pub enum CliValidationError {
     #[error("a MAPPING or --manifest is required")]
     MissingMigrationSource,
 
-    /// `ngsi-v2 types` was given service paths one request cannot name: more than ten, or one path
-    /// twice.
+    /// A command that reads a broker itself was given service paths one request cannot name: more
+    /// than ten, or one path twice.
     #[error("the paths given with --service-path cannot be named by one request")]
     ServicePaths(#[source] ServicePathsError),
 
-    /// `ngsi-v2 types` was given a header with `--input-header` that the command sends from a flag
-    /// of its own, which would reach the broker twice.
-    #[error("--input-header names '{header}', which the command sends from {flag}: give it with {flag}", flag = tenancy_flag(*header))]
+    /// A command that reads a broker itself was given a header with `--input-header` that the
+    /// command sends from a flag of its own, which would reach the broker twice.
+    #[error("--input-header names '{header}', which the command sends from {flag}: give it with {flag}", flag = BrokerOption::of_header(*header))]
     TenancyInInputHeaders {
         /// The header given.
         header: TenancyHeader,
+    },
+
+    /// `ngsi-v2 scaffold` was given a flag of a broker read beside a snapshot, which is read as it
+    /// was collected, as a manifest refuses an `ngsiV2` block beside a local `source`.
+    #[error("{option} reads a broker, but the source is a snapshot, which is read as it was collected")]
+    BrokerOptionWithSnapshot {
+        /// The flag given.
+        option: BrokerOption,
     },
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::cli::validation_error::CliValidationError;
+    use crate::cli::{broker_option::BrokerOption, validation_error::CliValidationError};
     use cassiopeia_ngsi_v2::tenancy::tenancy_header::TenancyHeader;
     use pretty_assertions::assert_eq;
 
@@ -57,6 +65,14 @@ mod tests {
             }
             .to_string(),
             "--input-header names 'Fiware-ServicePath', which the command sends from --service-path: give it with --service-path"
+        );
+    }
+
+    #[test]
+    fn a_broker_flag_beside_a_snapshot_is_named() {
+        assert_eq!(
+            CliValidationError::BrokerOptionWithSnapshot { option: BrokerOption::Sample }.to_string(),
+            "--sample reads a broker, but the source is a snapshot, which is read as it was collected"
         );
     }
 }

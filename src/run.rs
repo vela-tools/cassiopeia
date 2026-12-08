@@ -234,7 +234,7 @@ fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path, schemas: &Path) 
             Ok(())
         }
         NgsiV2Subcommand::Scaffold(args) => {
-            let outcome = scaffold_mappings(args, schemas)?;
+            let outcome = scaffold_mappings(args, schemas, shutdown::watch_stop_signals)?;
             for line in outcome.notes.iter().flat_map(TypeNotes::lines) {
                 println!("{line}");
             }

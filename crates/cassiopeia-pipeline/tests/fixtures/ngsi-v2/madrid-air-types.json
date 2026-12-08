@@ -1,0 +1,71 @@
+[
+    {
+        "attrs": {
+            "NO2": {
+                "types": [
+                    "Number"
+                ]
+            },
+            "address": {
+                "types": [
+                    "StructuredValue"
+                ]
+            },
+            "dateObserved": {
+                "types": [
+                    "DateTime"
+                ]
+            },
+            "location": {
+                "types": [
+                    "geo:json",
+                    "geo:point"
+                ]
+            },
+            "refDevice": {
+                "types": [
+                    "Relationship"
+                ]
+            }
+        },
+        "count": 2,
+        "type": "AirQualityObserved"
+    },
+    {
+        "attrs": {
+            "description": {
+                "types": [
+                    "Text"
+                ]
+            }
+        },
+        "count": 1,
+        "type": "Alert"
+    },
+    {
+        "attrs": {
+            "batteryLevel": {
+                "types": [
+                    "Number"
+                ]
+            },
+            "comment": {
+                "types": [
+                    "None"
+                ]
+            },
+            "name": {
+                "types": [
+                    "Text"
+                ]
+            },
+            "temperature-max": {
+                "types": [
+                    "Number"
+                ]
+            }
+        },
+        "count": 2,
+        "type": "Device"
+    }
+]

@@ -55,34 +55,20 @@ mod tests {
     use crate::{
         cli::{Cli, Commands},
         pipeline_setup::run_mapping,
+        test_broker::{api_root, entities_request, fixture, madrid_air},
+        test_shutdown::RUNNING,
     };
     use cassiopeia_configuration::config::Config;
-    use cassiopeia_ngsi_v2::snapshot::reader::SnapshotReader;
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use clap::Parser;
     use mockito::{Matcher, Mock, ServerGuard};
     use pretty_assertions::assert_eq;
     use serde_json::Value;
-    use std::{
-        fs::{self, File},
-        io::BufReader,
-        path::{Path, PathBuf},
-        sync::atomic::AtomicBool,
-    };
+    use std::fs;
     use temp_dir::TempDir;
-
-    /// A shutdown flag that is never raised, so every run ends on its own.
-    static RUNNING: AtomicBool = AtomicBool::new(false);
 
     /// The reporter of every run, which keeps nothing: the tests read what a run wrote.
     static REPORTER: NoopReporter = NoopReporter::new();
-
-    /// The folder of the NGSI-v2 fixtures the pipeline's end-to-end tests read.
-    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/cassiopeia-pipeline/tests/fixtures/ngsi-v2");
-
-    /// The path and query of the first request of a read of every entity type with the default
-    /// settings: no `type`, since the input's one mapping routes no type.
-    const FIRST_PAGE: &str = "/v2/entities?attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=1000&options=skipForwarding";
 
     /// The ids the mapping `device.json5` gives the five entities of `madrid-air-current.jsonl`,
     /// ordered.
@@ -94,25 +80,17 @@ mod tests {
         "urn:ngsi-ld:Device:d-18",
     ];
 
-    /// The path of the NGSI-v2 fixture `name`.
-    fn fixture(name: &str) -> PathBuf {
-        Path::new(FIXTURES).join(name)
-    }
-
-    /// The API root of the broker `server` serves.
-    fn api_root(server: &ServerGuard) -> String {
-        format!("{}/v2", server.url())
-    }
-
-    /// Answers, once, [`FIRST_PAGE`] sent with `headers`, each a header's name and what its value
-    /// matches, with the five entities of `madrid-air-current.jsonl`, as one page.
+    /// Answers, once, the first request of a read of every entity type with the default settings,
+    /// with no `type`, since the input's one mapping routes no type, sent with `headers`, each a
+    /// header's name and what its value matches, with the five entities of
+    /// `madrid-air-current.jsonl`, as one page.
     fn serve_madrid_air(server: &mut ServerGuard, headers: Vec<(&str, Matcher)>) -> Mock {
-        let (_, lines) = SnapshotReader::open(BufReader::new(File::open(fixture("madrid-air-current.jsonl")).unwrap())).unwrap();
-        let entities: Vec<Value> = lines.map(|line| Value::Object(line.unwrap().1.into_entity())).collect();
         headers
             .into_iter()
-            .fold(server.mock("GET", FIRST_PAGE), |mock, (name, value)| mock.match_header(name, value))
-            .with_body(Value::Array(entities).to_string())
+            .fold(server.mock("GET", entities_request("", 1000).as_str()), |mock, (name, value)| {
+                mock.match_header(name, value)
+            })
+            .with_body(Value::Array(madrid_air()).to_string())
             .expect(1)
             .create()
     }

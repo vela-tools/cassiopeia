@@ -14,7 +14,7 @@ use cassiopeia_tui::error::TuiError;
 use std::{io, path::PathBuf, result, str::Utf8Error};
 use strum::Display;
 use thiserror::Error;
-use toml::ser::Error as TomlSerError;
+use toml::ser;
 
 /// Which file operation failed, named in a file-operation error message.
 #[derive(Debug, Display)]
@@ -159,7 +159,7 @@ pub enum CliError {
 
     /// The default configuration could not be written as TOML.
     #[error("Failed to serialize the default configuration")]
-    SerializeConfig(#[source] TomlSerError),
+    SerializeConfig(#[source] ser::Error),
 
     /// The runtime a download runs on could not be started.
     #[error("Failed to start the download runtime")]
@@ -217,6 +217,14 @@ pub enum CliError {
     /// hide a typo.
     #[error("The snapshot holds no entity of the type `{entity_type}` that --type names")]
     TypeNotInSnapshot {
+        /// The type, as `--type` names it.
+        entity_type: EntityType,
+    },
+
+    /// `--type` names a type the broker's listing of its entity types does not name, in the tenant and
+    /// the service paths read: it is refused before any entity is asked for.
+    #[error("The broker lists no entity type `{entity_type}` that --type names")]
+    TypeNotListed {
         /// The type, as `--type` names it.
         entity_type: EntityType,
     },

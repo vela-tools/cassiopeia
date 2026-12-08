@@ -614,6 +614,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "shadow-rs",
+ "strum",
  "temp-dir",
  "thiserror 2.0.21",
  "url",
