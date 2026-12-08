@@ -51,6 +51,24 @@ struct ServedAttribute {
     types: Vec<AttributeType>,
 }
 
+impl ListedType {
+    /// Consumes the listed type and returns the type, the number of its entities the broker counts,
+    /// and its attributes, sorted by name.
+    #[must_use]
+    pub fn into_parts(self) -> (EntityType, u64, Vec<ListedAttribute>) {
+        (self.entity_type, self.count, self.attributes)
+    }
+}
+
+impl ListedAttribute {
+    /// Consumes the listed attribute and returns its name and the types found under it, in the
+    /// broker's order.
+    #[must_use]
+    pub fn into_parts(self) -> (AttributeName, Vec<AttributeType>) {
+        (self.name, self.types)
+    }
+}
+
 // Not derivable: the served attributes are a map, while a listed type keeps a list of them.
 impl From<ServedType> for ListedType {
     fn from(served: ServedType) -> ListedType {
@@ -68,7 +86,12 @@ impl From<ServedType> for ListedType {
 
 #[cfg(test)]
 mod tests {
-    use crate::{attribute_name::AttributeName, attribute_type::AttributeType, entity::entity_type::EntityType, types_listing::listed_type::ListedType};
+    use crate::{
+        attribute_name::AttributeName,
+        attribute_type::AttributeType,
+        entity::entity_type::EntityType,
+        types_listing::listed_type::{ListedAttribute, ListedType},
+    };
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -102,6 +125,22 @@ mod tests {
             &[AttributeType::from("Text".to_owned()), AttributeType::from("Number".to_owned())]
         );
         assert_eq!(listed.attributes()[0].name(), &AttributeName::from("a".to_owned()));
+    }
+
+    #[test]
+    fn a_listed_type_parts_with_its_type_count_and_attributes() {
+        let listed: ListedType = serde_json::from_str(r#"{"type": "T", "attrs": {"b": {"types": ["Text"]}, "a": {"types": ["Number"]}}, "count": 3}"#).unwrap();
+
+        let (entity_type, count, attributes) = listed.into_parts();
+
+        assert_eq!((entity_type.as_str(), count), ("T", 3));
+        assert_eq!(
+            attributes.into_iter().map(ListedAttribute::into_parts).collect::<Vec<_>>(),
+            [
+                (AttributeName::from("a".to_owned()), vec![AttributeType::from("Number".to_owned())]),
+                (AttributeName::from("b".to_owned()), vec![AttributeType::from("Text".to_owned())]),
+            ]
+        );
     }
 
     #[test]

@@ -1,16 +1,11 @@
 use crate::{
-    build_info::default_user_agent,
-    cli::{ngsi_v2::TypesArgs, validation_error::CliValidationError},
+    cli::ngsi_v2::TypesArgs,
     error::Result,
+    ngsi_v2_broker_setup::{CommandBroker, command_broker},
 };
 use cassiopeia_cli::error::CliError;
-use cassiopeia_collector::{downloader::Downloader, ngsi_v2::types_listing::list_types};
-use cassiopeia_ngsi_v2::{
-    broker::NgsiV2Broker,
-    settings::ngsi_v2_settings::NgsiV2Settings,
-    tenancy::{service_paths::ServicePaths, tenancy_header::TenancyHeader},
-    types_listing::listed_type::ListedType,
-};
+use cassiopeia_collector::ngsi_v2::{broker_requests::BrokerRequests, types_listing::list_types};
+use cassiopeia_ngsi_v2::types_listing::listed_type::ListedType;
 use std::sync::atomic::AtomicBool;
 
 /// Runs `ngsi-v2 types`: lists the entity types the broker `args` names holds, in the tenant and the
@@ -20,25 +15,12 @@ use std::sync::atomic::AtomicBool;
 ///
 /// # Errors
 ///
-/// Returns [`CliValidationError::TenancyInInputHeaders`] when an `--input-header` names
-/// `Fiware-Service` or `Fiware-ServicePath`, which the command sends from `--tenant` and
-/// `--service-path`, [`CliValidationError::ServicePaths`] for service paths one request cannot name,
-/// and [`CliError::RemoteRead`] for every failure a run's read of the broker fails with.
+/// Returns every error [`command_broker`] returns for the flags, and [`CliError::RemoteRead`] for
+/// every failure a run's read of the broker fails with.
 pub fn list_broker_types(args: &TypesArgs, shutdown: &'static AtomicBool) -> Result<Vec<ListedType>> {
-    let headers = args.headers.request_headers();
-    if let Some(header) = headers.iter().find_map(|header| TenancyHeader::named(header.name().as_str())) {
-        return Err(CliValidationError::TenancyInInputHeaders { header }.into());
-    }
-    let service_paths = match args.service_paths.as_slice() {
-        [] => None,
-        // The set owns its paths, while the parsed command line keeps its own.
-        paths => Some(ServicePaths::try_from(paths.to_vec()).map_err(CliValidationError::ServicePaths)?),
-    };
-    // The settings own the tenant and the broker its root, while the parsed command line keeps its own.
-    let settings = NgsiV2Settings::builder().tenant(args.tenant.clone()).service_paths(service_paths).build();
-    let broker = NgsiV2Broker::new(args.root.clone(), settings);
-    let downloader = Downloader::new(default_user_agent(), headers, shutdown);
-    Ok(list_types(&broker, downloader, shutdown).map_err(CliError::from)?)
+    // The broker owns its root, while the parsed command line keeps its own.
+    let CommandBroker { broker, downloader } = command_broker(args.root.clone(), &args.broker, shutdown)?;
+    Ok(list_types(&mut BrokerRequests::new(&broker, downloader, shutdown)).map_err(CliError::from)?)
 }
 
 #[cfg(test)]
@@ -47,6 +29,8 @@ mod tests {
         cli::{ngsi_v2::test_types_command::types_args, validation_error::CliValidationError},
         error::Error,
         ngsi_v2_types_setup::list_broker_types,
+        test_broker::{TYPES_FIRST_PAGE, api_root},
+        test_shutdown::RUNNING,
     };
     use cassiopeia_cli::ngsi_v2_types_table::render_types;
     use cassiopeia_ngsi_v2::{
@@ -55,17 +39,10 @@ mod tests {
     };
     use mockito::{Matcher, Mock, ServerGuard};
     use pretty_assertions::assert_eq;
-    use std::sync::atomic::AtomicBool;
-
-    /// A shutdown flag that is never raised, so every listing runs to its end.
-    static RUNNING: AtomicBool = AtomicBool::new(false);
-
-    /// The path and query of the first request of a listing with the default page size.
-    const FIRST_PAGE: &str = "/v2/types?limit=1000";
 
     /// Lists the types the broker `server` serves under `/v2`, with `options` after the API root.
     fn listing(server: &ServerGuard, options: &[&str]) -> Result<Vec<ListedType>, Error> {
-        let root = format!("{}/v2", server.url());
+        let root = api_root(server);
         list_broker_types(&types_args(&[&[root.as_str()], options].concat()), &RUNNING)
     }
 
@@ -86,9 +63,9 @@ mod tests {
         error
     }
 
-    /// Answers [`FIRST_PAGE`] once with `types`, as a broker writes them.
+    /// Answers [`TYPES_FIRST_PAGE`] once with `types`, as a broker writes them.
     fn serve_types(server: &mut ServerGuard, types: &str) -> Mock {
-        server.mock("GET", FIRST_PAGE).with_body(types).expect(1).create()
+        server.mock("GET", TYPES_FIRST_PAGE).with_body(types).expect(1).create()
     }
 
     #[test]
@@ -125,7 +102,7 @@ mod tests {
     fn types_sends_tenancy_and_input_headers() {
         let mut server = mockito::Server::new();
         let page = server
-            .mock("GET", FIRST_PAGE)
+            .mock("GET", TYPES_FIRST_PAGE)
             .match_header("fiware-service", "smartcity")
             .match_header("fiware-servicepath", "/Madrid/#")
             .match_header("x-auth-token", "t")

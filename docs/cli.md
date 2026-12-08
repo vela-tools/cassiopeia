@@ -747,7 +747,7 @@ NGSI-v2 context broker operations
 ###### **Subcommands:**
 
 * `types` — List the entity types an NGSI-v2 broker holds
-* `scaffold` — Write a first mapping per entity type from an NGSI-v2 snapshot
+* `scaffold` — Write a first mapping per entity type from an NGSI-v2 broker or snapshot
 * `cursor` — Inspect and reset the cursors of incremental reads
 
 
@@ -766,29 +766,35 @@ Prints one row per entity type and attribute, sorted by type, then by attribute:
 
 ###### **Options:**
 
-* `--tenant <NAME>` — The tenant to list, sent as `Fiware-Service`, as the `tenant` setting of an `ngsi-v2` input names it; the broker's default tenant when absent
-* `--service-path <PATH>` — A service path to list, sent in `Fiware-ServicePath`, as the `servicePaths` setting of an `ngsi-v2` input names it, such as `/Madrid/#`; repeat for up to ten. Every path when absent
+* `--tenant <NAME>` — The tenant read, sent as `Fiware-Service`, as the `tenant` setting of an `ngsi-v2` input names it; the broker's default tenant when absent
+* `--service-path <PATH>` — A service path read, sent in `Fiware-ServicePath`, as the `servicePaths` setting of an `ngsi-v2` input names it, such as `/Madrid/#`; repeat for up to ten. Every path when absent
 * `--input-header <NAME: VALUE>` — Extra HTTP header sent with every request, written as `Name: Value`; repeat for several. Typically carries a token, e.g. `--input-header "X-Auth-Token: <token>"`. `Fiware-Service` and `Fiware-ServicePath` are refused: give them with `--tenant` and `--service-path`
 
 
 
 ## `cassiopeia ngsi-v2 scaffold`
 
-Write a first mapping per entity type from an NGSI-v2 snapshot.
+Write a first mapping per entity type from an NGSI-v2 broker or snapshot.
 
-Reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per entity type, `<DIRECTORY>/<type>.json5`, named after the NGSI-LD type the mapping writes and followed by `_2`, `_3` and so on where the list, or a mapping before it, has that file name compared without regard to case, and `<DIRECTORY>/mappings.json5`, a `mappings` list ready to paste into an `ngsi-v2` input, whose `collection` is each type as the broker serves it, and whose `mapping` names its file. A file already there is never overwritten: the command fails naming it before it writes anything. It prints one line for each thing it could not decide or had to change, naming the entity type and the attribute or metadata, and exits with success: such a line is a note for whoever reads the mappings, not an error. The mappings are a starting point a person reads before they run.
+From a broker, it lists the entity types as `ngsi-v2 types` does, then asks for up to `--sample` entities of each type written, the oldest, in one request per type: one listing and one request per type, and against a broker older than Orion 3.1.0, which refuses `options=skipForwarding`, a registrations check before and after each type's request. The listing gives the types, their attributes and the counts; the sample the metadata, the service paths and the shape of the values. From a snapshot, it reads every entity, one at a time.
 
-**Usage:** `cassiopeia ngsi-v2 scaffold [OPTIONS] --output <DIRECTORY> <SNAPSHOT>`
+It writes one mapping in format v5 per entity type, `<DIRECTORY>/<type>.json5`, named after the NGSI-LD type the mapping writes and followed by `_2`, `_3` and so on where the list, or a mapping before it, has that file name compared without regard to case, and `<DIRECTORY>/mappings.json5`, a `mappings` list ready to paste into an `ngsi-v2` input, whose `collection` is each type as the broker serves it, and whose `mapping` names its file. Every request is made before any file is written, and a file already there is never overwritten: the command fails naming it before it writes anything. It prints one line for each thing it could not decide or had to change, naming the entity type and the attribute or metadata, and exits with success: such a line is a note for whoever reads the mappings, not an error. The mappings are a starting point a person reads before they run.
+
+**Usage:** `cassiopeia ngsi-v2 scaffold [OPTIONS] --output <DIRECTORY> <API_ROOT|SNAPSHOT>`
 
 ###### **Arguments:**
 
-* `<SNAPSHOT>` — The snapshot to read, as an `ngsi-v2` input's run writes one: a header line, then one entity per line, as the broker served it
+* `<API_ROOT|SNAPSHOT>` — The broker's API root, ending in `/v2`, such as `https://orion.example.org/v2`, or the path of a snapshot, as an `ngsi-v2` input's run writes one: an `http` or `https` URL is an API root, and anything else, a `file:` URL among them, a path
 
 ###### **Options:**
 
 * `-o`, `--output <DIRECTORY>` — The folder the mappings and their list are written into, created when missing
-* `--type <TYPE>` — An entity type to write a mapping for, as the broker serves it, such as `Room-1`; repeat for several. Every type of the snapshot when absent. A type the snapshot holds no entity of is refused
+* `--type <TYPE>` — An entity type to write a mapping for, as the broker serves it, such as `Room-1`; repeat for several. Every type of the broker or the snapshot when absent. A type the broker does not list, or the snapshot holds no entity of, is refused
+* `--sample <COUNT>` — The most entities of each type asked for from a broker, 1 to 1000; 100 when absent. The oldest are asked for, in one request per type. Refused with a snapshot
 * `--percent-decode` — Read every value that was text through `percent_decode`: the value of a Property, a sub-attribute's value and a `unitCode`. For a broker whose producers percent-encode the characters Orion refuses in a value
+* `--tenant <NAME>` — The tenant read, sent as `Fiware-Service`, as the `tenant` setting of an `ngsi-v2` input names it; the broker's default tenant when absent
+* `--service-path <PATH>` — A service path read, sent in `Fiware-ServicePath`, as the `servicePaths` setting of an `ngsi-v2` input names it, such as `/Madrid/#`; repeat for up to ten. Every path when absent
+* `--input-header <NAME: VALUE>` — Extra HTTP header sent with every request, written as `Name: Value`; repeat for several. Typically carries a token, e.g. `--input-header "X-Auth-Token: <token>"`. `Fiware-Service` and `Fiware-ServicePath` are refused: give them with `--tenant` and `--service-path`
 
 
 

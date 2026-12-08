@@ -15,6 +15,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 pub mod broker;
+pub mod broker_option;
 pub mod config;
 pub mod context;
 pub mod cursor_args;
@@ -26,6 +27,8 @@ pub mod mapping;
 pub mod ngsi_v2;
 pub mod ngsi_v2_cursor;
 pub mod output_format;
+pub mod sample_size;
+pub mod scaffold_source;
 pub mod schedule;
 pub mod schema;
 pub mod sdm;

@@ -5,6 +5,7 @@ mod config_overrides;
 mod error;
 mod failure_code;
 mod manifest_build;
+mod ngsi_v2_broker_setup;
 mod ngsi_v2_scaffold_setup;
 mod ngsi_v2_types_setup;
 mod pipeline_config;
@@ -14,6 +15,10 @@ mod reporter_setup;
 mod run;
 mod schedule_build;
 mod shutdown;
+#[cfg(test)]
+mod test_broker;
+#[cfg(test)]
+mod test_shutdown;
 mod worker_threads;
 
 use crate::failure_code::failure_code;

@@ -12,6 +12,7 @@ pub mod markdown;
 pub mod migrate;
 pub mod migration_report;
 pub mod model_selection;
+pub mod ngsi_v2_broker_scaffold;
 pub mod ngsi_v2_cursors;
 pub mod ngsi_v2_cursors_table;
 pub mod ngsi_v2_scaffold;

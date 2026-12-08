@@ -31,19 +31,26 @@ const MAPPINGS_LIST_STEM: &str = "mappings";
 /// The extension every mapping file, and the list, is written with.
 const MAPPING_EXTENSION: &str = "json5";
 
-/// What `ngsi-v2 scaffold` reads and writes.
+/// What `ngsi-v2 scaffold` writes, whatever it reads: where, of which types, and how.
 #[derive(Debug, Clone, Copy)]
-pub struct ScaffoldRequest<'r> {
-    /// The snapshot read.
-    pub snapshot: &'r Path,
+pub struct ScaffoldTarget<'r> {
     /// The folder the mappings are written into.
     pub output: &'r Path,
-    /// The NGSI-v2 types written, as served; every type of the snapshot when empty.
+    /// The NGSI-v2 types written, as served; every type read when empty.
     pub types: &'r [EntityType],
     /// Whether text values are percent-decoded.
     pub decoding: PercentDecoding,
     /// The folder the Smart Data Models catalog is kept in, which may hold none.
     pub schemas_folder: &'r Path,
+}
+
+/// What `ngsi-v2 scaffold` reads from a snapshot and writes.
+#[derive(Debug, Clone, Copy)]
+pub struct ScaffoldRequest<'r> {
+    /// The snapshot read.
+    pub snapshot: &'r Path,
+    /// What is written, and where.
+    pub target: ScaffoldTarget<'r>,
 }
 
 /// What `ngsi-v2 scaffold` wrote.
@@ -60,27 +67,43 @@ pub struct ScaffoldOutcome {
 /// Writes a first mapping of every entity type the snapshot `request` names holds, or of each type
 /// it names, into its output folder, with the list that routes each type to its mapping.
 ///
-/// The snapshot is read one entity at a time and never held whole. A mapping is named after the
-/// NGSI-LD type it writes, as the file output names a type's file, and numbered where another file
-/// written has that name (see [`mapping_files`]). Every file is checked before any is written: none
-/// is ever overwritten.
+/// The snapshot is read one entity at a time and never held whole, then written as
+/// [`write_scaffold`] writes what was read.
 ///
 /// # Errors
 /// Returns [`CliError::FileOperation`] and [`CliError::Snapshot`] for a snapshot that cannot be read,
-/// [`CliError::TypeNotInSnapshot`] for a type it holds no entity of, [`CliError::Sdm`] for a catalog
-/// that is there and cannot be read, [`CliError::Scaffold`] for a mapping the rules cannot write,
-/// [`CliError::FileAlreadyExists`] for a file that is there, and [`CliError::FileOperation`] for one
-/// that cannot be written.
+/// [`CliError::TypeNotInSnapshot`] for a type it holds no entity of, and every error
+/// [`write_scaffold`] returns.
 pub fn scaffold_snapshot(request: ScaffoldRequest<'_>) -> Result<ScaffoldOutcome> {
     let observed = observed_snapshot(request.snapshot)?;
-    let selected = selected_types(&observed, request.types)?;
+    let selected = selected_types(&observed, request.target.types)?;
+    write_scaffold(&observed, selected, request.target)
+}
+
+/// Writes a first mapping of each type of `selected`, each once and sorted by type, into the output
+/// folder of `target`, with the list that routes each type to its mapping, and returns what was
+/// written and the notes on it.
+///
+/// Every type `observed` holds is a type a relationship may point at, whether a mapping is written
+/// for it or not. A mapping is named after the NGSI-LD type it writes, as the file output names a
+/// type's file, and numbered where another file written has that name (see [`mapping_files`]).
+/// Every file is checked before any is written: none is ever overwritten.
+///
+/// # Errors
+/// Returns [`CliError::Sdm`] for a catalog that is there and cannot be read, [`CliError::Scaffold`]
+/// for a mapping the rules cannot write, [`CliError::FileAlreadyExists`] for a file that is there,
+/// and [`CliError::FileOperation`] for one that cannot be written.
+pub(crate) fn write_scaffold(observed: &ObservedTypes, mut selected: Vec<&ObservedType>, target: ScaffoldTarget<'_>) -> Result<ScaffoldOutcome> {
+    selected.sort_by(|first, second| first.entity_type().cmp(second.entity_type()));
+    selected.dedup_by(|first, second| first.entity_type() == second.entity_type());
+    let selected = selected;
     let naming = TypeNaming::new(observed.entity_types())?;
-    let catalog = catalog_models(request.schemas_folder)?;
+    let catalog = catalog_models(target.schemas_folder)?;
     let mut stems = Vec::with_capacity(selected.len());
     let mut texts = Vec::with_capacity(selected.len());
     let mut notes = Vec::with_capacity(selected.len());
     for observed_type in &selected {
-        let (entity_types, text, type_notes) = scaffold(observed_type, &naming, &catalog, request.decoding)?.into_parts();
+        let (entity_types, text, type_notes) = scaffold(observed_type, &naming, &catalog, target.decoding)?.into_parts();
         stems.push(TypeFileStem::of(&entity_types));
         texts.push(text);
         notes.push(type_notes);
@@ -91,9 +114,9 @@ pub fn scaffold_snapshot(request: ScaffoldRequest<'_>) -> Result<ScaffoldOutcome
         .map(|observed_type| observed_type.entity_type())
         .zip(files.iter().map(String::as_str))
         .collect();
-    let list = (request.output.join(format!("{MAPPINGS_LIST_STEM}.{MAPPING_EXTENSION}")), mappings_list(&listed));
-    let mappings: Vec<(PathBuf, String)> = files.iter().map(|file| request.output.join(file)).zip(texts).collect();
-    write_new(request.output, &mappings.iter().chain(iter::once(&list)).collect::<Vec<_>>())?;
+    let list = (target.output.join(format!("{MAPPINGS_LIST_STEM}.{MAPPING_EXTENSION}")), mappings_list(&listed));
+    let mappings: Vec<(PathBuf, String)> = files.iter().map(|file| target.output.join(file)).zip(texts).collect();
+    write_new(target.output, &mappings.iter().chain(iter::once(&list)).collect::<Vec<_>>())?;
     Ok(ScaffoldOutcome {
         list: list.0,
         mappings: mappings.into_iter().map(|(path, _)| path).collect(),
@@ -121,24 +144,23 @@ fn observed_snapshot(path: &Path) -> Result<ObservedTypes> {
     Ok(observed)
 }
 
-/// What was seen of each type `named` names, or of every type when it names none, sorted by type.
+/// What was seen of each type `named` names, or of every type when it names none.
+///
+/// # Errors
+/// Returns [`CliError::TypeNotInSnapshot`] for a type `named` names that `observed` does not hold.
 fn selected_types<'o>(observed: &'o ObservedTypes, named: &[EntityType]) -> Result<Vec<&'o ObservedType>> {
-    let mut selected = if named.is_empty() {
-        observed.iter().collect()
-    } else {
-        named
-            .iter()
-            .map(|entity_type| {
-                observed.get(entity_type).ok_or_else(|| CliError::TypeNotInSnapshot {
-                    // The refusal names the type apart from the command line it was read from.
-                    entity_type: entity_type.clone(),
-                })
+    if named.is_empty() {
+        return Ok(observed.iter().collect());
+    }
+    named
+        .iter()
+        .map(|entity_type| {
+            observed.get(entity_type).ok_or_else(|| CliError::TypeNotInSnapshot {
+                // The refusal names the type apart from the command line it was read from.
+                entity_type: entity_type.clone(),
             })
-            .collect::<Result<Vec<&ObservedType>>>()?
-    };
-    selected.sort_by(|first, second| first.entity_type().cmp(second.entity_type()));
-    selected.dedup_by(|first, second| first.entity_type() == second.entity_type());
-    Ok(selected)
+        })
+        .collect()
 }
 
 /// Every Smart Data Model of the catalog kept in `schemas_folder`, or none when no catalog was ever
@@ -218,7 +240,7 @@ fn write_new(folder: &Path, files: &[&(PathBuf, String)]) -> Result<()> {
 mod tests {
     use crate::{
         error::CliError,
-        ngsi_v2_scaffold::{ScaffoldOutcome, ScaffoldRequest, scaffold_snapshot},
+        ngsi_v2_scaffold::{ScaffoldOutcome, ScaffoldRequest, ScaffoldTarget, scaffold_snapshot},
     };
     use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
     use cassiopeia_ngsi_v2_scaffold::{percent_decoding::PercentDecoding, type_notes::TypeNotes};
@@ -261,10 +283,12 @@ mod tests {
         let types: Vec<EntityType> = types.iter().map(|served| EntityType::from((*served).to_owned())).collect();
         scaffold_snapshot(ScaffoldRequest {
             snapshot,
-            output: &dir.path().join("out"),
-            types: &types,
-            decoding,
-            schemas_folder: &dir.path().join("schemas"),
+            target: ScaffoldTarget {
+                output: &dir.path().join("out"),
+                types: &types,
+                decoding,
+                schemas_folder: &dir.path().join("schemas"),
+            },
         })
     }
 

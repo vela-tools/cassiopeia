@@ -11,15 +11,22 @@
 //! its ids with their service paths, and for each attribute its types, the shapes of its values and
 //! its metadata. A mapping format v5 entity template, printed and read back, and the notes come out
 //! ([`scaffold::scaffold`]). Nothing here reads a file, a broker or a catalog: the observation is the
-//! same whether a snapshot's lines or a broker's sample were folded into it.
+//! same whether a snapshot's lines or a broker's sample were folded into it. The broker's listing of
+//! its entity types is added after its sample: it names every type, counts their entities, and
+//! knows of attributes no sampled entity carries, by their types alone.
 
 pub mod attribute_kind;
 pub mod attribute_reading;
+pub mod coverage;
 pub mod declaration_building;
 pub mod entity_attributes;
 pub mod entity_template;
 pub mod error;
+pub mod expiry;
 pub mod identifier_shape;
+pub mod known_from;
+#[cfg(test)]
+mod listed_cases;
 pub mod member_naming;
 pub mod member_plan;
 pub mod metadata_reading;
@@ -45,4 +52,5 @@ mod test_case;
 mod test_cases;
 pub mod type_naming;
 pub mod type_notes;
+pub mod type_request;
 pub mod value_facts;

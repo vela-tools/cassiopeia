@@ -50,6 +50,13 @@ impl SelectedTypes {
     }
 }
 
+// Not derivable: one type is a list of one, which no list check can refuse.
+impl From<EntityTypeName> for SelectedTypes {
+    fn from(name: EntityTypeName) -> SelectedTypes {
+        SelectedTypes(vec![name])
+    }
+}
+
 impl TryFrom<Vec<String>> for SelectedTypes {
     type Error = SelectedTypesError;
 
@@ -74,13 +81,20 @@ impl TryFrom<Vec<String>> for SelectedTypes {
 #[cfg(test)]
 mod tests {
     use crate::selection::{
-        entity_type_name::EntityTypeNameError,
+        entity_type_name::{EntityTypeName, EntityTypeNameError},
         selected_types::{SelectedTypes, SelectedTypesError},
     };
     use pretty_assertions::assert_eq;
 
     fn types(texts: &[&str]) -> Result<SelectedTypes, SelectedTypesError> {
         SelectedTypes::try_from(texts.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn one_type_is_a_selection_of_it_alone() {
+        let one = SelectedTypes::from(EntityTypeName::try_from("Device".to_owned()).unwrap());
+
+        assert_eq!(one, types(&["Device"]).unwrap());
     }
 
     #[test]

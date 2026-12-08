@@ -1496,13 +1496,29 @@ The command asks for `{root}/types?limit=1000`, then `&offset=1000`, `&offset=20
 
 ### Writing mappings with the scaffold
 
-An `ngsi-v2` input needs a mapping for every entity type it reads, and a mapping in format v5 names each attribute it writes. Most of that follows from what a broker holds: whether an attribute is a Property, a Relationship or a GeoProperty follows from its type, whether a name is legal from a grammar, where the observed time is from the metadata. `cassiopeia ngsi-v2 scaffold` writes that part from a snapshot in the format of [The NGSI-v2 snapshot file](#the-ngsi-v2-snapshot-file), and says what it left to a person:
+An `ngsi-v2` input needs a mapping for every entity type it reads, and a mapping in format v5 names each attribute it writes. Most of that follows from what a broker holds: whether an attribute is a Property, a Relationship or a GeoProperty follows from its type, whether a name is legal from a grammar, where the observed time is from the metadata. `cassiopeia ngsi-v2 scaffold` writes that part from a broker, or from a snapshot in the format of [The NGSI-v2 snapshot file](#the-ngsi-v2-snapshot-file), and says what it left to a person:
 
 ~~~sh
+cassiopeia ngsi-v2 scaffold https://orion.example.org/v2 --tenant smartcity --output mappings
 cassiopeia ngsi-v2 scaffold madrid-air-current.jsonl --output mappings
 ~~~
 
-The command reads every entity of the snapshot, one at a time, and writes one mapping in format v5 per entity type into the folder, by the rules of [Mapping an NGSI-v2 record](#mapping-an-ngsi-v2-record). It never runs a mapping and never writes an entity. Each mapping is named after the NGSI-LD type it writes, as the file output names a type's file, such as `mappings/AirQualityObserved.json5`, or `mappings/Room_1.json5` for the NGSI-v2 type `Room-1`. A file name that the list, or a mapping of a type before it, already has, compared without regard to case, since a file system may not tell `Device.json5` from `device.json5`, is followed by `_2`, `_3` and so on: the types `Device` and `device` give `Device.json5` and `device_2.json5`, and a type `mappings` gives `mappings_2.json5`. Beside them it writes `mappings/mappings.json5`, the `mappings` list of an input, sorted by type, ready to paste into a manifest ([Reading a broker](#reading-a-broker)):
+The first argument is read as a manifest's `source` is, keeping as a broker's API root only an `http` or `https` URL, which ends in `/v2`: anything else, a `file:` URL among them, is the path of a snapshot, so a path such as `C:\snapshots\madrid.jsonl`, which a URL parser would read as a URL of the scheme `c`, stays a path. An `http` or `https` URL that is no API root, such as `https://orion.example.org/orion`, is refused.
+
+From a broker, the command asks for little. It lists the entity types the broker holds in the tenant and the service paths given, as [`cassiopeia ngsi-v2 types`](#listing-a-brokers-types) lists them, then asks for up to `--sample` entities of each type it writes, in one request per type: the first request of a read of that type alone, `{root}/entities?type=<Type>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=<COUNT>&options=skipForwarding`. The broker offers no random order, so the sample of a type is its oldest entities. The requests are a run's, with its retries, its masking and its errors ([Reading a broker](#reading-a-broker)): a broker that refuses `options=skipForwarding`, older than Orion 3.1.0, is asked for its registrations before the request without the option and after it, so each type costs four requests. Every request is made before any file is written, so a request that fails writes nothing. The listing and the sample each tell what the other does not:
+
+| Known from | Used for |
+| --- | --- |
+| The listing | The types, each attribute's name and its types, and how many entities of each type the broker counts. |
+| The sample | The service paths, and an id found in more than one; each attribute's metadata, `objectType` among it; the values of relationships; whether a value is text; and the keys a structured value holds. |
+
+The attributes of a type are written in the order the sample first shows them, then those only the listing names, in the listing's order. An attribute the listing finds under types beyond those sampled is decided by all of them, so an attribute sampled as `Text` and listed as `Relationship` too is a Property, with the note on types of several kinds. A relationship's target type is looked for among every type the listing names, whether a mapping is written for it or not. Three cases only a broker has each get a note:
+
+- **An attribute the listing names and no sampled entity carries** is declared by the kind its types give, with no metadata. A `Relationship` among them is written as a Property holding the value as served, since none of its values was seen.
+- **A type the listing counts more entities of than were sampled** is written from the sample, and metadata that only the other entities carry is not in it.
+- **A type no request can ask for alone**, one whose name holds a comma, which a broker reads in `type` as a list of two types, or a character a broker refuses in a request, is never asked for, and is written from the listing alone. So is a type the broker served no entity of when asked.
+
+From a snapshot, the command reads every entity, one at a time. Either way it writes one mapping in format v5 per entity type into the folder, by the rules of [Mapping an NGSI-v2 record](#mapping-an-ngsi-v2-record). It never runs a mapping and never writes an entity. Each mapping is named after the NGSI-LD type it writes, as the file output names a type's file, such as `mappings/AirQualityObserved.json5`, or `mappings/Room_1.json5` for the NGSI-v2 type `Room-1`. A file name that the list, or a mapping of a type before it, already has, compared without regard to case, since a file system may not tell `Device.json5` from `device.json5`, is followed by `_2`, `_3` and so on: the types `Device` and `device` give `Device.json5` and `device_2.json5`, and a type `mappings` gives `mappings_2.json5`. Beside them it writes `mappings/mappings.json5`, the `mappings` list of an input, sorted by type, ready to paste into a manifest ([Reading a broker](#reading-a-broker)):
 
 ~~~json5
 [
@@ -1517,10 +1533,16 @@ Each `collection` is the type exactly as the broker serves it, since that is wha
 | Option | Effect |
 | --- | --- |
 | `--output <DIRECTORY>` | The folder written into, created when missing. A file already there is never overwritten: the command fails naming it, before it writes anything. |
-| `--type <TYPE>` | Writes the mapping of this type alone, named as the broker serves it, such as `Room-1`; repeat for several. A type the snapshot holds no entity of is refused, so a typo writes nothing. Relationships still point at every type of the snapshot. |
+| `--type <TYPE>` | Writes the mapping of this type alone, named as the broker serves it, such as `Room-1`; repeat for several. A type the broker does not list, or the snapshot holds no entity of, is refused, so a typo writes nothing; a broker is then asked for no entity. Only the types named are sampled, and relationships still point at every type of the broker or the snapshot. |
+| `--sample <COUNT>` | The most entities of each type asked for from a broker, 1 to 1000, as one request's `limit`; 100 when absent. |
+| `--tenant <NAME>` | The tenant read from a broker, sent as `Fiware-Service`, as for `ngsi-v2 types`. |
+| `--service-path <PATH>` | A service path read from a broker, sent in `Fiware-ServicePath`; repeat for up to ten, as for `ngsi-v2 types`. |
+| `--input-header <NAME: VALUE>` | A header sent with every request to a broker, such as a token; `Fiware-Service` and `Fiware-ServicePath` are refused, as for `ngsi-v2 types`. |
 | `--percent-decode` | Reads every value that was text through [`percent_decode`](templates.md#percent-decoding): the value of a Property, a sub-attribute's value and a `unitCode`. Numbers, objects, geometries, times, ids and relationship objects are read as served. It is for a broker whose producers percent-encode the characters Orion refuses in a value. |
 
-From the snapshot of the five entities above, the `Device` mapping is:
+`--sample`, `--tenant`, `--service-path` and `--input-header` read a broker, and are refused beside a snapshot, which is read as it was collected.
+
+From the snapshot of the five entities above, or from a broker that holds them, the `Device` mapping is:
 
 ~~~json5
 {
@@ -1566,6 +1588,9 @@ Such a line is a note for whoever reads the mapping, not an error:
 | An attribute has its time under `TimeInstant` in some entities and `timestamp` in others, or carries both | Nothing, unless `timestamp` means something else here. |
 | A metadata of a location type was written as a sub-Property holding its value as served | Whether the value is needed as a geometry. |
 | Smart Data Models of the type's name, when a catalog was downloaded with `cassiopeia sdm download` | Which one, if any, to bind with `dataModel`. |
+| An attribute is named by the broker's listing alone, so its metadata and the shape of its values are unknown; a Relationship among them was written as a Property | Its metadata, such as `observedAt` and `unitCode`, and whether it is a Relationship, from an entity that carries it. |
+| A type's mapping is written from fewer entities than the broker counts, such as 2 of 12 | Metadata and values only the other entities carry, with a larger `--sample`. |
+| Nothing of a type was sampled, since no request can ask for it alone, the note says why, or the broker served none of its entities | Every attribute's metadata and values, and its relationships, from an entity of the type. |
 
 The mappings are a starting point a person reads before they run. The rules write what follows from the data and say what does not: which Smart Data Model a type is, what a relationship points at when its name does not say, whether a repaired name is acceptable. A scaffolded mapping is a file like any other, so every decision in it can be read, corrected and kept under version control, and running the scaffold again into another folder and comparing shows what a producer added since. See the [command-line reference](cli.md#cassiopeia-ngsi-v2-scaffold) for every option.
 

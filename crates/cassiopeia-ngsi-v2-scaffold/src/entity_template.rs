@@ -3,6 +3,7 @@ use crate::{
     declaration_building::uri,
     entity_attributes::attribute_declarations,
     error::ScaffoldError,
+    expiry::Expiry,
     identifier_shape::{entity_id, id_with_service_path},
     observed_type::ObservedType,
     scaffold_note::ScaffoldNote,
@@ -53,7 +54,10 @@ pub fn entity_template(
         // The template names its type apart from the naming of every known type.
         .entity_type(EntityTypes::from(Vec1::new(entity_type.clone())))
         .scope(Some(ScopeDeclaration::new(vec1![TemplateSource::new(scope())])))
-        .expires_at(observed.expires().then(|| TemplateSource::new(format!("{{{{ {ENTITY_MEMBER}.{expires} }}}}"))))
+        .expires_at(match observed.expiry() {
+            Expiry::Seen => Some(TemplateSource::new(format!("{{{{ {ENTITY_MEMBER}.{expires} }}}}"))),
+            Expiry::NotSeen => None,
+        })
         .attributes(attribute_declarations(context, observed, notes)?)
         .build())
 }

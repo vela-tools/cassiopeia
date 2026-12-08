@@ -47,6 +47,7 @@ humantime = "2.4.0"
 mimalloc = "0.1.52"
 rayon = "1.12.0"
 shadow-rs = "2.0.0"
+strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 url = "2.5.9"
 

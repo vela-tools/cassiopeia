@@ -1,10 +1,11 @@
 use crate::{
     attribute_reading::RuleContext,
+    coverage::Coverage,
     entity_template::entity_template,
     error::ScaffoldError,
     observed_type::ObservedType,
     percent_decoding::PercentDecoding,
-    scaffold_note::ScaffoldNote,
+    scaffold_note::{ScaffoldNote, Unsampled},
     scaffolded_mapping::ScaffoldedMapping,
     type_naming::{NamedType, TypeNameOrigin, TypeNaming},
     type_notes::TypeNotes,
@@ -26,7 +27,9 @@ use vec1::Vec1;
 /// `naming` names every known type, the one written for among them, since a relationship points at
 /// the entity another type's own mapping writes. `catalog` holds the Smart Data Models known: a note
 /// lists those of the type name, and the mapping binds none of them, since a name alone does not say
-/// which is meant. `decoding` says whether text values are percent-decoded.
+/// which is meant. `decoding` says whether text values are percent-decoded. Where the broker's
+/// listing counts more entities of the type than were folded, or none was, a note says what the
+/// mapping is written from.
 ///
 /// The mapping is printed and read back before it is given, and the two must be equal, so a mapping
 /// that does not load is never written.
@@ -45,8 +48,15 @@ pub fn scaffold(
     let named = naming.get(entity_type).ok_or_else(|| ScaffoldError::Unnamed {
         entity_type: entity_type.clone(),
     })?;
+    let coverage = observed.coverage();
     let mut notes = type_notes(named);
-    let context = RuleContext { entity_type, naming, decoding };
+    notes.extend(coverage_note(observed, coverage));
+    let context = RuleContext {
+        entity_type,
+        naming,
+        decoding,
+        coverage,
+    };
     let template = entity_template(context, observed, &named.name, &mut notes)?;
     // The note lists the models apart from the catalog they were found in.
     let models: Vec<QualifiedDataModel> = catalog.iter().filter(|model| model.names(&named.name)).cloned().collect();
@@ -92,12 +102,77 @@ fn type_notes(named: &NamedType) -> Vec<ScaffoldNote> {
     }
 }
 
+/// The note on how many entities of the type `observed` describes the mapping is written from, of
+/// `coverage`, when the broker's listing counts more than were folded: a type nothing of which was
+/// sampled is one no request could ask for alone, as the caller that sampled found, or one the broker
+/// served no entity of when asked.
+fn coverage_note(observed: &ObservedType, coverage: Coverage) -> Option<ScaffoldNote> {
+    match coverage {
+        Coverage::Whole => None,
+        Coverage::Partial { sampled, counted } => Some(ScaffoldNote::PartlySampled { sampled, counted }),
+        Coverage::ListingAlone => Some(ScaffoldNote::NothingSampled {
+            reason: observed
+                .unaskable()
+                // The note owns its reason, as every note owns what it names: notes outlive the
+                // observation.
+                .map_or(Unsampled::NoneServed, |reason| Unsampled::Unaskable(reason.clone())),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::test_cases::{all, type_with_models};
+    use crate::{
+        listed_cases::{partly_sampled_type, type_served_no_entity, type_with_a_comma},
+        scaffold_note::{ScaffoldNote, Unsampled},
+        test_cases::{all, type_with_models},
+    };
     use cassiopeia_mapping_v5::read::read;
+    use cassiopeia_ngsi_ld::entity::type_name::TypeName;
+    use cassiopeia_ngsi_v2::selection::entity_type_name::EntityTypeNameError;
     use pretty_assertions::assert_eq;
+    use serde_json::json;
     use std::path::Path;
+
+    #[test]
+    fn a_type_the_listing_counts_more_entities_of_says_how_many_were_sampled() {
+        assert_eq!(
+            partly_sampled_type().scaffolded().mapping.notes().notes(),
+            [ScaffoldNote::PartlySampled { sampled: 2, counted: 12 }]
+        );
+    }
+
+    #[test]
+    fn a_type_with_a_comma_is_written_from_the_listing_with_one_coverage_note() {
+        let scaffolded = type_with_a_comma().scaffolded();
+
+        assert_eq!(scaffolded.label, "A_B");
+        assert_eq!(scaffolded.member("type"), Some(&json!("A_B")));
+        assert_eq!(scaffolded.member("n"), Some(&json!({"value": "{{ attributes.n.value }}"})));
+        assert_eq!(scaffolded.member("refDevice"), Some(&json!({"value": "{{ attributes.refDevice.value }}"})));
+        assert_eq!(
+            scaffolded.mapping.notes().notes(),
+            [
+                ScaffoldNote::TypeRepaired {
+                    written: TypeName::new("A_B").unwrap()
+                },
+                ScaffoldNote::NothingSampled {
+                    reason: Unsampled::Unaskable(EntityTypeNameError::Comma { name: "A,B".into() })
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_type_the_broker_served_no_entity_of_says_so() {
+        let scaffolded = type_served_no_entity().scaffolded();
+
+        assert_eq!(scaffolded.attributes(), ["n"]);
+        assert_eq!(
+            scaffolded.mapping.notes().notes(),
+            [ScaffoldNote::NothingSampled { reason: Unsampled::NoneServed }]
+        );
+    }
 
     #[test]
     fn a_model_of_the_types_name_is_suggested() {

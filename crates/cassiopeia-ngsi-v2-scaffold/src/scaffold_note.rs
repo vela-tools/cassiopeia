@@ -9,6 +9,7 @@ use cassiopeia_ngsi_v2::{
     attribute_type::AttributeType,
     entity::{entity_id::EntityId, entity_service_path::EntityServicePath, entity_type::EntityType},
     metadata_name::MetadataName,
+    selection::entity_type_name::EntityTypeNameError,
 };
 use derive_more::Display;
 use serde_json::Value;
@@ -41,6 +42,17 @@ impl NotedMember {
     }
 }
 
+/// Why no entity of a type the broker lists was sampled.
+#[derive(Debug, Clone, PartialEq, Eq, Display)]
+pub enum Unsampled {
+    /// No request can ask for the type alone, for the reason the caller that samples found.
+    #[display("no request can ask for the type alone: {_0}")]
+    Unaskable(EntityTypeNameError),
+    /// The broker served none of its entities when asked.
+    #[display("the broker served none of its entities when asked")]
+    NoneServed,
+}
+
 /// One thing the rules could not decide, or had to change, in the mapping of an entity type: a line
 /// for whoever reads the mapping before it runs, naming the attribute or metadata. A note is no
 /// error: the mapping is written all the same. The type it is about is named beside it (see
@@ -60,6 +72,36 @@ pub enum ScaffoldNote {
         first: EntityType,
         /// The type name it is written as.
         written: TypeName,
+    },
+    /// The broker's listing counts more entities of the type than its sample held.
+    #[display("the mapping is written from {sampled} of the {counted} entities the broker counts; metadata only the others carry is not in it")]
+    PartlySampled {
+        /// How many entities the sample held.
+        sampled: u64,
+        /// How many the listing counts.
+        counted: u64,
+    },
+    /// No entity of the type was sampled.
+    #[display(
+        "{reason}, so the mapping is written from the listing of the types alone: the metadata of its attributes and the shape of their values are unknown, and a Relationship is written as a Property"
+    )]
+    NothingSampled {
+        /// Why none was.
+        reason: Unsampled,
+    },
+    /// An attribute the broker's listing names and no sampled entity carries.
+    #[display("{member} is named by the listing of the types alone, so its metadata and the shape of its values are unknown")]
+    ListedOnly {
+        /// The attribute.
+        member: NotedMember,
+    },
+    /// Such an attribute of the type `Relationship`.
+    #[display(
+        "{member} is named by the listing of the types alone, as a Relationship: none of its values was seen, so it is written as a Property holding the value as served, and its metadata is unknown"
+    )]
+    ListedRelationship {
+        /// The attribute.
+        member: NotedMember,
     },
     /// A name is no NGSI-LD name (clause 4.6.2).
     #[display("{member} is no NGSI-LD name; it is written as `{written}`")]
@@ -258,13 +300,14 @@ fn served_text(value: &Value) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::scaffold_note::{NotedMember, ScaffoldNote};
+    use crate::scaffold_note::{NotedMember, ScaffoldNote, Unsampled};
     use cassiopeia_mapping::template::TemplateSource;
     use cassiopeia_ngsi_ld::entity::name::NameBuf;
     use cassiopeia_ngsi_v2::{
         attribute_name::AttributeName,
         entity::{entity_id::EntityId, entity_service_path::EntityServicePath},
         metadata_name::MetadataName,
+        selection::entity_type_name::EntityTypeNameError,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -307,6 +350,33 @@ mod tests {
         assert_eq!(
             note.to_string(),
             "the id `d-1` is in `/A` and `/B` (and 2 other ids are in several paths); their records merge into one entity, unless the id holds the service path: `x`"
+        );
+    }
+
+    #[test]
+    fn a_type_written_from_part_of_its_entities_counts_them() {
+        assert_eq!(
+            ScaffoldNote::PartlySampled { sampled: 2, counted: 12 }.to_string(),
+            "the mapping is written from 2 of the 12 entities the broker counts; metadata only the others carry is not in it"
+        );
+    }
+
+    #[test]
+    fn a_type_nothing_of_which_was_sampled_says_why() {
+        let from_the_listing = "so the mapping is written from the listing of the types alone: the metadata of its attributes and the shape of their values are unknown, and a Relationship is written as a Property";
+
+        assert_eq!(
+            ScaffoldNote::NothingSampled { reason: Unsampled::NoneServed }.to_string(),
+            format!("the broker served none of its entities when asked, {from_the_listing}")
+        );
+        assert_eq!(
+            ScaffoldNote::NothingSampled {
+                reason: Unsampled::Unaskable(EntityTypeNameError::Comma { name: "A,B".into() })
+            }
+            .to_string(),
+            format!(
+                "no request can ask for the type alone: the entity type 'A,B' holds a comma, but a read asks for its types as one comma-separated list, so it would ask for two, {from_the_listing}"
+            )
         );
     }
 

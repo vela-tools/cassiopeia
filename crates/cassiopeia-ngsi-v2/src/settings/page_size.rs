@@ -21,6 +21,14 @@ pub struct PageSize(#[default(1000)] u16);
 pub struct PageSizeError(u64);
 
 impl PageSize {
+    /// The page size `SIZE`, checked when the program is built: a size outside 1 to 1000 does not
+    /// compile.
+    #[must_use]
+    pub const fn of<const SIZE: u16>() -> PageSize {
+        const { assert!(SIZE != 0 && SIZE <= MAX_PAGE_SIZE, "a page size is 1 to 1000") };
+        PageSize(SIZE)
+    }
+
     /// The number of entities a page is asked for.
     #[must_use]
     pub const fn get(self) -> u16 {
@@ -52,6 +60,13 @@ mod tests {
         assert_eq!(PageSize::try_from(0), Err(PageSizeError(0)));
         assert_eq!(PageSize::try_from(1001), Err(PageSizeError(1001)));
         assert_eq!(PageSize::try_from(70_000), Err(PageSizeError(70_000)));
+    }
+
+    #[test]
+    fn a_page_size_known_when_the_program_is_built_is_the_one_read() {
+        assert_eq!(PageSize::of::<100>(), PageSize::try_from(100).unwrap());
+        assert_eq!(PageSize::of::<1>().get(), 1);
+        assert_eq!(PageSize::of::<1000>().get(), 1000);
     }
 
     #[test]

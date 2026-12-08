@@ -4,6 +4,7 @@ use crate::{
     observed_values::ObservedValues,
 };
 use cassiopeia_ngsi_v2::{
+    attribute_type::AttributeType,
     metadata_name::MetadataName,
     served_member::{METADATA_MEMBER, TYPE_MEMBER, VALUE_MEMBER},
 };
@@ -15,7 +16,8 @@ use serde_json::{Map, Value};
 /// `objectType` metadata named.
 ///
 /// It is filled one entity at a time, from the attribute as a record holds it, and keeps only what
-/// the rules decide by, never the values themselves.
+/// the rules decide by, never the values themselves. The broker's listing of its entity types adds
+/// the types it found, and makes up an attribute no entity carried from its types alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObservedAttribute {
     /// Its types and what its values were.
@@ -29,6 +31,20 @@ pub struct ObservedAttribute {
 }
 
 impl ObservedAttribute {
+    /// What the broker's listing tells of an attribute no entity carried: the types `types`, and no
+    /// value and no metadata.
+    pub(crate) fn listed(types: Vec<AttributeType>) -> ObservedAttribute {
+        ObservedAttribute {
+            values: ObservedValues::listed(types),
+            ..ObservedAttribute::default()
+        }
+    }
+
+    /// Adds each of `types` the broker's listing found under the attribute that was not yet seen.
+    pub(crate) fn add_listed(&mut self, types: Vec<AttributeType>) {
+        self.values.add_listed(types);
+    }
+
     /// Adds what one entity served of the attribute, read as a record holds it (see
     /// [`attribute`](cassiopeia_ngsi_v2::entity::attribute_member::attribute)).
     pub(crate) fn observe(&mut self, mut attribute: Map<String, Value>) {

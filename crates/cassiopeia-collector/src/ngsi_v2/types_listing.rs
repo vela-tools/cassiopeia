@@ -1,5 +1,5 @@
-//! The entity types a broker holds, listed page by page for a command that shows them: no run makes
-//! this request.
+//! The entity types a broker holds, listed page by page for a command that shows them or writes
+//! first mappings from them: no run makes this request.
 //!
 //! A broker orders the types by name and serves no other order to seek by, so the listing pages by
 //! offset, and a type created or removed while it is listed can be repeated or missed. The listing
@@ -7,22 +7,22 @@
 //! or a proxy before it, that answers a page with the page before it ignores the offset, and would
 //! keep the listing going for ever, so the listing fails there.
 
-use crate::{downloader::Downloader, error::CollectorError, ngsi_v2::tenancy_headers::tenancy_headers, paced_requests::PacedRequests, stop_check::StopCheck};
-use cassiopeia_common::masked_url::MaskedUrl;
+use crate::{
+    error::CollectorError,
+    ngsi_v2::{broker_requests::BrokerRequests, tenancy_headers::tenancy_headers},
+};
 use cassiopeia_ngsi_v2::{
-    broker::NgsiV2Broker,
     request::types_request::types_request,
     types_listing::{listed_type::ListedType, types_page::read_types_page},
 };
-use std::sync::atomic::AtomicBool;
 
-/// Lists the entity types `broker` holds in the tenant and the service paths of its settings, in the
-/// broker's order, each with the number of its entities and the types of its attributes.
+/// Lists the entity types the broker of `requests` holds in the tenant and the service paths of its
+/// settings, in the broker's order, each with the number of its entities and the types of its
+/// attributes.
 ///
-/// Every request is sent as a read's requests are: through `downloader`, which sends the input's
-/// headers and retries a failed request, with the tenancy headers of the broker's settings, at least
-/// the settings' `delay` apart, and only while `shutdown` is not set. The listing asks for pages of
-/// the settings' page size, from the first, and ends at the first page that holds fewer types.
+/// Every request is sent as a read's requests are, through `requests`, with the tenancy headers of
+/// the broker's settings. The listing asks for pages of the settings' page size, from the first,
+/// and ends at the first page that holds fewer types.
 ///
 /// # Errors
 ///
@@ -32,13 +32,11 @@ use std::sync::atomic::AtomicBool;
 /// [`CollectorError::NgsiV2TypesUnpaged`] for a page that starts with the type the page before it
 /// started with, and every error the downloader returns for a request, which names its URL,
 /// unchanged.
-pub fn list_types(broker: &NgsiV2Broker, downloader: Downloader, shutdown: &'static AtomicBool) -> Result<Vec<ListedType>, CollectorError> {
+pub fn list_types(requests: &mut BrokerRequests<'_>) -> Result<Vec<ListedType>, CollectorError> {
+    let broker = requests.broker;
+    let requests = &mut requests.requests;
     let settings = broker.settings();
     let headers = tenancy_headers(settings.tenant(), settings.service_paths())?;
-    // The stop check names the root, while the broker keeps its own. An API root reads no secret from
-    // the environment.
-    let source = MaskedUrl::plain(broker.root().url().clone());
-    let mut requests = PacedRequests::new(downloader, settings.delay(), StopCheck::new(source, shutdown));
     let page_size = settings.page_size();
     let mut listed: Vec<ListedType> = Vec::new();
     // Where the page before the one being read starts in `listed`; none while the first is read.
@@ -76,6 +74,7 @@ mod tests {
     use crate::{
         error::CollectorError,
         ngsi_v2::{
+            broker_requests::BrokerRequests,
             test_collection::{MockBroker, test_downloader},
             types_listing::list_types,
         },
@@ -124,7 +123,11 @@ mod tests {
     /// once `shutdown` is set.
     fn listed_until(broker: &MockBroker, settings: &str, shutdown: &'static AtomicBool) -> Result<Vec<ListedType>, CollectorError> {
         let broker = NgsiV2Broker::new(broker.root(), serde_json::from_str(settings).unwrap());
-        list_types(&broker, test_downloader(RequestHeaders::default(), shutdown), shutdown)
+        list_types(&mut BrokerRequests::new(
+            &broker,
+            test_downloader(RequestHeaders::default(), shutdown),
+            shutdown,
+        ))
     }
 
     /// The name of every type of `listed`, in order.

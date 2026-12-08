@@ -32,16 +32,13 @@ mod tests {
             sensorthings::{ReadingsArgs, SensorThingsSubcommand},
         },
         readings_setup::list_server_readings,
+        test_shutdown::RUNNING,
     };
     use cassiopeia_cli::readings_table::render_readings;
     use clap::Parser;
     use mockito::{Matcher, Mock, ServerGuard};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
-    use std::sync::atomic::AtomicBool;
-
-    /// A shutdown flag that is never raised, so every read runs to its end.
-    static RUNNING: AtomicBool = AtomicBool::new(false);
 
     /// The path and query of the metadata discovery request of a `sensorthings readings` without
     /// `--datastreams`.

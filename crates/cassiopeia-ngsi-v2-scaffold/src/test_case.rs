@@ -1,5 +1,6 @@
-//! What the rule tests scaffold a case with: the entities of one type as a broker serves them, run
-//! through the entry point, and the mapping it printed read back.
+//! What the rule tests scaffold a case with: the entities of one type as a broker serves them, and
+//! the broker's listing of its types when it is read, run through the entry point, and the mapping
+//! it printed read back.
 
 use crate::{
     observed_types::ObservedTypes,
@@ -7,18 +8,22 @@ use crate::{
     scaffold::scaffold,
     scaffolded_mapping::ScaffoldedMapping,
     type_naming::TypeNaming,
+    type_request::TypeRequest,
 };
 use cassiopeia_mapping_v5::entity_keys::ENTITY_MEMBERS;
 use cassiopeia_ngsi_ld::qualified_data_model::QualifiedDataModel;
-use cassiopeia_ngsi_v2::entity::entity_type::EntityType;
+use cassiopeia_ngsi_v2::{entity::entity_type::EntityType, selection::entity_type_name::EntityTypeName, types_listing::listed_type::ListedType};
 use serde_json::{Map, Value, json};
 
-/// The entities to scaffold one type of, the catalog of Smart Data Models and the decoding asked for.
+/// The entities to scaffold one type of, the broker's listing of its types, the catalog of Smart
+/// Data Models and the decoding asked for.
 pub struct Case {
     /// The type scaffolded, as served.
     entity_type: &'static str,
     /// The entities, as a broker serves them, of this type and of any other.
     entities: Vec<Value>,
+    /// The types the broker lists, added once the entities are folded; none for a snapshot.
+    listing: Vec<ListedType>,
     /// The Smart Data Models of the catalog.
     catalog: Vec<QualifiedDataModel>,
     /// The decoding asked for.
@@ -31,9 +36,17 @@ impl Case {
         Case {
             entity_type,
             entities: entities.into_iter().collect(),
+            listing: Vec::new(),
             catalog: Vec::new(),
             decoding: PercentDecoding::AsServed,
         }
+    }
+
+    /// This case, its entities sampled from a broker that lists its types as `listing`, the JSON a
+    /// broker answers `/v2/types` with.
+    pub fn with_listing(mut self, listing: Value) -> Case {
+        self.listing = serde_json::from_value(listing).unwrap();
+        self
     }
 
     /// This case, with `models` in the catalog.
@@ -56,6 +69,14 @@ impl Case {
                 panic!("expected an object");
             };
             observed.fold(entity);
+        }
+        for listed in &self.listing {
+            // A type is asked for as a broker's caller asks: when it is a type a request can name.
+            let request = match EntityTypeName::try_from(listed.entity_type().as_str().to_owned()) {
+                Ok(_) => TypeRequest::Askable,
+                Err(reason) => TypeRequest::Unaskable(reason),
+            };
+            observed.add_listed(listed.clone(), request);
         }
         let naming = TypeNaming::new(observed.entity_types()).unwrap();
         let mapping = scaffold(
