@@ -1,0 +1,27 @@
+{
+    id: "F15",
+    title: "An idPattern the database cannot compile is answered 500 by Orion 3.0.0 to 4.2.0, so the read asks three times and fails, naming the URL",
+    brokers: { traits: { databaseErrorAnswered: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air", set: { "/inputs/0/ngsiV2/idPattern": "(" } } },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                exit: 1,
+                lasted: { atLeast: "3s" },
+                stderr: { contains: ["<recorder>/v2/entities?type=AirQualityObserved,Alert,Device&idPattern=(&", "answered 500"] },
+                files: "empty",
+                requests: {
+                    endsWith: [
+                        { method: "GET", url: "^/v2/entities\\?type=AirQualityObserved,Alert,Device&idPattern=\\(&", status: 500 },
+                        { method: "GET", url: "^/v2/entities\\?type=AirQualityObserved,Alert,Device&idPattern=\\(&", status: 500 },
+                        { method: "GET", url: "^/v2/entities\\?type=AirQualityObserved,Alert,Device&idPattern=\\(&", status: 500 },
+                    ],
+                },
+            },
+        },
+    ],
+}

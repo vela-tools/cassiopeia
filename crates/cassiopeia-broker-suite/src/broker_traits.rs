@@ -46,6 +46,11 @@ pub(crate) enum TraitName {
     /// 1.14.0 and later, since Orion's change 4e832b4ab. An older one reads only the `NGSIv1` forms,
     /// such as `APPEND_STRICT`.
     CamelCaseActionType,
+    /// The broker answers a query its database refuses, such as an `idPattern` MongoDB cannot
+    /// compile, with `500`: Orion 3.0.0, on the driver it took then, to 4.2.0. Orion's change
+    /// 4125c4d40, first released in 4.3.0, drops the error, and the query is answered `200` with no
+    /// entity, as an `idPattern` MongoDB cannot compile is before 3.0.0.
+    DatabaseErrorAnswered,
     /// The stack's MongoDB is 6.0 or later, which spills a large sort to disk instead of refusing
     /// it: the MongoDB of Orion 3.11.0 and later.
     Mongo6,
@@ -66,6 +71,7 @@ impl TraitName {
             TraitName::Ngsiv1 => !from(4, 0),
             TraitName::LegacyForwarding => !from(2, 3),
             TraitName::CamelCaseActionType => from(1, 14),
+            TraitName::DatabaseErrorAnswered => from(3, 0) && !from(4, 3),
             TraitName::Mongo6 => mongodb.major() >= 6,
         }
     }
@@ -170,6 +176,14 @@ mod tests {
     fn a_batch_action_type_is_read_in_camel_case_from_orion_1_14_0() {
         assert!(!traits("1.13.0", "3.4").holds(TraitName::CamelCaseActionType));
         assert!(traits("1.14.0", "3.4").holds(TraitName::CamelCaseActionType));
+    }
+
+    #[test]
+    fn a_query_the_database_refuses_is_answered_500_by_orion_3_0_0_to_4_2_0() {
+        assert!(!traits("2.5.0", "3.6").holds(TraitName::DatabaseErrorAnswered));
+        assert!(traits("3.0.0", "4.4").holds(TraitName::DatabaseErrorAnswered));
+        assert!(traits("4.2.0", "6.0").holds(TraitName::DatabaseErrorAnswered));
+        assert!(!traits("4.3.0", "6.0").holds(TraitName::DatabaseErrorAnswered));
     }
 
     #[test]
