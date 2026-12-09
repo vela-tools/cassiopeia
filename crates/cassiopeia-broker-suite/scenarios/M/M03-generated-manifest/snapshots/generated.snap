@@ -1,0 +1,21 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "g.json5": {
+    "version": "v1",
+    "inputs": [
+      {
+        "source": "<orion>/v2",
+        "mapping": "<fixtures>/device.json5",
+        "format": "ngsi-v2"
+      }
+    ],
+    "output": {
+      "target": "file",
+      "directory": "<dir>/out-1",
+      "framing": "array"
+    }
+  }
+}
