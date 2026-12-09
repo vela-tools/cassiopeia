@@ -1,7 +1,6 @@
 {
     id: "M03",
     title: "A manifest generated from an inline read of a broker has no ngsiV2 block, and runs to the files of M01",
-    known: "F11: manifest generate writes no output, and with it neither -o nor -C, unless -w names a writer",
     brokers: { traits: { registrations: true } },
     serial: true,
     load: [{ dataset: { name: "madrid-air", tenant: "-" } }],

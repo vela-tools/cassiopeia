@@ -89,8 +89,15 @@ pub struct ManifestGenArgs {
     pub manifest_output: PathBuf,
 
     /// Where to write results: the file system or a Context Broker.
-    #[arg(short, long = "writer", value_enum, help_heading = "Output", value_name = "WRITER")]
-    pub writer_type: Option<DestinationKind>,
+    #[arg(
+        short,
+        long = "writer",
+        value_enum,
+        default_value_t = DestinationKind::File,
+        help_heading = "Output",
+        value_name = "WRITER"
+    )]
+    pub writer_type: DestinationKind,
 
     /// Output directory (for the file writer).
     // `--directory` is how this command spelled `--output` before it matched `map`; it stays a hidden
