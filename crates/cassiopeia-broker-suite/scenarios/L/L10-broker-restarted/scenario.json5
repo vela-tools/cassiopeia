@@ -1,7 +1,7 @@
 {
     id: "L10",
     title: "A read through a restart of the broker writes every entity once, or fails naming the URL, as the retry rule gives for the time the restart took",
-    brokers: { releases: ">=1.13.0, <3.0.0" },
+    brokers: { traits: { registrations: true, stopAnsweredEmpty: false } },
     serial: true,
     services: ["recorder"],
     manifests: {

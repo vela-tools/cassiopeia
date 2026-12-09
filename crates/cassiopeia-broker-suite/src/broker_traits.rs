@@ -51,6 +51,12 @@ pub(crate) enum TraitName {
     /// 4125c4d40, first released in 4.3.0, drops the error, and the query is answered `200` with no
     /// entity, as an `idPattern` MongoDB cannot compile is before 3.0.0.
     DatabaseErrorAnswered,
+    /// The broker, told to stop, answers the page a read has in flight `200` with no entity: Orion
+    /// 4.3.0 and later. A stopping Orion takes its database connections out of use while it still
+    /// accepts requests, and Orion's change 4125c4d40 drops the error of a query made without one,
+    /// as it drops any database error. Orion 3.0.0 to 4.2.0 answers that query `500`, and an older
+    /// one does not answer it.
+    StopAnsweredEmpty,
     /// The stack's MongoDB is 6.0 or later, which spills a large sort to disk instead of refusing
     /// it: the MongoDB of Orion 3.11.0 and later.
     Mongo6,
@@ -72,6 +78,7 @@ impl TraitName {
             TraitName::LegacyForwarding => !from(2, 3),
             TraitName::CamelCaseActionType => from(1, 14),
             TraitName::DatabaseErrorAnswered => from(3, 0) && !from(4, 3),
+            TraitName::StopAnsweredEmpty => from(4, 3),
             TraitName::Mongo6 => mongodb.major() >= 6,
         }
     }
@@ -184,6 +191,13 @@ mod tests {
         assert!(traits("3.0.0", "4.4").holds(TraitName::DatabaseErrorAnswered));
         assert!(traits("4.2.0", "6.0").holds(TraitName::DatabaseErrorAnswered));
         assert!(!traits("4.3.0", "6.0").holds(TraitName::DatabaseErrorAnswered));
+    }
+
+    #[test]
+    fn a_page_in_flight_while_orion_stops_is_answered_empty_from_orion_4_3_0() {
+        assert!(!traits("2.4.0", "3.6").holds(TraitName::StopAnsweredEmpty));
+        assert!(!traits("4.2.0", "6.0").holds(TraitName::StopAnsweredEmpty));
+        assert!(traits("4.3.0", "6.0").holds(TraitName::StopAnsweredEmpty));
     }
 
     #[test]
