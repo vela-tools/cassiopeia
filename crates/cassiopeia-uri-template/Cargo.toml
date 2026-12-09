@@ -11,7 +11,7 @@ repository.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
 percent-encoding = "2.3.2"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 unicode-normalization = "0.1.26"

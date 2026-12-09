@@ -48,7 +48,7 @@ execution-time = "0.3.1"
 indexmap = "2.14.2"
 memory-stats = "1.2.0"
 semver = "1.0.28"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 serde_json5 = "0.2.1"
 smallvec = "1.16.6"
 strum = { version = "0.28.0", features = ["derive"] }
@@ -65,10 +65,10 @@ cassiopeia-time-zone.workspace = true
 cassiopeia-uri-template.workspace = true
 insta = { version = "1.49.0", features = ["glob", "json"] }
 jsonptr = { version = "0.8.2", default-features = false }
-jsonschema = "0.64.1"
+jsonschema = "0.65.0"
 mockito = { version = "1.7.2", default-features = false }
 pretty_assertions = "1.4.1"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 vec1 = "1.12.1"
 
 [features]

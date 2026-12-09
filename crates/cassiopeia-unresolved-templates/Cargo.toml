@@ -16,7 +16,7 @@ derive_more = { version = "2.1.1", features = ["deref", "into"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 
 [lints]
 workspace = true

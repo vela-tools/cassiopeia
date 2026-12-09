@@ -29,7 +29,7 @@ cassiopeia-mapping-v4.workspace = true
 cassiopeia-mapping-v5.workspace = true
 langtag = "1.1.0"
 pretty_assertions = "1.4.1"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 
 [lints]
 workspace = true
