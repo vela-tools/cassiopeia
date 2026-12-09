@@ -1,7 +1,7 @@
 {
     id: "F07",
-    title: "An idPattern the database cannot compile is answered with no entity, so the read writes nothing, as finding F3 records",
-    brokers: { traits: { registrations: true } },
+    title: "An idPattern the database cannot compile is answered with no entity by Orion before 3.0.0 and from 4.3.0, so the read writes nothing, as finding F3 records",
+    brokers: { traits: { registrations: true, databaseErrorAnswered: false } },
     services: ["recorder"],
     snapshotBy: ["skipForwarding"],
     manifests: { "current.json5": { base: "madrid-air", set: { "/inputs/0/ngsiV2/idPattern": "(" } } },
