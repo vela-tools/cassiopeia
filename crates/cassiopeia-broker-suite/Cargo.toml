@@ -22,6 +22,9 @@ serde_json5 = "0.2.1"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32.0", features = ["signal"] }
+
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 

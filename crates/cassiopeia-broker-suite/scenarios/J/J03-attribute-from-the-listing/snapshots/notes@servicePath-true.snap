@@ -1,0 +1,8 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Vehicle`: the mapping is written from 2 of the 3 entities the broker counts; metadata only the others carry is not in it
+`Vehicle`: the service path `/` gives no scope
+`Vehicle`: the type `refDevice` points at is unknown; it is written as a Property holding the value as served
+`Vehicle`: `humidity` is named by the listing of the types alone, so its metadata and the shape of its values are unknown

@@ -1,0 +1,15 @@
+{
+    id: "G17",
+    title: "A cursor reset while a scheduled run holds the cursor is refused, since the cursor is in use by a running job",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    manifests: { "incremental.json5": { base: "fleet-incremental", set: { "/schedule": { mode: "every", value: "2s", repeat: 2 } } } },
+    load: [{ dataset: { name: "fleet", count: 10 } }, { wait: "1s" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            while: [{ start: { after: "500ms" }, steps: [{ command: { arguments: ["ngsi-v2", "cursor", "reset", "c"], exit: 1, stderr: ["cursor 'c' is in use by a running job"] } }] }],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], stderr: { contains: ["#00002 completed"] }, ids: "every-entity" },
+        },
+    ],
+}

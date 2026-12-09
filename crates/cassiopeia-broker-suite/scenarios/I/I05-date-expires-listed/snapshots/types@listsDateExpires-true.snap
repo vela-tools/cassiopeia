@@ -1,0 +1,16 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+type                entities  attribute        attribute types
+AirQualityObserved  2         NO2              Number
+AirQualityObserved  2         address          StructuredValue
+AirQualityObserved  2         dateObserved     DateTime
+AirQualityObserved  2         location         geo:json, geo:point
+AirQualityObserved  2         refDevice        Relationship
+Alert               1         dateExpires      DateTime
+Alert               1         description      Text
+Device              2         batteryLevel     Number
+Device              2         comment          None
+Device              2         name             Text
+Device              2         temperature-max  Number

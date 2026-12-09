@@ -1,0 +1,9 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+api root: <recorder>/v2
+tenant: <tenant>
+selection: -
+high-water mark: -
+seen: 0

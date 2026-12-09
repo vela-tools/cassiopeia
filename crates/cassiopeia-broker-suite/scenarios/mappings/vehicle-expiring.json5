@@ -1,0 +1,11 @@
+{
+    version: "v5",
+    entities: {
+        Vehicle: {
+            id: "urn:ngsi-ld:Vehicle:{{ entity.id }}",
+            type: "Vehicle",
+            expiresAt: "{% if entity.dateExpires %}{{ entity.dateExpires }}{% endif %}",
+            speed: { value: "{{ attributes.speed.value }}" },
+        },
+    },
+}

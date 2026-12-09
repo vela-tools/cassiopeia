@@ -1,0 +1,6 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`A,B`: the type is no NGSI-LD type name; its entities are written as `A_B`
+`A,B`: no request can ask for the type alone: the entity type 'A,B' holds a comma, but a read asks for its types as one comma-separated list, so it would ask for two, so the mapping is written from the listing of the types alone: the metadata of its attributes and the shape of their values are unknown, and a Relationship is written as a Property

@@ -36,7 +36,9 @@ impl HttpMethod {
     }
 }
 
-/// A regular expression a request's path and query must match, after normalisation.
+/// A regular expression a request's path and query must match, as the recorder journalled them: no
+/// instant is replaced, so a scenario that stores its times itself can name the instants a read seeks
+/// from.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "String")]
 pub(crate) struct UrlPattern(Regex);
@@ -96,6 +98,8 @@ pub(crate) enum RequestsExpectation {
     EndsWith(Vec<RequestMatch>),
     /// No journalled request matches this pattern.
     Excludes(UrlPattern),
+    /// At least one journalled request matches this pattern.
+    Includes(UrlPattern),
     /// Every journalled request after the first was received at least this long after the one
     /// before it.
     Apart(Span),
@@ -151,6 +155,16 @@ mod tests {
         };
         assert!(requests[0].url.matches("/v2/entities?type=Device&limit=1000&options=skipForwarding"));
         assert!(!requests[1].url.matches("/v2/registrations?limit=10"));
+    }
+
+    #[test]
+    fn a_request_the_journal_must_hold_is_named_by_its_instants_as_sent() {
+        let expectation: RequestsExpectation = serde_json5::from_str(r#"{ includes: "q=dateModified%3E%3D2026-01-01T09(:|%3A)59(:|%3A)00Z" }"#).unwrap();
+
+        let RequestsExpectation::Includes(pattern) = expectation else {
+            panic!("a pattern")
+        };
+        assert!(pattern.matches("/v2/entities?type=Vehicle&q=dateModified%3E%3D2026-01-01T09:59:00Z%3BdateModified%3C2026-12-09T10:00:00Z"));
     }
 
     #[test]

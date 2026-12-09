@@ -1,0 +1,156 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "AirQualityObserved.json5": {
+    "version": "v5",
+    "entities": {
+      "AirQualityObserved": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:AirQualityObserved:{{ entity.id }}{% endif %}",
+        "type": "AirQualityObserved",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "NO2": {
+          "value": "{{ attributes.NO2.value }}",
+          "observedAt": "{% if attributes.NO2.metadata.TimeInstant %}{{ attributes.NO2.metadata.TimeInstant.value }}{% elif attributes.NO2.metadata.timestamp %}{{ attributes.NO2.metadata.timestamp.value }}{% endif %}",
+          "unitCode": "{{ attributes.NO2.metadata.unitCode.value }}"
+        },
+        "address": {
+          "value": "{{ attributes.address.value }}"
+        },
+        "dateObserved": {
+          "value": "{{ attributes.dateObserved.value }}",
+          "valueType": "DateTime"
+        },
+        "location": {
+          "type": "GeoProperty",
+          "value": "{{ attributes.location.geometry }}"
+        },
+        "refDevice": {
+          "type": "Relationship",
+          "object": "{% if attributes.refDevice.value %}{% if attributes.refDevice.value is starting_with(pat='urn:ngsi-ld:') %}{{ attributes.refDevice.value | safe }}{% else %}urn:ngsi-ld:Device:{{ attributes.refDevice.value }}{% endif %}{% endif %}",
+          "objectType": "Device"
+        }
+      }
+    }
+  },
+  "Alert.json5": {
+    "version": "v5",
+    "entities": {
+      "Alert": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Alert:{{ entity.id }}{% endif %}",
+        "type": "Alert",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "expiresAt": "{{ entity.dateExpires }}",
+        "description": {
+          "value": "{{ attributes.description.value }}"
+        }
+      }
+    }
+  },
+  "Device.json5": {
+    "version": "v5",
+    "entities": {
+      "Device": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+        "type": "Device",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "batteryLevel": {
+          "value": "{{ attributes.batteryLevel.value }}"
+        },
+        "comment": {
+          "value": "{{ attributes.comment.value }}"
+        },
+        "name": {
+          "value": "{{ attributes.name.value }}"
+        },
+        "temperature_max": {
+          "value": "{% if attributes['temperature-max'] %}{{ attributes['temperature-max'].value }}{% endif %}"
+        },
+        "active": {
+          "value": "{{ attributes.active.value }}"
+        },
+        "category": {
+          "type": "VocabProperty",
+          "vocab": "{{ attributes.category.value }}"
+        },
+        "checkedAt": {
+          "value": "{{ attributes.checkedAt.value }}",
+          "valueType": "DateTime"
+        },
+        "count": {
+          "value": "{{ attributes.count.value }}"
+        },
+        "installedAt": {
+          "value": "{{ attributes.installedAt.value }}",
+          "valueType": "DateTime"
+        },
+        "label": {
+          "type": "LanguageProperty",
+          "languageMap": "{{ attributes.label.value }}"
+        },
+        "location": {
+          "type": "GeoProperty",
+          "value": "{{ attributes.location.geometry }}"
+        },
+        "note": {
+          "value": "{{ attributes.note.value }}"
+        },
+        "openingTime": {
+          "value": "{{ attributes.openingTime.value }}"
+        },
+        "raw": {
+          "type": "JsonProperty",
+          "json": "{{ attributes.raw.value }}"
+        },
+        "readings": {
+          "value": "{{ attributes.readings.value }}"
+        },
+        "refGateway": {
+          "type": "Relationship",
+          "object": "{{ attributes.refGateway.value }}"
+        },
+        "refPeers": {
+          "type": "ListRelationship",
+          "objectList": "{{ attributes.refPeers.value }}"
+        },
+        "serviceDay": {
+          "value": "{{ attributes.serviceDay.value }}"
+        },
+        "settings": {
+          "value": "{{ attributes.settings.value }}"
+        },
+        "tags": {
+          "type": "ListProperty",
+          "valueList": "{{ attributes.tags.value }}"
+        },
+        "temperature": {
+          "value": "{{ attributes.temperature.value }}",
+          "observedAt": "{{ attributes.temperature.metadata.TimeInstant.value }}",
+          "unitCode": "{{ attributes.temperature.metadata.unitCode.value }}",
+          "accuracy": {
+            "value": "{{ attributes.temperature.metadata.accuracy.value }}"
+          }
+        },
+        "area": {
+          "type": "GeoProperty",
+          "value": "{{ attributes.area.geometry }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "AirQualityObserved",
+      "mapping": "AirQualityObserved.json5"
+    },
+    {
+      "collection": "Alert",
+      "mapping": "Alert.json5"
+    },
+    {
+      "collection": "Device",
+      "mapping": "Device.json5"
+    }
+  ]
+}

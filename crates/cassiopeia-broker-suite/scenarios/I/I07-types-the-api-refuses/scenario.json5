@@ -1,0 +1,7 @@
+{
+    id: "I07",
+    title: "Types the API refuses, a comma, a space and a letter outside ASCII, are listed as the broker serves them",
+    brokers: { traits: { registrations: true } },
+    load: [{ mongo: { dataset: "type-with-a-comma" } }, { mongo: { file: "odd-type-names.js" } }],
+    run: [{ command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}"], expect: { stdout: { snapshot: "types" } } }],
+}

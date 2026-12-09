@@ -1,0 +1,233 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "AirQualityObserved.json": [
+    {
+      "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
+      "type": "AirQualityObserved",
+      "NO2": {
+        "type": "Property",
+        "value": 22,
+        "observedAt": "2026-12-02T09:50:00Z",
+        "unitCode": "GQ"
+      },
+      "address": {
+        "type": "Property",
+        "value": {
+          "streetAddress": "Plaza de España",
+          "addressLocality": "Madrid"
+        }
+      },
+      "dateObserved": {
+        "type": "Property",
+        "value": "2026-12-02T09:50:00Z",
+        "valueType": "DateTime"
+      },
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.7122,
+            40.4238
+          ]
+        }
+      },
+      "refDevice": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Device:d-17",
+        "objectType": "Device"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+      "type": "AirQualityObserved",
+      "NO2": {
+        "type": "Property",
+        "value": 31,
+        "observedAt": "2026-12-02T09:55:00Z",
+        "unitCode": "GQ"
+      },
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.6823,
+            40.4215
+          ]
+        }
+      },
+      "refDevice": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Device:d-18",
+        "objectType": "Device"
+      }
+    }
+  ],
+  "Alert.json": [
+    {
+      "id": "urn:ngsi-ld:Alert:alert-7",
+      "type": "Alert",
+      "expiresAt": "2099-01-01T00:00:00Z",
+      "description": {
+        "type": "Property",
+        "value": "Road closed"
+      }
+    }
+  ],
+  "Device.json": [
+    {
+      "id": "urn:ngsi-ld:Device:d-17",
+      "type": "Device",
+      "batteryLevel": {
+        "type": "Property",
+        "value": 0.8
+      },
+      "name": {
+        "type": "Property",
+        "value": "Sensor%20%3CA%3E"
+      },
+      "temperature_max": {
+        "type": "Property",
+        "value": 41.5
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Device:d-18",
+      "type": "Device",
+      "batteryLevel": {
+        "type": "Property",
+        "value": 0.6
+      },
+      "name": {
+        "type": "Property",
+        "value": "Sensor B"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Device:k-1",
+      "type": "Device",
+      "name": {
+        "type": "Property",
+        "value": "kinds"
+      },
+      "active": {
+        "type": "Property",
+        "value": true
+      },
+      "category": {
+        "type": "VocabProperty",
+        "vocab": "sensor"
+      },
+      "checkedAt": {
+        "type": "Property",
+        "value": "2026-01-02T10:00:00Z",
+        "valueType": "DateTime"
+      },
+      "count": {
+        "type": "Property",
+        "value": 7
+      },
+      "installedAt": {
+        "type": "Property",
+        "value": "2026-01-01T10:00:00Z",
+        "valueType": "DateTime"
+      },
+      "label": {
+        "type": "LanguageProperty",
+        "languageMap": {
+          "en": "sensor",
+          "es": "sensor"
+        }
+      },
+      "location": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.7122,
+            40.4238
+          ]
+        }
+      },
+      "openingTime": {
+        "type": "Property",
+        "value": "08:30:00"
+      },
+      "raw": {
+        "type": "JsonProperty",
+        "json": {
+          "any": "json"
+        }
+      },
+      "readings": {
+        "type": "Property",
+        "value": [
+          1,
+          2,
+          3
+        ]
+      },
+      "refGateway": {
+        "type": "Relationship",
+        "object": "urn:ngsi-ld:Gateway:g-1"
+      },
+      "refPeers": {
+        "type": "ListRelationship",
+        "objectList": [
+          {
+            "object": "urn:ngsi-ld:Device:d-17"
+          },
+          {
+            "object": "urn:ngsi-ld:Device:d-18"
+          }
+        ]
+      },
+      "serviceDay": {
+        "type": "Property",
+        "value": "2026-01-03"
+      },
+      "settings": {
+        "type": "Property",
+        "value": {
+          "mode": "eco",
+          "level": 2
+        }
+      },
+      "tags": {
+        "type": "ListProperty",
+        "valueList": [
+          "a",
+          "b"
+        ]
+      },
+      "temperature": {
+        "type": "Property",
+        "value": 21.5,
+        "observedAt": "2026-01-01T10:00:00Z",
+        "unitCode": "CEL",
+        "accuracy": {
+          "type": "Property",
+          "value": 0.5
+        }
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Device:k-2",
+      "type": "Device",
+      "area": {
+        "type": "GeoProperty",
+        "value": {
+          "type": "Point",
+          "coordinates": [
+            -3.7122,
+            40.4238
+          ]
+        }
+      }
+    }
+  ]
+}

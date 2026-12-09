@@ -1,0 +1,7 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+cursor  api root                  tenant  high-water mark           seen
+c-a     <orion>/v2  <tenant>   <instant>  29
+c-b     <orion>/v2  <tenant>   <instant>  21

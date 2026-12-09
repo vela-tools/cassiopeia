@@ -43,7 +43,7 @@ impl TrialFolder {
         let created = STATE_FOLDERS
             .iter()
             .map(|(_, name)| folder.root.join(name))
-            .chain([folder.out(), folder.home(), folder.temporary()]);
+            .chain([folder.home(), folder.temporary()]);
         for path in created {
             create_dir_all(&path).map_err(|source| HarnessError::Io {
                 action: IoAction::Create,
@@ -64,9 +64,11 @@ impl TrialFolder {
         &self.root
     }
 
-    /// The output folder, `{out}`.
-    pub(crate) fn out(&self) -> PathBuf {
-        self.root.join("out")
+    /// The output folder of the run `run`, from 1, which `{out}` names: `out-<run>`, one of its own
+    /// for each run, so what a run writes is told apart from what an earlier one wrote. A run that
+    /// writes nothing leaves it unmade.
+    pub(crate) fn out(&self, run: usize) -> PathBuf {
+        self.root.join(format!("out-{run}"))
     }
 
     /// The configuration file every command is given with `-c`.

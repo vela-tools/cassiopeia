@@ -1,0 +1,27 @@
+{
+    id: "G13",
+    title: "Entities that expire at the source after a cycle wrote them with expiresAt expire in Andromeda too, and no later cycle changes that",
+    brokers: { traits: { dateExpiresBuiltin: true } },
+    serial: true,
+    services: ["ld"],
+    manifests: {
+        "incremental.json5": {
+            base: "fleet-ld",
+            set: {
+                "/inputs/0/mappings": [{ collection: "Vehicle", mapping: "{scenarios}/mappings/vehicle-expiring.json5" }],
+                "/inputs/0/ngsiV2/read": { incremental: { cursor: "c" } },
+            },
+        },
+    },
+    load: [
+        { dataset: { name: "fleet", count: 5 } },
+        { request: { method: "POST", path: "/v2/entities/v-0001/attrs?type=Vehicle", body: { dateExpires: { type: "DateTime", value: "{now+30s}" } }, status: 204 } },
+        { request: { method: "POST", path: "/v2/entities/v-0002/attrs?type=Vehicle", body: { dateExpires: { type: "DateTime", value: "{now+30s}" } }, status: 204 } },
+        { wait: "1s" },
+    ],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: { snapshot: "first-cycle" } } },
+        { before: [{ wait: "100s" }], request: { method: "GET", path: "/v2/entities?type=Vehicle", status: 200, holds: { exactly: ["v-0003", "v-0004", "v-0005"] } }, expect: {} },
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { ld: { snapshot: "after-expiry" } } },
+    ],
+}

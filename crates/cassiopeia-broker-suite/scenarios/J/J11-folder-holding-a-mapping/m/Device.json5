@@ -1,0 +1,9 @@
+{
+    version: "v5",
+    entities: {
+        Device: {
+            id: "urn:ngsi-ld:Device:{{ entity.id }}",
+            type: "Device",
+        },
+    },
+}

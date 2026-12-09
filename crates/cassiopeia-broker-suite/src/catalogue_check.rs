@@ -2,11 +2,13 @@
 //! workspace's own tests, so a broken scenario fails a pull request rather than the weekly run.
 
 use crate::{
+    broker_selection::BrokerSelection,
     catalogue::{Catalogue, SnapshotKind, snapshot_named},
     catalogue_problem::CatalogueProblem,
     dataset::{Dataset, DatasetName},
     expectation::FilesExpectation,
     format_error::{Document, FormatError},
+    mongo_step::MongoScript,
     request_expectation::RequestsExpectation,
     scenario::ScenarioFolder,
     scenario_id::{Family, ScenarioId},
@@ -14,7 +16,7 @@ use crate::{
     service::Service,
     snapshot_check::SnapshotPlace,
     stack::Stack,
-    step::{MongoScript, Step},
+    step::Step,
 };
 use std::{
     collections::BTreeSet,
@@ -24,7 +26,18 @@ use std::{
 use strum::IntoEnumIterator;
 
 /// The families built so far: each holds every scenario of the list, and every other family none.
-const BUILT_FAMILIES: [Family; 6] = [Family::A, Family::B, Family::C, Family::D, Family::E, Family::F];
+const BUILT_FAMILIES: [Family; 10] = [
+    Family::A,
+    Family::B,
+    Family::C,
+    Family::D,
+    Family::E,
+    Family::F,
+    Family::G,
+    Family::H,
+    Family::I,
+    Family::J,
+];
 
 /// The catalogue and every stack it is checked against.
 struct CheckedCatalogue<'c> {
@@ -95,6 +108,14 @@ impl CheckedCatalogue<'_> {
         if scenario.run.is_empty() {
             problems.push(CatalogueProblem::NoRun { id });
         }
+        if let BrokerSelection::Stacks(names) = &scenario.brokers {
+            let unknown = names.iter().filter(|name| !self.stacks.iter().any(|stack| stack.name() == *name));
+            problems.extend(unknown.map(|name| CatalogueProblem::UnknownStack {
+                id,
+                // The problem outlives the catalogue it is found in.
+                stack: name.to_string(),
+            }));
+        }
         let manifests = scenario.manifests.values().chain(scenario.run.iter().flat_map(|run| run.manifests.values()));
         for manifest in manifests {
             let path = manifest.base.file(self.catalogue.folders());
@@ -112,9 +133,11 @@ impl CheckedCatalogue<'_> {
         for step in scenario.load.iter().chain(run_steps) {
             problems.extend(self.step_problems(folder, step));
         }
-        let mut names = BTreeSet::new();
         for (number, run) in scenario.run.iter().enumerate() {
             let number = number + 1;
+            if run.expect.ld.is_some() && !scenario.services.contains(&Service::Ld) {
+                problems.push(CatalogueProblem::ServiceUnnamed { id, service: Service::Ld });
+            }
             match &run.action {
                 RunAction::Command(command) => {
                     if !run.expect.asserts_beyond_exit() {
@@ -138,11 +161,6 @@ impl CheckedCatalogue<'_> {
                     }
                 }
             }
-            for name in run.expect.snapshot_names() {
-                if !names.insert(name) {
-                    problems.push(CatalogueProblem::SnapshotTwice { id, name: name.to_string() });
-                }
-            }
             let compared = [
                 run.expect.files.as_ref().and_then(|files| match files {
                     FilesExpectation::SameAs(other) => Some((*other, SnapshotKind::Files)),
@@ -154,6 +172,7 @@ impl CheckedCatalogue<'_> {
                     | RequestsExpectation::Exactly(_)
                     | RequestsExpectation::EndsWith(_)
                     | RequestsExpectation::Excludes(_)
+                    | RequestsExpectation::Includes(_)
                     | RequestsExpectation::Apart(_) => None,
                 }),
             ];
@@ -175,7 +194,15 @@ impl CheckedCatalogue<'_> {
             Step::Batch(step) => vec![&step.from],
             Step::Attributes(step) => vec![&step.from],
             Step::Ngsiv1(step) => vec![&step.from],
-            Step::Mongo(_) | Step::Delete(_) | Step::Registration(_) | Step::Index(_) | Step::Request(_) | Step::Stub(_) | Step::Wait(_) => Vec::new(),
+            Step::Mongo(_)
+            | Step::Delete(_)
+            | Step::Registration(_)
+            | Step::Index(_)
+            | Step::Request(_)
+            | Step::Stub(_)
+            | Step::Command(_)
+            | Step::Snapshot(_)
+            | Step::Wait(_) => Vec::new(),
         };
         let mut problems: Vec<CatalogueProblem> = datasets
             .into_iter()

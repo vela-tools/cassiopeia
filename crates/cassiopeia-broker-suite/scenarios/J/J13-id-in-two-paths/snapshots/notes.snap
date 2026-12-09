@@ -1,0 +1,6 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`Vehicle`: the id `v-0001` is in `/A` and `/B` (and 2 other ids are in several paths); their records merge into one entity, unless the id holds the service path: `urn:ngsi-ld:Vehicle:{{ entity.servicePath | split(pat='/') | last }}:{{ entity.id }}`
+`Vehicle`: the type `refDevice` points at is unknown; it is written as a Property holding the value as served

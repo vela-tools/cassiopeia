@@ -1,0 +1,9 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+api root: <orion>/v2
+tenant: <tenant>
+selection: {"types":["Vehicle"]}
+high-water mark: <instant>
+seen: 20

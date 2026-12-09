@@ -1,0 +1,7 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+type   entities  attribute  attribute types
+Ferry  1         line       Text
+Tram   1         line       Text

@@ -1,0 +1,21 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "{root}",
+            format: "ngsi-v2",
+            mappings: [{ collection: "Device", mapping: "{fixtures}/scaffold/Device.json5" }],
+            ngsiV2: { tenant: "{tenant}", read: { incremental: { cursor: "c-a" } } },
+        },
+        {
+            source: "{root}",
+            format: "ngsi-v2",
+            mappings: [
+                { collection: "AirQualityObserved", mapping: "{fixtures}/scaffold/AirQualityObserved.json5" },
+                { collection: "Alert", mapping: "{fixtures}/scaffold/Alert.json5" },
+            ],
+            ngsiV2: { tenant: "{tenant}", read: { incremental: { cursor: "c-b" } } },
+        },
+    ],
+    output: { target: "file", directory: "{out}", context: "none", validation: { mode: "warn" } },
+}

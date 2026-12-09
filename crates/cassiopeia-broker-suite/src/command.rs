@@ -47,19 +47,37 @@ pub(crate) struct CommandOutcome {
     pub(crate) stderr: String,
 }
 
+impl CommandOutcome {
+    /// The exit status as a mismatch names it, or that a signal ended the command.
+    pub(crate) fn status_text(&self) -> String {
+        self.status.map_or_else(|| "a signal".to_owned(), |status| status.to_string())
+    }
+}
+
+/// The name of the files a command is logged to in the trial's folder, such as `run-2` or `step-1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub(crate) enum LogName {
+    /// The command of a run, from 1.
+    #[display("run-{_0}")]
+    Run(usize),
+    /// A command run as a step, from 1 in the order the trial ran them.
+    #[display("step-{_0}")]
+    Step(usize),
+}
+
 /// Runs the binary with `-c` and the trial's configuration file before `arguments`, in the trial's
-/// folder and environment, while `beside` runs on another thread with a flag that turns false once
-/// the command has ended. The command, its output and its status are written into the trial's folder
-/// as `run-<number>.*`.
+/// folder and environment, while `beside` runs on another thread with the command's process id and a
+/// flag that turns false once the command has ended. The command, its output and its status are
+/// written into the trial's folder as `<log_name>.*`, such as `run-2.stderr.txt`.
 pub(crate) fn run_command(
     binary: &CassiopeiaBinary,
     arguments: &[String],
     folder: &TrialFolder,
-    number: usize,
-    beside: impl FnOnce(&AtomicBool) -> Result<(), TrialCause> + Send,
+    log_name: LogName,
+    beside: impl FnOnce(u32, &AtomicBool) -> Result<(), TrialCause> + Send,
 ) -> Result<CommandOutcome, TrialCause> {
     let log = |suffix: &str, text: &str| {
-        let path = folder.path().join(format!("run-{number}.{suffix}.txt"));
+        let path = folder.path().join(format!("{log_name}.{suffix}.txt"));
         write(&path, text).map_err(|source| HarnessError::Io {
             action: IoAction::Write,
             path,
@@ -82,9 +100,10 @@ pub(crate) fn run_command(
             program: binary.0.display().to_string(),
             source,
         })?;
+    let pid = child.id();
     let running = AtomicBool::new(true);
     let (output, concurrent) = scope(|threads| {
-        let concurrent = threads.spawn(|| beside(&running));
+        let concurrent = threads.spawn(|| beside(pid, &running));
         let output = child.wait_with_output();
         running.store(false, Ordering::SeqCst);
         (output, concurrent.join())

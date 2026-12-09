@@ -146,6 +146,46 @@ pub(crate) enum Mismatch {
         /// The first the run wrote that the broker does not hold.
         more: String,
     },
+    /// The run did not write every entity the broker held both before and after it.
+    #[error("the broker held {lasting} entities throughout the run, and the run wrote {written}: missing {missing}")]
+    LastingIdsMissing {
+        /// How many entities the broker held throughout.
+        lasting: usize,
+        /// How many the run wrote.
+        written: usize,
+        /// The first it did not write.
+        missing: String,
+    },
+    /// No journalled request matches a pattern one must match.
+    #[error("no request the recorder journalled matches `{pattern}`; it journalled\n{found}")]
+    RequestAbsent {
+        /// The pattern.
+        pattern: String,
+        /// The requests journalled, one per line.
+        found: String,
+    },
+    /// A command run as a step exited with another status.
+    #[error("the step `{command}` exited with {found}, not {expected}")]
+    StepExit {
+        /// The command, its placeholders expanded.
+        command: String,
+        /// The status expected.
+        expected: i32,
+        /// What it ended with.
+        found: String,
+    },
+    /// Andromeda holds entities of the trial where none were expected.
+    #[error("Andromeda holds the entities {ids} of the trial's tenant, though none was expected")]
+    LdNotEmpty {
+        /// The ids, joined.
+        ids: String,
+    },
+    /// Andromeda holds other entities than the run wrote into its files.
+    #[error("Andromeda's entities differ from those the run wrote into its files: {difference}")]
+    LdDiffersFromFiles {
+        /// Where they first differ.
+        difference: String,
+    },
     /// A scenario marked as a known failure passed.
     #[error("the scenario passes, though it is marked as the known failure `{finding}`: remove `known`")]
     KnownPasses {

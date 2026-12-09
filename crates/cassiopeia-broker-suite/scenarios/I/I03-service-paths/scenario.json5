@@ -1,0 +1,11 @@
+{
+    id: "I03",
+    title: "The types listing counts the entities of the service paths named, one or several",
+    brokers: { traits: { registrations: true } },
+    load: [{ batch: { from: "three-types", action: "append" } }],
+    run: [
+        { command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}", "--service-path", "/p1"], expect: { stdout: { snapshot: "p1" } } },
+        { command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}", "--service-path", "/p2"], expect: { stdout: { snapshot: "p2" } } },
+        { command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}", "--service-path", "/p1", "--service-path", "/p2"], expect: { stdout: { snapshot: "both" } } },
+    ],
+}

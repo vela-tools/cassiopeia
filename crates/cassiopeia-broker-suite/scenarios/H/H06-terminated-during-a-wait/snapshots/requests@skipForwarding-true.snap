@@ -1,0 +1,22 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Vehicle&q=dateModified%3C<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateModified,id,type&limit=10&options=skipForwarding",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Vehicle&q=dateModified%3E%3D<seek>%3BdateModified%3C<seek>&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateModified,id,type&limit=10&options=skipForwarding",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>"
+    }
+  }
+]

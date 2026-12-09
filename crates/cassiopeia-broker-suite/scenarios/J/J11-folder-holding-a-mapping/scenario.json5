@@ -1,0 +1,15 @@
+{
+    id: "J11",
+    title: "The scaffold into a folder that holds one of its mappings fails naming the file, after its requests, and leaves the folder as it was",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["Device.json5"] }, folder: { path: "m", snapshot: "unchanged" }, requests: { snapshot: "requests" } },
+        },
+    ],
+}

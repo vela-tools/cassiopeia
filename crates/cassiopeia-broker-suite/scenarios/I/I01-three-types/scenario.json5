@@ -1,0 +1,7 @@
+{
+    id: "I01",
+    title: "The types listing names each type, how many entities it has, and each attribute with its types",
+    brokers: { traits: { registrations: true } },
+    load: [{ batch: { from: "three-types", action: "append" } }],
+    run: [{ command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}"], expect: { stdout: { snapshot: "types" } } }],
+}

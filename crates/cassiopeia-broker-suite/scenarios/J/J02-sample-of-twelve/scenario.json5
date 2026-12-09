@@ -1,0 +1,13 @@
+{
+    id: "J02",
+    title: "A sample of two of twelve entities is noted as such",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: { name: "fleet", count: 12 } }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "--sample", "2", "-o", "{dir}/m"],
+            expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } },
+        },
+    ],
+}

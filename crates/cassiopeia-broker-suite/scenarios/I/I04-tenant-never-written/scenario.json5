@@ -1,0 +1,6 @@
+{
+    id: "I04",
+    title: "A tenant the broker never held is listed as a broker without types: the header alone",
+    brokers: { traits: { registrations: true } },
+    run: [{ command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}nothing"], expect: { stdout: { snapshot: "header" } } }],
+}

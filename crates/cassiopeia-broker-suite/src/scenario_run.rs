@@ -6,6 +6,7 @@ use crate::{
     manifest_spec::{ManifestSpec, TrialPath},
     request_step::RequestStep,
     service::Service,
+    signal::SignalSend,
     step::Step,
 };
 use serde::Deserialize;
@@ -45,6 +46,8 @@ pub(crate) struct CommandAction {
     pub(crate) via: Via,
     /// Steps run on other threads while the command runs.
     pub(crate) concurrent: Vec<ConcurrentSteps>,
+    /// A signal sent to the command while it runs.
+    pub(crate) signal: Option<SignalSend>,
 }
 
 /// What a run does.
@@ -85,6 +88,8 @@ struct ScenarioRunMembers {
     #[serde(default, rename = "while")]
     concurrent: Vec<ConcurrentSteps>,
     #[serde(default)]
+    signal: Option<SignalSend>,
+    #[serde(default)]
     manifests: BTreeMap<TrialPath, ManifestSpec>,
     expect: Expectation,
 }
@@ -98,8 +103,9 @@ impl TryFrom<ScenarioRunMembers> for ScenarioRun {
                 arguments,
                 via: members.via.unwrap_or_default(),
                 concurrent: members.concurrent,
+                signal: members.signal,
             }),
-            (None, Some(request)) if members.via.is_none() && members.concurrent.is_empty() => RunAction::Request(request),
+            (None, Some(request)) if members.via.is_none() && members.concurrent.is_empty() && members.signal.is_none() => RunAction::Request(request),
             (None, Some(_)) => return Err(ScenarioRunError::RequestWithCommandMembers),
             (Some(_), Some(_)) | (None, None) => return Err(ScenarioRunError::NotOneAction),
         };
@@ -119,7 +125,7 @@ pub(crate) enum ScenarioRunError {
     #[error("a run names exactly one of `command` and `request`")]
     NotOneAction,
     /// The run of a request names what only a command has.
-    #[error("a run of a `request` names no `via` and no `while`, which only a command has")]
+    #[error("a run of a `request` names no `via`, `while` or `signal`, which only a command has")]
     RequestWithCommandMembers,
 }
 

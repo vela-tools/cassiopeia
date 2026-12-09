@@ -11,8 +11,9 @@ use crate::{
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt};
 
-/// The headers a journalled request is compared by, beside its method, path and query.
-const RECORDED_HEADERS: [&str; 2] = ["Fiware-Service", "Fiware-ServicePath"];
+/// The headers a journalled request is compared by, beside its method, path and query: the tenancy
+/// headers, and the token a scenario sends to a broker behind a proxy.
+const RECORDED_HEADERS: [&str; 3] = ["Fiware-Service", "Fiware-ServicePath", "X-Auth-Token"];
 
 /// A journalled request, normalised, as a scenario compares it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -54,22 +55,33 @@ pub(crate) fn journalled(client: &StackClient, tenant: Option<&Tenant>) -> Resul
         .collect())
 }
 
-/// The requests the recorder journalled for `tenant`, normalised.
+/// The requests the recorder journalled for `tenant`, normalised, as a snapshot compares them.
 pub(crate) fn recorded_requests(client: &StackClient, tenant: Option<&Tenant>, normalisation: &Normalisation) -> Result<Vec<RecordedRequest>, HarnessError> {
     Ok(journalled(client, tenant)?
         .into_iter()
-        .map(|ServeEvent { request, response }| {
-            let headers = RECORDED_HEADERS
-                .iter()
-                .filter_map(|&name| request.header(name).map(|value| (name.to_owned(), normalisation.text(&value))))
-                .collect();
-            let url = normalisation.url(&request.url);
-            RecordedRequest {
-                method: request.method,
-                url,
-                status: response.map(|response| response.status),
-                headers,
-            }
-        })
+        .map(|event| recorded(event, |url| normalisation.url(url), |text| normalisation.text(text)))
         .collect())
+}
+
+/// The requests the recorder journalled for `tenant`, as received, as a pattern matches them: a
+/// scenario that stores its times itself can name the instants a read seeks from.
+pub(crate) fn journalled_requests(client: &StackClient, tenant: Option<&Tenant>) -> Result<Vec<RecordedRequest>, HarnessError> {
+    Ok(journalled(client, tenant)?
+        .into_iter()
+        .map(|event| recorded(event, str::to_owned, str::to_owned))
+        .collect())
+}
+
+/// One journalled request, its path and query passed through `url` and its headers through `text`.
+fn recorded(ServeEvent { request, response }: ServeEvent, url: impl Fn(&str) -> String, text: impl Fn(&str) -> String) -> RecordedRequest {
+    let headers = RECORDED_HEADERS
+        .iter()
+        .filter_map(|&name| request.header(name).map(|value| (name.to_owned(), text(&value))))
+        .collect();
+    RecordedRequest {
+        url: url(&request.url),
+        method: request.method,
+        status: response.map(|response| response.status),
+        headers,
+    }
 }

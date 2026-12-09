@@ -1,0 +1,11 @@
+{
+    id: "G15",
+    title: "Showing a cursor gives its API root, tenant, selection as sorted JSON, mark and how many entities it has seen",
+    brokers: { traits: { registrations: true } },
+    manifests: { "incremental.json5": { base: "madrid-air-incremental" } },
+    load: [{ dataset: "madrid-air" }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } },
+        { command: ["ngsi-v2", "cursor", "show", "c"], expect: { stdout: { snapshot: "cursor" } } },
+    ],
+}

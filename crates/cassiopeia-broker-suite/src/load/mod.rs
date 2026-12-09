@@ -2,10 +2,12 @@
 
 mod attribute_requests;
 mod batch_update;
+pub(crate) mod command_step;
 mod entity_requests;
 mod mongo_shell;
 mod ngsiv1;
 mod registration;
+mod snapshot_file;
 pub(crate) mod stack_request;
 mod stub;
 pub(crate) mod tenant_reset;
@@ -13,6 +15,7 @@ pub(crate) mod tenant_reset;
 use crate::{
     dataset::{Dataset, DatasetName},
     harness_error::HarnessError,
+    load::command_step::CommandSteps,
     ngsi_entity::{PlacedEntity, ServicePath},
     placeholders::Placeholders,
     service::Service,
@@ -22,6 +25,7 @@ use crate::{
     suite_folders::SuiteFolders,
     tenant::{Tenant, TenantChoice},
     trial_failure::TrialCause,
+    trial_folder::TrialFolder,
 };
 use std::{num::NonZeroU32, path::Path, thread::sleep};
 
@@ -57,8 +61,9 @@ impl Destination {
     }
 }
 
-/// What a step needs of its trial: the stack, the client that reaches it, the trial's tenant and
-/// placeholders, and where the scenario and the shared files are.
+/// What a step needs of its trial: the stack, the client that reaches it, the trial's tenant,
+/// placeholders and folder, what a command step runs with, and where the scenario and the shared
+/// files are.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Loader<'t> {
     /// The client every request goes through.
@@ -73,6 +78,10 @@ pub(crate) struct Loader<'t> {
     pub(crate) tenant: &'t Tenant,
     /// The placeholders of the trial.
     pub(crate) placeholders: &'t Placeholders,
+    /// The trial's folder, which a command step runs in and a snapshot step writes into.
+    pub(crate) trial_folder: &'t TrialFolder,
+    /// What a command step runs with.
+    pub(crate) commands: &'t CommandSteps<'t>,
 }
 
 impl Loader<'_> {
@@ -90,6 +99,8 @@ impl Loader<'_> {
             Step::Index(index) => mongo_shell::create_index(self, index)?,
             Step::Request(request) => stack_request::send_checked(self, request)?,
             Step::Stub(stub) => stub::set(self, stub)?,
+            Step::Command(command) => command_step::run_checked(self, command)?,
+            Step::Snapshot(snapshot) => snapshot_file::write_snapshot(self, snapshot)?,
             Step::Wait(span) => sleep(span.duration()),
         }
         Ok(())

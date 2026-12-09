@@ -1,0 +1,8 @@
+{
+    id: "I05",
+    title: "An Alert with dateExpires lists dateExpires among its attributes before Orion 3.11.0 and not from it",
+    brokers: { traits: { dateExpiresBuiltin: true } },
+    snapshotBy: ["listsDateExpires"],
+    load: [{ dataset: "madrid-air" }],
+    run: [{ command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}"], expect: { stdout: { snapshot: "types" } } }],
+}

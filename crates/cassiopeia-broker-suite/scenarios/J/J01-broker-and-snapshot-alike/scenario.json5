@@ -1,0 +1,18 @@
+{
+    id: "J01",
+    title: "The scaffold writes the same mappings and notes from a broker and from a snapshot of the same entities",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "--sample", "2", "-o", "{dir}/m"],
+            expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } },
+        },
+        {
+            before: [{ snapshot: { path: "s.jsonl" } }],
+            command: ["ngsi-v2", "scaffold", "{dir}/s.jsonl", "-o", "{dir}/s"],
+            expect: { stdout: { snapshot: "notes" }, folder: { path: "s", snapshot: "mappings" } },
+        },
+    ],
+}

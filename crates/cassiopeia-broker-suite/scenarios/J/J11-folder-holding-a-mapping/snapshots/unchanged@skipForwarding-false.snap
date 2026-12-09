@@ -1,0 +1,15 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Device.json5": {
+    "version": "v5",
+    "entities": {
+      "Device": {
+        "id": "urn:ngsi-ld:Device:{{ entity.id }}",
+        "type": "Device"
+      }
+    }
+  }
+}

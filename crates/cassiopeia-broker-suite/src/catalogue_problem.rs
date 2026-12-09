@@ -39,6 +39,14 @@ pub(crate) enum CatalogueProblem {
         /// The scenario.
         id: ScenarioId,
     },
+    /// A scenario selects a stack by a name no stack has, so it runs nowhere.
+    #[error("{id} selects the stack `{stack}`, which has no descriptor")]
+    UnknownStack {
+        /// The scenario.
+        id: ScenarioId,
+        /// The name selected.
+        stack: String,
+    },
     /// A file a scenario names is missing or does not parse.
     #[error("{id}: {problem}")]
     File {
@@ -87,14 +95,6 @@ pub(crate) enum CatalogueProblem {
         id: ScenarioId,
         /// The run, from 1.
         run: usize,
-    },
-    /// Two runs name the same snapshot.
-    #[error("{id} names the snapshot `{name}` twice")]
-    SnapshotTwice {
-        /// The scenario.
-        id: ScenarioId,
-        /// The snapshot.
-        name: String,
     },
     /// A run compares with a scenario that keeps no such snapshot.
     #[error("{id} compares with the {kind} of {other}, which keeps no snapshot of them")]

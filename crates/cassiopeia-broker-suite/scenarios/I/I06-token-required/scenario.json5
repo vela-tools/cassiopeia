@@ -1,0 +1,30 @@
+{
+    id: "I06",
+    title: "A listing refused with 401 fails naming the status and the URL, and the same listing with the token passes",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    load: [
+        { batch: { from: "three-types", action: "append" } },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    request: { method: "GET", urlPathPattern: "/v2/types", headers: { "X-Auth-Token": { absent: true } } },
+                    response: { status: 401, jsonBody: { error: "Unauthorized", description: "a token is required" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["401", "<recorder>/v2/types?limit=1000"] } },
+        },
+        {
+            command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}", "--input-header", "X-Auth-Token: t"],
+            via: "recorder",
+            expect: { stdout: { snapshot: "types" }, requests: { snapshot: "requests" } },
+        },
+    ],
+}

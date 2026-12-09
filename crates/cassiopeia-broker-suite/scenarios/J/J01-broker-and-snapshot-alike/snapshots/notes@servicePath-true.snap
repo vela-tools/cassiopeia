@@ -1,0 +1,8 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`AirQualityObserved`: `NO2` has its time under `TimeInstant` in some entities and `timestamp` in others; observedAt reads either
+`AirQualityObserved`: `refDevice` is taken to point at `Device`, by its name; check its object and objectType
+`Alert`: the service path `/` gives no scope
+`Device`: `temperature-max` is no NGSI-LD name; it is written as `temperature_max`

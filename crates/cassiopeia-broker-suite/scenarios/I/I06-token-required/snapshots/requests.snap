@@ -1,0 +1,15 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "method": "GET",
+    "url": "/v2/types?limit=1000",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "X-Auth-Token": "t"
+    }
+  }
+]

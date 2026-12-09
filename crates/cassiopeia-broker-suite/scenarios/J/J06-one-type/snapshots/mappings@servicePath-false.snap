@@ -1,0 +1,25 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Bus.json5": {
+    "version": "v5",
+    "entities": {
+      "Bus": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Bus:{{ entity.id }}{% endif %}",
+        "type": "Bus",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "line": {
+          "value": "{{ attributes.line.value }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Bus",
+      "mapping": "Bus.json5"
+    }
+  ]
+}

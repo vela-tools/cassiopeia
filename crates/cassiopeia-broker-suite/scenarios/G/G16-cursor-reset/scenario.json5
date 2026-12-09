@@ -1,0 +1,15 @@
+{
+    id: "G16",
+    title: "A reset makes the next cycle read every entity again, and a reset to ten minutes back clears what was seen",
+    brokers: { traits: { registrations: true } },
+    manifests: { "incremental.json5": { base: "fleet-incremental" } },
+    load: [{ dataset: { name: "fleet", count: 10 } }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+        { command: ["ngsi-v2", "cursor", "reset", "c"], expect: { stderr: { snapshot: "reset" } } },
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+        { command: ["ngsi-v2", "cursor", "reset", "c", "--to", "10m"], expect: { stderr: { snapshot: "reset" } } },
+        { command: ["ngsi-v2", "cursor", "show", "c"], expect: { stdout: { snapshot: "reset-to" } } },
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+    ],
+}

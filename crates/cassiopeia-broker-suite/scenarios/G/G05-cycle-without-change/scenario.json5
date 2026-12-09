@@ -1,0 +1,19 @@
+{
+    id: "G05",
+    title: "A cycle after one that changed nothing seeks from the mark less a minute, drops what it finds as seen, and writes nothing",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: { "incremental.json5": { base: "fleet-incremental" } },
+    load: [
+        { mongo: { dataset: "fleet", count: 10 } },
+        { mongo: { eval: "db.entities.updateMany({}, {$set: {creDate: T(1767261600), modDate: T(1767261600)}});" } },
+    ],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            via: "recorder",
+            expect: { files: "empty", requests: { includes: "^/v2/entities\\?.*q=dateModified%3E%3D2026-01-01T09(:|%3A)59(:|%3A)00Z(;|%3B)dateModified%3C" } },
+        },
+    ],
+}

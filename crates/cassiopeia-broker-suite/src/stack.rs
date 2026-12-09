@@ -17,9 +17,18 @@ use std::{
 use thiserror::Error;
 
 /// The name of a stack: the stem of its compose file and of its descriptor, such as `orion-4.7.0`.
-#[derive(Debug, Display, AsRef, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Display, AsRef, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(try_from = "String")]
 #[as_ref(str)]
 pub(crate) struct StackName(String);
+
+impl TryFrom<String> for StackName {
+    type Error = StackNameError;
+
+    fn try_from(text: String) -> Result<StackName, StackNameError> {
+        StackName::from_str(&text)
+    }
+}
 
 impl FromStr for StackName {
     type Err = StackNameError;

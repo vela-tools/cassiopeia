@@ -1,0 +1,18 @@
+{
+    id: "G03",
+    title: "A cursor without a position starts at its initial point, a span before the cycle or an instant",
+    brokers: { traits: { registrations: true } },
+    manifests: {
+        "last-day.json5": { base: "fleet-incremental", set: { "/inputs/0/ngsiV2/read": { incremental: { cursor: "c", initial: "24h" } } } },
+        "since-january.json5": { base: "fleet-incremental", set: { "/inputs/0/ngsiV2/read": { incremental: { cursor: "c-2", initial: "2026-01-01T00:00:00Z" } } } },
+    },
+    load: [
+        { dataset: { name: "fleet", count: 10 } },
+        { mongo: { eval: "db.entities.updateMany({'_id.id': {$in: ['v-0001', 'v-0002', 'v-0003', 'v-0004', 'v-0005']}}, {$set: {modDate: T(S - 172800)}});" } },
+        { wait: "1s" },
+    ],
+    run: [
+        { command: ["map", "--manifest", "{dir}/last-day.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "last-day" } } },
+        { command: ["map", "--manifest", "{dir}/since-january.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+    ],
+}

@@ -1,12 +1,22 @@
 //! The placeholders a scenario writes in its commands, files and steps, and their values in a trial.
+//!
+//! Beside the placeholders whose values a run fixes, `{now}` is the harness's clock at the moment a
+//! text is expanded, as an RFC 3339 instant with milliseconds, and `{now+30s}` that clock a span
+//! later, so each request a repeated step sends carries a value of its own, and a step can write a
+//! time relative to when it runs, such as a `dateExpires` thirty seconds ahead.
 
 use crate::{
     service::{PROVIDER_IN_NETWORK, Service},
     suite_folders::SuiteFolders,
     tenant::Tenant,
 };
+use humantime::{format_rfc3339_millis, parse_duration};
+use lazy_regex::{Captures, regex};
 use serde_json::{Map, Value};
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, SystemTime},
+};
 use strum::{EnumIter, IntoEnumIterator};
 
 /// A placeholder, written in braces.
@@ -21,7 +31,7 @@ enum Placeholder {
     Tenant,
     /// The trial's folder.
     Dir,
-    /// The trial's output folder.
+    /// The run's output folder, one of its own for each run of the trial.
     Out,
     /// The NGSI-v2 fixtures of the pipeline.
     Fixtures,
@@ -75,11 +85,23 @@ impl Placeholders {
         Placeholders { values }
     }
 
-    /// `text` with every placeholder replaced by its value.
+    /// `text` with every placeholder replaced by its value, and every `{now}` by the clock now. A
+    /// `{now+…}` whose span does not read, or names a time the clock cannot hold, is left as it is.
     pub(crate) fn expand(&self, text: &str) -> String {
-        self.values
+        let expanded = self
+            .values
             .iter()
-            .fold(text.to_owned(), |expanded, (placeholder, value)| expanded.replace(placeholder.token(), value))
+            .fold(text.to_owned(), |expanded, (placeholder, value)| expanded.replace(placeholder.token(), value));
+        regex!(r"\{now(?:\+([^}]+))?\}")
+            .replace_all(&expanded, |captures: &Captures| {
+                let later = captures.get(1).map_or(Ok(Duration::ZERO), |span| parse_duration(span.as_str()));
+                let instant = later.ok().and_then(|later| SystemTime::now().checked_add(later));
+                instant.map_or_else(
+                    || captures.get(0).map_or("", |token| token.as_str()).to_owned(),
+                    |instant| format_rfc3339_millis(instant).to_string(),
+                )
+            })
+            .into_owned()
     }
 
     /// `value` with every placeholder in every text it holds, member names included, replaced.
@@ -102,9 +124,14 @@ impl Placeholders {
 #[cfg(test)]
 mod tests {
     use crate::{placeholders::Placeholders, scenario_id::ScenarioId, service::Service, suite_folders::SuiteFolders, tenant::Tenant};
+    use humantime::parse_rfc3339;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{path::Path, str::FromStr};
+    use std::{
+        path::Path,
+        str::FromStr,
+        time::{Duration, SystemTime},
+    };
 
     fn placeholders(root: Service) -> Placeholders {
         let tenant = Tenant::of_scenario(ScenarioId::from_str("A02").unwrap());
@@ -140,5 +167,19 @@ mod tests {
     #[test]
     fn a_template_of_a_mapping_is_left_as_it_is() {
         assert_eq!(placeholders(Service::Orion).expand("{{ entity.id }}"), "{{ entity.id }}");
+    }
+
+    #[test]
+    fn now_is_the_clock_when_a_text_is_expanded_or_a_span_later() {
+        let before = SystemTime::now();
+        let expanded = placeholders(Service::Orion).expand("{now}|{now+30s}|{now+soon}");
+        let after = SystemTime::now();
+
+        let parts: Vec<&str> = expanded.split('|').collect();
+        let now = parse_rfc3339(parts[0]).unwrap();
+        let later = parse_rfc3339(parts[1]).unwrap();
+        assert!(before - Duration::from_millis(1) <= now && now <= after, "{expanded}");
+        assert!(later >= now + Duration::from_secs(29), "{expanded}");
+        assert_eq!(parts[2], "{now+soon}");
     }
 }

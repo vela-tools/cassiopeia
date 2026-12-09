@@ -1,15 +1,16 @@
 //! Checking what a run did against what it expects.
 
 use crate::{
-    broker_ids::check_ids,
+    broker_ids::{IdsCheck, first_few},
     catalogue::{Catalogue, SnapshotKind},
     command::CommandOutcome,
     diagnostics::reason_codes,
-    expectation::{Expectation, FilesExpectation, TextExpectation},
+    expectation::{Expectation, FilesExpectation, TextExpectation, missing_text},
     harness_error::HarnessError,
+    ld_broker::{LdExpectation, ld_entities},
     mismatch::{Mismatch, OutputStream},
     normalisation::Normalisation,
-    recorder::{RecordedRequest, journalled, recorded_requests},
+    recorder::{RecordedRequest, journalled, journalled_requests, recorded_requests},
     request_expectation::{RequestMatch, RequestsExpectation},
     scenario_id::ScenarioId,
     service::Service,
@@ -19,12 +20,16 @@ use crate::{
     stack_client::StackClient,
     tenant::Tenant,
     trial_failure::TrialCause,
+    value_difference::first_difference,
     wiremock::count,
-    written_files::written_files,
+    written_files::{id_of, sort_by_id, summarised, written_files},
     written_folder::folder_documents,
 };
-use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
+use serde_json::{Map, Value, json};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 /// What a check reads beside the run's own outcome.
 #[derive(Debug, Clone, Copy)]
@@ -39,29 +44,42 @@ pub(crate) struct CheckContext<'t> {
     pub(crate) tenant: &'t Tenant,
     /// The trial's folder.
     pub(crate) folder: &'t Path,
-    /// The trial's output folder.
-    pub(crate) out: &'t Path,
     /// The trial's replacements.
     pub(crate) normalisation: &'t Normalisation,
     /// Where the scenario keeps its snapshots on the stack.
     pub(crate) place: &'t SnapshotPlace,
 }
 
+/// What one run left to check beside the outcome of its command.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RunRecord<'r> {
+    /// The run, from 1.
+    pub(crate) number: usize,
+    /// The run's output folder.
+    pub(crate) out: &'r Path,
+    /// The check of the ids the run wrote, with what it read of the broker before the run.
+    pub(crate) ids: Option<IdsCheck<'r>>,
+}
+
 /// Checks what a run did against `expect`: a command's outcome when the run ran one, then the files,
-/// the ids written, the trial's other folder, the journal and the provider.
-pub(crate) fn check(expect: &Expectation, outcome: Option<&CommandOutcome>, context: &CheckContext<'_>) -> Result<(), TrialCause> {
+/// the ids written, the trial's other folder, what Andromeda holds, the journal and the provider.
+pub(crate) fn check(expect: &Expectation, outcome: Option<&CommandOutcome>, run: &RunRecord<'_>, context: &CheckContext<'_>) -> Result<(), TrialCause> {
     if let Some(outcome) = outcome {
         check_outcome(expect, outcome, context)?;
     }
     if let Some(files) = &expect.files {
-        check_files(files, context)?;
+        check_files(files, run.out, context)?;
     }
-    if expect.ids.is_some() {
-        check_ids(context.client, context.tenant, &written_files(context.out)?)?;
+    if let Some(ids) = run.ids {
+        let log = context.folder.join(format!("run-{}.lasting.txt", run.number));
+        ids.check(context.client, context.tenant, &written_files(run.out)?, &log)?;
     }
     if let Some(folder) = &expect.folder {
         let documents = folder_documents(&context.folder.join(&folder.path))?;
         context.place.assert_json(&folder.snapshot, &Value::Object(documents));
+    }
+    if let Some(ld) = &expect.ld {
+        check_ld(ld, run.out, context)?;
     }
     if let Some(requests) = &expect.requests {
         check_requests(requests, context)?;
@@ -81,7 +99,7 @@ fn check_outcome(expect: &Expectation, outcome: &CommandOutcome, context: &Check
     if outcome.status != Some(expect.exit) {
         return Err(Mismatch::Exit {
             expected: expect.exit,
-            found: outcome.status.map_or_else(|| "a signal".to_owned(), |status| status.to_string()),
+            found: outcome.status_text(),
         }
         .into());
     }
@@ -104,7 +122,7 @@ fn check_outcome(expect: &Expectation, outcome: &CommandOutcome, context: &Check
         match expected {
             Some(TextExpectation::Snapshot(name)) => context.place.assert_text(name, &printed),
             Some(TextExpectation::Contains(texts)) => {
-                if let Some(text) = texts.iter().find(|text| !printed.contains(text.as_str())) {
+                if let Some(text) = missing_text(texts, &printed) {
                     return Err(Mismatch::TextMissing {
                         stream,
                         // The failure outlives the expectation it quotes.
@@ -119,9 +137,9 @@ fn check_outcome(expect: &Expectation, outcome: &CommandOutcome, context: &Check
     Ok(())
 }
 
-/// Checks what the output folder holds.
-fn check_files(expected: &FilesExpectation, context: &CheckContext<'_>) -> Result<(), TrialCause> {
-    let files = written_files(context.out)?;
+/// Checks what the run's output folder `out` holds.
+fn check_files(expected: &FilesExpectation, out: &Path, context: &CheckContext<'_>) -> Result<(), TrialCause> {
+    let files = written_files(out)?;
     match expected {
         FilesExpectation::Empty if files.is_empty() => Ok(()),
         FilesExpectation::Empty => Err(Mismatch::FilesNotEmpty {
@@ -137,36 +155,96 @@ fn check_files(expected: &FilesExpectation, context: &CheckContext<'_>) -> Resul
     }
 }
 
-/// Checks the requests the recorder journalled for the trial.
+/// Checks what Andromeda holds in the trial's tenant, against the run's output folder `out` when it
+/// is compared with the files the run wrote.
+fn check_ld(expected: &LdExpectation, out: &Path, context: &CheckContext<'_>) -> Result<(), TrialCause> {
+    let entities = ld_entities(context.client, context.tenant)?;
+    match expected {
+        LdExpectation::Empty if entities.is_empty() => Ok(()),
+        LdExpectation::Empty => {
+            let ids: Vec<&str> = entities.iter().map(id_of).collect();
+            Err(Mismatch::LdNotEmpty { ids: first_few(&ids) }.into())
+        }
+        LdExpectation::Snapshot(name) => {
+            context.place.assert_json(name, &context.normalisation.json(Value::Array(entities)));
+            Ok(())
+        }
+        LdExpectation::SameAsFiles => {
+            let written = files_entities(written_files(out)?);
+            if written.len() != entities.len() {
+                return Err(Mismatch::LdDiffersFromFiles {
+                    difference: format!("Andromeda holds {} entities, and the files {}", entities.len(), written.len()),
+                }
+                .into());
+            }
+            let held: Vec<Value> = entities.into_iter().map(summarised).collect();
+            match first_difference(&Value::Array(written), &Value::Array(held), "") {
+                Some(difference) => Err(Mismatch::LdDiffersFromFiles { difference }.into()),
+                None => Ok(()),
+            }
+        }
+    }
+}
+
+/// The entities of every file of an output folder, sorted by id.
+fn files_entities(files: Map<String, Value>) -> Vec<Value> {
+    let mut entities: Vec<Value> = files
+        .into_iter()
+        .flat_map(|(_, entities)| match entities {
+            Value::Array(entities) => entities,
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => Vec::new(),
+        })
+        .collect();
+    sort_by_id(&mut entities);
+    entities
+}
+
+/// Checks the requests the recorder journalled for the trial during the run: a snapshot and a
+/// comparison with another scenario's after normalisation, a pattern as journalled.
 fn check_requests(expected: &RequestsExpectation, context: &CheckContext<'_>) -> Result<(), TrialCause> {
-    let recorded = recorded_requests(context.client, Some(context.tenant), context.normalisation)?;
-    let as_value = || {
+    let normalised = || -> Result<Value, HarnessError> {
+        let recorded = recorded_requests(context.client, Some(context.tenant), context.normalisation)?;
         serde_json::to_value(&recorded).map_err(|source| HarnessError::AnswerJson {
             url: "the recorder's journal".to_owned(),
             source,
         })
     };
+    let as_journalled = || journalled_requests(context.client, Some(context.tenant));
     match expected {
         RequestsExpectation::Snapshot(name) => {
-            context.place.assert_json(name, &as_value()?);
+            context.place.assert_json(name, &normalised()?);
             Ok(())
         }
-        RequestsExpectation::SameAs(scenario) => same_as(*scenario, SnapshotKind::Requests, &as_value()?, context),
-        RequestsExpectation::Exactly(matches) => requests_match(matches, &recorded, recorded.len() == matches.len()),
+        RequestsExpectation::SameAs(scenario) => same_as(*scenario, SnapshotKind::Requests, &normalised()?, context),
+        RequestsExpectation::Exactly(matches) => {
+            let recorded = as_journalled()?;
+            requests_match(matches, &recorded, recorded.len() == matches.len())
+        }
         RequestsExpectation::EndsWith(matches) => {
+            let recorded = as_journalled()?;
             let tail = recorded.get(recorded.len().saturating_sub(matches.len())..).unwrap_or_default();
             requests_match(matches, tail, tail.len() == matches.len())
         }
         RequestsExpectation::Apart(least) => requests_apart(*least, context),
-        RequestsExpectation::Excludes(pattern) => match recorded.iter().find(|request| pattern.matches(&request.url)) {
+        RequestsExpectation::Excludes(pattern) => match as_journalled()?.into_iter().find(|request| pattern.matches(&request.url)) {
             Some(request) => Err(Mismatch::RequestPresent {
                 pattern: pattern.to_string(),
-                // The failure outlives the journal it quotes.
-                url: request.url.clone(),
+                url: request.url,
             }
             .into()),
             None => Ok(()),
         },
+        RequestsExpectation::Includes(pattern) => {
+            let recorded = as_journalled()?;
+            if recorded.iter().any(|request| pattern.matches(&request.url)) {
+                return Ok(());
+            }
+            Err(Mismatch::RequestAbsent {
+                pattern: pattern.to_string(),
+                found: recorded.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"),
+            }
+            .into())
+        }
     }
 }
 
@@ -213,7 +291,7 @@ fn requests_match(matches: &[RequestMatch], recorded: &[RecordedRequest], same_l
 /// Checks `found` against what the snapshot of `kind` of `scenario` holds on the same stack.
 fn same_as(scenario: ScenarioId, kind: SnapshotKind, found: &Value, context: &CheckContext<'_>) -> Result<(), TrialCause> {
     let place = context.catalogue.snapshot_of(scenario, kind, context.stack)?;
-    let path = place.place.file(&place.name);
+    let path: PathBuf = place.place.file(&place.name);
     let Some(stored) = place.place.stored_json(&place.name)? else {
         return Err(Mismatch::SameAsUnrecorded { scenario, kind, path }.into());
     };
@@ -229,50 +307,21 @@ fn same_as(scenario: ScenarioId, kind: SnapshotKind, found: &Value, context: &Ch
     }
 }
 
-/// Where `found` first departs from `expected`, as a JSON pointer and the two values, or `None` when
-/// they are equal.
-fn first_difference(expected: &Value, found: &Value, at: &str) -> Option<String> {
-    match (expected, found) {
-        (Value::Object(expected), Value::Object(found)) => {
-            let names = expected.keys().chain(found.keys().filter(|name| !expected.contains_key(*name)));
-            names.into_iter().find_map(|name| {
-                let at = format!("{at}/{name}");
-                match (expected.get(name), found.get(name)) {
-                    (Some(expected), Some(found)) => first_difference(expected, found, &at),
-                    (Some(_), None) => Some(format!("`{at}` is missing")),
-                    (None, Some(_)) => Some(format!("`{at}` is more")),
-                    (None, None) => None,
-                }
-            })
-        }
-        (Value::Array(expected_items), Value::Array(found_items)) if expected_items.len() == found_items.len() => expected_items
-            .iter()
-            .zip(found_items)
-            .enumerate()
-            .find_map(|(index, (expected, found))| first_difference(expected, found, &format!("{at}/{index}"))),
-        (expected, found) if expected == found => None,
-        (expected, found) => Some(format!("`{at}` is {found}, not {expected}")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::expectation_check::first_difference;
+    use crate::expectation_check::files_entities;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
-    fn the_first_difference_is_named_by_its_pointer() {
-        let expected = json!({ "Device.json": [{ "id": "a", "name": "x" }] });
+    fn the_entities_of_every_file_are_compared_as_one_list_sorted_by_id() {
+        let Value::Object(files) = json!({ "Bus.json": [{ "id": "urn:c" }, { "id": "urn:a" }], "Tram.json": [{ "id": "urn:b" }] }) else {
+            panic!("an object")
+        };
 
-        assert_eq!(first_difference(&expected, &expected, ""), None);
         assert_eq!(
-            first_difference(&expected, &json!({ "Device.json": [{ "id": "a", "name": "y" }] }), ""),
-            Some("`/Device.json/0/name` is \"y\", not \"x\"".to_owned())
-        );
-        assert_eq!(
-            first_difference(&expected, &json!({ "Device.json": [] }), ""),
-            Some("`/Device.json` is [], not [{\"id\":\"a\",\"name\":\"x\"}]".to_owned())
+            Value::Array(files_entities(files)),
+            json!([{ "id": "urn:a" }, { "id": "urn:b" }, { "id": "urn:c" }])
         );
     }
 }

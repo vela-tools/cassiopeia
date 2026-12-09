@@ -1,0 +1,20 @@
+{
+    id: "G09",
+    title: "On a broker of whole seconds, a change stamped with the second of one already read is dropped as seen until the entity changes again",
+    brokers: { traits: { milliseconds: false, registrations: true } },
+    manifests: { "incremental.json5": { base: "paths", set: { "/inputs/0/ngsiV2/read": { incremental: { cursor: "c" } } } } },
+    load: [{ mongo: { file: "two-changes.js" } }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "second-change" } } },
+        {
+            before: [{ mongo: { eval: "db.entities.updateOne({'_id.id': 'g-1'}, {$set: {'attrs.level.value': 3}});" } }],
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            expect: { files: "empty" },
+        },
+        {
+            before: [{ mongo: { eval: "db.entities.updateOne({'_id.id': 'g-1'}, {$set: {'attrs.level.value': 4, 'attrs.level.modDate': T(1767261601), modDate: T(1767261601)}});" } }],
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "fourth-change" } },
+        },
+    ],
+}
