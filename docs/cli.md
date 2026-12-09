@@ -267,6 +267,8 @@ Generate a manifest file from command-line arguments
   Default value: `manifest.json5`
 * `-w`, `--writer <WRITER>` — Where to write results: the file system or a Context Broker
 
+  Default value: `file`
+
   Possible values:
   - `file`:
     Write entities to the file system

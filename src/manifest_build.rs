@@ -96,7 +96,7 @@ pub fn manifest_from_gen_args(args: &ManifestGenArgs) -> Result<Manifest> {
     Ok(Manifest::builder()
         .version(Version::V1)
         .inputs(inputs)
-        .output(output)
+        .output(Some(output))
         .schedule(schedule)
         .on_failure(args.failure.on_failure)
         .build())
@@ -154,29 +154,23 @@ fn broker_destination(broker: &BrokerArgs) -> Result<Destination> {
     })
 }
 
-/// Builds the optional manifest output from the `manifest generate` arguments.
+/// Builds the manifest output from the `manifest generate` arguments.
 ///
-/// A generated manifest carries an output section only when a writer target was named; otherwise the
-/// section is omitted so the manifest inherits the run-time default. The validation mode rides on
-/// the output section, so it is only recorded when a destination is present.
-fn build_gen_output(args: &ManifestGenArgs) -> Result<Option<ManifestOutput>> {
-    let Some(target) = args.writer_type else {
-        return Ok(None);
-    };
-
+/// The writer defaults to the file system, as `map`'s does, so the output flags given without `-w`
+/// are recorded as `map` would apply them, and the generated manifest runs as `map` with the same
+/// flags runs. The validation flags ride on the output section.
+fn build_gen_output(args: &ManifestGenArgs) -> Result<ManifestOutput> {
     let context = args.context.resolve()?;
-    let destination = destination(target, args.output.clone(), args.format.framing, &args.broker)?;
+    let destination = destination(args.writer_type, args.output.clone(), args.format.framing, &args.broker)?;
 
-    Ok(Some(
-        ManifestOutput::builder()
-            .destination(destination)
-            .representation(args.format.writer_representation)
-            .context(context)
-            .validation(validation_from_args(&args.validator))
-            // Opt-in: the flag's absence leaves `temporal` off the manifest, like the other output flags.
-            .temporal(temporal_output(args.format.temporal_representation))
-            .build(),
-    ))
+    Ok(ManifestOutput::builder()
+        .destination(destination)
+        .representation(args.format.writer_representation)
+        .context(context)
+        .validation(validation_from_args(&args.validator))
+        // Opt-in: the flag's absence leaves `temporal` off the manifest, like the other output flags.
+        .temporal(temporal_output(args.format.temporal_representation))
+        .build())
 }
 
 /// Builds the nested `output.validation` object from the validation flags, or `None` when no
@@ -210,6 +204,7 @@ mod tests {
         attribute_overwrite::AttributeOverwrite,
         broker_atomicity::BrokerAtomicity,
         broker_operation::BrokerOperationKind,
+        context::mode::AtContextMode,
         file_framing::FileFraming,
         format::DataFormat,
         representation::NgsiLdRepresentation,
@@ -482,11 +477,55 @@ mod tests {
             "line-delimited",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
         match output.destination() {
             Destination::File { framing, .. } => assert_eq!(*framing, FileFraming::LineDelimited),
             Destination::ContextBroker { .. } => panic!("expected a file destination"),
         }
+    }
+
+    #[test]
+    fn the_generate_command_records_the_output_flags_given_without_a_writer_as_a_file_output() {
+        let args = gen_args(&[
+            "cassiopeia",
+            "manifest",
+            "generate",
+            "-i",
+            "data.csv",
+            "-m",
+            "map.json5",
+            "-o",
+            "out",
+            "-C",
+            "none",
+            "--framing",
+            "line-delimited",
+            "--writer-representation",
+            "concise",
+        ]);
+
+        let manifest = manifest_from_gen_args(&args).unwrap();
+        let output = manifest.output().as_ref().unwrap();
+
+        match output.destination() {
+            Destination::File { directory, framing } => {
+                assert_eq!(directory.as_deref(), Some(Path::new("out")));
+                assert_eq!(*framing, FileFraming::LineDelimited);
+            }
+            Destination::ContextBroker { .. } => panic!("expected a file destination"),
+        }
+        assert_eq!(*output.representation(), Some(NgsiLdRepresentation::Concise));
+        assert_eq!(output.context(), &None);
+    }
+
+    #[test]
+    fn the_generate_command_without_output_flags_records_the_default_context_on_a_file_output() {
+        let args = gen_args(&["cassiopeia", "manifest", "generate", "-i", "data.csv", "-m", "map.json5"]);
+
+        let output = build_gen_output(&args).unwrap();
+
+        assert_eq!(output.destination(), &Destination::file(None, FileFraming::Array));
+        assert_eq!(output.context(), &Some(AtContextMode::Default));
     }
 
     #[test]
@@ -510,7 +549,7 @@ mod tests {
             "--atomic",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
         match output.destination() {
             Destination::ContextBroker {
                 operation,
@@ -553,7 +592,7 @@ mod tests {
             "fail",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
 
         assert_eq!(output.validation().as_ref().unwrap().mode(), &Some(ValidationMode::Fail));
     }
@@ -576,7 +615,7 @@ mod tests {
             "exoplanet.schema.json",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
 
         assert_eq!(
             output.validation().as_ref().unwrap().schema(),
@@ -628,7 +667,7 @@ mod tests {
             "acme/2.0",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
         match output.destination() {
             Destination::ContextBroker { user_agent, .. } => {
                 assert_eq!(user_agent.as_ref().map(ToString::to_string), Some("acme/2.0".to_string()));
@@ -817,7 +856,7 @@ mod tests {
             "series",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
 
         assert_eq!(
             output.temporal().as_ref().map(ManifestTemporal::representation),
@@ -915,7 +954,7 @@ mod tests {
             "out",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
 
         assert_eq!(output.destination(), &Destination::file(Some(PathBuf::from("out")), FileFraming::Array));
     }
@@ -938,7 +977,7 @@ mod tests {
             "concise",
         ]);
 
-        let output = build_gen_output(&args).unwrap().unwrap();
+        let output = build_gen_output(&args).unwrap();
 
         assert_eq!(output.representation(), &Some(NgsiLdRepresentation::Concise));
     }
