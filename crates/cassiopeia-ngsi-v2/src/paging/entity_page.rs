@@ -25,11 +25,11 @@ pub struct EntityPage(Vec<PageEntity>);
 /// Why a body is no page of entities.
 #[derive(Debug, Error)]
 pub enum PageDefect {
-    /// The body is no JSON.
-    #[error("the page is no JSON")]
+    /// The body is no JSON, with the parser's reason in the message, as `json_array` says.
+    #[error("the page is no JSON: {reason}")]
     NotJson {
         /// Why the body is no JSON.
-        source: serde_json::Error,
+        reason: serde_json::Error,
     },
 
     /// The body is JSON, but no array.
@@ -99,7 +99,7 @@ impl EntityPage {
     /// that is no array, and [`PageDefect::ItemNotAnObject`] for an array with an item that is no
     /// object.
     pub fn from_body(body: &[u8], key: SeekKey) -> Result<EntityPage, PageDefect> {
-        json_array(body, |source| PageDefect::NotJson { source }, |found| PageDefect::NotAnArray { found })?
+        json_array(body, |reason| PageDefect::NotJson { reason }, |found| PageDefect::NotAnArray { found })?
             .into_iter()
             .enumerate()
             .map(|(index, item)| match item {
@@ -183,7 +183,10 @@ mod tests {
 
     #[test]
     fn a_defect_says_what_was_found() {
-        assert_eq!(page(b"<html></html>").unwrap_err().to_string(), "the page is no JSON");
+        assert_eq!(
+            page(b"<html></html>").unwrap_err().to_string(),
+            "the page is no JSON: expected value at line 1 column 1"
+        );
         assert_eq!(
             page(br#"[{"id":"a","type":"T"},"b"]"#).unwrap_err().to_string(),
             "item 2 of the page is a JSON string, not an object"

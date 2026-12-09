@@ -4,11 +4,10 @@ use thiserror::Error;
 /// Why a body is no page of the list of entity types a broker holds.
 #[derive(Debug, Error)]
 pub enum TypesDefect {
-    /// The body is no JSON.
-    #[error("the list of entity types is no JSON")]
+    /// The body is no JSON, with the parser's reason in the message, as `json_array` says.
+    #[error("the list of entity types is no JSON: {reason}")]
     NotJson {
         /// Why the body is no JSON.
-        #[source]
         reason: serde_json::Error,
     },
 
@@ -19,13 +18,13 @@ pub enum TypesDefect {
         found: JsonKind,
     },
 
-    /// An item of the array is no entity type with its count and its attributes.
-    #[error("item {position} of the list of entity types is no entity type with its count and its attributes")]
+    /// An item of the array is no entity type with its count and its attributes, with the parser's
+    /// reason in the message, as `json_array` says of a body that is no JSON.
+    #[error("item {position} of the list of entity types is no entity type with its count and its attributes: {reason}")]
     NotAType {
         /// The item's place in the list, counted from 1.
         position: usize,
         /// Why the item is none.
-        #[source]
         reason: serde_json::Error,
     },
 }
@@ -93,7 +92,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "item 2 of the list of entity types is no entity type with its count and its attributes"
+            "item 2 of the list of entity types is no entity type with its count and its attributes: missing field `count`"
         );
     }
 }
