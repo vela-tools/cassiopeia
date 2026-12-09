@@ -23,7 +23,10 @@ use std::{
 const NAMESPACE: &str = "urn:ngsi-ld:";
 
 /// The path of the broker's entities the ids are read from, before its offset.
-const HELD_PATH: &str = "/v2/entities?attrs=dateCreated&orderBy=id,type";
+///
+/// Ordered as a current read orders, so the `creDate` index a scenario creates for its read serves
+/// this one too: without an index, a MongoDB older than 6.0 refuses to sort large entities in memory.
+const HELD_PATH: &str = "/v2/entities?attrs=dateCreated&orderBy=dateCreated,id,type";
 
 /// Which entities the ids a run wrote must be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -128,8 +131,8 @@ fn written_once(files: &Map<String, Value>) -> Result<BTreeSet<&str>, Mismatch> 
     Ok(written)
 }
 
-/// The NGSI-LD ids of every entity the broker holds in `tenant`, read page by page, ordered by id and
-/// type so no page repeats or skips one.
+/// The NGSI-LD ids of every entity the broker holds in `tenant`, read page by page, ordered by
+/// creation time, id and type so no page repeats or skips one.
 pub(crate) fn held_ids(client: &StackClient, tenant: &Tenant) -> Result<BTreeSet<String>, HarnessError> {
     let tenancy = Tenancy {
         // The headers of a request own their values, and a tenant is a few bytes.
