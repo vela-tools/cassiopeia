@@ -308,6 +308,8 @@ output: {
 }
 ~~~
 
+A broker may create a tenant only on an operation that creates something, as ETSI GS CIM 009 v1.9.1 clause 5.5.10 allows. Andromeda, for one, creates a tenant on Create Entity, Batch Entity Creation and Create or Update Temporal Evolution of an Entity, among others, but answers `upsert`, `update` and `merge` into a tenant it does not hold with `404` `NonexistentTenant`. So before a run writes into a new tenant with one of those, create the tenant: write one entity with the `create` or `temporal` operation, or use the broker's own API.
+
 Use `headers` for credentials and other broker-specific request headers. Cassiopeia forwards every configured header on every request:
 
 ~~~json5
