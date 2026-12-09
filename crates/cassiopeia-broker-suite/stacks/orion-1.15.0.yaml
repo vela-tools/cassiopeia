@@ -3,7 +3,7 @@ name: broker-suite-orion-1-15-0
 services:
   mongo:
     image: mongo:3.4
-    command: --nojournal
+    command: --nojournal --setParameter ttlMonitorSleepSecs=1
     healthcheck:
       test: ["CMD", "mongo", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 2s

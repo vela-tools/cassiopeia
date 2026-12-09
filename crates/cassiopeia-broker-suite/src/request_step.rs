@@ -1,6 +1,6 @@
 //! A request a scenario sends to a service of the stack, and the answer it must get.
 
-use crate::{ngsi_entity::ServicePath, request_expectation::HttpMethod, service::Service, tenant::TenantChoice};
+use crate::{ngsi_entity::ServicePath, request_expectation::HttpMethod, service::Service, span::Span, tenant::TenantChoice};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -36,6 +36,11 @@ pub(crate) struct RequestStep {
     /// The ids of the entities the answer, a JSON array of entities, must hold.
     #[serde(default)]
     pub(crate) holds: Option<AnswerIds>,
+    /// How long the broker may take to answer as expected, for a change it makes on its own, such as
+    /// an expired entity it deletes: the request is sent again until its answer has the status and
+    /// holds the entities named, or the span has passed. Sent once when `None`.
+    #[serde(default)]
+    pub(crate) within: Option<Span>,
 }
 
 /// The service a request goes to when it names none.
@@ -76,9 +81,12 @@ impl fmt::Display for AnswerIds {
 
 #[cfg(test)]
 mod tests {
-    use crate::request_step::{AnswerIds, RequestStep};
+    use crate::{
+        request_step::{AnswerIds, RequestStep},
+        span::Span,
+    };
     use pretty_assertions::assert_eq;
-    use std::collections::BTreeSet;
+    use std::{collections::BTreeSet, time::Duration};
 
     #[test]
     fn an_answer_holds_at_least_or_exactly_the_ids_named() {
@@ -89,5 +97,14 @@ mod tests {
         assert!(!holds.admits(&BTreeSet::from(["p-a", "p-b", "p-c"])));
         assert!(AnswerIds::AtLeast(BTreeSet::from(["p-a".to_owned()])).admits(&BTreeSet::from(["p-a", "p-c"])));
         assert_eq!(holds.to_string(), "exactly [p-a, p-b]");
+    }
+
+    #[test]
+    fn a_request_is_sent_once_unless_it_names_a_span_to_answer_within() {
+        let once: RequestStep = serde_json5::from_str(r#"{ method: "GET", path: "/v2/entities", status: 200 }"#).unwrap();
+        let within: RequestStep = serde_json5::from_str(r#"{ method: "GET", path: "/v2/entities", status: 200, within: "30s" }"#).unwrap();
+
+        assert_eq!(once.within, None);
+        assert_eq!(within.within.map(Span::duration), Some(Duration::from_secs(30)));
     }
 }
