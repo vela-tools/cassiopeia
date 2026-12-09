@@ -57,6 +57,12 @@ pub(crate) enum TraitName {
     /// as it drops any database error. Orion 3.0.0 to 4.2.0 answers that query `500`, and an older
     /// one does not answer it.
     StopAnsweredEmpty,
+    /// The broker can serve one request's dates to another it answers at the same moment: before
+    /// Orion 2.5.0. `isodate2str` (`src/lib/common/string.cpp`) renders every date Orion serves,
+    /// builtins and `DateTime` values alike, through `gmtime()`, whose one `struct tm` every thread
+    /// shares, as its comment says: "FIXME P6: change implementation to use `gmtime_r`". Orion's
+    /// change b773b51d5, "FIX `gmtime()` -> `gmtime_r()`", first released in 2.5.0, gives each its own.
+    RacyDates,
     /// The stack's MongoDB is 6.0 or later, which spills a large sort to disk instead of refusing
     /// it: the MongoDB of Orion 3.11.0 and later.
     Mongo6,
@@ -79,6 +85,7 @@ impl TraitName {
             TraitName::CamelCaseActionType => from(1, 14),
             TraitName::DatabaseErrorAnswered => from(3, 0) && !from(4, 3),
             TraitName::StopAnsweredEmpty => from(4, 3),
+            TraitName::RacyDates => !from(2, 5),
             TraitName::Mongo6 => mongodb.major() >= 6,
         }
     }
@@ -198,6 +205,14 @@ mod tests {
         assert!(!traits("2.4.0", "3.6").holds(TraitName::StopAnsweredEmpty));
         assert!(!traits("4.2.0", "6.0").holds(TraitName::StopAnsweredEmpty));
         assert!(traits("4.3.0", "6.0").holds(TraitName::StopAnsweredEmpty));
+    }
+
+    #[test]
+    fn dates_are_rendered_through_one_shared_buffer_before_orion_2_5_0() {
+        assert!(traits("1.13.0", "3.4").holds(TraitName::RacyDates));
+        assert!(traits("2.4.0", "3.6").holds(TraitName::RacyDates));
+        assert!(!traits("2.5.0", "3.6").holds(TraitName::RacyDates));
+        assert!(!traits("4.7.0", "8.0").holds(TraitName::RacyDates));
     }
 
     #[test]
