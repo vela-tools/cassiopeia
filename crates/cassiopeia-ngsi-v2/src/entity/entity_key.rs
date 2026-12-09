@@ -60,6 +60,31 @@ impl EntityKey {
     }
 }
 
+/// Why the key of an entity a broker served holds no service path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathAbsence<'k> {
+    /// The broker served no `servicePath`, as one older than Orion 3.11.0 serves none.
+    NotServed,
+    /// A user's attribute named `servicePath` was served where the builtin would be, in the entity of
+    /// this key.
+    Shadowed(&'k EntityKey),
+}
+
+impl PathAbsence<'_> {
+    /// Why `key`, the key of the entity a broker served as `entity`, holds no service path, or `None`
+    /// when it holds one.
+    #[must_use]
+    pub fn of<'k>(key: &'k EntityKey, entity: &Map<String, Value>) -> Option<PathAbsence<'k>> {
+        key.service_path.is_none().then(|| {
+            if BuiltinAttribute::ServicePath.shadowed_in(entity) {
+                PathAbsence::Shadowed(key)
+            } else {
+                PathAbsence::NotServed
+            }
+        })
+    }
+}
+
 /// The words that name the service path `path` of a key, or none for a key without one.
 fn in_path(path: Option<&EntityServicePath>) -> String {
     path.map_or_else(String::new, |path| format!(" in `{path}`"))
@@ -67,7 +92,7 @@ fn in_path(path: Option<&EntityServicePath>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::entity_key::EntityKey;
+    use crate::entity::entity_key::{EntityKey, PathAbsence};
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 
@@ -127,6 +152,25 @@ mod tests {
         );
 
         assert_eq!(EntityKey::of(&served).unwrap().service_path(), None);
+    }
+
+    #[test]
+    fn a_key_without_a_path_says_whether_a_users_attribute_stood_in_its_place() {
+        let served = entity(e1());
+        let in_path = EntityKey::of(&served).unwrap();
+        let mut without = entity(e1());
+        without.remove("servicePath");
+        let unserved = EntityKey::of(&without).unwrap();
+        let mut shadowed = entity(e1());
+        shadowed.insert(
+            "servicePath".to_owned(),
+            json!({"type": "Text", "value": "/Elsewhere", "metadata": {"dateCreated": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z"}}}),
+        );
+        let shadowed_key = EntityKey::of(&shadowed).unwrap();
+
+        assert_eq!(PathAbsence::of(&in_path, &served), None);
+        assert_eq!(PathAbsence::of(&unserved, &without), Some(PathAbsence::NotServed));
+        assert_eq!(PathAbsence::of(&shadowed_key, &shadowed), Some(PathAbsence::Shadowed(&shadowed_key)));
     }
 
     #[test]

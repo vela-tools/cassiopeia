@@ -1,9 +1,8 @@
-use crate::ngsi_v2::service_paths_unreported::ServicePathsUnreported;
-use cassiopeia_ngsi_v2::{api_root::ApiRoot, paging::entity_page::PageEntity, selection::read_selection::Selection};
-use std::num::NonZeroU64;
+use crate::ngsi_v2::service_paths_unreported::{ServicePathsUnreported, ShadowedPaths, UnreportedCause};
+use cassiopeia_ngsi_v2::{api_root::ApiRoot, entity::entity_key::PathAbsence, paging::entity_page::PageEntity, selection::read_selection::Selection};
 
 /// The entities a read of a broker writes without the service path they are stored under, each
-/// counted once when it is written, in a read that spans several paths.
+/// counted once when it is written, in a read that spans several paths, by why it has none.
 ///
 /// An entity without a key cannot be told from another by its path, so only an entity with a key is
 /// counted.
@@ -11,27 +10,38 @@ use std::num::NonZeroU64;
 pub(crate) enum UnreportedPathCount {
     /// A read of one path, where an entity without its path is confused with no other.
     NotCounted,
-    /// A read of several paths, with how many entities it has written without their path.
-    Counting(u64),
+    /// A read of several paths, with the entities it has written without their path.
+    Counting {
+        /// How many the broker served without any `servicePath`.
+        not_served: u64,
+        /// Those in which a user's attribute named `servicePath` stood where the builtin would.
+        shadowed: Option<ShadowedPaths>,
+    },
 }
 
 impl UnreportedPathCount {
     /// The count of a read of `selection`, before it has written anything.
     pub(crate) fn of_read(selection: &Selection) -> UnreportedPathCount {
         if selection.spans_several_paths() {
-            UnreportedPathCount::Counting(0)
+            UnreportedPathCount::Counting { not_served: 0, shadowed: None }
         } else {
             UnreportedPathCount::NotCounted
         }
     }
 
     /// Counts `entity`, as it is written, when the read counts and the broker served it with a key
-    /// but without its path.
+    /// but without its path, under why it has none.
     pub(crate) fn written(&mut self, entity: &PageEntity) {
-        if let UnreportedPathCount::Counting(count) = self
-            && entity.key().is_some_and(|key| key.service_path().is_none())
-        {
-            *count += 1;
+        if let UnreportedPathCount::Counting { not_served, shadowed } = self {
+            match entity.path_absence() {
+                None => {}
+                Some(PathAbsence::NotServed) => *not_served += 1,
+                Some(PathAbsence::Shadowed(key)) => match shadowed {
+                    Some(paths) => paths.one_more(),
+                    // The finding names the first such entity, while the read writes it as served.
+                    None => *shadowed = Some(ShadowedPaths::first_of(key.clone())),
+                },
+            }
         }
     }
 
@@ -39,15 +49,17 @@ impl UnreportedPathCount {
     pub(crate) fn into_finding(self, root: &ApiRoot) -> Option<ServicePathsUnreported> {
         match self {
             UnreportedPathCount::NotCounted => None,
-            // The finding names the root, while the read keeps its own.
-            UnreportedPathCount::Counting(count) => NonZeroU64::new(count).map(|count| ServicePathsUnreported::new(root.clone(), count)),
+            UnreportedPathCount::Counting { not_served, shadowed } => {
+                // The finding names the root, while the read keeps its own.
+                UnreportedCause::of(not_served, shadowed).map(|cause| ServicePathsUnreported::new(root.clone(), cause))
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::ngsi_v2::{test_collection::page_entity, unreported_path_count::UnreportedPathCount};
+    use crate::ngsi_v2::{service_paths_unreported::UnreportedCause, test_collection::page_entity, unreported_path_count::UnreportedPathCount};
     use cassiopeia_ngsi_v2::{api_root::ApiRoot, paging::entity_page::PageEntity, selection::read_selection::Selection};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -85,6 +97,28 @@ mod tests {
         count.written(&pathless("a"));
 
         assert_eq!(count.into_finding(&root()), None);
+    }
+
+    #[test]
+    fn entities_whose_path_a_users_attribute_hides_are_counted_apart_naming_the_first() {
+        let shadowed = |id: &str| {
+            page_entity(json!({"id": id, "type": "Unit",
+                "servicePath": {"type": "Text", "value": "/elsewhere", "metadata": {"dateCreated": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z"}}}}))
+        };
+        let mut count = count_of("{}");
+        for served in [pathless("a"), shadowed("u-4"), shadowed("u-5"), with_path("b")] {
+            count.written(&served);
+        }
+
+        let finding = count.into_finding(&root()).unwrap();
+
+        assert_eq!(finding.count().get(), 3);
+        let UnreportedCause::Both { not_served, shadowed } = finding.cause() else {
+            panic!("expected both causes: {finding:?}");
+        };
+        assert_eq!(not_served.get(), 1);
+        assert_eq!(shadowed.count().get(), 2);
+        assert_eq!(shadowed.first().to_string(), "`u-4` of type `Unit`");
     }
 
     #[test]
