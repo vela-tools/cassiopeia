@@ -79,9 +79,16 @@ impl ContextLoader {
         if !status.is_success() {
             return Err(ContextLoadError::Status { status });
         }
+        // A document's URL is the one it was finally read from, after any redirect, and the relative
+        // references inside it resolve against that URL (JSON-LD 1.1 API, RemoteDocument
+        // `documentUrl`, and clause 4.1.2 step 5.2.6), not against the URL that named it.
+        let document_url = IriBuf::new(response.url().as_str().to_owned()).map_err(|_| ContextLoadError::FinalUrl {
+            // The response is consumed by reading its body below, so the error keeps its own copy.
+            url: Box::new(response.url().clone()),
+        })?;
         let document: JsonValue = response.json().map_err(ContextLoadError::Body)?;
 
-        Ok(RemoteDocument::from_serde_json(Some(url.into()), None, document))
+        Ok(RemoteDocument::from_serde_json(Some(document_url), None, document))
     }
 }
 
@@ -136,6 +143,33 @@ mod tests {
         IriBuf::new(format!("http://{address}/context.jsonld")).unwrap()
     }
 
+    /// Redirects the first request to `path` on the same server and answers the second with `body`,
+    /// then stops listening. Returns the URL first asked for and the URL the redirect leads to.
+    fn serve_redirected(path: &'static str, body: &'static str) -> (IriBuf, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let moved = format!("http://{address}{path}");
+        // The server thread takes its own copy; the caller keeps `moved` to compare against.
+        let location = moved.clone();
+        thread::spawn(move || {
+            let responses = [
+                format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/ld+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ),
+            ];
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0_u8; 4096];
+                let _ = stream.read(&mut request).unwrap();
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+
+        (IriBuf::new(format!("http://{address}/context.jsonld")).unwrap(), moved)
+    }
+
     #[test]
     fn the_bundled_contexts_are_served_without_a_request() {
         let loader = loader();
@@ -160,6 +194,24 @@ mod tests {
         let document = block_on(loader().load(url.as_ref())).unwrap().into_serde_json();
 
         assert_eq!(document.document()["@context"]["PostalAddress"], "http://example.org/PostalAddress");
+    }
+
+    #[test]
+    fn a_redirected_context_carries_the_url_it_was_read_from_as_its_base() {
+        let (url, moved) = serve_redirected("/moved/context.jsonld", r#"{"@context": {}}"#);
+
+        let document = block_on(loader().load(url.as_ref())).unwrap();
+
+        assert_eq!(document.url().map(IriBuf::as_str), Some(moved.as_str()));
+    }
+
+    #[test]
+    fn a_redirect_to_a_url_that_is_no_iri_fails_naming_that_url() {
+        let (url, moved) = serve_redirected("/a|b/context.jsonld", r#"{"@context": {}}"#);
+
+        let error = block_on(loader().load(url.as_ref())).unwrap_err();
+
+        assert!(matches!(&error.source, ContextLoadError::FinalUrl { url } if url.as_str() == moved));
     }
 
     #[test]

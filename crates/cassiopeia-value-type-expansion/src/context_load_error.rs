@@ -21,4 +21,12 @@ pub enum ContextLoadError {
     /// The response body is not JSON.
     #[error("The document is not JSON")]
     Body(#[source] reqwest::Error),
+
+    /// A redirect led to a URL that is no IRI, such as one with a `|` in its path, which a URL admits
+    /// and an IRI does not, so the document has no base to resolve its references against.
+    #[error("The request was redirected to {url}, which is no IRI")]
+    FinalUrl {
+        /// The URL the redirect led to, boxed because a URL would enlarge every `Result` of a load.
+        url: Box<reqwest::Url>,
+    },
 }
