@@ -45,7 +45,8 @@ impl Family {
             Family::B | Family::L => 12,
             Family::C => 20,
             Family::D | Family::H | Family::K | Family::M => 8,
-            Family::E | Family::F | Family::J => 14,
+            Family::E | Family::J => 14,
+            Family::F => 15,
             Family::G => 18,
             Family::I => 7,
         }
@@ -148,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn the_families_hold_the_159_scenarios_of_the_list() {
-        assert_eq!(Family::iter().map(|family| u32::from(family.size())).sum::<u32>(), 159);
+    fn the_families_hold_the_160_scenarios_of_the_list() {
+        assert_eq!(Family::iter().map(|family| u32::from(family.size())).sum::<u32>(), 160);
     }
 }
