@@ -34,8 +34,8 @@ pub(crate) enum TraitName {
     /// The broker lists `dateExpires` among a type's attributes in `GET /v2/types`: Orion 1.15.0
     /// to 3.10.1, until Orion's change 1feb7f2d5, first released in 3.11.0.
     ListsDateExpires,
-    /// The broker accepts `NGSIv1`, `POST /v1/updateContext`: until Orion 4.2.0, since 4.3.0 removed
-    /// its routes.
+    /// The broker accepts `NGSIv1`, `POST /v1/updateContext`: before Orion 4.0.0, which removed its
+    /// routes with Orion's pull request #4563, in neither 3.11.0 nor 3.12.0.
     Ngsiv1,
     /// The broker knows `options=upsert` on `POST /v2/entities`: Orion 1.15.0 and later.
     UpsertOption,
@@ -59,7 +59,7 @@ impl TraitName {
             TraitName::DateExpiresBuiltin | TraitName::UpsertOption => from(1, 15),
             TraitName::ServicePath => from(3, 11),
             TraitName::ListsDateExpires => from(1, 15) && !from(3, 11),
-            TraitName::Ngsiv1 => !from(4, 3),
+            TraitName::Ngsiv1 => !from(4, 0),
             TraitName::LegacyForwarding => !from(2, 3),
             TraitName::Mongo6 => mongodb.major() >= 6,
         }
@@ -153,6 +153,12 @@ mod tests {
         assert!(traits.holds(TraitName::Mongo6));
         assert!(!traits.holds(TraitName::ListsDateExpires));
         assert!(!traits.holds(TraitName::Ngsiv1));
+    }
+
+    #[test]
+    fn ngsiv1_is_accepted_by_orion_3_11_0_and_not_by_4_0_0() {
+        assert!(traits("3.11.0", "6.0").holds(TraitName::Ngsiv1));
+        assert!(!traits("4.0.0", "6.0").holds(TraitName::Ngsiv1));
     }
 
     #[test]
