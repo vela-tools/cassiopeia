@@ -5,12 +5,15 @@ use crate::{
     broker_traits::BrokerTraits,
     format_error::{Document, FormatError},
     harness_error::HarnessError,
+    scenario::Scenario,
+    scenario_id::Family,
     suite_folders::SuiteFolders,
 };
 use derive_more::{AsRef, Display};
 use semver::Version;
 use serde::Deserialize;
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     fs::{read_dir, read_to_string},
     path::{Path, PathBuf},
@@ -149,6 +152,11 @@ struct StackDescriptor {
     project: ComposeProject,
     /// The MongoDB release Orion's own compose file names for that release.
     mongodb: MongoDbVersion,
+    /// The families of scenarios the stack runs, for a stack that differs from another of its release
+    /// only where they test it, such as Orion 4.7.0 without its request mutex, which runs the load and
+    /// concurrency scenarios of family H; every family when `None`.
+    #[serde(default)]
+    families: Option<BTreeSet<Family>>,
 }
 
 /// A stack the suite can run against.
@@ -213,6 +221,17 @@ impl Stack {
         &self.traits
     }
 
+    /// Whether the stack runs `scenario`: the stack runs the scenario's family, and the scenario's
+    /// brokers admit the stack.
+    pub(crate) fn runs(&self, scenario: &Scenario) -> bool {
+        let family_runs = self
+            .descriptor
+            .families
+            .as_ref()
+            .is_none_or(|families| families.contains(&scenario.id.family()));
+        family_runs && scenario.brokers.admits(self)
+    }
+
     /// The compose project the stack runs under.
     pub(crate) const fn project(&self) -> &ComposeProject {
         &self.descriptor.project
@@ -274,11 +293,32 @@ fn descriptor_stem(path: &Path) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use crate::{
+        catalogue::Catalogue,
+        scenario_id::Family,
         stack::{MongoDbVersion, MongoShell, Stack, StackName},
         suite_folders::SuiteFolders,
     };
     use pretty_assertions::assert_eq;
-    use std::str::FromStr;
+    use std::{collections::BTreeSet, str::FromStr};
+
+    /// The families of the scenarios the stack `name` runs.
+    fn families_run(catalogue: &Catalogue, name: &str) -> BTreeSet<Family> {
+        let stack = Stack::read(&SuiteFolders::of_crate(), StackName::from_str(name).unwrap()).unwrap();
+        catalogue
+            .scenarios()
+            .iter()
+            .filter(|folder| stack.runs(&folder.scenario))
+            .map(|folder| folder.scenario.id.family())
+            .collect()
+    }
+
+    #[test]
+    fn orion_4_7_0_without_its_request_mutex_runs_only_the_load_and_concurrency_scenarios() {
+        let catalogue = Catalogue::read(SuiteFolders::of_crate()).unwrap();
+
+        assert_eq!(families_run(&catalogue, "orion-4.7.0-mutex-none"), BTreeSet::from([Family::H]));
+        assert!(families_run(&catalogue, "orion-4.7.0").len() > 1);
+    }
 
     #[test]
     fn a_mongodb_from_6_0_carries_mongosh_and_an_older_one_mongo() {

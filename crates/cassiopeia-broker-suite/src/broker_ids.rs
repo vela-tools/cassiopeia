@@ -156,7 +156,7 @@ pub(crate) fn held_ids(client: &StackClient, tenant: &Tenant) -> Result<BTreeSet
         .map(|entity| {
             let key = entity.get("id").and_then(Value::as_str).zip(entity.get("type").and_then(Value::as_str));
             key.map(|(id, entity_type)| ngsi_ld_id(id, entity_type)).ok_or_else(|| HarnessError::EntityKey {
-                url: format!("{}{HELD_PATH}", Service::Orion.origin()),
+                url: format!("{}{HELD_PATH}", client.origin(Service::Orion)),
             })
         })
         .collect()

@@ -116,7 +116,7 @@ fn check_outcome(expect: &Expectation, outcome: &CommandOutcome, context: &Check
             let events = journalled(context.client, Some(context.tenant))?;
             let verdict = retry_verdict(&events, &context.outages.recorded()?)?;
             if let RetryVerdict::Failed { url } = &verdict {
-                let named = context.normalisation.text(&format!("{}{url}", Service::Recorder.origin()));
+                let named = context.normalisation.text(&format!("{}{url}", context.client.origin(Service::Recorder)));
                 require_texts(OutputStream::Stderr, &[named], &printed_stderr)?;
             }
             verdict.status()

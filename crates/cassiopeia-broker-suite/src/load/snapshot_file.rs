@@ -7,6 +7,7 @@ use crate::{
     offset_pages::{PAGE, every_page},
     request_expectation::HttpMethod,
     service::Service,
+    service_ports::Origin,
     stack_client::{StackRequest, Tenancy},
     step::SnapshotStep,
 };
@@ -36,7 +37,7 @@ pub(super) fn write_snapshot(loader: &Loader<'_>, step: &SnapshotStep) -> Result
             .successful("reading the entities of a snapshot file")?
             .json_items()
     })?;
-    let lines: Vec<String> = [header(&tenancy)]
+    let lines: Vec<String> = [header(&tenancy, loader.client.origin(Service::Orion))]
         .into_iter()
         .chain(entities.into_iter().map(|entity| json!({ "entity": entity })))
         .map(|line| line.to_string())
@@ -49,12 +50,12 @@ pub(super) fn write_snapshot(loader: &Loader<'_>, step: &SnapshotStep) -> Result
     })
 }
 
-/// The snapshot's header: the version, Orion's API root, the tenant when one is read, a current
-/// read, and now.
-fn header(tenancy: &Tenancy) -> Value {
+/// The snapshot's header: the version, the API root of Orion at `orion`, the tenant when one is read,
+/// a current read, and now.
+fn header(tenancy: &Tenancy, orion: Origin) -> Value {
     let mut header = Map::new();
     header.insert("ngsiV2Snapshot".to_owned(), json!(1));
-    header.insert("apiRoot".to_owned(), json!(format!("{}/v2", Service::Orion.origin())));
+    header.insert("apiRoot".to_owned(), json!(format!("{orion}/v2")));
     if let Some(tenant) = &tenancy.tenant {
         header.insert("tenant".to_owned(), json!(tenant.as_ref()));
     }

@@ -7,6 +7,7 @@ use crate::{
     ngsi_entity::NgsiEntityError,
     scenario_id::ScenarioId,
     service::Service,
+    service_ports::PortError,
     signal::{SignalError, SignalName},
     stack::ComposeProject,
     tenant::TenantError,
@@ -45,6 +46,9 @@ pub(crate) enum HarnessError {
         /// The path named.
         path: PathBuf,
     },
+    /// A port variable holds no port.
+    #[error(transparent)]
+    Port(#[from] PortError),
     /// A file or folder of the trial could not be used.
     #[error("could not {action} `{}`", path.display())]
     Io {
