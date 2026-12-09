@@ -17,11 +17,10 @@ pub enum RegistrationsAnswer {
 /// Why a body is no list of registrations.
 #[derive(Debug, Error)]
 pub enum RegistrationsDefect {
-    /// The body is no JSON.
-    #[error("the list of registrations is no JSON")]
+    /// The body is no JSON, with the parser's reason in the message, as `json_array` says.
+    #[error("the list of registrations is no JSON: {reason}")]
     NotJson {
         /// Why the body is no JSON.
-        #[source]
         reason: serde_json::Error,
     },
 
@@ -98,7 +97,7 @@ mod tests {
     fn a_defect_says_what_was_found() {
         assert_eq!(
             RegistrationsAnswer::from_body(b"<html>Sign in</html>").unwrap_err().to_string(),
-            "the list of registrations is no JSON"
+            "the list of registrations is no JSON: expected value at line 1 column 1"
         );
         assert_eq!(
             RegistrationsAnswer::from_body(br#"{"error":"NotFound"}"#).unwrap_err().to_string(),

@@ -161,7 +161,7 @@ fn a_registrations_request_that_keeps_failing_is_unlisted_once_its_attempts_are_
 fn a_list_of_registrations_that_is_no_json_fails_naming_what_it_is() {
     assert_unlisted(
         &[(200, "<html><body>Sign in</body></html>")],
-        "answered with no list of registrations / the list of registrations is no JSON / ",
+        "answered with no list of registrations / the list of registrations is no JSON: expected value at line 1 column 1",
     );
 }
 

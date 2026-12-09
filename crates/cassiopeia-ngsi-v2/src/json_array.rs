@@ -7,6 +7,11 @@ use serde_json::Value;
 /// Every list a broker answers with is a JSON array, and each reader names a body that is not one in
 /// its own words, so the reader gives the two defects.
 ///
+/// A defect for a body that is no JSON writes the parser's reason into its own message, and does not
+/// chain it as its source: the concise report shows the first and the last cause of a failure, so a
+/// defect between the failed request and the parser's reason would be left out, and with it what the
+/// body is.
+///
 /// # Errors
 ///
 /// Returns what `not_json` makes of the parse failure for a body that is no JSON, and what

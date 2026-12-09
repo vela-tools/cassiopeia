@@ -1,7 +1,6 @@
 {
     id: "A10",
     title: "A registrations listing answered with a sign-in page fails the read, naming the URL and that the body is no JSON",
-    known: "F1: the concise report of a registrations answer that is no JSON leaves out the line that says so",
     brokers: { traits: { skipForwarding: false, registrations: true } },
     services: ["recorder"],
     manifests: { "current.json5": { base: "madrid-air" } },
