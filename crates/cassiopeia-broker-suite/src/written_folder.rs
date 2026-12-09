@@ -1,5 +1,6 @@
 //! What a command wrote into a folder of the trial other than its output, such as the mappings a
-//! scaffold writes, as one value a scenario compares with a snapshot.
+//! scaffold writes, or into one file of it, such as a generated manifest or a validation report, as
+//! one value a scenario compares with a snapshot.
 
 use crate::{
     harness_error::{HarnessError, IoAction},
@@ -13,18 +14,18 @@ use std::{
     path::Path,
 };
 
-/// The files of a folder of the trial, compared with a snapshot of the scenario.
+/// The files of a folder of the trial, or one file of it, compared with a snapshot of the scenario.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct FolderSnapshot {
-    /// The folder, inside the trial's.
+    /// The folder or the file, inside the trial's.
     pub(crate) path: TrialPath,
     /// The snapshot every file of it equals.
     pub(crate) snapshot: SnapshotName,
 }
 
-/// Every file of `folder`, by name in the order of the names, each read as one JSON5 document. A
-/// folder that does not exist holds nothing.
+/// Every file of `folder`, by name in the order of the names, each read as one JSON5 document; or the
+/// file `folder` names, by its name. A path that does not exist holds nothing.
 pub(crate) fn folder_documents(folder: &Path) -> Result<Map<String, Value>, HarnessError> {
     if !folder.exists() {
         return Ok(Map::new());
@@ -38,10 +39,14 @@ pub(crate) fn folder_documents(folder: &Path) -> Result<Map<String, Value>, Harn
         }
     };
     let mut paths = Vec::new();
-    for entry in read_dir(folder).map_err(io(folder))? {
-        let path = entry.map_err(io(folder))?.path();
-        if path.is_file() {
-            paths.push(path);
+    if folder.is_file() {
+        paths.push(folder.to_path_buf());
+    } else {
+        for entry in read_dir(folder).map_err(io(folder))? {
+            let path = entry.map_err(io(folder))?.path();
+            if path.is_file() {
+                paths.push(path);
+            }
         }
     }
     paths.sort();
@@ -72,7 +77,7 @@ mod tests {
     };
 
     #[test]
-    fn each_file_of_a_folder_is_read_as_json5_by_its_name() {
+    fn each_file_of_a_folder_or_the_one_file_named_is_read_as_json5_by_its_name() {
         let folder = temp_dir().join("cassiopeia-broker-suite-written-folder");
         let _ = remove_dir_all(&folder);
         create_dir_all(&folder).unwrap();
@@ -87,6 +92,10 @@ mod tests {
                 "Device.json5": { "version": "v5", "entities": {} },
                 "mappings.json5": [{ "collection": "Device", "mapping": "Device.json5" }],
             })
+        );
+        assert_eq!(
+            Value::Object(folder_documents(&folder.join("Device.json5")).unwrap()),
+            json!({ "Device.json5": { "version": "v5", "entities": {} } })
         );
         remove_dir_all(&folder).unwrap();
     }

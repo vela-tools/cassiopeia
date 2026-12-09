@@ -1,0 +1,15 @@
+{
+    id: "K01",
+    title: "The five entities of madrid-air upserted into Andromeda are held there as B01 writes them to files",
+    brokers: { traits: { registrations: true } },
+    services: ["ld"],
+    snapshotBy: ["servicePath"],
+    manifests: { "current.json5": { base: "madrid-air-ld" } },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: { snapshot: "ld" } },
+        },
+    ],
+}

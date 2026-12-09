@@ -13,15 +13,9 @@ pub(crate) enum CatalogueProblem {
         /// The scenario.
         id: ScenarioId,
     },
-    /// A built family lacks a scenario of the list.
-    #[error("{id} is missing from a family built whole")]
+    /// A scenario of the list is in no folder.
+    #[error("{id} is in the list of the suite's scenarios and in no folder")]
     Missing {
-        /// The scenario.
-        id: ScenarioId,
-    },
-    /// A family not built yet holds a scenario.
-    #[error("{id} belongs to a family not built yet: add the family to the built ones once it is whole")]
-    NotYetBuilt {
         /// The scenario.
         id: ScenarioId,
     },
@@ -75,6 +69,28 @@ pub(crate) enum CatalogueProblem {
     /// A run expects journalled requests without going through the recorder.
     #[error("{id}, run {run}: only a run `via: \"recorder\"` has requests journalled")]
     RequestsWithoutRecorder {
+        /// The scenario.
+        id: ScenarioId,
+        /// The run, from 1.
+        run: usize,
+    },
+    /// A run's exit status is the retry rule's, and no step of its `while` restarts Orion.
+    #[error("{id}, run {run}: `exit: \"by-retry-rule\"` needs a `restart: \"orion\"` step in the run's `while`")]
+    RetryRuleWithoutRestart {
+        /// The scenario.
+        id: ScenarioId,
+        /// The run, from 1.
+        run: usize,
+    },
+    /// A scenario restarts a service without running alone, which would fail every trial beside it.
+    #[error("{id} restarts a service, so it runs alone: `serial: true`")]
+    RestartNotSerial {
+        /// The scenario.
+        id: ScenarioId,
+    },
+    /// A run expects the ids written by a command it expects to fail, which writes nothing.
+    #[error("{id}, run {run}: a run that expects a non-zero exit status expects no `ids`")]
+    IdsOfFailingRun {
         /// The scenario.
         id: ScenarioId,
         /// The run, from 1.

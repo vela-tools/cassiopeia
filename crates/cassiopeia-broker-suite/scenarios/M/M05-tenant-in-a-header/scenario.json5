@@ -1,0 +1,11 @@
+{
+    id: "M05",
+    title: "An inline read given Fiware-Service as an input header is refused with the message a manifest gets",
+    brokers: { traits: { registrations: true } },
+    run: [
+        {
+            command: ["map", "-t", "ngsi-v2", "-i", "{root}", "-m", "{fixtures}/device.json5", "-o", "{out}", "-C", "none", "--input-header", "Fiware-Service: x"],
+            expect: { exit: 1, stderr: { contains: ["names 'Fiware-Service' in its 'headers'", "'tenant'"] }, files: "empty" },
+        },
+    ],
+}

@@ -2,6 +2,7 @@
 
 use derive_more::Display;
 use serde::Deserialize;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use strum::EnumIter;
 
 /// A service of a stack, as the compose files name it and the scenarios refer to it.
@@ -35,7 +36,9 @@ impl Service {
 
     /// Where the host reaches the service.
     pub(crate) const fn origin(self) -> Origin {
-        Origin { port: self.port() }
+        Origin {
+            address: SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port()),
+        }
     }
 
     /// The path of a request that answers once the service is up.
@@ -57,14 +60,33 @@ impl Service {
             Service::Ld => "<ld>",
         }
     }
+
+    /// The service's name in the compose files.
+    pub(crate) const fn compose_name(self) -> &'static str {
+        match self {
+            Service::Orion => "orion",
+            Service::Recorder => "recorder",
+            Service::Provider => "provider",
+            Service::OrionSingle => "orion-single",
+            Service::Ld => "andromeda",
+        }
+    }
 }
 
 /// The origin of a service published on the host's loopback interface, such as
 /// `http://127.0.0.1:1026`.
 #[derive(Debug, Display, Clone, Copy, PartialEq, Eq)]
-#[display("http://127.0.0.1:{port}")]
+#[display("http://{address}")]
 pub(crate) struct Origin {
-    port: u16,
+    address: SocketAddrV4,
+}
+
+impl Origin {
+    /// The host and port of the origin, such as `127.0.0.1:1026`, for a URL a scenario writes
+    /// around them.
+    pub(crate) const fn address(self) -> SocketAddrV4 {
+        self.address
+    }
 }
 
 /// Where Orion reaches the provider inside the stack's network: `WireMock`'s own port.
@@ -90,5 +112,6 @@ mod tests {
                 "http://127.0.0.1:1056",
             ]
         );
+        assert_eq!(Service::Recorder.origin().address().to_string(), "127.0.0.1:1027");
     }
 }

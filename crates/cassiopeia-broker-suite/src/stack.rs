@@ -4,14 +4,17 @@
 use crate::{
     broker_traits::BrokerTraits,
     format_error::{Document, FormatError},
+    harness_error::HarnessError,
     suite_folders::SuiteFolders,
 };
 use derive_more::{AsRef, Display};
 use semver::Version;
 use serde::Deserialize;
 use std::{
+    ffi::OsStr,
     fs::{read_dir, read_to_string},
     path::{Path, PathBuf},
+    process::Command,
     str::FromStr,
 };
 use thiserror::Error;
@@ -215,14 +218,50 @@ impl Stack {
         &self.descriptor.project
     }
 
-    /// The compose files the stack is started from: its own and the shared one.
-    pub(crate) const fn compose_files(&self) -> &[PathBuf; 2] {
-        &self.compose_files
-    }
-
     /// The shell of the stack's MongoDB.
     pub(crate) const fn mongo_shell(&self) -> MongoShell {
         self.descriptor.mongodb.shell()
+    }
+
+    /// Runs `docker compose` for the stack's project and both its compose files with `arguments`, a
+    /// subcommand such as `exec` or `restart` and its own arguments, and returns what it printed,
+    /// its standard output then its standard error. `action` names the subcommand in a failure.
+    pub(crate) fn run_compose<A: AsRef<OsStr>>(&self, action: &str, arguments: impl IntoIterator<Item = A>) -> Result<String, HarnessError> {
+        let [own, shared] = &self.compose_files;
+        let output = Command::new("docker")
+            .arg("compose")
+            .arg("-p")
+            .arg(self.project().as_ref())
+            .arg("-f")
+            .arg(own)
+            .arg("-f")
+            .arg(shared)
+            .args(arguments)
+            .output()
+            .map_err(|source| HarnessError::Spawn {
+                program: "docker compose".to_owned(),
+                source,
+            })?;
+        let printed = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        if output.status.success() {
+            return Ok(printed);
+        }
+        Err(HarnessError::Compose {
+            // The failure outlives the stack it names.
+            project: self.project().clone(),
+            action: action.to_owned(),
+            status: output.status,
+            output: printed,
+        })
+    }
+}
+
+// What the catalogue check, which runs with the tests alone, asks of a stack.
+#[cfg(test)]
+impl Stack {
+    /// The compose files the stack is started from: its own and the shared one.
+    pub(crate) const fn compose_files(&self) -> &[PathBuf; 2] {
+        &self.compose_files
     }
 }
 

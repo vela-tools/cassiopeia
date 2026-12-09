@@ -1,0 +1,27 @@
+{
+    id: "K08",
+    title: "Entities written to Andromeda with their service paths as scopes are found by a scope query below a path",
+    brokers: { traits: { servicePath: true } },
+    services: ["ld"],
+    manifests: {
+        "current.json5": {
+            base: "paths",
+            set: { "/output": { target: "context-broker", url: "{ld}/", operation: "upsert", tenant: "{tenant}", context: "none", validation: { mode: "warn" } } },
+        },
+    },
+    load: [{ dataset: "paths" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/current.json5"], expect: { ld: { snapshot: "ld" } } },
+        {
+            request: {
+                target: "ld",
+                method: "GET",
+                path: "/ngsi-ld/v1/entities?type=Thing&scopeQ=/A/%23",
+                headers: { "NGSILD-Tenant": "{tenant}" },
+                status: 200,
+                holds: { exactly: ["urn:ngsi-ld:Thing:p-a", "urn:ngsi-ld:Thing:p-ax"] },
+            },
+            expect: {},
+        },
+    ],
+}

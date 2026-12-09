@@ -5,17 +5,17 @@ use crate::{
     catalogue::{Catalogue, SnapshotKind},
     command::CommandOutcome,
     diagnostics::reason_codes,
-    expectation::{Expectation, FilesExpectation, TextExpectation, missing_text},
-    harness_error::HarnessError,
-    ld_broker::{LdExpectation, ld_entities},
+    expectation::{ExitExpectation, ExitRule, Expectation, FilesExpectation, TextExpectation, refuse_texts, require_texts},
+    ld_broker::{LdExpectation, ld_entities, ld_history},
+    load::service_restart::Outages,
     mismatch::{Mismatch, OutputStream},
     normalisation::Normalisation,
-    recorder::{RecordedRequest, journalled, journalled_requests, recorded_requests},
-    request_expectation::{RequestMatch, RequestsExpectation},
+    recorder::journalled,
+    requests_check::check_requests,
+    retry_rule::{RetryVerdict, retry_verdict},
     scenario_id::ScenarioId,
     service::Service,
     snapshot_check::SnapshotPlace,
-    span::Span,
     stack::Stack,
     stack_client::StackClient,
     tenant::Tenant,
@@ -48,6 +48,8 @@ pub(crate) struct CheckContext<'t> {
     pub(crate) normalisation: &'t Normalisation,
     /// Where the scenario keeps its snapshots on the stack.
     pub(crate) place: &'t SnapshotPlace,
+    /// The outages the trial's restarts made.
+    pub(crate) outages: &'t Outages,
 }
 
 /// What one run left to check beside the outcome of its command.
@@ -61,22 +63,32 @@ pub(crate) struct RunRecord<'r> {
     pub(crate) ids: Option<IdsCheck<'r>>,
 }
 
+/// How a command was expected to end, once its exit status is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunEnd {
+    /// With status 0, having written what it read.
+    Succeeded,
+    /// With another status.
+    Failed,
+}
+
 /// Checks what a run did against `expect`: a command's outcome when the run ran one, then the files,
-/// the ids written, the trial's other folder, what Andromeda holds, the journal and the provider.
+/// the ids written by a command expected to succeed, the trial's other folder, what Andromeda holds,
+/// the journal and the provider.
 pub(crate) fn check(expect: &Expectation, outcome: Option<&CommandOutcome>, run: &RunRecord<'_>, context: &CheckContext<'_>) -> Result<(), TrialCause> {
-    if let Some(outcome) = outcome {
-        check_outcome(expect, outcome, context)?;
-    }
+    let ended = outcome.map(|outcome| check_outcome(expect, outcome, context)).transpose()?;
     if let Some(files) = &expect.files {
         check_files(files, run.out, context)?;
     }
-    if let Some(ids) = run.ids {
+    if let Some(ids) = run.ids.filter(|_| ended != Some(RunEnd::Failed)) {
         let log = context.folder.join(format!("run-{}.lasting.txt", run.number));
         ids.check(context.client, context.tenant, &written_files(run.out)?, &log)?;
     }
     if let Some(folder) = &expect.folder {
         let documents = folder_documents(&context.folder.join(&folder.path))?;
-        context.place.assert_json(&folder.snapshot, &Value::Object(documents));
+        context
+            .place
+            .assert_json(&folder.snapshot, &context.normalisation.json(Value::Object(documents)));
     }
     if let Some(ld) = &expect.ld {
         check_ld(ld, run.out, context)?;
@@ -94,47 +106,69 @@ pub(crate) fn check(expect: &Expectation, outcome: Option<&CommandOutcome>, run:
     Ok(())
 }
 
-/// Checks a command's exit status, the reasons its summary counts, and what it printed.
-fn check_outcome(expect: &Expectation, outcome: &CommandOutcome, context: &CheckContext<'_>) -> Result<(), TrialCause> {
-    if outcome.status != Some(expect.exit) {
+/// Checks a command's exit status, how long it ran, the reasons its summary counts, and what it
+/// printed; how it was expected to end.
+fn check_outcome(expect: &Expectation, outcome: &CommandOutcome, context: &CheckContext<'_>) -> Result<RunEnd, TrialCause> {
+    let printed_stderr = context.normalisation.text(&outcome.stderr);
+    let expected = match expect.exit {
+        ExitExpectation::Status(status) => status,
+        ExitExpectation::Rule(ExitRule::ByRetryRule) => {
+            let events = journalled(context.client, Some(context.tenant))?;
+            let verdict = retry_verdict(&events, &context.outages.recorded()?)?;
+            if let RetryVerdict::Failed { url } = &verdict {
+                let named = context.normalisation.text(&format!("{}{url}", Service::Recorder.origin()));
+                require_texts(OutputStream::Stderr, &[named], &printed_stderr)?;
+            }
+            verdict.status()
+        }
+    };
+    if outcome.status != Some(expected) {
         return Err(Mismatch::Exit {
-            expected: expect.exit,
+            expected,
             found: outcome.status_text(),
         }
         .into());
     }
+    if let Some(lasted) = expect.lasted {
+        let least = lasted.at_least.duration();
+        if outcome.elapsed < least {
+            return Err(Mismatch::LastedTooShort {
+                found: outcome.elapsed.as_millis(),
+                least: least.as_millis(),
+            }
+            .into());
+        }
+    }
     let found = reason_codes(&outcome.stderr);
-    let expected = expect.diagnostics.on(context.stack.traits());
-    if found.iter().collect::<BTreeSet<_>>() != expected {
+    let expected_codes = expect.diagnostics.on(context.stack.traits());
+    if found.iter().collect::<BTreeSet<_>>() != expected_codes {
         let joined = |codes: &mut dyn Iterator<Item = String>| codes.collect::<Vec<_>>().join(", ");
         return Err(Mismatch::Diagnostics {
-            expected: joined(&mut expected.iter().map(ToString::to_string)),
+            expected: joined(&mut expected_codes.iter().map(ToString::to_string)),
             found: joined(&mut found.iter().map(ToString::to_string)),
         }
         .into());
     }
     let streams = [
-        (OutputStream::Stdout, &expect.stdout, &outcome.stdout),
-        (OutputStream::Stderr, &expect.stderr, &outcome.stderr),
+        (
+            OutputStream::Stdout,
+            &expect.stdout,
+            &outcome.stdout,
+            context.normalisation.text(&outcome.stdout),
+        ),
+        (OutputStream::Stderr, &expect.stderr, &outcome.stderr, printed_stderr),
     ];
-    for (stream, expected, printed) in streams {
-        let printed = context.normalisation.text(printed);
+    for (stream, expected, raw, printed) in streams {
         match expected {
             Some(TextExpectation::Snapshot(name)) => context.place.assert_text(name, &printed),
-            Some(TextExpectation::Contains(texts)) => {
-                if let Some(text) = missing_text(texts, &printed) {
-                    return Err(Mismatch::TextMissing {
-                        stream,
-                        // The failure outlives the expectation it quotes.
-                        text: text.clone(),
-                    }
-                    .into());
-                }
-            }
+            Some(TextExpectation::Contains(texts)) => require_texts(stream, texts, &printed)?,
+            // A text that must not appear is looked for as printed, since normalisation could
+            // rewrite a secret that holds a path, the tenant or an instant.
+            Some(TextExpectation::Excludes(texts)) => refuse_texts(stream, texts, raw)?,
             None => {}
         }
     }
-    Ok(())
+    Ok(if expected == 0 { RunEnd::Succeeded } else { RunEnd::Failed })
 }
 
 /// Checks what the run's output folder `out` holds.
@@ -158,18 +192,27 @@ fn check_files(expected: &FilesExpectation, out: &Path, context: &CheckContext<'
 /// Checks what Andromeda holds in the trial's tenant, against the run's output folder `out` when it
 /// is compared with the files the run wrote.
 fn check_ld(expected: &LdExpectation, out: &Path, context: &CheckContext<'_>) -> Result<(), TrialCause> {
-    let entities = ld_entities(context.client, context.tenant)?;
     match expected {
-        LdExpectation::Empty if entities.is_empty() => Ok(()),
         LdExpectation::Empty => {
+            let entities = ld_entities(context.client, context.tenant)?;
+            if entities.is_empty() {
+                return Ok(());
+            }
             let ids: Vec<&str> = entities.iter().map(id_of).collect();
             Err(Mismatch::LdNotEmpty { ids: first_few(&ids) }.into())
         }
         LdExpectation::Snapshot(name) => {
+            let entities = ld_entities(context.client, context.tenant)?;
             context.place.assert_json(name, &context.normalisation.json(Value::Array(entities)));
             Ok(())
         }
+        LdExpectation::History(name) => {
+            let history = ld_history(context.client, context.tenant)?;
+            context.place.assert_json(name, &context.normalisation.json(Value::Array(history)));
+            Ok(())
+        }
         LdExpectation::SameAsFiles => {
+            let entities = ld_entities(context.client, context.tenant)?;
             let written = files_entities(written_files(out)?);
             if written.len() != entities.len() {
                 return Err(Mismatch::LdDiffersFromFiles {
@@ -199,97 +242,8 @@ fn files_entities(files: Map<String, Value>) -> Vec<Value> {
     entities
 }
 
-/// Checks the requests the recorder journalled for the trial during the run: a snapshot and a
-/// comparison with another scenario's after normalisation, a pattern as journalled.
-fn check_requests(expected: &RequestsExpectation, context: &CheckContext<'_>) -> Result<(), TrialCause> {
-    let normalised = || -> Result<Value, HarnessError> {
-        let recorded = recorded_requests(context.client, Some(context.tenant), context.normalisation)?;
-        serde_json::to_value(&recorded).map_err(|source| HarnessError::AnswerJson {
-            url: "the recorder's journal".to_owned(),
-            source,
-        })
-    };
-    let as_journalled = || journalled_requests(context.client, Some(context.tenant));
-    match expected {
-        RequestsExpectation::Snapshot(name) => {
-            context.place.assert_json(name, &normalised()?);
-            Ok(())
-        }
-        RequestsExpectation::SameAs(scenario) => same_as(*scenario, SnapshotKind::Requests, &normalised()?, context),
-        RequestsExpectation::Exactly(matches) => {
-            let recorded = as_journalled()?;
-            requests_match(matches, &recorded, recorded.len() == matches.len())
-        }
-        RequestsExpectation::EndsWith(matches) => {
-            let recorded = as_journalled()?;
-            let tail = recorded.get(recorded.len().saturating_sub(matches.len())..).unwrap_or_default();
-            requests_match(matches, tail, tail.len() == matches.len())
-        }
-        RequestsExpectation::Apart(least) => requests_apart(*least, context),
-        RequestsExpectation::Excludes(pattern) => match as_journalled()?.into_iter().find(|request| pattern.matches(&request.url)) {
-            Some(request) => Err(Mismatch::RequestPresent {
-                pattern: pattern.to_string(),
-                url: request.url,
-            }
-            .into()),
-            None => Ok(()),
-        },
-        RequestsExpectation::Includes(pattern) => {
-            let recorded = as_journalled()?;
-            if recorded.iter().any(|request| pattern.matches(&request.url)) {
-                return Ok(());
-            }
-            Err(Mismatch::RequestAbsent {
-                pattern: pattern.to_string(),
-                found: recorded.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n"),
-            }
-            .into())
-        }
-    }
-}
-
-/// Checks that every journalled request of the trial was received at least `least` after the one
-/// before it.
-fn requests_apart(least: Span, context: &CheckContext<'_>) -> Result<(), TrialCause> {
-    let events = journalled(context.client, Some(context.tenant))?;
-    let least = least.duration().as_millis();
-    let close = events.windows(2).find_map(|pair| match pair {
-        [earlier, later] => {
-            let apart = later.request.logged_date.saturating_sub(earlier.request.logged_date);
-            (u128::from(apart) < least).then_some((earlier, later, apart))
-        }
-        _ => None,
-    });
-    match close {
-        Some((earlier, later, apart)) => Err(Mismatch::RequestsTooClose {
-            earlier: context.normalisation.url(&earlier.request.url),
-            later: context.normalisation.url(&later.request.url),
-            apart,
-            least,
-        }
-        .into()),
-        None => Ok(()),
-    }
-}
-
-/// Checks that `recorded` are the requests `matches` describe, one for one.
-fn requests_match(matches: &[RequestMatch], recorded: &[RecordedRequest], same_length: bool) -> Result<(), TrialCause> {
-    let each_matches = matches.iter().zip(recorded).all(|(expected, request)| {
-        request.method == expected.method.to_string() && expected.url.matches(&request.url) && request.status == Some(expected.status)
-    });
-    if same_length && each_matches {
-        return Ok(());
-    }
-    let lines = |items: &mut dyn Iterator<Item = String>| items.collect::<Vec<_>>().join("\n");
-    Err(Mismatch::RequestsDiffer {
-        expected: lines(&mut matches.iter().map(|request| format!("{} {} {}", request.method, request.url, request.status))),
-        found: lines(&mut recorded.iter().map(ToString::to_string)),
-    }
-    .into())
-}
-
 /// Checks `found` against what the snapshot of `kind` of `scenario` holds on the same stack.
-fn same_as(scenario: ScenarioId, kind: SnapshotKind, found: &Value, context: &CheckContext<'_>) -> Result<(), TrialCause> {
+pub(crate) fn same_as(scenario: ScenarioId, kind: SnapshotKind, found: &Value, context: &CheckContext<'_>) -> Result<(), TrialCause> {
     let place = context.catalogue.snapshot_of(scenario, kind, context.stack)?;
     let path: PathBuf = place.place.file(&place.name);
     let Some(stored) = place.place.stored_json(&place.name)? else {

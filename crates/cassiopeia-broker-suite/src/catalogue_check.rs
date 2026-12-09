@@ -6,13 +6,13 @@ use crate::{
     catalogue::{Catalogue, SnapshotKind, snapshot_named},
     catalogue_problem::CatalogueProblem,
     dataset::{Dataset, DatasetName},
-    expectation::FilesExpectation,
+    expectation::{ExitExpectation, ExitRule, FilesExpectation},
     format_error::{Document, FormatError},
     mongo_step::MongoScript,
     request_expectation::RequestsExpectation,
-    scenario::ScenarioFolder,
+    scenario::{Concurrency, Scenario, ScenarioFolder},
     scenario_id::{Family, ScenarioId},
-    scenario_run::{RunAction, Via},
+    scenario_run::{CommandAction, RunAction, ScenarioRun, Via},
     service::Service,
     snapshot_check::SnapshotPlace,
     stack::Stack,
@@ -24,20 +24,6 @@ use std::{
     path::Path,
 };
 use strum::IntoEnumIterator;
-
-/// The families built so far: each holds every scenario of the list, and every other family none.
-const BUILT_FAMILIES: [Family; 10] = [
-    Family::A,
-    Family::B,
-    Family::C,
-    Family::D,
-    Family::E,
-    Family::F,
-    Family::G,
-    Family::H,
-    Family::I,
-    Family::J,
-];
 
 /// The catalogue and every stack it is checked against.
 struct CheckedCatalogue<'c> {
@@ -57,7 +43,7 @@ impl CheckedCatalogue<'_> {
         problems
     }
 
-    /// Families built with a scenario missing or more, and families not built that hold any.
+    /// Scenarios held twice, and scenarios of the list no folder holds.
     fn family_problems(&self) -> Vec<CatalogueProblem> {
         let found: BTreeSet<ScenarioId> = self.catalogue.scenarios().iter().map(|folder| folder.scenario.id).collect();
         let found = &found;
@@ -72,18 +58,10 @@ impl CheckedCatalogue<'_> {
                     .any(|earlier| earlier.scenario.id == folder.scenario.id)
             })
             .map(|(_, folder)| CatalogueProblem::Duplicate { id: folder.scenario.id });
-        let missing = Family::iter().flat_map(|family| {
-            let built = BUILT_FAMILIES.contains(&family);
-            (1..=family.size())
-                .filter_map(move |number| ScenarioId::of(family, number).ok())
-                .filter_map(move |id| match (built, found.contains(&id)) {
-                    (true, false) => Some(CatalogueProblem::Missing { id }),
-                    (false, true) => Some(CatalogueProblem::NotYetBuilt { id }),
-                    (true, true) | (false, false) => None,
-                })
-                // The ids are checked against the families after the scenarios are read.
-                .collect::<Vec<_>>()
-        });
+        let missing = Family::iter()
+            .flat_map(|family| (1..=family.size()).filter_map(move |number| ScenarioId::of(family, number).ok()))
+            .filter(|id| !found.contains(id))
+            .map(|id| CatalogueProblem::Missing { id });
         duplicates.chain(missing).collect()
     }
 
@@ -138,23 +116,11 @@ impl CheckedCatalogue<'_> {
             if run.expect.ld.is_some() && !scenario.services.contains(&Service::Ld) {
                 problems.push(CatalogueProblem::ServiceUnnamed { id, service: Service::Ld });
             }
+            if run.expect.ids.is_some() && matches!(run.expect.exit, ExitExpectation::Status(status) if status != 0) {
+                problems.push(CatalogueProblem::IdsOfFailingRun { id, run: number });
+            }
             match &run.action {
-                RunAction::Command(command) => {
-                    if !run.expect.asserts_beyond_exit() {
-                        problems.push(CatalogueProblem::ExitAlone { id, run: number });
-                    }
-                    if run.expect.requests.is_some() && command.via != Via::Recorder {
-                        problems.push(CatalogueProblem::RequestsWithoutRecorder { id, run: number });
-                    }
-                    let needed = match command.via {
-                        Via::Orion => None,
-                        Via::Recorder => Some(Service::Recorder),
-                        Via::OrionSingle => Some(Service::OrionSingle),
-                    };
-                    if let Some(service) = needed.filter(|service| !scenario.services.contains(service)) {
-                        problems.push(CatalogueProblem::ServiceUnnamed { id, service });
-                    }
-                }
+                RunAction::Command(command) => problems.extend(command_problems(scenario, number, run, command)),
                 RunAction::Request(_) => {
                     if !run.expect.reads_only_the_stack() {
                         problems.push(CatalogueProblem::RequestExpectsCommand { id, run: number });
@@ -173,7 +139,8 @@ impl CheckedCatalogue<'_> {
                     | RequestsExpectation::EndsWith(_)
                     | RequestsExpectation::Excludes(_)
                     | RequestsExpectation::Includes(_)
-                    | RequestsExpectation::Apart(_) => None,
+                    | RequestsExpectation::Apart(_)
+                    | RequestsExpectation::SecondAfter(_) => None,
                 }),
             ];
             for (other, kind) in compared.into_iter().flatten() {
@@ -200,6 +167,9 @@ impl CheckedCatalogue<'_> {
             | Step::Index(_)
             | Step::Request(_)
             | Step::Stub(_)
+            | Step::RemoveStubs(_)
+            | Step::LdTenant(_)
+            | Step::Restart(_)
             | Step::Command(_)
             | Step::Snapshot(_)
             | Step::Wait(_) => Vec::new(),
@@ -209,6 +179,17 @@ impl CheckedCatalogue<'_> {
             .filter_map(|name| Dataset::read(self.catalogue.folders(), name).err())
             .map(|problem| CatalogueProblem::File { id, problem })
             .collect();
+        if matches!(step, Step::LdTenant(_)) && !folder.scenario.services.contains(&Service::Ld) {
+            problems.push(CatalogueProblem::ServiceUnnamed { id, service: Service::Ld });
+        }
+        if let Step::Restart(service) = step {
+            if folder.scenario.serial != Concurrency::Serial {
+                problems.push(CatalogueProblem::RestartNotSerial { id });
+            }
+            if *service != Service::Orion && !folder.scenario.services.contains(service) {
+                problems.push(CatalogueProblem::ServiceUnnamed { id, service: *service });
+            }
+        }
         if let Step::Mongo(mongo) = step {
             let script = match &mongo.script {
                 MongoScript::Dataset(name) => Some(name.mongo_form(self.catalogue.folders())),
@@ -270,6 +251,38 @@ impl CheckedCatalogue<'_> {
             })
             .collect()
     }
+}
+
+/// The problems of the run `number` of `scenario`, which runs `command`: an expectation of its exit
+/// status alone, a journal or a retry rule it reads without the recorder or the restart it needs,
+/// and a service it reads through that the scenario does not name.
+fn command_problems(scenario: &Scenario, number: usize, run: &ScenarioRun, command: &CommandAction) -> Vec<CatalogueProblem> {
+    let id = scenario.id;
+    let mut problems = Vec::new();
+    if !run.expect.asserts_beyond_exit() {
+        problems.push(CatalogueProblem::ExitAlone { id, run: number });
+    }
+    let by_retry_rule = run.expect.exit == ExitExpectation::Rule(ExitRule::ByRetryRule);
+    if (run.expect.requests.is_some() || by_retry_rule) && command.via != Via::Recorder {
+        problems.push(CatalogueProblem::RequestsWithoutRecorder { id, run: number });
+    }
+    let restarts_orion = command
+        .concurrent
+        .iter()
+        .flat_map(|concurrent| concurrent.steps.iter())
+        .any(|step| *step == Step::Restart(Service::Orion));
+    if by_retry_rule && !restarts_orion {
+        problems.push(CatalogueProblem::RetryRuleWithoutRestart { id, run: number });
+    }
+    let needed = match command.via {
+        Via::Orion => None,
+        Via::Recorder => Some(Service::Recorder),
+        Via::OrionSingle => Some(Service::OrionSingle),
+    };
+    if let Some(service) = needed.filter(|service| !scenario.services.contains(service)) {
+        problems.push(CatalogueProblem::ServiceUnnamed { id, service });
+    }
+    problems
 }
 
 /// The id a scenario's folder is named after, the part of its name before the first `-`.

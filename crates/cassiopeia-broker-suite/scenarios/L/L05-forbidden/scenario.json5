@@ -1,0 +1,31 @@
+{
+    id: "L05",
+    title: "A page answered 403 fails the read at once, naming the status, without asking again",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    request: { method: "GET", urlPath: "/v2/entities" },
+                    response: { status: 403, jsonBody: { error: "Forbidden", description: "not for you" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                exit: 1,
+                stderr: { contains: ["403", "<recorder>/v2/entities?"] },
+                files: "empty",
+                requests: { exactly: [{ method: "GET", url: "^/v2/entities\\?", status: 403 }] },
+            },
+        },
+    ],
+}

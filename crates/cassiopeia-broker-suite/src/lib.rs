@@ -40,6 +40,8 @@ mod placeholders;
 mod recorder;
 mod request_expectation;
 mod request_step;
+mod requests_check;
+mod retry_rule;
 mod scenario;
 mod scenario_id;
 mod scenario_run;

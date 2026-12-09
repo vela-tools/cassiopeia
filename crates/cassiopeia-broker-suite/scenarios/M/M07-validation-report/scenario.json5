@@ -1,0 +1,18 @@
+{
+    id: "M07",
+    title: "The validation report against a local schema names the one entity that breaks it",
+    brokers: { traits: { registrations: true } },
+    manifests: {
+        "current.json5": { base: "madrid-air", set: { "/output/validation": { mode: "warn", schema: "{dir}/device.schema.json", report: "{dir}/r.json" } } },
+    },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: {
+                diagnostics: [{ traits: {}, codes: ["schema-nonconformant"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                folder: { path: "r.json", snapshot: "report" },
+            },
+        },
+    ],
+}

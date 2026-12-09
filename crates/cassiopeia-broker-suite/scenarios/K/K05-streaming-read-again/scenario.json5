@@ -1,0 +1,42 @@
+{
+    id: "K05",
+    title: "A streaming read into Andromeda that failed on its third page, run again once the page is answered, leaves every entity there once",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder", "ld"],
+    manifests: { "current.json5": { base: "fleet-ld", set: { "/inputs/0/ngsiV2/pageSize": 10, "/output/atomicity": "streaming" } } },
+    load: [
+        { dataset: { name: "fleet", count: 50 } },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "Started",
+                    newScenarioState: "second-page-read",
+                    request: { method: "GET", urlPath: "/v2/entities", queryParameters: { q: { contains: "dateCreated" } } },
+                    response: { proxyBaseUrl: "http://orion:1026" },
+                },
+            },
+        },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "second-page-read",
+                    request: { method: "GET", urlPath: "/v2/entities", queryParameters: { q: { contains: "dateCreated" } } },
+                    response: { status: 500, jsonBody: { error: "InternalServerError", description: "the third page fails" } },
+                },
+            },
+        },
+    ],
+    run: [
+        { command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { exit: 1, stderr: { contains: ["500", "<recorder>/v2/entities?"] } } },
+        {
+            before: [{ removeStubs: "recorder" }],
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: { snapshot: "mirror" } },
+        },
+    ],
+}

@@ -1,0 +1,67 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "r.json": {
+    "totalEntities": 5,
+    "failedEntities": 1,
+    "failures": [
+      {
+        "entityId": "urn:ngsi-ld:Device:d-17",
+        "entityType": "Device",
+        "schema": "<dir>/device.schema.json",
+        "evaluation": {
+          "valid": false,
+          "details": [
+            {
+              "valid": false,
+              "evaluationPath": "",
+              "schemaLocation": "http://localhost/#",
+              "instanceLocation": "",
+              "droppedAnnotations": {
+                "title": "A device whose battery is at most 70 percent charged"
+              }
+            },
+            {
+              "valid": true,
+              "evaluationPath": "/type",
+              "schemaLocation": "http://localhost/#/type",
+              "instanceLocation": ""
+            },
+            {
+              "valid": false,
+              "evaluationPath": "/properties",
+              "schemaLocation": "http://localhost/#/properties",
+              "instanceLocation": "",
+              "droppedAnnotations": [
+                "batteryLevel"
+              ]
+            },
+            {
+              "valid": false,
+              "evaluationPath": "/properties/batteryLevel",
+              "schemaLocation": "http://localhost/#/properties/batteryLevel",
+              "instanceLocation": "/batteryLevel"
+            },
+            {
+              "valid": true,
+              "evaluationPath": "/properties/batteryLevel/type",
+              "schemaLocation": "http://localhost/#/properties/batteryLevel/type",
+              "instanceLocation": "/batteryLevel"
+            },
+            {
+              "valid": false,
+              "evaluationPath": "/properties/batteryLevel/maximum",
+              "schemaLocation": "http://localhost/#/properties/batteryLevel/maximum",
+              "instanceLocation": "/batteryLevel",
+              "errors": {
+                "maximum": "0.8 is greater than the maximum of 0.7"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+    id: "M03",
+    title: "A manifest generated from an inline read of a broker has no ngsiV2 block, and runs to the files of M01",
+    known: "F11: manifest generate writes no output, and with it neither -o nor -C, unless -w names a writer",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    load: [{ dataset: { name: "madrid-air", tenant: "-" } }],
+    run: [
+        {
+            before: [
+                {
+                    command: {
+                        arguments: ["manifest", "generate", "-t", "ngsi-v2", "-i", "{root}", "-m", "{fixtures}/device.json5", "-o", "{out}", "-C", "none", "-M", "{dir}/g.json5"],
+                    },
+                },
+            ],
+            command: ["map", "--manifest", "{dir}/g.json5"],
+            expect: {
+                diagnostics: [{ traits: {}, codes: ["schema-absent"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                folder: { path: "g.json5", snapshot: "generated" },
+                files: { sameAs: "M01" },
+            },
+        },
+    ],
+}

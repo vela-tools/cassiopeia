@@ -103,6 +103,9 @@ pub(crate) enum RequestsExpectation {
     /// Every journalled request after the first was received at least this long after the one
     /// before it.
     Apart(Span),
+    /// The second journalled request was received at least this long after the first, as a request
+    /// asked again after an answer that names when to come back.
+    SecondAfter(Span),
 }
 
 /// How many requests the provider must have received for the trial.

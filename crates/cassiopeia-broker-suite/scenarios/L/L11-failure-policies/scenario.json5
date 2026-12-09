@@ -1,0 +1,34 @@
+{
+    id: "L11",
+    title: "A second input against a closed port fails the cycle, which writes nothing of either input, and the run exits non-zero under abort and continue and zero under ignore",
+    brokers: { traits: { registrations: true } },
+    manifests: {
+        "abort.json5": {
+            base: "madrid-air",
+            set: {
+                "/onFailure": "abort",
+                "/inputs/-": { source: "http://127.0.0.1:1/v2", format: "ngsi-v2", mapping: "{scenarios}/mappings/vehicle.json5", ngsiV2: { tenant: "{tenant}" } },
+            },
+        },
+        "continue.json5": {
+            base: "madrid-air",
+            set: {
+                "/onFailure": "continue",
+                "/inputs/-": { source: "http://127.0.0.1:1/v2", format: "ngsi-v2", mapping: "{scenarios}/mappings/vehicle.json5", ngsiV2: { tenant: "{tenant}" } },
+            },
+        },
+        "ignore.json5": {
+            base: "madrid-air",
+            set: {
+                "/onFailure": "ignore",
+                "/inputs/-": { source: "http://127.0.0.1:1/v2", format: "ngsi-v2", mapping: "{scenarios}/mappings/vehicle.json5", ngsiV2: { tenant: "{tenant}" } },
+            },
+        },
+    },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/abort.json5"], expect: { exit: 1, stderr: { contains: ["http://127.0.0.1:1/v2/entities?"] }, files: "empty" } },
+        { command: ["map", "--manifest", "{dir}/continue.json5"], expect: { exit: 1, stderr: { contains: ["#00001 failed", "http://127.0.0.1:1/v2/entities?"] }, files: "empty" } },
+        { command: ["map", "--manifest", "{dir}/ignore.json5"], expect: { stderr: { contains: ["#00001 failed", "http://127.0.0.1:1/v2/entities?"] }, files: "empty" } },
+    ],
+}

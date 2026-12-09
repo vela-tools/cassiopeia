@@ -1,0 +1,12 @@
+{
+    id: "L02",
+    title: "A broker whose port is closed fails the read after three attempts, 1s and then 2s apart, naming the URL",
+    brokers: { traits: { registrations: true } },
+    manifests: { "current.json5": { base: "madrid-air", set: { "/inputs/0/source": "http://127.0.0.1:1/v2" } } },
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: { exit: 1, lasted: { atLeast: "3s" }, stderr: { contains: ["http://127.0.0.1:1/v2/entities?"] }, files: "empty" },
+        },
+    ],
+}

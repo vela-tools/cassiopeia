@@ -1,0 +1,8 @@
+{
+    id: "M04",
+    title: "The profile of a snapshot of a broker's entities names the NGSI-v2 format",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    load: [{ dataset: { name: "madrid-air", tenant: "-" } }, { snapshot: { path: "s.jsonl", tenant: "-" } }],
+    run: [{ command: ["profile", "{dir}/s.jsonl"], expect: { stdout: { contains: ["s.jsonl", "NGSI-v2 · application/x-ndjson · 100% confidence"] } } }],
+}

@@ -26,7 +26,7 @@ const SINGLE_DATABASE: &str = "single";
 /// the two indexes a scenario can create; a serial trial clears the default tenant's database and
 /// that of `orion-single` too. The collections and Orion's own indexes stay, since Orion creates
 /// those once per tenant. A scenario that names Andromeda among its `services` gets its tenant there,
-/// made when Andromeda holds no such tenant and emptied of its entities.
+/// made when Andromeda holds no such tenant and emptied of its entities and their history.
 pub(crate) fn reset(client: &StackClient, stack: &Stack, tenant: &Tenant, concurrency: Concurrency, services: &BTreeSet<Service>) -> Result<(), HarnessError> {
     let shared = match concurrency {
         Concurrency::Serial => format!("'{DEFAULT_DATABASE}', '{SINGLE_DATABASE}'"),

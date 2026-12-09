@@ -89,6 +89,19 @@ impl StackClient {
             .map_err(|source| HarnessError::Client { source })
     }
 
+    /// Asks `service` the request that answers once it is up, and reads its answer, whatever its
+    /// status.
+    pub(crate) fn health(&self, service: Service) -> Result<Answer, HarnessError> {
+        self.send::<Value>(&StackRequest {
+            service,
+            method: HttpMethod::Get,
+            path: service.health_path(),
+            tenancy: &Tenancy::default(),
+            headers: &BTreeMap::new(),
+            body: None,
+        })
+    }
+
     /// Sends `request` and reads its answer, whatever its status.
     pub(crate) fn send<B: Serialize>(&self, request: &StackRequest<'_, B>) -> Result<Answer, HarnessError> {
         let url = format!("{}{}", request.service.origin(), request.path);

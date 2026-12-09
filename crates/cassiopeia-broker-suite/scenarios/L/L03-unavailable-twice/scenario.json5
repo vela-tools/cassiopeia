@@ -1,0 +1,46 @@
+{
+    id: "L03",
+    title: "A page answered 503 twice and then proxied is read on the third attempt",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "Started",
+                    newScenarioState: "unavailable-once",
+                    request: { method: "GET", urlPath: "/v2/entities" },
+                    response: { status: 503, jsonBody: { error: "ServiceUnavailable", description: "try again" } },
+                },
+            },
+        },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "unavailable-once",
+                    newScenarioState: "unavailable-twice",
+                    request: { method: "GET", urlPath: "/v2/entities" },
+                    response: { status: 503, jsonBody: { error: "ServiceUnavailable", description: "try again" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { sameAs: "B01" },
+                requests: { snapshot: "requests" },
+            },
+        },
+    ],
+}

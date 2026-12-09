@@ -19,6 +19,7 @@ services:
     ports:
       - "127.0.0.1:1026:1026"
     entrypoint: ["/usr/bin/contextBroker", "-fg", "-ngsiv1Autocast", "-disableFileLog"]
+    tmpfs: ["/tmp"]
     command: -dbURI mongodb://mongo -multiservice
     healthcheck:
       test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/1026 && printf "GET /version HTTP/1.0\r\n\r\n" >&3 && grep -q orion <&3']

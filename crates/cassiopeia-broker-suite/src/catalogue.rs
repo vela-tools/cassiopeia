@@ -89,7 +89,8 @@ pub(crate) fn snapshot_named(folder: &ScenarioFolder, kind: SnapshotKind) -> Opt
                 | RequestsExpectation::EndsWith(_)
                 | RequestsExpectation::Excludes(_)
                 | RequestsExpectation::Includes(_)
-                | RequestsExpectation::Apart(_),
+                | RequestsExpectation::Apart(_)
+                | RequestsExpectation::SecondAfter(_),
             )
             | None => None,
         },

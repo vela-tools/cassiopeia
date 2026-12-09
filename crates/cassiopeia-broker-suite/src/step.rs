@@ -45,6 +45,15 @@ pub(crate) enum Step {
     Request(RequestStep),
     /// A `WireMock` stub mapping on the recorder or the provider.
     Stub(StubStep),
+    /// Every stub mapping the trial set on the recorder or the provider removed, so the requests
+    /// after it are answered as before them.
+    RemoveStubs(StubTarget),
+    /// A tenant of Andromeda other than the trial's, made when Andromeda holds no such tenant and
+    /// emptied of its entities and their history, for a run that writes there.
+    LdTenant(TenantChoice),
+    /// A service of the stack restarted at once with `docker compose restart -t 0`, waited for until
+    /// it answers again, and the time it did not answer recorded.
+    Restart(Service),
     /// A command of the binary, beside the run's own.
     Command(CommandStep),
     /// The entities of a tenant written into the trial's folder as an NGSI-v2 snapshot file.
@@ -244,7 +253,7 @@ pub(crate) struct RegistrationStep {
     pub(crate) tenant: TenantChoice,
 }
 
-/// The `WireMock` a stub is set on.
+/// The `WireMock` a stub is set on, or removed from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum StubTarget {
@@ -254,6 +263,16 @@ pub(crate) enum StubTarget {
     /// The provider: the stub answers as written, its URL holding the trial's own path, such as
     /// `/{tenant}/v2/op/query`.
     Provider,
+}
+
+impl StubTarget {
+    /// The service the `WireMock` answers as.
+    pub(crate) const fn service(self) -> Service {
+        match self {
+            StubTarget::Recorder => Service::Recorder,
+            StubTarget::Provider => Service::Provider,
+        }
+    }
 }
 
 /// A `WireMock` stub mapping.

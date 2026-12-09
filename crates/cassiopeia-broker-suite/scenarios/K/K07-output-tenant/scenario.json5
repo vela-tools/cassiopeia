@@ -1,0 +1,33 @@
+{
+    id: "K07",
+    title: "Entities written with output.tenant go to that tenant of Andromeda and to none other",
+    brokers: { traits: { registrations: true } },
+    services: ["ld"],
+    manifests: { "current.json5": { base: "madrid-air-ld", set: { "/output/tenant": "{tenant}out" } } },
+    load: [{ dataset: "madrid-air" }, { ldTenant: "{tenant}out" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: "empty" },
+        },
+        {
+            request: {
+                target: "ld",
+                method: "GET",
+                path: "/ngsi-ld/v1/entities?type=*",
+                headers: { "NGSILD-Tenant": "{tenant}out" },
+                status: 200,
+                holds: {
+                    exactly: [
+                        "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
+                        "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+                        "urn:ngsi-ld:Alert:alert-7",
+                        "urn:ngsi-ld:Device:d-17",
+                        "urn:ngsi-ld:Device:d-18",
+                    ],
+                },
+            },
+            expect: {},
+        },
+    ],
+}

@@ -8,19 +8,17 @@ use crate::{
     load::tenant_reset::reset,
     manifest_spec::{ManifestSpec, TrialPath},
     placeholders::Placeholders,
-    request_expectation::HttpMethod,
     scenario::ScenarioFolder,
     service::Service,
     stack::Stack,
-    stack_client::{StackClient, StackRequest, Tenancy},
+    stack_client::StackClient,
     suite_folders::SuiteFolders,
     tenant::Tenant,
     trial_failure::TrialCause,
     trial_folder::TrialFolder,
 };
-use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fs::{create_dir_all, read_dir, read_to_string, write},
     path::{Path, PathBuf},
 };
@@ -52,15 +50,7 @@ pub(crate) fn prepare(stack: &Stack, folder: &ScenarioFolder, trials: &Path, ten
         .chain(folder.scenario.services.iter().copied())
         .collect();
     for service in &needed {
-        let request = StackRequest::<Value> {
-            service: *service,
-            method: HttpMethod::Get,
-            path: service.health_path(),
-            tenancy: &Tenancy::default(),
-            headers: &BTreeMap::new(),
-            body: None,
-        };
-        client.send(&request)?.successful(&format!("checking that the {service} answers"))?;
+        client.health(*service)?.successful(&format!("checking that the {service} answers"))?;
     }
     reset(&client, stack, tenant, folder.scenario.serial, &needed)?;
     Ok(Prepared { binary, trial_folder, client })
