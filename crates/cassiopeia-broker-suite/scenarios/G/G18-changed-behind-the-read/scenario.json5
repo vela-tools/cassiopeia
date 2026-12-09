@@ -1,0 +1,28 @@
+{
+    id: "G18",
+    title: "Entities changed after the read passed them are written by the next cycle in their newer state, and none twice in one cycle",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: { "incremental.json5": { base: "fleet-incremental", set: { "/inputs/0/ngsiV2/pageSize": 5, "/inputs/0/ngsiV2/delay": "200ms" } } },
+    load: [{ mongo: { dataset: "fleet", count: 50 } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            via: "recorder",
+            while: [
+                {
+                    start: { recorded: { url: "^/v2/entities\\?", count: 4 } },
+                    steps: [
+                        { request: { method: "PATCH", path: "/v2/entities/v-0001/attrs?type=Vehicle", body: { speed: { type: "Number", value: 501 } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0002/attrs?type=Vehicle", body: { speed: { type: "Number", value: 502 } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0003/attrs?type=Vehicle", body: { speed: { type: "Number", value: 503 } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0004/attrs?type=Vehicle", body: { speed: { type: "Number", value: 504 } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0005/attrs?type=Vehicle", body: { speed: { type: "Number", value: 505 } }, status: 204 } },
+                    ],
+                },
+            ],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" },
+        },
+        { before: [{ wait: "1s" }], command: ["map", "--manifest", "{dir}/incremental.json5"], via: "recorder", expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "changed" } } },
+    ],
+}

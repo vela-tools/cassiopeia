@@ -1,0 +1,18 @@
+{
+    version: "v1",
+    inputs: [
+        {
+            source: "{root}",
+            format: "ngsi-v2",
+            mappings: [{ collection: "Vehicle", mapping: "{scenarios}/mappings/vehicle-speed.json5" }],
+            ngsiV2: { tenant: "{tenant}", idPattern: "^v-00[0-2]", read: { incremental: { cursor: "c-a" } } },
+        },
+        {
+            source: "{root}",
+            format: "ngsi-v2",
+            mappings: [{ collection: "Vehicle", mapping: "{scenarios}/mappings/vehicle-speed.json5" }],
+            ngsiV2: { tenant: "{tenant}", idPattern: "^v-00[3-5]", read: { incremental: { cursor: "c-b" } } },
+        },
+    ],
+    output: { target: "file", directory: "{out}", context: "none", validation: { mode: "warn" } },
+}

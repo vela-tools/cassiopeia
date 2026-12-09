@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        Vehicle: {
+            id: "urn:ngsi-ld:Vehicle:{{ broker.tenant }}-{{ entity.id }}",
+            type: "Vehicle",
+            tenant: { value: "{{ broker.tenant }}" },
+        },
+    },
+}

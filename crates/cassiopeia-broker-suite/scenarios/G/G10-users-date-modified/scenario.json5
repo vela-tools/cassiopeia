@@ -1,0 +1,21 @@
+{
+    id: "G10",
+    title: "An entity whose dateModified is the user's has no known modification time, so every cycle writes it and counts it as undated",
+    brokers: { traits: { repeatedBuiltinKey: false, registrations: true } },
+    snapshotBy: ["servicePath"],
+    manifests: { "incremental.json5": { base: "builtin-names", set: { "/inputs/0/ngsiV2/read": { incremental: { cursor: "c" } } } } },
+    load: [{ dataset: "builtin-names" }, { wait: "1s" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            expect: { diagnostics: ["collect-entities-undated", "collect-service-paths-unreported"], files: { snapshot: "first-cycle" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            expect: {
+                diagnostics: [{ traits: {}, codes: ["collect-entities-undated"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { snapshot: "second-cycle" },
+            },
+        },
+    ],
+}

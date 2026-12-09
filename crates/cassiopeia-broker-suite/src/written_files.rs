@@ -66,12 +66,13 @@ fn entities(path: &Path) -> Result<Vec<Value>, HarnessError> {
             .map(|line| serde_json::from_str(line).map_err(unreadable))
             .collect::<Result<_, _>>()?,
     };
-    entities.sort_by(|left, right| id_of(left).cmp(id_of(right)));
+    sort_by_id(&mut entities);
     Ok(entities.into_iter().map(summarised).collect())
 }
 
-/// `value` with every long text and every long array replaced by what it holds.
-fn summarised(value: Value) -> Value {
+/// `value` with every long text and every long array replaced by what it holds, as the files a run
+/// wrote are compared.
+pub(crate) fn summarised(value: Value) -> Value {
     match value {
         Value::String(text) if text.chars().count() > LONGEST_TEXT => Value::String(format!("<text of {} characters>", text.chars().count())),
         Value::Array(items) if items.len() > MOST_ITEMS => Value::String(format!("<array of {} items>", items.len())),
@@ -81,8 +82,13 @@ fn summarised(value: Value) -> Value {
     }
 }
 
+/// Sorts `entities` by their ids, those without one first.
+pub(crate) fn sort_by_id(entities: &mut [Value]) {
+    entities.sort_by(|left, right| id_of(left).cmp(id_of(right)));
+}
+
 /// An entity's id, or nothing to sort by when it has none.
-fn id_of(entity: &Value) -> &str {
+pub(crate) fn id_of(entity: &Value) -> &str {
     entity.get("id").and_then(Value::as_str).unwrap_or_default()
 }
 

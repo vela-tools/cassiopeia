@@ -1,0 +1,11 @@
+{
+    id: "G11",
+    title: "Entities stored without a modification time are never read by an incremental read",
+    brokers: { traits: { registrations: true } },
+    manifests: { "incremental.json5": { base: "fleet-incremental" } },
+    load: [{ mongo: { dataset: "undated" } }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { files: "empty" } },
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { files: "empty" } },
+    ],
+}

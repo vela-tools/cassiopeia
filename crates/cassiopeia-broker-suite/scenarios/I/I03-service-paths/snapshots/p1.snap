@@ -1,0 +1,7 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+type  entities  attribute  attribute types
+Bus   2         line       Text
+Tram  3         line       Text

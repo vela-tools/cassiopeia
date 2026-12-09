@@ -1,0 +1,1608 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Vehicle.json": [
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh070-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh070"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh071-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh071"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0710-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0710"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0711-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0711"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0712-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0712"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0713-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0713"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0714-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0714"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0715-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0715"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0716-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0716"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0717-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0717"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0718-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0718"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh0719-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh0719"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh072-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh072"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh073-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh073"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh074-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh074"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh075-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh075"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh076-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh076"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh077-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh077"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh078-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh078"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0001",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0002",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0003",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0004",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0005",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0006",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0007",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0008",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0009",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Vehicle:bsh079-v-0010",
+      "type": "Vehicle",
+      "tenant": {
+        "type": "Property",
+        "value": "bsh079"
+      }
+    }
+  ]
+}

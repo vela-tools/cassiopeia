@@ -1,11 +1,16 @@
 //! Which stacks a scenario runs on.
 
-use crate::{broker_traits::TraitRequirements, stack::Stack};
+use crate::{
+    broker_traits::TraitRequirements,
+    stack::{Stack, StackName},
+};
 use semver::VersionReq;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
-/// Which stacks a scenario runs on: by the traits that must hold or not, or, only where no trait
-/// says it, by the release.
+/// Which stacks a scenario runs on: by the traits that must hold or not; only where no trait says it,
+/// by the release; and only where the release does not tell two stacks apart, as for the two of Orion
+/// 4.7.0 that differ in `-reqMutexPolicy`, by the stacks' names.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum BrokerSelection {
@@ -13,6 +18,8 @@ pub(crate) enum BrokerSelection {
     Traits(TraitRequirements),
     /// The stack's release must meet the requirement, such as `=1.12.0`.
     Releases(VersionReq),
+    /// The stack must be one of these.
+    Stacks(BTreeSet<StackName>),
 }
 
 impl BrokerSelection {
@@ -21,6 +28,7 @@ impl BrokerSelection {
         match self {
             BrokerSelection::Traits(requirements) => requirements.met_by(stack.traits()),
             BrokerSelection::Releases(requirement) => requirement.matches(stack.release()),
+            BrokerSelection::Stacks(names) => names.contains(stack.name()),
         }
     }
 }
@@ -54,5 +62,14 @@ mod tests {
 
         assert!(oldest.admits(&stack("orion-1.12.0")));
         assert!(!oldest.admits(&stack("orion-1.13.0")));
+    }
+
+    #[test]
+    fn a_selection_by_name_tells_apart_two_stacks_of_one_release() {
+        let mutex_none: BrokerSelection = serde_json5::from_str(r#"{ stacks: ["orion-4.7.0-mutex-none"] }"#).unwrap();
+
+        assert!(mutex_none.admits(&stack("orion-4.7.0-mutex-none")));
+        assert!(!mutex_none.admits(&stack("orion-4.7.0")));
+        assert!(serde_json5::from_str::<BrokerSelection>(r#"{ stacks: ["shared"] }"#).is_err());
     }
 }

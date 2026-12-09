@@ -1,0 +1,14 @@
+{
+    id: "I02",
+    title: "A broker of 1001 types is listed whole, from a page of 1000 types and a second asked for by offset",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    load: [{ dataset: { name: "numbered-types", count: 1001 } }],
+    run: [
+        {
+            command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}"],
+            via: "recorder",
+            expect: { stdout: { contains: ["T-0001 ", "T-1000 ", "T-1001 "] }, requests: { snapshot: "requests" } },
+        },
+    ],
+}

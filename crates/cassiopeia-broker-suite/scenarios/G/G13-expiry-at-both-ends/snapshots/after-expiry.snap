@@ -1,0 +1,30 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0003",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "value": 3
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0004",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "value": 4
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0005",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "value": 5
+    }
+  }
+]

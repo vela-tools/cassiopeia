@@ -1,0 +1,35 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Vehicle.json5": {
+    "version": "v5",
+    "entities": {
+      "Vehicle": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Vehicle:{{ entity.id }}{% endif %}",
+        "type": "Vehicle",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "location": {
+          "type": "GeoProperty",
+          "value": "{{ attributes.location.geometry }}"
+        },
+        "refDevice": {
+          "value": "{{ attributes.refDevice.value }}"
+        },
+        "speed": {
+          "value": "{{ attributes.speed.value }}"
+        },
+        "status": {
+          "value": "{{ attributes.status.value }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "Vehicle",
+      "mapping": "Vehicle.json5"
+    }
+  ]
+}

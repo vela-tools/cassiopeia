@@ -1,0 +1,11 @@
+{
+    id: "G14",
+    title: "The cursor list shows one row per cursor: its name, API root, tenant, mark and how many entities it has seen",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["milliseconds"],
+    load: [{ dataset: "madrid-air" }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/two-cursors.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } },
+        { command: ["ngsi-v2", "cursor", "list"], expect: { stdout: { snapshot: "cursors" } } },
+    ],
+}

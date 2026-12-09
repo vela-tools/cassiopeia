@@ -1,0 +1,16 @@
+{
+    id: "G04",
+    title: "A change stored half a minute behind the mark is read by the next cycle, and one stored two minutes behind it never",
+    brokers: { traits: { registrations: true } },
+    manifests: { "incremental.json5": { base: "fleet-incremental" } },
+    load: [{ dataset: { name: "fleet", count: 10 } }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+        {
+            before: [{ mongo: { file: "late-changes.js" } }],
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "half-a-minute-late" } },
+        },
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { files: "empty" } },
+    ],
+}

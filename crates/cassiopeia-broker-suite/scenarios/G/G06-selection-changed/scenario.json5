@@ -1,0 +1,27 @@
+{
+    id: "G06",
+    title: "A cursor read with another selection starts again from the beginning, warns once, and records the new selection",
+    brokers: { traits: { registrations: true } },
+    manifests: {
+        "buses.json5": {
+            base: "three-types",
+            set: {
+                "/inputs/0/mappings": [{ collection: "Bus", mapping: "{scenarios}/mappings/bus.json5" }],
+                "/inputs/0/ngsiV2/read": { incremental: { cursor: "c" } },
+            },
+        },
+        "buses-and-trams.json5": { base: "three-types", set: { "/inputs/0/ngsiV2/read": { incremental: { cursor: "c" } } } },
+    },
+    load: [{ batch: { from: "three-types", action: "append" } }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/buses.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "buses" } } },
+        {
+            command: ["map", "--manifest", "{dir}/buses-and-trams.json5"],
+            expect: {
+                diagnostics: [{ traits: {}, codes: ["collect-cursor-selection-changed"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { snapshot: "buses-and-trams" },
+            },
+        },
+        { command: ["ngsi-v2", "cursor", "show", "c"], expect: { stdout: { snapshot: "cursor" } } },
+    ],
+}

@@ -1,0 +1,9 @@
+{
+    id: "J13",
+    title: "One id in two service paths gets the note and the id form that holds the path",
+    brokers: { traits: { servicePath: true } },
+    load: [{ dataset: { name: "fleet", count: 3, servicePath: "/A" } }, { dataset: { name: "fleet", count: 3, servicePath: "/B" } }],
+    run: [
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } } },
+    ],
+}

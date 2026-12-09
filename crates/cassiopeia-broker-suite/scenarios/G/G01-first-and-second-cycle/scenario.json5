@@ -1,0 +1,12 @@
+{
+    id: "G01",
+    title: "A first incremental cycle writes every selected entity, a second writes nothing, and the cursor keeps the mark and the entities seen",
+    brokers: { traits: { registrations: true } },
+    manifests: { "incremental.json5": { base: "fleet-incremental" } },
+    load: [{ dataset: { name: "fleet", count: 20 } }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { files: "empty" } },
+        { command: ["ngsi-v2", "cursor", "show", "c"], expect: { stdout: { snapshot: "cursor" } } },
+    ],
+}

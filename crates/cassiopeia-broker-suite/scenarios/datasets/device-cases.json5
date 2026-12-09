@@ -1,0 +1,6 @@
+{
+    entities: [
+        { entity: { id: "d-1", type: "Device", name: { type: "Text", value: "upper" } } },
+        { entity: { id: "d-2", type: "device", name: { type: "Text", value: "lower" } } },
+    ],
+}

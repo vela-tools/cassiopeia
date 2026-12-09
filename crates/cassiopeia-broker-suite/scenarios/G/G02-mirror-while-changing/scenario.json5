@@ -1,0 +1,35 @@
+{
+    id: "G02",
+    title: "A scheduled incremental read into Andromeda while one entity a second changes leaves Andromeda equal to the source, converted",
+    brokers: { traits: { registrations: true } },
+    services: ["ld"],
+    manifests: {
+        "incremental.json5": {
+            base: "fleet-ld",
+            set: { "/inputs/0/ngsiV2/read": { incremental: { cursor: "c" } }, "/schedule": { mode: "every", value: "2s", repeat: 4 } },
+        },
+        "current.json5": { base: "fleet-ld", set: { "/output": { target: "file", directory: "{out}", context: "none", validation: { mode: "warn" } } } },
+    },
+    load: [{ dataset: { name: "fleet", count: 20 } }, { wait: "1s" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            while: [
+                {
+                    start: { after: "500ms" },
+                    steps: [
+                        { request: { method: "PATCH", path: "/v2/entities/v-0001/attrs?type=Vehicle", body: { speed: { type: "Number", value: 201 } }, status: 204 } },
+                        { wait: "1s" },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0002/attrs?type=Vehicle", body: { speed: { type: "Number", value: 202 } }, status: 204 } },
+                        { wait: "1s" },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0003/attrs?type=Vehicle", body: { speed: { type: "Number", value: 203 } }, status: 204 } },
+                        { wait: "1s" },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0004/attrs?type=Vehicle", body: { speed: { type: "Number", value: 204 } }, status: 204 } },
+                    ],
+                },
+            ],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], stderr: { contains: ["#00001 completed", "#00004 completed"] } },
+        },
+        { command: ["map", "--manifest", "{dir}/current.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: "same-as-files" } },
+    ],
+}

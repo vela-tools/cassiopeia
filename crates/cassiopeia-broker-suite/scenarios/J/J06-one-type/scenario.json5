@@ -1,0 +1,20 @@
+{
+    id: "J06",
+    title: "The scaffold of one type writes its mapping and the list from one sample, and a type the broker does not list is refused",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["servicePath"],
+    load: [{ batch: { from: "three-types", action: "append" } }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "--type", "Bus", "-o", "{dir}/m"],
+            via: "recorder",
+            expect: { folder: { path: "m", snapshot: "mappings" }, requests: { includes: "^/v2/entities\\?type=Bus&" } },
+        },
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "--type", "Bux", "-o", "{dir}/m2"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["Bux"] }, folder: { path: "m2", snapshot: "nothing" }, requests: { exactly: [{ method: "GET", url: "^/v2/types\\?limit=1000$", status: 200 }] } },
+        },
+    ],
+}

@@ -1,0 +1,13 @@
+{
+    id: "J03",
+    title: "An attribute only an entity beyond the sample carries is declared from the listing alone, with its note",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: { name: "fleet", count: 3 } }, { request: { method: "POST", path: "/v2/entities/v-0003/attrs?type=Vehicle", body: { humidity: { type: "Number", value: 40 } }, status: 204 } }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "--sample", "2", "-o", "{dir}/m"],
+            expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } },
+        },
+    ],
+}

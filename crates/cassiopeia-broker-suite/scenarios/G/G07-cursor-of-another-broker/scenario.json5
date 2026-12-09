@@ -1,0 +1,17 @@
+{
+    id: "G07",
+    title: "A cursor that read one broker refuses another, naming the cursor and the API roots",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    services: ["orion-single"],
+    manifests: { "incremental.json5": { base: "madrid-air-incremental" } },
+    load: [{ dataset: "madrid-air" }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/incremental.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } } },
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            via: "orion-single",
+            expect: { exit: 1, stderr: { contains: ["cursor 'c' keeps the read position of", "<orion>/v2", "<orion-single>/v2"] }, files: "empty" },
+        },
+    ],
+}

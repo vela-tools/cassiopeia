@@ -1,0 +1,13 @@
+{
+    id: "H08",
+    title: "Two inputs of one broker with their own cursors and id patterns each keep their own position",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    snapshotBy: ["milliseconds"],
+    load: [{ dataset: { name: "fleet", count: 50 } }, { wait: "1s" }],
+    run: [
+        { command: ["map", "--manifest", "{dir}/two-patterns.json5"], expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-entity" } },
+        { command: ["ngsi-v2", "cursor", "list"], expect: { stdout: { snapshot: "cursors" } } },
+        { command: ["map", "--manifest", "{dir}/two-patterns.json5"], expect: { files: "empty" } },
+    ],
+}

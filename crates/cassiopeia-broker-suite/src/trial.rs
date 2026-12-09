@@ -1,39 +1,34 @@
 //! The trials of one stack: one per scenario that applies to it, each ignored unless asked for.
 
 use crate::{
+    broker_ids::{IdsCheck, IdsExpectation, held_ids},
     catalogue::Catalogue,
-    command::{CassiopeiaBinary, run_command},
+    command::{LogName, run_command},
     concurrent_steps::run_beside,
-    expectation_check::{CheckContext, check},
-    harness_error::{HarnessError, IoAction},
-    load::{Loader, stack_request::send_checked, tenant_reset::reset},
-    manifest_spec::{ManifestSpec, TrialPath},
+    expectation_check::{CheckContext, RunRecord, check},
+    harness_error::HarnessError,
+    load::{Loader, command_step::CommandSteps, stack_request::send_checked, tenant_reset::clear_journal},
     mismatch::Mismatch,
     normalisation::Normalisation,
     placeholders::Placeholders,
-    request_expectation::HttpMethod,
     scenario::{Concurrency, ScenarioFolder},
     scenario_run::{RunAction, ScenarioRun, Via},
-    service::Service,
     snapshot_check::SnapshotPlace,
     stack::{Stack, StackName},
-    stack_client::{StackClient, StackRequest, Tenancy},
     suite_folders::SuiteFolders,
     tenant::Tenant,
     trial_failure::{TrialCause, TrialFailure, TrialStage},
-    trial_folder::TrialFolder,
+    trial_preparation::{Prepared, prepare, write_trial_files},
 };
 use libtest_mimic::{Failed, Trial};
-use serde_json::Value;
 use std::{
     any::Any,
-    collections::{BTreeMap, BTreeSet},
     env::var,
-    fs::{read_dir, read_to_string, write},
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::Path,
     str::FromStr,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicUsize},
+    time::SystemTime,
 };
 
 /// The environment variable that names the stack the trials run against.
@@ -146,6 +141,7 @@ fn panic_message(panic: &(dyn Any + Send)) -> String {
 fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, trials_folder: &Path) -> Result<(), Box<TrialFailure>> {
     let scenario = &folder.scenario;
     let tenant = Tenant::of_scenario(scenario.id);
+    let started = SystemTime::now();
     let at = |stage: TrialStage, folder_path: &Path| {
         let folder_path = folder_path.to_path_buf();
         move |cause: TrialCause| {
@@ -162,10 +158,15 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
     let prepared = prepare(stack, folder, trials_folder, &tenant).map_err(at(TrialStage::Preparation, &pending))?;
     let Prepared { binary, trial_folder, client } = prepared;
     let folders = catalogue.folders();
-    let normalisation = Normalisation::for_trial(trial_folder.path(), &tenant);
+    let normalisation = Normalisation::for_trial(trial_folder.path(), &tenant, started);
     let place = SnapshotPlace::new(&folder.folder, stack.traits().snapshot_suffix(&scenario.snapshot_by));
-    let placeholders = |via: Via| Placeholders::new(via.service(), &tenant, trial_folder.path(), &trial_folder.out(), folders);
-    let load_placeholders = placeholders(Via::Orion);
+    let placeholders = |via: Via, run: usize| Placeholders::new(via.service(), &tenant, trial_folder.path(), &trial_folder.out(run), folders);
+    let load_placeholders = placeholders(Via::Orion, 1);
+    let commands = CommandSteps {
+        binary: &binary,
+        normalisation: &normalisation,
+        count: AtomicUsize::new(0),
+    };
     let loader = Loader {
         client: &client,
         stack,
@@ -173,6 +174,8 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
         scenario_folder: &folder.folder,
         tenant: &tenant,
         placeholders: &load_placeholders,
+        trial_folder: &trial_folder,
+        commands: &commands,
     };
     for (index, step) in scenario.load.iter().enumerate() {
         loader.apply(step).map_err(at(TrialStage::Load(index + 1), trial_folder.path()))?;
@@ -183,7 +186,6 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
         client: &client,
         tenant: &tenant,
         folder: trial_folder.path(),
-        out: &trial_folder.out(),
         normalisation: &normalisation,
         place: &place,
     };
@@ -193,7 +195,7 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
             RunAction::Command(command) => command.via,
             RunAction::Request(_) => Via::Orion,
         };
-        let run_placeholders = placeholders(via);
+        let run_placeholders = placeholders(via, number);
         let loader = Loader {
             placeholders: &run_placeholders,
             ..loader
@@ -202,13 +204,23 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
         for step in &run.before {
             loader.apply(step).map_err(&fail)?;
         }
+        clear_journal(&client, &tenant, scenario.serial).map_err(|error| fail(error.into()))?;
         let manifests = scenario.manifests.iter().chain(&run.manifests);
         write_trial_files(folder, manifests, &trial_folder, &run_placeholders, folders).map_err(|error| fail(error.into()))?;
+        let held_before;
+        let ids = match run.expect.ids {
+            Some(IdsExpectation::EveryEntity) => Some(IdsCheck::EveryEntity),
+            Some(IdsExpectation::EveryLastingEntity) => {
+                held_before = held_ids(&client, &tenant).map_err(|error| fail(error.into()))?;
+                Some(IdsCheck::EveryLastingEntity { before: &held_before })
+            }
+            None => None,
+        };
         let outcome = match &run.action {
             RunAction::Command(command) => {
                 let arguments: Vec<String> = command.arguments.iter().map(|argument| run_placeholders.expand(argument)).collect();
-                let outcome = run_command(&binary, &arguments, &trial_folder, number, |running| {
-                    run_beside(&command.concurrent, &loader, running)
+                let outcome = run_command(&binary, &arguments, &trial_folder, LogName::Run(number), |pid, running| {
+                    run_beside(&command.concurrent, command.signal.as_ref(), &loader, pid, running)
                 });
                 Some(outcome.map_err(&fail)?)
             }
@@ -217,41 +229,11 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
                 None
             }
         };
-        check(&run.expect, outcome.as_ref(), &context).map_err(fail)?;
+        let out = trial_folder.out(number);
+        let record = RunRecord { number, out: &out, ids };
+        check(&run.expect, outcome.as_ref(), &record, &context).map_err(fail)?;
     }
     Ok(())
-}
-
-/// What a trial needs once it is prepared.
-struct Prepared {
-    binary: CassiopeiaBinary,
-    trial_folder: TrialFolder,
-    client: StackClient,
-}
-
-/// Finds the binary, empties the trial's folder, checks that the services the scenario needs answer,
-/// and clears what an earlier trial of the scenario left on the stack.
-fn prepare(stack: &Stack, folder: &ScenarioFolder, trials: &Path, tenant: &Tenant) -> Result<Prepared, TrialCause> {
-    let binary = CassiopeiaBinary::from_environment()?;
-    let trial_folder = TrialFolder::prepare(trials, stack.name(), folder.scenario.id)?;
-    let client = StackClient::new()?;
-    let needed: BTreeSet<Service> = [Service::Orion, Service::Recorder, Service::Provider]
-        .into_iter()
-        .chain(folder.scenario.services.iter().copied())
-        .collect();
-    for service in needed {
-        let request = StackRequest::<Value> {
-            service,
-            method: HttpMethod::Get,
-            path: service.health_path(),
-            tenancy: &Tenancy::default(),
-            headers: &BTreeMap::new(),
-            body: None,
-        };
-        client.send(&request)?.successful(&format!("checking that the {service} answers"))?;
-    }
-    reset(&client, stack, tenant, folder.scenario.serial)?;
-    Ok(Prepared { binary, trial_folder, client })
 }
 
 /// A run as written, for a failure's message.
@@ -260,32 +242,4 @@ fn describe(run: &ScenarioRun) -> String {
         RunAction::Command(command) => command.arguments.join(" "),
         RunAction::Request(request) => format!("{} {}", request.method, request.path),
     }
-}
-
-/// Copies every file of the scenario's folder but `scenario.json5` and its snapshots into the trial's
-/// folder, and writes the manifests, every placeholder expanded.
-fn write_trial_files<'m>(
-    folder: &ScenarioFolder,
-    manifests: impl Iterator<Item = (&'m TrialPath, &'m ManifestSpec)>,
-    trial_folder: &TrialFolder,
-    placeholders: &Placeholders,
-    folders: &SuiteFolders,
-) -> Result<(), HarnessError> {
-    let io = |action: IoAction, path: &Path| {
-        let path: PathBuf = path.to_path_buf();
-        move |source| HarnessError::Io { action, path, source }
-    };
-    for entry in read_dir(&folder.folder).map_err(io(IoAction::Read, &folder.folder))? {
-        let path = entry.map_err(io(IoAction::Read, &folder.folder))?.path();
-        let own = path.file_name().is_some_and(|name| name != "scenario.json5");
-        if own && path.is_file() {
-            let text = read_to_string(&path).map_err(io(IoAction::Read, &path))?;
-            let target = trial_folder.path().join(path.file_name().unwrap_or_default());
-            write(&target, placeholders.expand(&text)).map_err(io(IoAction::Write, &target))?;
-        }
-    }
-    for (name, manifest) in manifests {
-        manifest.write(name, trial_folder.path(), placeholders, folders)?;
-    }
-    Ok(())
 }

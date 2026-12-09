@@ -1,0 +1,9 @@
+{
+    id: "H04",
+    title: "A read of 100000 entities with both indexes writes every entity once",
+    brokers: { traits: { mongo6: true } },
+    serial: true,
+    manifests: { "current.json5": { base: "fleet-speed" } },
+    load: [{ mongo: { dataset: "fleet", count: 100000 } }, { index: { key: "creDate" } }, { index: { key: "modDate" } }],
+    run: [{ command: ["map", "--manifest", "{dir}/current.json5"], expect: { ids: "every-entity" } }],
+}

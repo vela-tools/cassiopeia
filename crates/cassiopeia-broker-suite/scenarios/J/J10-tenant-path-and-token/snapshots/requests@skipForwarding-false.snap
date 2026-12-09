@@ -1,0 +1,92 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "method": "GET",
+    "url": "/v2/types?limit=1000",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "Fiware-ServicePath": "/Madrid/#",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=AirQualityObserved&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=100&options=skipForwarding",
+    "status": 400,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "Fiware-ServicePath": "/Madrid/#",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=AirQualityObserved&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=100",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "Fiware-ServicePath": "/Madrid/#",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Device&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=100&options=skipForwarding",
+    "status": 400,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "Fiware-ServicePath": "/Madrid/#",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/entities?type=Device&attrs=dateCreated,dateModified,dateExpires,servicePath,*&metadata=dateCreated,dateModified,*&orderBy=dateCreated,id,type&limit=100",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "Fiware-ServicePath": "/Madrid/#",
+      "X-Auth-Token": "t"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "/v2/registrations?limit=1",
+    "status": 200,
+    "headers": {
+      "Fiware-Service": "<tenant>",
+      "X-Auth-Token": "t"
+    }
+  }
+]

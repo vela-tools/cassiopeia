@@ -1,6 +1,7 @@
 var docs = [];
 function pad(n) {
-  return ('000' + n).slice(-4);
+  var digits = String(n);
+  return digits.length >= 4 ? digits : ('000' + digits).slice(-4);
 }
 function stored(type, value, t) {
   return {type: type, value: value, creDate: t, modDate: t, mdNames: []};
@@ -13,7 +14,7 @@ for (var n = 1; n <= COUNT; n++) {
     _id: {id: 'v-' + pad(n), type: 'Vehicle', servicePath: '/'},
     attrNames: ['speed', 'status', 'location', 'refDevice'],
     attrs: {
-      speed: stored('Number', n % 120, t),
+      speed: stored('Number', D(n % 120), t),
       status: stored('Text', 'on', t),
       location: stored('geo:point', latitude + ', ' + longitude, t),
       refDevice: stored('Relationship', 'd-' + (n % 10), t)

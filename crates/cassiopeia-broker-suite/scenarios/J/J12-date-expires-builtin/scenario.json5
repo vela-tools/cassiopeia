@@ -1,0 +1,9 @@
+{
+    id: "J12",
+    title: "A broker that lists dateExpires among a type's attributes gets a mapping with expiresAt and no attribute dateExpires",
+    brokers: { traits: { listsDateExpires: true } },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } } },
+    ],
+}

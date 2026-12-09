@@ -6,6 +6,7 @@ use crate::{
     format_error::{Document, FormatError},
     ngsi_entity::NgsiEntityError,
     scenario_id::ScenarioId,
+    signal::{SignalError, SignalName},
     tenant::TenantError,
 };
 use std::{io, path::PathBuf};
@@ -228,5 +229,14 @@ pub(crate) enum HarnessError {
         /// Why.
         #[source]
         source: io::Error,
+    },
+    /// A signal could not be sent to the command.
+    #[error("{signal} could not be sent to the command")]
+    Signal {
+        /// The signal.
+        signal: SignalName,
+        /// Why.
+        #[source]
+        source: SignalError,
     },
 }

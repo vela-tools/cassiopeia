@@ -653,6 +653,7 @@ dependencies = [
  "insta",
  "lazy-regex",
  "libtest-mimic",
+ "nix 0.32.0",
  "pretty_assertions",
  "reqwest",
  "semver",

@@ -1,0 +1,13 @@
+{
+    id: "J09",
+    title: "With --percent-decode the scaffold reads every text value through percent_decode",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: "percent-encoded" }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "--percent-decode", "-o", "{dir}/m"],
+            expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" } },
+        },
+    ],
+}

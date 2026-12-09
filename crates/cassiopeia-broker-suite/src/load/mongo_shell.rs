@@ -8,8 +8,8 @@ use crate::{
     broker_traits::TraitName,
     harness_error::{HarnessError, IoAction},
     load::Loader,
+    mongo_step::{IndexStep, MongoScript, MongoStep},
     stack::Stack,
-    step::{IndexStep, MongoScript, MongoStep},
 };
 use std::{
     borrow::Cow,

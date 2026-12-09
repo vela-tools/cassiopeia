@@ -1,0 +1,54 @@
+{
+    id: "H01",
+    title: "While four writers create, update and delete entities, a read writes once every entity that existed throughout it",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    manifests: { "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/pageSize": 100, "/inputs/0/ngsiV2/delay": "100ms" } } },
+    load: [{ mongo: { dataset: "fleet", count: 2000 } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            while: [
+                {
+                    start: { after: "200ms" },
+                    every: "100ms",
+                    steps: [{ request: { method: "POST", path: "/v2/entities", body: { id: "n-{now}", type: "Vehicle", speed: { type: "Number", value: 1 } }, status: 201 } }],
+                },
+                {
+                    start: { after: "200ms" },
+                    every: "100ms",
+                    steps: [{ request: { method: "PATCH", path: "/v2/entities/v-1000/attrs?type=Vehicle", body: { status: { type: "Text", value: "s-{now}" } }, status: 204 } }],
+                },
+                {
+                    start: { after: "300ms" },
+                    steps: [
+                        { delete: { id: "v-0010", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-0210", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-0410", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-0610", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-0810", type: "Vehicle" } },
+                    ],
+                },
+                {
+                    start: { after: "300ms" },
+                    steps: [
+                        { delete: { id: "v-1990", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-1790", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-1590", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-1390", type: "Vehicle" } },
+                        { wait: "300ms" },
+                        { delete: { id: "v-1190", type: "Vehicle" } },
+                    ],
+                },
+            ],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ids: "every-lasting-entity" },
+        },
+    ],
+}

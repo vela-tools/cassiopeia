@@ -1,0 +1,20 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Unit.json": [
+    {
+      "id": "urn:ngsi-ld:Unit:u-1",
+      "type": "Unit",
+      "level": {
+        "type": "Property",
+        "value": 1
+      },
+      "usersDateModified": {
+        "type": "Property",
+        "value": "2050-01-01T00:00:00.000Z"
+      }
+    }
+  ]
+}

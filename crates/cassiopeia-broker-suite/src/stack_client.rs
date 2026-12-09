@@ -63,6 +63,15 @@ impl Answer {
         // The failure outlives the answer it names.
         serde_json::from_str(&self.body).map_err(|source| HarnessError::AnswerJson { url: self.url.clone(), source })
     }
+
+    /// The items of a body that is a JSON array, such as one page of entities; none for any other
+    /// JSON.
+    pub(crate) fn json_items(&self) -> Result<Vec<Value>, HarnessError> {
+        match self.json()? {
+            Value::Array(items) => Ok(items),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => Ok(Vec::new()),
+        }
+    }
 }
 
 /// The harness's HTTP client.

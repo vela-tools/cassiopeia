@@ -1,0 +1,15 @@
+{
+    id: "J05",
+    title: "A type holding a comma is written from the listing alone, with a note quoting it, and no request names it",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["servicePath"],
+    load: [{ batch: { from: "three-types", action: "append" } }, { mongo: { dataset: "type-with-a-comma" } }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"],
+            via: "recorder",
+            expect: { stdout: { snapshot: "notes" }, folder: { path: "m", snapshot: "mappings" }, requests: { excludes: "A,B|A%2CB" } },
+        },
+    ],
+}

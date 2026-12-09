@@ -1,0 +1,19 @@
+{
+    id: "H05",
+    title: "A read stopped with SIGINT after a few pages ends with the run stopped and sends nothing to an atomic destination",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    services: ["recorder", "ld"],
+    manifests: {
+        "current.json5": { base: "fleet-ld", set: { "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/delay": "200ms", "/output/atomicity": "atomic" } },
+    },
+    load: [{ dataset: { name: "fleet", count: 1000 } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            signal: { send: "SIGINT", start: { recorded: { url: "^/v2/entities\\?", count: 4 } } },
+            expect: { stderr: { contains: ["Run stopped"] }, ld: "empty" },
+        },
+    ],
+}

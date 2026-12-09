@@ -1,0 +1,15 @@
+{
+    id: "J10",
+    title: "Every request of the scaffold carries the tenant, the service path and the token",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "--service-path", "/Madrid/#", "--input-header", "X-Auth-Token: t", "-o", "{dir}/m"],
+            via: "recorder",
+            expect: { requests: { snapshot: "requests" } },
+        },
+    ],
+}

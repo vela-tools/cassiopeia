@@ -1,0 +1,9 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 70
+---
+`AirQualityObserved`: `NO2` has its time under `TimeInstant` in some entities and `timestamp` in others; observedAt reads either
+`AirQualityObserved`: `refDevice` is taken to point at `Device`, by its name; check its object and objectType
+`Device`: `temperature-max` is no NGSI-LD name; it is written as `temperature_max`
+`Device`: `openingTime` is of the type `Time`; it is written as a Property holding the text as served, not read as a date or a time
+`Device`: `serviceDay` is of the type `Date`; it is written as a Property holding the text as served, not read as a date or a time

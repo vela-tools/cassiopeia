@@ -1,0 +1,19 @@
+{
+    id: "H06",
+    title: "A read stopped with SIGTERM while it waits between two requests ends at once and commits no position",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "incremental.json5": { base: "fleet-incremental", set: { "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/delay": "10s" } } },
+    load: [{ dataset: { name: "fleet", count: 100 } }, { wait: "1s" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            via: "recorder",
+            signal: { send: "SIGTERM", start: { recorded: { url: "^/v2/entities\\?", count: 2 } } },
+            expect: { stderr: { contains: ["Run stopped"] }, requests: { snapshot: "requests" } },
+        },
+        { command: ["ngsi-v2", "cursor", "show", "c"], expect: { stdout: { snapshot: "cursor" } } },
+    ],
+}

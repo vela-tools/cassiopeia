@@ -1,0 +1,52 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Unit.json": [
+    {
+      "id": "urn:ngsi-ld:Unit:u-1",
+      "type": "Unit",
+      "level": {
+        "type": "Property",
+        "value": 1
+      },
+      "usersDateModified": {
+        "type": "Property",
+        "value": "2050-01-01T00:00:00.00Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Unit:u-2",
+      "type": "Unit",
+      "level": {
+        "type": "Property",
+        "value": 2
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Unit:u-3",
+      "type": "Unit",
+      "level": {
+        "type": "Property",
+        "value": 3
+      },
+      "usersDateCreated": {
+        "type": "Property",
+        "value": "1990-01-01T00:00:00.00Z"
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Unit:u-4",
+      "type": "Unit",
+      "level": {
+        "type": "Property",
+        "value": 4
+      },
+      "usersServicePath": {
+        "type": "Property",
+        "value": "/elsewhere"
+      }
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+    entities: [
+        {
+            entity: {
+                id: "k-1",
+                type: "Device",
+                count: { type: "Number", value: 7 },
+                name: { type: "Text", value: "kinds" },
+                active: { type: "Boolean", value: true },
+                note: { type: "None", value: null },
+                installedAt: { type: "DateTime", value: "2026-01-01T10:00:00.000Z" },
+                checkedAt: { type: "ISO8601", value: "2026-01-02T10:00:00.000Z" },
+                serviceDay: { type: "Date", value: "2026-01-03" },
+                openingTime: { type: "Time", value: "08:30:00" },
+                settings: { type: "StructuredValue", value: { mode: "eco", level: 2 } },
+                readings: { type: "StructuredValue", value: [1, 2, 3] },
+                refGateway: { type: "Relationship", value: "urn:ngsi-ld:Gateway:g-1" },
+                location: { type: "geo:point", value: "40.4238, -3.7122" },
+                label: { type: "LanguageProperty", value: { en: "sensor", es: "sensor" } },
+                category: { type: "VocabProperty", value: "sensor" },
+                tags: { type: "ListProperty", value: ["a", "b"] },
+                refPeers: { type: "ListRelationship", value: ["urn:ngsi-ld:Device:d-17", "urn:ngsi-ld:Device:d-18"] },
+                raw: { type: "JsonProperty", value: { any: "json" } },
+                temperature: {
+                    type: "Number",
+                    value: 21.5,
+                    metadata: {
+                        unitCode: { type: "Text", value: "CEL" },
+                        accuracy: { type: "Number", value: 0.5 },
+                        TimeInstant: { type: "DateTime", value: "2026-01-01T10:00:00.000Z" },
+                    },
+                },
+            },
+        },
+        {
+            entity: {
+                id: "k-2",
+                type: "Device",
+                area: { type: "geo:json", value: { type: "Point", coordinates: [-3.7122, 40.4238] } },
+            },
+        },
+    ],
+}

@@ -1,0 +1,76 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "A_B.json5": {
+    "version": "v5",
+    "entities": {
+      "A_B": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:A_B:{{ entity.id }}{% endif %}",
+        "type": "A_B",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "line": {
+          "value": "{{ attributes.line.value }}"
+        }
+      }
+    }
+  },
+  "Bus.json5": {
+    "version": "v5",
+    "entities": {
+      "Bus": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Bus:{{ entity.id }}{% endif %}",
+        "type": "Bus",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "line": {
+          "value": "{{ attributes.line.value }}"
+        }
+      }
+    }
+  },
+  "Ferry.json5": {
+    "version": "v5",
+    "entities": {
+      "Ferry": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Ferry:{{ entity.id }}{% endif %}",
+        "type": "Ferry",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "line": {
+          "value": "{{ attributes.line.value }}"
+        }
+      }
+    }
+  },
+  "Tram.json5": {
+    "version": "v5",
+    "entities": {
+      "Tram": {
+        "id": "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Tram:{{ entity.id }}{% endif %}",
+        "type": "Tram",
+        "scope": "{% if entity.servicePath and entity.servicePath is matching(pat='^(/[A-Za-z][A-Za-z0-9_]*)+$') %}{{ entity.servicePath }}{% endif %}",
+        "line": {
+          "value": "{{ attributes.line.value }}"
+        }
+      }
+    }
+  },
+  "mappings.json5": [
+    {
+      "collection": "A,B",
+      "mapping": "A_B.json5"
+    },
+    {
+      "collection": "Bus",
+      "mapping": "Bus.json5"
+    },
+    {
+      "collection": "Ferry",
+      "mapping": "Ferry.json5"
+    },
+    {
+      "collection": "Tram",
+      "mapping": "Tram.json5"
+    }
+  ]
+}

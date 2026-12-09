@@ -4,6 +4,6 @@
     brokers: { traits: { registrations: true } },
     services: ["recorder"],
     manifests: { "current.json5": { base: "three-types", set: { "/inputs/0/mappings": [{ collection: "A,B", mapping: "{scenarios}/mappings/a-b.json5" }, { collection: "Bus", mapping: "{scenarios}/mappings/bus.json5" }] } } },
-    load: [{ batch: { from: "three-types", action: "append" } }, { mongo: { file: "type-with-a-comma.js" } }],
+    load: [{ batch: { from: "three-types", action: "append" } }, { mongo: { dataset: "type-with-a-comma" } }],
     run: [{ command: ["map", "--manifest", "{dir}/current.json5"], via: "recorder", expect: { diagnostics: [{ traits: {}, codes: ["expander-collection-unmatched"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" }, requests: { excludes: "[?&]type=" } } }],
 }

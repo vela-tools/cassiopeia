@@ -1,0 +1,30 @@
+{
+    id: "J07",
+    title: "On an older Orion the scaffold makes four requests per type, and a registration made since refuses it before anything is written",
+    brokers: { traits: { skipForwarding: false, registrations: true } },
+    services: ["recorder"],
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"],
+            via: "recorder",
+            expect: { stdout: { snapshot: "notes" }, requests: { snapshot: "requests" } },
+        },
+        {
+            before: [
+                {
+                    registration: {
+                        body: {
+                            description: "broker suite",
+                            dataProvided: { entities: [{ id: "r-1", type: "Room" }], attrs: ["temperature"] },
+                            provider: { http: { url: "{provider}/v2" } },
+                        },
+                    },
+                },
+            ],
+            command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m2"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["registration"] }, folder: { path: "m2", snapshot: "nothing" } },
+        },
+    ],
+}

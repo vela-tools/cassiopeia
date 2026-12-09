@@ -1,0 +1,10 @@
+{
+    generate: {
+        template: {
+            id: "e-{n:04}",
+            type: "T-{n:04}",
+            level: { type: "Number", value: "{n}" },
+        },
+        batchSize: 100,
+    },
+}

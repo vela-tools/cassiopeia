@@ -5,6 +5,7 @@ use crate::{
     broker_ids::IdsExpectation,
     broker_traits::{BrokerTraits, TraitRequirements},
     diagnostics::ReasonCode,
+    ld_broker::LdExpectation,
     request_expectation::{CountExpectation, RequestsExpectation},
     scenario_id::ScenarioId,
     snapshot_check::SnapshotName,
@@ -40,6 +41,9 @@ pub(crate) struct Expectation {
     /// What a folder of the trial other than the output holds, such as the mappings a scaffold wrote.
     #[serde(default)]
     pub(crate) folder: Option<FolderSnapshot>,
+    /// What Andromeda holds in the trial's tenant.
+    #[serde(default)]
+    pub(crate) ld: Option<LdExpectation>,
     /// The requests the recorder journalled for the trial.
     #[serde(default)]
     pub(crate) requests: Option<RequestsExpectation>,
@@ -59,6 +63,7 @@ impl Expectation {
             || self.files.is_some()
             || self.ids.is_some()
             || self.folder.is_some()
+            || self.ld.is_some()
             || self.requests.is_some()
             || self.provider.is_some()
     }
@@ -86,15 +91,20 @@ impl Expectation {
             FilesExpectation::Empty | FilesExpectation::SameAs(_) => None,
         });
         let folder = self.folder.iter().map(|folder| &folder.snapshot);
+        let ld = self.ld.iter().filter_map(|ld| match ld {
+            LdExpectation::Snapshot(name) => Some(name),
+            LdExpectation::Empty | LdExpectation::SameAsFiles => None,
+        });
         let requests = self.requests.iter().filter_map(|requests| match requests {
             RequestsExpectation::Snapshot(name) => Some(name),
             RequestsExpectation::SameAs(_)
             | RequestsExpectation::Exactly(_)
             | RequestsExpectation::EndsWith(_)
             | RequestsExpectation::Excludes(_)
+            | RequestsExpectation::Includes(_)
             | RequestsExpectation::Apart(_) => None,
         });
-        texts.chain(files).chain(folder).chain(requests).collect()
+        texts.chain(files).chain(folder).chain(ld).chain(requests).collect()
     }
 }
 
@@ -159,6 +169,12 @@ pub(crate) enum TextExpectation {
     Snapshot(SnapshotName),
     /// Each of these texts appears in it.
     Contains(Vec<String>),
+}
+
+/// The first of `texts` that `printed` does not hold, as a run or a command step checks the texts its
+/// output must hold.
+pub(crate) fn missing_text<'t>(texts: &'t [String], printed: &str) -> Option<&'t String> {
+    texts.iter().find(|text| !printed.contains(text.as_str()))
 }
 
 /// What the output folder holds once the command has ended.
