@@ -42,6 +42,37 @@ pub(crate) enum Mismatch {
         /// The text.
         text: String,
     },
+    /// A text that must not appear does.
+    #[error("the {stream} holds `{text}`, once normalised")]
+    TextPresent {
+        /// The stream.
+        stream: OutputStream,
+        /// The text.
+        text: String,
+    },
+    /// The command ended sooner than expected.
+    #[error("the command ran {found} ms, not at least {least} ms")]
+    LastedTooShort {
+        /// How long it ran, in milliseconds.
+        found: u128,
+        /// How long it must run at least, in milliseconds.
+        least: u128,
+    },
+    /// No journalled request failed, so the read never met the restart its run checks the retry
+    /// rule against, and showed nothing of the rule.
+    #[error("no request the recorder journalled failed during the {restarts} restarts of the broker, so the read never met one")]
+    RestartMissed {
+        /// How many restarts of the broker the run's steps made.
+        restarts: usize,
+    },
+    /// A request was not asked as the retry rule says.
+    #[error("`{url}` was not asked as the retry rule says: {reason}")]
+    RetryRuleBroken {
+        /// The request's path and query, as journalled.
+        url: String,
+        /// How it differs from the rule.
+        reason: String,
+    },
     /// The output folder holds files where none were expected.
     #[error("the output folder holds {files}, though none was expected")]
     FilesNotEmpty {
@@ -115,6 +146,14 @@ pub(crate) enum Mismatch {
         expected: AnswerIds,
         /// The ids answered, joined.
         found: String,
+    },
+    /// The recorder journalled fewer requests than a check of the run needs.
+    #[error("the recorder journalled {found} requests of the run, not at least {least}")]
+    RequestsTooFew {
+        /// How many the check needs.
+        least: usize,
+        /// How many were journalled.
+        found: usize,
     },
     /// Two journalled requests are closer together than the run expects.
     #[error("`{later}` was journalled {apart} ms after `{earlier}`, not at least {least} ms")]

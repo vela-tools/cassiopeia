@@ -1,0 +1,40 @@
+{
+    id: "L06",
+    title: "Behind a proxy that asks for a token, a read with the token in headers succeeds, one without is refused with 401, and Fiware-Service in headers is refused when the manifest loads",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: {
+        "with-token.json5": { base: "madrid-air", set: { "/inputs/0/headers": { "X-Auth-Token": "t" } } },
+        "without-token.json5": { base: "madrid-air" },
+        "with-service.json5": { base: "madrid-air", set: { "/inputs/0/headers": { "X-Auth-Token": "t", "Fiware-Service": "{tenant}" } } },
+    },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    request: { method: "ANY", urlPattern: ".*", headers: { "X-Auth-Token": { absent: true } } },
+                    response: { status: 401, jsonBody: { error: "Unauthorized", description: "a token is required" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/with-token.json5"],
+            via: "recorder",
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/without-token.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["401", "<recorder>/v2/entities?"] }, files: "empty" },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/with-service.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["names 'Fiware-Service' in its 'headers'", "'tenant'"] }, requests: { exactly: [] } },
+        },
+    ],
+}

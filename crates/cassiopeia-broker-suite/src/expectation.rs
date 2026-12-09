@@ -6,9 +6,11 @@ use crate::{
     broker_traits::{BrokerTraits, TraitRequirements},
     diagnostics::ReasonCode,
     ld_broker::LdExpectation,
+    mismatch::{Mismatch, OutputStream},
     request_expectation::{CountExpectation, RequestsExpectation},
     scenario_id::ScenarioId,
     snapshot_check::SnapshotName,
+    span::Span,
     written_folder::FolderSnapshot,
 };
 use serde::Deserialize;
@@ -22,7 +24,10 @@ use std::collections::BTreeSet;
 pub(crate) struct Expectation {
     /// The exit status.
     #[serde(default)]
-    pub(crate) exit: i32,
+    pub(crate) exit: ExitExpectation,
+    /// How long the command ran at least.
+    #[serde(default)]
+    pub(crate) lasted: Option<Lasted>,
     /// The reason codes the run summary's `Reasons` block counts, exactly.
     #[serde(default)]
     pub(crate) diagnostics: ExpectedDiagnostics,
@@ -58,6 +63,7 @@ impl Expectation {
     /// Whether the expectation asserts something beyond the exit status, as every command's must.
     pub(crate) fn asserts_beyond_exit(&self) -> bool {
         !self.diagnostics.names_none()
+            || self.lasted.is_some()
             || self.stdout.is_some()
             || self.stderr.is_some()
             || self.files.is_some()
@@ -71,8 +77,9 @@ impl Expectation {
     /// Whether the expectation reads only what a stack holds, as a run of a request's must: no exit
     /// status, diagnostics, output or files, which only a command has.
     pub(crate) fn reads_only_the_stack(&self) -> bool {
-        self.exit == 0
+        self.exit == ExitExpectation::default()
             && self.diagnostics.names_none()
+            && self.lasted.is_none()
             && self.stdout.is_none()
             && self.stderr.is_none()
             && self.files.is_none()
@@ -84,7 +91,7 @@ impl Expectation {
     pub(crate) fn snapshot_names(&self) -> Vec<&SnapshotName> {
         let texts = [&self.stdout, &self.stderr].into_iter().flatten().filter_map(|text| match text {
             TextExpectation::Snapshot(name) => Some(name),
-            TextExpectation::Contains(_) => None,
+            TextExpectation::Contains(_) | TextExpectation::Excludes(_) => None,
         });
         let files = self.files.iter().filter_map(|files| match files {
             FilesExpectation::Snapshot(name) => Some(name),
@@ -92,7 +99,7 @@ impl Expectation {
         });
         let folder = self.folder.iter().map(|folder| &folder.snapshot);
         let ld = self.ld.iter().filter_map(|ld| match ld {
-            LdExpectation::Snapshot(name) => Some(name),
+            LdExpectation::Snapshot(name) | LdExpectation::History(name) => Some(name),
             LdExpectation::Empty | LdExpectation::SameAsFiles => None,
         });
         let requests = self.requests.iter().filter_map(|requests| match requests {
@@ -102,10 +109,50 @@ impl Expectation {
             | RequestsExpectation::EndsWith(_)
             | RequestsExpectation::Excludes(_)
             | RequestsExpectation::Includes(_)
-            | RequestsExpectation::Apart(_) => None,
+            | RequestsExpectation::Apart(_)
+            | RequestsExpectation::SecondAfter(_) => None,
         });
         texts.chain(files).chain(folder).chain(ld).chain(requests).collect()
     }
+}
+
+/// The exit status a command must end with: a status, or the one the guide's retry rule gives for
+/// what the recorder journalled while a step restarted a service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ExitExpectation {
+    /// This status.
+    Status(i32),
+    /// The status the rule gives.
+    Rule(ExitRule),
+}
+
+impl Default for ExitExpectation {
+    // A command is expected to succeed unless its run names another status; `Status` carries a value,
+    // which `#[default]` cannot give.
+    fn default() -> ExitExpectation {
+        ExitExpectation::Status(0)
+    }
+}
+
+/// A rule that decides a command's exit status from what the stack recorded while it ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ExitRule {
+    /// The guide's retry rule: every request answered `429` or `5xx`, or not at all, is asked again
+    /// 1s and then 2s later, three attempts in all, so a read whose request failed three times fails,
+    /// naming its URL, and any other succeeds; every failure must fall within a restart a step made.
+    /// Written `by-retry-rule`.
+    ByRetryRule,
+}
+
+/// How long a command ran at least, from its start to its end, as a read that waits for a slow
+/// answer or between its attempts shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct Lasted {
+    /// The least time.
+    pub(crate) at_least: Span,
 }
 
 /// The reason codes a run summary counts, the same on every stack or by the stack's traits.
@@ -169,12 +216,34 @@ pub(crate) enum TextExpectation {
     Snapshot(SnapshotName),
     /// Each of these texts appears in it.
     Contains(Vec<String>),
+    /// None of these texts appears in it as printed, before normalisation, such as a secret the
+    /// command must mask.
+    Excludes(Vec<String>),
 }
 
-/// The first of `texts` that `printed` does not hold, as a run or a command step checks the texts its
-/// output must hold.
-pub(crate) fn missing_text<'t>(texts: &'t [String], printed: &str) -> Option<&'t String> {
-    texts.iter().find(|text| !printed.contains(text.as_str()))
+/// Checks that `printed`, what a command printed on `stream` once normalised, holds each of `texts`,
+/// as a run or a command step checks the texts its output must hold.
+pub(crate) fn require_texts(stream: OutputStream, texts: &[String], printed: &str) -> Result<(), Mismatch> {
+    match texts.iter().find(|text| !printed.contains(text.as_str())) {
+        Some(text) => Err(Mismatch::TextMissing {
+            stream,
+            // The failure outlives the expectation it quotes.
+            text: text.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Checks that `printed`, what a command printed on `stream`, holds none of `texts`.
+pub(crate) fn refuse_texts(stream: OutputStream, texts: &[String], printed: &str) -> Result<(), Mismatch> {
+    match texts.iter().find(|text| printed.contains(text.as_str())) {
+        Some(text) => Err(Mismatch::TextPresent {
+            stream,
+            // The failure outlives the expectation it quotes.
+            text: text.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// What the output folder holds once the command has ended.
@@ -194,12 +263,13 @@ pub(crate) enum FilesExpectation {
 mod tests {
     use crate::{
         broker_traits::BrokerTraits,
-        expectation::{Expectation, FilesExpectation, TextExpectation},
+        expectation::{ExitExpectation, ExitRule, Expectation, FilesExpectation, TextExpectation, refuse_texts, require_texts},
+        mismatch::OutputStream,
         stack::MongoDbVersion,
     };
     use pretty_assertions::assert_eq;
     use semver::Version;
-    use std::str::FromStr;
+    use std::{str::FromStr, time::Duration};
 
     #[test]
     fn the_diagnostics_by_traits_are_those_of_the_entries_a_stack_meets() {
@@ -215,9 +285,29 @@ mod tests {
     fn an_expectation_reads_each_member_in_its_own_form() {
         let expectation: Expectation = serde_json5::from_str(r#"{ exit: 1, stderr: { contains: ["Orion 1.13.0"] }, files: "empty" }"#).unwrap();
 
-        assert_eq!(expectation.exit, 1);
+        assert_eq!(expectation.exit, ExitExpectation::Status(1));
         assert_eq!(expectation.files, Some(FilesExpectation::Empty));
         assert_eq!(expectation.stderr, Some(TextExpectation::Contains(vec!["Orion 1.13.0".to_owned()])));
+    }
+
+    #[test]
+    fn an_exit_status_is_a_number_or_the_retry_rule() {
+        let expectation: Expectation = serde_json5::from_str(r#"{ exit: "by-retry-rule", lasted: { atLeast: "3s" } }"#).unwrap();
+
+        assert_eq!(expectation.exit, ExitExpectation::Rule(ExitRule::ByRetryRule));
+        assert_eq!(expectation.lasted.map(|lasted| lasted.at_least.duration()), Some(Duration::from_secs(3)));
+        assert_eq!(Expectation::default().exit, ExitExpectation::Status(0));
+        assert!(serde_json5::from_str::<Expectation>(r#"{ exit: "by-guess" }"#).is_err());
+    }
+
+    #[test]
+    fn texts_the_output_must_hold_or_must_not_hold_are_checked_one_by_one() {
+        let texts = ["s3cret".to_owned(), "token".to_owned()];
+
+        assert!(require_texts(OutputStream::Stderr, &texts, "the token s3cret was sent").is_ok());
+        assert!(require_texts(OutputStream::Stderr, &texts, "the token was sent").is_err());
+        assert!(refuse_texts(OutputStream::Stderr, &texts, "nothing to see").is_ok());
+        assert!(refuse_texts(OutputStream::Stderr, &texts, "the token was sent").is_err());
     }
 
     #[test]

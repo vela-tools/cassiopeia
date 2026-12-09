@@ -1,0 +1,20 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "mappings.json5": [
+    {
+      "collection": "Bus",
+      "mapping": "Bus.json5"
+    },
+    {
+      "collection": "Ferry",
+      "mapping": "Ferry.json5"
+    },
+    {
+      "collection": "Tram",
+      "mapping": "Tram.json5"
+    }
+  ]
+}

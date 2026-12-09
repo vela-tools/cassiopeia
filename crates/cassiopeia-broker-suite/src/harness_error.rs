@@ -6,10 +6,12 @@ use crate::{
     format_error::{Document, FormatError},
     ngsi_entity::NgsiEntityError,
     scenario_id::ScenarioId,
+    service::Service,
     signal::{SignalError, SignalName},
+    stack::ComposeProject,
     tenant::TenantError,
 };
-use std::{io, path::PathBuf};
+use std::{io, path::PathBuf, process::ExitStatus, time::Duration};
 use thiserror::Error;
 
 /// What the harness was doing with a file or folder when it failed.
@@ -102,18 +104,6 @@ pub(crate) enum HarnessError {
         /// Why.
         #[source]
         source: io::Error,
-    },
-    /// A script of the stack's Mongo shell failed.
-    #[error("the Mongo shell of `{project}` failed with {status} in the database `{database}`: {output}")]
-    Mongo {
-        /// The compose project.
-        project: String,
-        /// The database.
-        database: String,
-        /// The shell's exit status.
-        status: String,
-        /// What the shell printed.
-        output: String,
     },
     /// A tenant a step names is no tenant.
     #[error(transparent)]
@@ -239,4 +229,27 @@ pub(crate) enum HarnessError {
         #[source]
         source: SignalError,
     },
+    /// A `docker compose` command of a step failed.
+    #[error("`docker compose {action}` of `{project}` failed with {status}: {output}")]
+    Compose {
+        /// The compose project.
+        project: ComposeProject,
+        /// The subcommand, as a failure names it.
+        action: String,
+        /// Its exit status.
+        status: ExitStatus,
+        /// What it printed.
+        output: String,
+    },
+    /// A restarted service did not answer again in time.
+    #[error("`{service}` did not answer within {} of its restart", humantime::format_duration(*waited))]
+    ServiceNeverBack {
+        /// The service.
+        service: Service,
+        /// How long the harness waited.
+        waited: Duration,
+    },
+    /// A tenant of Andromeda was asked for as the default tenant, which the suite never writes.
+    #[error("an `ldTenant` step names a tenant, not the default tenant `-`")]
+    LdDefaultTenant,
 }

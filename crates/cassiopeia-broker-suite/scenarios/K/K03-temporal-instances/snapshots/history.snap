@@ -1,0 +1,156 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0001",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "values": [
+        [
+          1,
+          "2026-12-01T08:00:01Z"
+        ],
+        [
+          101,
+          "<instant>"
+        ]
+      ]
+    },
+    "status": {
+      "type": "Property",
+      "values": [
+        [
+          "on",
+          "2026-12-01T08:00:01Z"
+        ],
+        [
+          "on",
+          "2026-12-01T08:00:01Z"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0002",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "values": [
+        [
+          2,
+          "2026-12-01T08:00:02Z"
+        ],
+        [
+          102,
+          "<instant>"
+        ]
+      ]
+    },
+    "status": {
+      "type": "Property",
+      "values": [
+        [
+          "on",
+          "2026-12-01T08:00:02Z"
+        ],
+        [
+          "on",
+          "2026-12-01T08:00:02Z"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0003",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "values": [
+        [
+          3,
+          "2026-12-01T08:00:03Z"
+        ],
+        [
+          103,
+          "<instant>"
+        ]
+      ]
+    },
+    "status": {
+      "type": "Property",
+      "values": [
+        [
+          "on",
+          "2026-12-01T08:00:03Z"
+        ],
+        [
+          "on",
+          "2026-12-01T08:00:03Z"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0004",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "values": [
+        [
+          4,
+          "2026-12-01T08:00:04Z"
+        ],
+        [
+          104,
+          "<instant>"
+        ]
+      ]
+    },
+    "status": {
+      "type": "Property",
+      "values": [
+        [
+          "on",
+          "2026-12-01T08:00:04Z"
+        ],
+        [
+          "on",
+          "2026-12-01T08:00:04Z"
+        ]
+      ]
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Vehicle:v-0005",
+    "type": "Vehicle",
+    "speed": {
+      "type": "Property",
+      "values": [
+        [
+          5,
+          "2026-12-01T08:00:05Z"
+        ],
+        [
+          105,
+          "<instant>"
+        ]
+      ]
+    },
+    "status": {
+      "type": "Property",
+      "values": [
+        [
+          "on",
+          "2026-12-01T08:00:05Z"
+        ],
+        [
+          "on",
+          "2026-12-01T08:00:05Z"
+        ]
+      ]
+    }
+  }
+]

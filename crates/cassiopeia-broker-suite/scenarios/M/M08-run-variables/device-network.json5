@@ -1,0 +1,10 @@
+{
+    version: "v5",
+    entities: {
+        device: {
+            id: "{% if entity.id is starting_with(pat='urn:ngsi-ld:') %}{{ entity.id | safe }}{% else %}urn:ngsi-ld:Device:{{ entity.id }}{% endif %}",
+            type: "Device",
+            network: { value: "{{ vars.network }}" },
+        },
+    },
+}

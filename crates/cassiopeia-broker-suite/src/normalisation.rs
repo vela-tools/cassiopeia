@@ -1,14 +1,14 @@
 //! Every replacement made before what a trial found is compared with what its scenario expects.
 //!
 //! What differs from one run to the next, or from one trial to another of the same data, is replaced
-//! by a placeholder: the trial's folder, its tenant, the origins of the stack's services, durations
-//! and clock times a run prints, the instants of the trial's own day, and in a request's path and
-//! query the instants a read seeks from. An instant within a day of the trial was written during it,
-//! by the broker, by Cassiopeia or by the harness's `{now}`, and is replaced by `<instant>`; one
-//! further away is a time the scenario's own data sets, such as `2026-01-01T10:00:00Z`, and is never
-//! replaced.
+//! by a placeholder: the trial's folder, the suite's folders a scenario names files in, its tenant,
+//! the origins of the stack's services, durations and clock times a run prints, the instants of the
+//! trial's own day, and in a request's path and query the instants a read seeks from. An instant
+//! within a day of the trial was written during it, by the broker, by Cassiopeia or by the harness's
+//! `{now}`, and is replaced by `<instant>`; one further away is a time the scenario's own data sets,
+//! such as `2026-01-01T10:00:00Z`, and is never replaced.
 
-use crate::{service::Service, tenant::Tenant};
+use crate::{service::Service, suite_folders::SuiteFolders, tenant::Tenant};
 use humantime::parse_rfc3339;
 use lazy_regex::{Captures, regex};
 use serde_json::Value;
@@ -29,24 +29,26 @@ pub(crate) struct Normalisation {
 }
 
 impl Normalisation {
-    /// The replacements of the trial in `trial_folder` that owns `tenant` and started at `started`.
-    pub(crate) fn for_trial(trial_folder: &Path, tenant: &Tenant, started: SystemTime) -> Normalisation {
-        let folder = (trial_folder.display().to_string(), "<dir>");
+    /// The replacements of the trial in `trial_folder` that owns `tenant` and started at `started`,
+    /// of a suite kept in `folders`.
+    pub(crate) fn for_trial(trial_folder: &Path, folders: &SuiteFolders, tenant: &Tenant, started: SystemTime) -> Normalisation {
+        let paths = [
+            (trial_folder.display().to_string(), "<dir>"),
+            (folders.fixtures().display().to_string(), "<fixtures>"),
+            (folders.scenarios().display().to_string(), "<scenarios>"),
+        ];
         let origins = Service::iter().map(|service| (service.origin().to_string(), service.normalised()));
         let tenant = (tenant.to_string(), "<tenant>");
         Normalisation {
-            literals: [folder].into_iter().chain(origins).chain([tenant]).collect(),
+            literals: paths.into_iter().chain(origins).chain([tenant]).collect(),
             started,
         }
     }
 
-    /// `text` with the trial's folder, tenant and origins, the durations, the clock times and the
-    /// instants of the trial's day replaced.
+    /// `text` with the trial's folder, the suite's folders, the trial's tenant and the origins, the
+    /// durations, the clock times and the instants of the trial's day replaced.
     pub(crate) fn text(&self, text: &str) -> String {
-        let literal = self
-            .literals
-            .iter()
-            .fold(text.to_owned(), |text, (found, placeholder)| text.replace(found, placeholder));
+        let literal = self.literals(text);
         let durations = regex!(r"\(\d+(?:\.\d+)?(?:ns|µs|us|ms|s|m|h)\)").replace_all(&literal, "(<duration>)");
         let clocks = regex!(r"\[\d{2}:\d{2}:\d{2}\]").replace_all(&durations, "[<clock>]");
         self.instants(&clocks)
@@ -60,14 +62,23 @@ impl Normalisation {
         self.text(&seeks)
     }
 
-    /// `value` with every instant of the trial's day in its texts replaced, its member names kept.
+    /// `value` with the folders, the tenant, the origins and every instant of the trial's day in its
+    /// texts replaced, its member names kept, as a document a command wrote, such as a manifest or a
+    /// validation report, names the paths and the broker of the trial.
     pub(crate) fn json(&self, value: Value) -> Value {
         match value {
-            Value::String(text) => Value::String(self.instants(&text)),
+            Value::String(text) => Value::String(self.instants(&self.literals(&text))),
             Value::Array(items) => Value::Array(items.into_iter().map(|item| self.json(item)).collect()),
             Value::Object(members) => Value::Object(members.into_iter().map(|(name, member)| (name, self.json(member))).collect()),
             Value::Null | Value::Bool(_) | Value::Number(_) => value,
         }
+    }
+
+    /// `text` with the folders, the tenant and the origins replaced.
+    fn literals(&self, text: &str) -> String {
+        self.literals
+            .iter()
+            .fold(text.to_owned(), |text, (found, placeholder)| text.replace(found, placeholder))
     }
 
     /// `text` with every instant within a day of the trial replaced by `<instant>`.
@@ -93,7 +104,7 @@ impl Normalisation {
 
 #[cfg(test)]
 mod tests {
-    use crate::{normalisation::Normalisation, scenario_id::ScenarioId, tenant::Tenant};
+    use crate::{normalisation::Normalisation, scenario_id::ScenarioId, suite_folders::SuiteFolders, tenant::Tenant};
     use humantime::format_rfc3339_millis;
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -102,6 +113,7 @@ mod tests {
     fn normalisation() -> Normalisation {
         Normalisation::for_trial(
             Path::new("/target/tmp/broker-suite/A02"),
+            &SuiteFolders::of_crate(),
             &Tenant::of_scenario(ScenarioId::from_str("A02").unwrap()),
             SystemTime::now(),
         )
@@ -134,6 +146,23 @@ mod tests {
         assert_eq!(
             normalisation().json(json!({ "expiresAt": now, "observedAt": "2026-01-01T10:00:00Z" })),
             json!({ "expiresAt": "<instant>", "observedAt": "2026-01-01T10:00:00Z" })
+        );
+    }
+
+    #[test]
+    fn a_document_a_command_wrote_names_the_trial_s_folders_and_broker_by_placeholders() {
+        let mapping = SuiteFolders::of_crate().fixtures().join("device.json5").display().to_string();
+        let document = json!({
+            "inputs": [{ "source": "http://127.0.0.1:1026/v2", "mapping": mapping }],
+            "output": { "directory": "/target/tmp/broker-suite/A02/out-1" },
+        });
+
+        assert_eq!(
+            normalisation().json(document),
+            json!({
+                "inputs": [{ "source": "<orion>/v2", "mapping": "<fixtures>/device.json5" }],
+                "output": { "directory": "<dir>/out-1" },
+            })
         );
     }
 }

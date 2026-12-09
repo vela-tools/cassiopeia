@@ -1,0 +1,33 @@
+{
+    id: "L04",
+    title: "A page answered 429 with Retry-After: 3 is asked again no sooner than 3s later, and read",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "Started",
+                    newScenarioState: "answered",
+                    request: { method: "GET", urlPath: "/v2/entities" },
+                    response: { status: 429, headers: { "Retry-After": "3" }, jsonBody: { error: "TooManyRequests", description: "slow down" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { sameAs: "B01" },
+                requests: { secondAfter: "3s" },
+            },
+        },
+    ],
+}

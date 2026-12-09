@@ -1,0 +1,25 @@
+{
+    id: "L07",
+    title: "A page answered 200 with an HTML page fails the read, naming what the body is and the URL",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    request: { method: "GET", urlPath: "/v2/entities" },
+                    response: { status: 200, headers: { "Content-Type": "text/html" }, body: "<!DOCTYPE html><html><body>Sign in</body></html>" },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["<recorder>/v2/entities?", "no JSON"] }, files: "empty" },
+        },
+    ],
+}

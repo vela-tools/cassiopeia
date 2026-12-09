@@ -1,0 +1,61 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "AirQualityObserved.json": [
+    {
+      "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
+      "type": "AirQualityObserved",
+      "NO2": 22,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          -3.7122,
+          40.4238
+        ]
+      },
+      "refDevice": "urn:ngsi-ld:Device:d-17",
+      "address": {
+        "streetAddress": "Plaza de España",
+        "addressLocality": "Madrid"
+      },
+      "dateObserved": "2026-12-02T09:50:00Z"
+    },
+    {
+      "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+      "type": "AirQualityObserved",
+      "NO2": 31,
+      "location": {
+        "type": "Point",
+        "coordinates": [
+          -3.6823,
+          40.4215
+        ]
+      },
+      "refDevice": "urn:ngsi-ld:Device:d-18"
+    }
+  ],
+  "Alert.json": [
+    {
+      "id": "urn:ngsi-ld:Alert:alert-7",
+      "type": "Alert",
+      "description": "Road closed"
+    }
+  ],
+  "Device.json": [
+    {
+      "id": "urn:ngsi-ld:Device:d-17",
+      "type": "Device",
+      "name": "Sensor%20%3CA%3E",
+      "batteryLevel": 0.8,
+      "temperature_max": 41.5
+    },
+    {
+      "id": "urn:ngsi-ld:Device:d-18",
+      "type": "Device",
+      "name": "Sensor B",
+      "batteryLevel": 0.6
+    }
+  ]
+}

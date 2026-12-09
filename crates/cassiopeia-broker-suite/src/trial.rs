@@ -3,11 +3,11 @@
 use crate::{
     broker_ids::{IdsCheck, IdsExpectation, held_ids},
     catalogue::Catalogue,
-    command::{LogName, run_command},
+    command::{LogName, VariableName, run_command},
     concurrent_steps::run_beside,
     expectation_check::{CheckContext, RunRecord, check},
     harness_error::HarnessError,
-    load::{Loader, command_step::CommandSteps, stack_request::send_checked, tenant_reset::clear_journal},
+    load::{Loader, command_step::CommandSteps, service_restart::Outages, stack_request::send_checked, tenant_reset::clear_journal},
     mismatch::Mismatch,
     normalisation::Normalisation,
     placeholders::Placeholders,
@@ -23,6 +23,7 @@ use crate::{
 use libtest_mimic::{Failed, Trial};
 use std::{
     any::Any,
+    collections::BTreeMap,
     env::var,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
@@ -158,7 +159,8 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
     let prepared = prepare(stack, folder, trials_folder, &tenant).map_err(at(TrialStage::Preparation, &pending))?;
     let Prepared { binary, trial_folder, client } = prepared;
     let folders = catalogue.folders();
-    let normalisation = Normalisation::for_trial(trial_folder.path(), &tenant, started);
+    let normalisation = Normalisation::for_trial(trial_folder.path(), folders, &tenant, started);
+    let outages = Outages::default();
     let place = SnapshotPlace::new(&folder.folder, stack.traits().snapshot_suffix(&scenario.snapshot_by));
     let placeholders = |via: Via, run: usize| Placeholders::new(via.service(), &tenant, trial_folder.path(), &trial_folder.out(run), folders);
     let load_placeholders = placeholders(Via::Orion, 1);
@@ -176,6 +178,7 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
         placeholders: &load_placeholders,
         trial_folder: &trial_folder,
         commands: &commands,
+        outages: &outages,
     };
     for (index, step) in scenario.load.iter().enumerate() {
         loader.apply(step).map_err(at(TrialStage::Load(index + 1), trial_folder.path()))?;
@@ -188,6 +191,7 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
         folder: trial_folder.path(),
         normalisation: &normalisation,
         place: &place,
+        outages: &outages,
     };
     for (index, run) in scenario.run.iter().enumerate() {
         let number = index + 1;
@@ -219,7 +223,8 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
         let outcome = match &run.action {
             RunAction::Command(command) => {
                 let arguments: Vec<String> = command.arguments.iter().map(|argument| run_placeholders.expand(argument)).collect();
-                let outcome = run_command(&binary, &arguments, &trial_folder, LogName::Run(number), |pid, running| {
+                let variables = expanded_variables(&command.variables, &run_placeholders);
+                let outcome = run_command(&binary, &arguments, &variables, &trial_folder, LogName::Run(number), |pid, running| {
                     run_beside(&command.concurrent, command.signal.as_ref(), &loader, pid, running)
                 });
                 Some(outcome.map_err(&fail)?)
@@ -242,4 +247,13 @@ fn describe(run: &ScenarioRun) -> String {
         RunAction::Command(command) => command.arguments.join(" "),
         RunAction::Request(request) => format!("{} {}", request.method, request.path),
     }
+}
+
+/// `variables` with every placeholder in their values expanded, as a command's environment holds them.
+fn expanded_variables(variables: &BTreeMap<VariableName, String>, placeholders: &Placeholders) -> BTreeMap<VariableName, String> {
+    variables
+        .iter()
+        // The command's environment owns each name, beside its value expanded anew.
+        .map(|(name, value)| (name.clone(), placeholders.expand(value)))
+        .collect()
 }

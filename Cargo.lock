@@ -654,6 +654,7 @@ dependencies = [
  "lazy-regex",
  "libtest-mimic",
  "nix 0.32.0",
+ "percent-encoding",
  "pretty_assertions",
  "reqwest",
  "semver",

@@ -1,0 +1,16 @@
+{
+    id: "M08",
+    title: "A variable an input sets wins over the same variable given with --var",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    manifests: {
+        "current.json5": { base: "madrid-air", set: { "/inputs/0/vars": { network: "madrid" }, "/inputs/0/mappings/2/mapping": "{dir}/device-network.json5" } },
+    },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5", "--var", "network=lisbon"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "files" } },
+        },
+    ],
+}

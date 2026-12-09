@@ -1,0 +1,17 @@
+{
+    id: "M01",
+    title: "An inline read of a broker's default tenant writes every entity through the one mapping",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    snapshotBy: ["servicePath"],
+    load: [{ dataset: { name: "madrid-air", tenant: "-" } }],
+    run: [
+        {
+            command: ["map", "-t", "ngsi-v2", "-i", "{root}", "-m", "{fixtures}/device.json5", "-o", "{out}", "-C", "none"],
+            expect: {
+                diagnostics: [{ traits: {}, codes: ["schema-absent"] }, { traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                files: { snapshot: "files" },
+            },
+        },
+    ],
+}

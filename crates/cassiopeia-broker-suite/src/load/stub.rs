@@ -1,11 +1,10 @@
-//! Stub mappings set on the recorder or the provider.
+//! Stub mappings set on the recorder or the provider, and removed again.
 
 use crate::{
     harness_error::HarnessError,
     load::Loader,
-    service::Service,
     step::{StubStep, StubTarget},
-    wiremock::add_stub,
+    wiremock::{add_stub, remove_stubs},
 };
 use serde_json::{Map, Value, json};
 
@@ -13,7 +12,7 @@ use serde_json::{Map, Value, json};
 /// trial's tenant, so the other trials' requests are still proxied to the broker.
 pub(super) fn set(loader: &Loader<'_>, step: &StubStep) -> Result<(), HarnessError> {
     let mut mapping = loader.placeholders.expand_members(&step.mapping);
-    let service = match step.on {
+    match step.on {
         StubTarget::Recorder => {
             let request = mapping.entry("request").or_insert_with(|| Value::Object(Map::new()));
             if let Value::Object(request) = request {
@@ -22,9 +21,13 @@ pub(super) fn set(loader: &Loader<'_>, step: &StubStep) -> Result<(), HarnessErr
                     headers.insert("Fiware-Service".to_owned(), json!({ "equalTo": loader.tenant.as_ref() }));
                 }
             }
-            Service::Recorder
         }
-        StubTarget::Provider => Service::Provider,
-    };
-    add_stub(loader.client, service, loader.tenant, mapping)
+        StubTarget::Provider => {}
+    }
+    add_stub(loader.client, step.on.service(), loader.tenant, mapping)
+}
+
+/// Removes every stub mapping the trial set on `on`.
+pub(super) fn remove(loader: &Loader<'_>, on: StubTarget) -> Result<(), HarnessError> {
+    remove_stubs(loader.client, on.service(), loader.tenant)
 }

@@ -20,6 +20,10 @@ Everything that is not a code change, and all of it is genuinely useful.
 
 **Documentation.** The [documentation](docs/index.md) is part of the product. If a guide is wrong, unclear, or silent on the case you hit, say so in a [documentation correction](../../issues/new?template=documentation-correction.yaml).
 
+## Tests against real brokers
+
+Besides the tests `cargo test --workspace` runs, the crate [`cassiopeia-broker-suite`](crates/cassiopeia-broker-suite/README.md) runs the `cassiopeia` binary against real Orion Context Brokers of every release Cassiopeia reads, and against an NGSI-LD broker, in Docker stacks. It is excluded from the default run, which lists its scenarios as ignored and contacts no broker, and runs every week and on dispatch in the `broker-suite` workflow; its README says how to run it on your own machine, which can help when a bug report concerns how Cassiopeia reads a broker.
+
 ## Security
 
 Never report a security vulnerability through a public issue. Follow the [Cassiopeia security policy](https://github.com/vela-tools/cassiopeia/security/policy), which takes reports privately through GitHub private vulnerability reporting and acknowledges them within two working days.

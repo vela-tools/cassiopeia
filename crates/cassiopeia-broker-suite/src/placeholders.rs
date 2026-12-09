@@ -25,6 +25,9 @@ enum Placeholder {
     /// The API root the command reads: Orion's, or the recorder's or `orion-single`'s when the run
     /// goes through it.
     Root,
+    /// The host and port of that API root, such as `127.0.0.1:1027`, for a URL a scenario writes
+    /// around them, such as one with a user name or another scheme.
+    Host,
     /// Andromeda's origin.
     Ld,
     /// The trial's tenant.
@@ -47,6 +50,7 @@ impl Placeholder {
     const fn token(self) -> &'static str {
         match self {
             Placeholder::Root => "{root}",
+            Placeholder::Host => "{host}",
             Placeholder::Ld => "{ld}",
             Placeholder::Tenant => "{tenant}",
             Placeholder::Dir => "{dir}",
@@ -71,6 +75,7 @@ impl Placeholders {
             .map(|placeholder| {
                 let value = match placeholder {
                     Placeholder::Root => format!("{}/v2", root.origin()),
+                    Placeholder::Host => root.origin().address().to_string(),
                     Placeholder::Ld => Service::Ld.origin().to_string(),
                     Placeholder::Tenant => tenant.to_string(),
                     Placeholder::Dir => trial_folder.display().to_string(),
@@ -142,6 +147,7 @@ mod tests {
     fn the_root_is_the_api_root_of_the_service_the_run_goes_through() {
         assert_eq!(placeholders(Service::Orion).expand("{root}/entities"), "http://127.0.0.1:1026/v2/entities");
         assert_eq!(placeholders(Service::Recorder).expand("{root}"), "http://127.0.0.1:1027/v2");
+        assert_eq!(placeholders(Service::Recorder).expand("ftp://{host}/v2"), "ftp://127.0.0.1:1027/v2");
     }
 
     #[test]

@@ -1,0 +1,51 @@
+{
+    id: "K04",
+    title: "A read whose third page fails at every attempt sends nothing to an atomic Andromeda output",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder", "ld"],
+    manifests: { "current.json5": { base: "fleet-ld", set: { "/inputs/0/ngsiV2/pageSize": 10, "/output/atomicity": "atomic" } } },
+    load: [
+        { dataset: { name: "fleet", count: 50 } },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "Started",
+                    newScenarioState: "second-page-read",
+                    request: { method: "GET", urlPath: "/v2/entities", queryParameters: { q: { contains: "dateCreated" } } },
+                    response: { proxyBaseUrl: "http://orion:1026" },
+                },
+            },
+        },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "second-page-read",
+                    request: { method: "GET", urlPath: "/v2/entities", queryParameters: { q: { contains: "dateCreated" } } },
+                    response: { status: 500, jsonBody: { error: "InternalServerError", description: "the third page fails" } },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                exit: 1,
+                stderr: { contains: ["500", "<recorder>/v2/entities?"] },
+                ld: "empty",
+                requests: {
+                    endsWith: [
+                        { method: "GET", url: "^/v2/entities\\?.*q=dateCreated", status: 500 },
+                        { method: "GET", url: "^/v2/entities\\?.*q=dateCreated", status: 500 },
+                        { method: "GET", url: "^/v2/entities\\?.*q=dateCreated", status: 500 },
+                    ],
+                },
+            },
+        },
+    ],
+}

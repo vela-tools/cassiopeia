@@ -27,7 +27,7 @@ pub(crate) enum Concurrency {
     #[default]
     Parallel,
     /// Alone: it reads the default tenant, uses `orion-single`, creates an index, waits for the TTL
-    /// monitor, loads a broker hard or stops a process. Written `serial: true`.
+    /// monitor, loads a broker hard, restarts a service or stops a process. Written `serial: true`.
     Serial,
 }
 

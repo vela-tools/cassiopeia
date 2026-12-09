@@ -1,0 +1,105 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+[
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079004",
+    "type": "AirQualityObserved",
+    "scope": "/Madrid/Stations",
+    "NO2": {
+      "type": "Property",
+      "value": 22,
+      "unitCode": "GQ",
+      "observedAt": "2026-12-02T09:50:00Z"
+    },
+    "address": {
+      "type": "Property",
+      "value": {
+        "addressLocality": "Madrid",
+        "streetAddress": "Plaza de España"
+      }
+    },
+    "dateObserved": {
+      "type": "Property",
+      "value": "2026-12-02T09:50:00Z",
+      "valueType": "DateTime"
+    },
+    "refDevice": {
+      "type": "Relationship",
+      "object": "urn:ngsi-ld:Device:d-17",
+      "objectType": "Device"
+    },
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.7122,
+          40.4238
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+    "type": "AirQualityObserved",
+    "scope": "/Madrid/Stations",
+    "NO2": {
+      "type": "Property",
+      "value": 31,
+      "unitCode": "GQ",
+      "observedAt": "2026-12-02T09:55:00Z"
+    },
+    "refDevice": {
+      "type": "Relationship",
+      "object": "urn:ngsi-ld:Device:d-18",
+      "objectType": "Device"
+    },
+    "location": {
+      "type": "GeoProperty",
+      "value": {
+        "type": "Point",
+        "coordinates": [
+          -3.6823,
+          40.4215
+        ]
+      }
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Alert:alert-7",
+    "type": "Alert",
+    "expiresAt": "2099-01-01T00:00:00Z",
+    "description": {
+      "type": "Property",
+      "value": "Road closed"
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Device:d-17",
+    "type": "Device",
+    "scope": "/Madrid/Devices",
+    "name": {
+      "type": "Property",
+      "value": "Sensor%20%3CA%3E"
+    },
+    "temperature_max": {
+      "type": "Property",
+      "value": 41.5
+    }
+  },
+  {
+    "id": "urn:ngsi-ld:Device:d-18",
+    "type": "Device",
+    "scope": "/Madrid/Devices",
+    "batteryLevel": {
+      "type": "Property",
+      "value": 0.6
+    },
+    "name": {
+      "type": "Property",
+      "value": "Sensor B"
+    }
+  }
+]

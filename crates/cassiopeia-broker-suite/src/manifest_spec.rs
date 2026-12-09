@@ -81,7 +81,8 @@ pub(crate) struct ManifestTextError {
     text: String,
 }
 
-/// A JSON pointer to a member of a manifest, such as `/inputs/0/ngsiV2/pageSize`.
+/// A JSON pointer to a member of a manifest, such as `/inputs/0/ngsiV2/pageSize`, or to the end of an
+/// array, such as `/inputs/-`.
 #[derive(Debug, Display, AsRef, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 #[as_ref(str)]
@@ -192,14 +193,19 @@ fn rooted_mappings(list: Value, scaffold: &Path) -> Value {
     }
 }
 
-/// Sets the member `pointer` names to `value`, adding it to its object when it is missing; `None`
-/// when the member's parent is no object or array, or an array has no such index.
+/// Sets the member `pointer` names to `value`, adding it to its object when it is missing, or to the
+/// end of its array when its last segment is `-`, as RFC 6902 adds one; `None` when the member's
+/// parent is no object or array, or an array has no such index.
 fn set_member(document: &mut Value, pointer: &str, value: Value) -> Option<()> {
     let (parent, last) = pointer.rsplit_once('/')?;
     let key = last.replace("~1", "/").replace("~0", "~");
     match document.pointer_mut(parent)? {
         Value::Object(members) => {
             members.insert(key, value);
+            Some(())
+        }
+        Value::Array(items) if key == "-" => {
+            items.push(value);
             Some(())
         }
         Value::Array(items) => {
@@ -225,6 +231,14 @@ mod tests {
         assert_eq!(set_member(&mut manifest, "/inputs/0/ngsiV2/tenant", json!("bsa02x")), Some(()));
         assert_eq!(set_member(&mut manifest, "/inputs/1/ngsiV2", json!({})), None);
         assert_eq!(manifest, json!({ "inputs": [{ "ngsiV2": { "tenant": "bsa02x", "pageSize": 7 } }] }));
+    }
+
+    #[test]
+    fn a_member_named_by_a_dash_is_added_to_the_end_of_its_array() {
+        let mut manifest = json!({ "inputs": [{ "source": "a" }] });
+
+        assert_eq!(set_member(&mut manifest, "/inputs/-", json!({ "source": "b" })), Some(()));
+        assert_eq!(manifest, json!({ "inputs": [{ "source": "a" }, { "source": "b" }] }));
     }
 
     #[test]

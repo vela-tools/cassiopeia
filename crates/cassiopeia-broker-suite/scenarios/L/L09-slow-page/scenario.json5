@@ -1,0 +1,35 @@
+{
+    id: "L09",
+    title: "A page answered 10s late is waited for and read once, since the guide documents no request timeout",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "madrid-air" } },
+    load: [
+        { dataset: "madrid-air" },
+        {
+            stub: {
+                on: "recorder",
+                mapping: {
+                    scenarioName: "{tenant}",
+                    requiredScenarioState: "Started",
+                    newScenarioState: "answered",
+                    request: { method: "GET", urlPath: "/v2/entities" },
+                    response: { proxyBaseUrl: "http://orion:1026", fixedDelayMilliseconds: 10000 },
+                },
+            },
+        },
+    ],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: {
+                diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                lasted: { atLeast: "10s" },
+                files: { sameAs: "B01" },
+                requests: { snapshot: "requests" },
+            },
+        },
+    ],
+}

@@ -1,0 +1,43 @@
+{
+    id: "K02",
+    title: "An upsert that replaces removes from Andromeda an attribute the source removed, and one that updates keeps it",
+    brokers: { traits: { registrations: true } },
+    services: ["ld"],
+    snapshotBy: ["servicePath"],
+    manifests: {
+        "replace.json5": { base: "madrid-air-ld", set: { "/output/upsertMode": "replace" } },
+        "update.json5": { base: "madrid-air-ld", set: { "/output/upsertMode": "update" } },
+    },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/replace.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: { snapshot: "whole" } },
+        },
+        {
+            before: [{ request: { method: "DELETE", path: "/v2/entities/d-17/attrs/batteryLevel?type=Device", servicePath: "/Madrid/Devices", status: 204 } }],
+            command: ["map", "--manifest", "{dir}/replace.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: { snapshot: "replaced" } },
+        },
+        {
+            before: [
+                {
+                    request: {
+                        method: "POST",
+                        path: "/v2/entities/d-17/attrs?type=Device",
+                        servicePath: "/Madrid/Devices",
+                        body: { batteryLevel: { type: "Number", value: 0.8 } },
+                        status: 204,
+                    },
+                },
+            ],
+            command: ["map", "--manifest", "{dir}/replace.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: { snapshot: "whole" } },
+        },
+        {
+            before: [{ request: { method: "DELETE", path: "/v2/entities/d-17/attrs/batteryLevel?type=Device", servicePath: "/Madrid/Devices", status: 204 } }],
+            command: ["map", "--manifest", "{dir}/update.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], ld: { snapshot: "whole" } },
+        },
+    ],
+}

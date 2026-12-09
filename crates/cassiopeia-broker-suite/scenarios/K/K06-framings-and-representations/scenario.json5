@@ -1,0 +1,41 @@
+{
+    id: "K06",
+    title: "Files are written as an array or a line each, in the normalized, concise and simplified representations",
+    brokers: { traits: { registrations: true } },
+    snapshotBy: ["servicePath"],
+    manifests: {
+        "array-normalized.json5": { base: "madrid-air", set: { "/output/framing": "array", "/output/representation": "normalized" } },
+        "array-concise.json5": { base: "madrid-air", set: { "/output/framing": "array", "/output/representation": "concise" } },
+        "array-simplified.json5": { base: "madrid-air", set: { "/output/framing": "array", "/output/representation": "simplified" } },
+        "lines-normalized.json5": { base: "madrid-air", set: { "/output/framing": "line-delimited", "/output/representation": "normalized" } },
+        "lines-concise.json5": { base: "madrid-air", set: { "/output/framing": "line-delimited", "/output/representation": "concise" } },
+        "lines-simplified.json5": { base: "madrid-air", set: { "/output/framing": "line-delimited", "/output/representation": "simplified" } },
+    },
+    load: [{ dataset: "madrid-air" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/array-normalized.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { sameAs: "B01" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/array-concise.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "array-concise" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/array-simplified.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "array-simplified" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/lines-normalized.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "lines-normalized" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/lines-concise.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "lines-concise" } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/lines-simplified.json5"],
+            expect: { diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }], files: { snapshot: "lines-simplified" } },
+        },
+    ],
+}

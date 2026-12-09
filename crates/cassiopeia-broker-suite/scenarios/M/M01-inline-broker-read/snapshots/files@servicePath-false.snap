@@ -1,0 +1,48 @@
+---
+source: crates/cassiopeia-broker-suite/src/snapshot_check.rs
+assertion_line: 65
+---
+{
+  "Device.json": [
+    {
+      "id": "urn:ngsi-ld:AirQualityObserved:Madrid-28079008",
+      "type": "Device"
+    },
+    {
+      "id": "urn:ngsi-ld:Device:Madrid-28079004",
+      "type": "Device"
+    },
+    {
+      "id": "urn:ngsi-ld:Device:alert-7",
+      "type": "Device"
+    },
+    {
+      "id": "urn:ngsi-ld:Device:d-17",
+      "type": "Device",
+      "name": {
+        "type": "Property",
+        "value": "Sensor <A>"
+      },
+      "batteryLevel": {
+        "type": "Property",
+        "value": 0.8
+      },
+      "temperature_max": {
+        "type": "Property",
+        "value": 41.5
+      }
+    },
+    {
+      "id": "urn:ngsi-ld:Device:d-18",
+      "type": "Device",
+      "name": {
+        "type": "Property",
+        "value": "Sensor B"
+      },
+      "batteryLevel": {
+        "type": "Property",
+        "value": 0.6
+      }
+    }
+  ]
+}

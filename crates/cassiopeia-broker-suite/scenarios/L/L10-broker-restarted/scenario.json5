@@ -1,0 +1,19 @@
+{
+    id: "L10",
+    title: "A read through a restart of the broker writes every entity once, or fails naming the URL, as the retry rule gives for the time the restart took",
+    brokers: { releases: ">=1.13.0, <3.0.0" },
+    serial: true,
+    services: ["recorder"],
+    manifests: {
+        "current.json5": { base: "fleet-speed", set: { "/inputs/0/ngsiV2/servicePaths": ["/"], "/inputs/0/ngsiV2/pageSize": 10, "/inputs/0/ngsiV2/delay": "20ms" } },
+    },
+    load: [{ dataset: { name: "fleet", count: 1000 } }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            while: [{ start: { recorded: { url: "^/v2/entities\\?", count: 3 } }, steps: [{ restart: "orion" }] }],
+            expect: { exit: "by-retry-rule", ids: "every-entity" },
+        },
+    ],
+}

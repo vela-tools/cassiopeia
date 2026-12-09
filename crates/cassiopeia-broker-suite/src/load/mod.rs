@@ -7,6 +7,7 @@ mod entity_requests;
 mod mongo_shell;
 mod ngsiv1;
 mod registration;
+pub(crate) mod service_restart;
 mod snapshot_file;
 pub(crate) mod stack_request;
 mod stub;
@@ -15,7 +16,8 @@ pub(crate) mod tenant_reset;
 use crate::{
     dataset::{Dataset, DatasetName},
     harness_error::HarnessError,
-    load::command_step::CommandSteps,
+    ld_broker::prepare_tenant,
+    load::{command_step::CommandSteps, service_restart::Outages},
     ngsi_entity::{PlacedEntity, ServicePath},
     placeholders::Placeholders,
     service::Service,
@@ -62,8 +64,8 @@ impl Destination {
 }
 
 /// What a step needs of its trial: the stack, the client that reaches it, the trial's tenant,
-/// placeholders and folder, what a command step runs with, and where the scenario and the shared
-/// files are.
+/// placeholders and folder, what a command step runs with, where a restart records its outage, and
+/// where the scenario and the shared files are.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Loader<'t> {
     /// The client every request goes through.
@@ -82,6 +84,8 @@ pub(crate) struct Loader<'t> {
     pub(crate) trial_folder: &'t TrialFolder,
     /// What a command step runs with.
     pub(crate) commands: &'t CommandSteps<'t>,
+    /// The outages the trial's restarts made.
+    pub(crate) outages: &'t Outages,
 }
 
 impl Loader<'_> {
@@ -99,11 +103,20 @@ impl Loader<'_> {
             Step::Index(index) => mongo_shell::create_index(self, index)?,
             Step::Request(request) => stack_request::send_checked(self, request)?,
             Step::Stub(stub) => stub::set(self, stub)?,
+            Step::RemoveStubs(on) => stub::remove(self, *on)?,
+            Step::LdTenant(tenant) => self.prepare_ld_tenant(tenant)?,
+            Step::Restart(service) => service_restart::restart(self, *service)?,
             Step::Command(command) => command_step::run_checked(self, command)?,
             Step::Snapshot(snapshot) => snapshot_file::write_snapshot(self, snapshot)?,
             Step::Wait(span) => sleep(span.duration()),
         }
         Ok(())
+    }
+
+    /// Makes Andromeda hold the tenant `tenant` names, empty.
+    fn prepare_ld_tenant(&self, tenant: &TenantChoice) -> Result<(), HarnessError> {
+        let tenant = tenant.resolve(self.tenant, self.placeholders)?.ok_or(HarnessError::LdDefaultTenant)?;
+        prepare_tenant(self.client, &tenant)
     }
 
     /// The tenancy headers of a step that chose `tenant` and names `service_path`.

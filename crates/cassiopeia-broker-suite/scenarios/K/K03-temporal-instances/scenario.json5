@@ -1,0 +1,39 @@
+{
+    id: "K03",
+    title: "A scheduled incremental read into Andromeda's temporal API stores one instance per change, observed at the time its metadata names",
+    brokers: { traits: { registrations: true } },
+    services: ["ld"],
+    manifests: {
+        "incremental.json5": {
+            base: "fleet-iot",
+            set: {
+                "/inputs/0/ngsiV2/read": { incremental: { cursor: "c" } },
+                "/output": { target: "context-broker", url: "{ld}/", operation: "temporal", tenant: "{tenant}", context: "none", validation: { mode: "warn" } },
+                "/schedule": { mode: "every", value: "2s", repeat: 3 },
+            },
+        },
+    },
+    load: [{ dataset: { name: "fleet-iot", count: 5 } }, { wait: "1s" }],
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/incremental.json5"],
+            while: [
+                {
+                    start: { after: "1s" },
+                    steps: [
+                        { request: { method: "PATCH", path: "/v2/entities/v-0001/attrs?type=Vehicle", body: { speed: { type: "Number", value: 101, metadata: { TimeInstant: { type: "DateTime", value: "{now}" } } } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0002/attrs?type=Vehicle", body: { speed: { type: "Number", value: 102, metadata: { TimeInstant: { type: "DateTime", value: "{now}" } } } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0003/attrs?type=Vehicle", body: { speed: { type: "Number", value: 103, metadata: { TimeInstant: { type: "DateTime", value: "{now}" } } } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0004/attrs?type=Vehicle", body: { speed: { type: "Number", value: 104, metadata: { TimeInstant: { type: "DateTime", value: "{now}" } } } }, status: 204 } },
+                        { request: { method: "PATCH", path: "/v2/entities/v-0005/attrs?type=Vehicle", body: { speed: { type: "Number", value: 105, metadata: { TimeInstant: { type: "DateTime", value: "{now}" } } } }, status: 204 } },
+                    ],
+                },
+            ],
+            expect: {
+                diagnostics: [{ traits: { servicePath: false }, codes: ["collect-service-paths-unreported"] }],
+                stderr: { contains: ["#00001 completed", "#00003 completed"] },
+                ld: { history: "history" },
+            },
+        },
+    ],
+}

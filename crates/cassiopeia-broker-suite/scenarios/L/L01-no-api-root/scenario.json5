@@ -1,0 +1,34 @@
+{
+    id: "L01",
+    title: "An NGSI-v2 source that is no API root is refused before any request, naming the URL and what it has",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    manifests: {
+        "without-v2.json5": { base: "madrid-air", set: { "/inputs/0/source": "http://{host}" } },
+        "with-user.json5": { base: "madrid-air", set: { "/inputs/0/source": "http://user:pass@{host}/v2" } },
+        "with-query.json5": { base: "madrid-air", set: { "/inputs/0/source": "{root}?a=1" } },
+        "ftp.json5": { base: "madrid-air", set: { "/inputs/0/source": "ftp://{host}/v2" } },
+    },
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/without-v2.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["The NGSI-v2 input '<recorder>/' is no API root", "ends in `/v2`"] }, requests: { exactly: [] } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/with-user.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["The NGSI-v2 input 'http://user:pass@", "is no API root", "carries no user name or password"] }, requests: { exactly: [] } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/with-query.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["The NGSI-v2 input '<recorder>/v2?a=1' is no API root", "carries no query"] }, requests: { exactly: [] } },
+        },
+        {
+            command: ["map", "--manifest", "{dir}/ftp.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["The NGSI-v2 input 'ftp://", "is no API root", "not a `ftp` one"] }, requests: { exactly: [] } },
+        },
+    ],
+}

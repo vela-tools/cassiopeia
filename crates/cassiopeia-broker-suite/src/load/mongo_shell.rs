@@ -15,7 +15,6 @@ use std::{
     borrow::Cow,
     fs::read_to_string,
     path::Path,
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -68,35 +67,12 @@ pub(crate) fn eval(stack: &Stack, database: &str, script: &str) -> Result<String
         "var D = (typeof Double === 'function') ? function (x) {{ return Double(x); }} : function (x) {{ return x; }}; function T(x) {{ return {stored}; }} var S = {}; var NOW = {now};",
         elapsed.as_secs()
     );
-    let [own, shared] = stack.compose_files();
-    let output = Command::new("docker")
-        .arg("compose")
-        .arg("-p")
-        .arg(stack.project().as_ref())
-        .arg("-f")
-        .arg(own)
-        .arg("-f")
-        .arg(shared)
-        .args(["exec", "-T", "mongo"])
-        .arg(stack.mongo_shell().to_string())
-        .args(["--quiet", database, "--eval"])
-        .arg(format!("{prelude} {script}"))
-        .output()
-        .map_err(|source| HarnessError::Spawn {
-            program: "docker compose exec".to_owned(),
-            source,
-        })?;
-    let printed = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    if output.status.success() {
-        Ok(printed)
-    } else {
-        Err(HarnessError::Mongo {
-            project: stack.project().to_string(),
-            database: database.to_owned(),
-            status: output.status.to_string(),
-            output: printed,
-        })
-    }
+    let shell = stack.mongo_shell().to_string();
+    let script = format!("{prelude} {script}");
+    stack.run_compose(
+        &format!("exec -T mongo {shell} --quiet {database} --eval <script>"),
+        ["exec", "-T", "mongo", shell.as_str(), "--quiet", database, "--eval", script.as_str()],
+    )
 }
 
 /// The text of a script file.

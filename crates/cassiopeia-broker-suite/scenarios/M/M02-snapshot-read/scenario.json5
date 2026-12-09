@@ -1,0 +1,16 @@
+{
+    id: "M02",
+    title: "The same entities written by the harness as a snapshot file and read inline give the files of M01",
+    brokers: { traits: { registrations: true } },
+    serial: true,
+    load: [{ dataset: { name: "madrid-air", tenant: "-" } }, { snapshot: { path: "s.jsonl", tenant: "-" } }],
+    run: [
+        {
+            command: ["map", "-t", "ngsi-v2", "-i", "{dir}/s.jsonl", "-m", "{fixtures}/device.json5", "-o", "{out}", "-C", "none"],
+            expect: {
+                diagnostics: ["schema-absent"],
+                files: { sameAs: "M01" },
+            },
+        },
+    ],
+}

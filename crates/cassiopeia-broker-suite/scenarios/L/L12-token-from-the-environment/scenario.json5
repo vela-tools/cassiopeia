@@ -1,0 +1,21 @@
+{
+    id: "L12",
+    title: "A header read from an unset environment variable refuses the manifest, naming the variable and the field, and once set it is sent and masked in every line",
+    brokers: { traits: { registrations: true } },
+    services: ["recorder"],
+    snapshotBy: ["skipForwarding"],
+    manifests: { "current.json5": { base: "fleet", set: { "/inputs/0/headers": { "X-Auth-Token": "${BROKER_SUITE_TOKEN}" } } } },
+    run: [
+        {
+            command: ["map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            expect: { exit: 1, stderr: { contains: ["the input header 'x-auth-token': the environment variable 'BROKER_SUITE_TOKEN' is not set"] }, requests: { exactly: [] } },
+        },
+        {
+            command: ["-v", "map", "--manifest", "{dir}/current.json5"],
+            via: "recorder",
+            env: { BROKER_SUITE_TOKEN: "suite-token-4f9c2a7e81d3" },
+            expect: { stdout: { excludes: ["suite-token-4f9c2a7e81d3"] }, stderr: { excludes: ["suite-token-4f9c2a7e81d3"] }, requests: { snapshot: "requests" } },
+        },
+    ],
+}

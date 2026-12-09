@@ -1,0 +1,10 @@
+{
+    id: "M06",
+    title: "The types the listing names are the collections the scaffold's list of mappings routes",
+    brokers: { traits: { registrations: true } },
+    load: [{ batch: { from: "three-types", action: "append" } }],
+    run: [
+        { command: ["ngsi-v2", "types", "{root}", "--tenant", "{tenant}"], expect: { stdout: { snapshot: "types" } } },
+        { command: ["ngsi-v2", "scaffold", "{root}", "--tenant", "{tenant}", "-o", "{dir}/m"], expect: { folder: { path: "m/mappings.json5", snapshot: "mappings" } } },
+    ],
+}
