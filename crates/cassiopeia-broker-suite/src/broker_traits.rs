@@ -42,6 +42,10 @@ pub(crate) enum TraitName {
     /// A registration must carry `legacyForwarding: true`, since the broker forwards only `NGSIv1`:
     /// until Orion 2.2.0, whose `postRegistration` still refuses one without it.
     LegacyForwarding,
+    /// The broker reads a batch's `actionType` as NGSI-v2 spells it, such as `appendStrict`: Orion
+    /// 1.14.0 and later, since Orion's change 4e832b4ab. An older one reads only the `NGSIv1` forms,
+    /// such as `APPEND_STRICT`.
+    CamelCaseActionType,
     /// The stack's MongoDB is 6.0 or later, which spills a large sort to disk instead of refusing
     /// it: the MongoDB of Orion 3.11.0 and later.
     Mongo6,
@@ -61,6 +65,7 @@ impl TraitName {
             TraitName::ListsDateExpires => from(1, 15) && !from(3, 11),
             TraitName::Ngsiv1 => !from(4, 0),
             TraitName::LegacyForwarding => !from(2, 3),
+            TraitName::CamelCaseActionType => from(1, 14),
             TraitName::Mongo6 => mongodb.major() >= 6,
         }
     }
@@ -159,6 +164,12 @@ mod tests {
     fn ngsiv1_is_accepted_by_orion_3_11_0_and_not_by_4_0_0() {
         assert!(traits("3.11.0", "6.0").holds(TraitName::Ngsiv1));
         assert!(!traits("4.0.0", "6.0").holds(TraitName::Ngsiv1));
+    }
+
+    #[test]
+    fn a_batch_action_type_is_read_in_camel_case_from_orion_1_14_0() {
+        assert!(!traits("1.13.0", "3.4").holds(TraitName::CamelCaseActionType));
+        assert!(traits("1.14.0", "3.4").holds(TraitName::CamelCaseActionType));
     }
 
     #[test]
