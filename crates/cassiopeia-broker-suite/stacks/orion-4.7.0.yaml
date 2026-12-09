@@ -17,7 +17,7 @@ services:
       mongo:
         condition: service_healthy
     ports:
-      - "127.0.0.1:1026:1026"
+      - "127.0.0.1:${BROKER_SUITE_ORION_PORT:-1026}:1026"
     entrypoint: ["/usr/bin/contextBroker", "-fg", "-disableFileLog"]
     tmpfs: ["/tmp"]
     command: -dbURI mongodb://mongo -multiservice
@@ -30,5 +30,5 @@ services:
   orion-single:
     <<: *orion
     ports:
-      - "127.0.0.1:1029:1026"
+      - "127.0.0.1:${BROKER_SUITE_ORION_SINGLE_PORT:-1029}:1026"
     command: -dbURI mongodb://mongo -db single

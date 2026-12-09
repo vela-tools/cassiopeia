@@ -47,6 +47,7 @@ mod scenario;
 mod scenario_id;
 mod scenario_run;
 mod service;
+mod service_ports;
 mod signal;
 mod snapshot_check;
 mod span;

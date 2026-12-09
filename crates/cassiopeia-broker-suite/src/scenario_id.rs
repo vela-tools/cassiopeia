@@ -7,7 +7,7 @@ use strum::{EnumIter, EnumString};
 use thiserror::Error;
 
 /// A family of scenarios: one letter and a theme, as the list of the suite's scenarios gives them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, strum::Display, EnumString, EnumIter)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, strum::Display, EnumString, EnumIter)]
 pub(crate) enum Family {
     /// Broker releases and context providers.
     A,

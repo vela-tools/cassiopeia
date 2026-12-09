@@ -6,7 +6,7 @@ services:
       orion:
         condition: service_healthy
     ports:
-      - "127.0.0.1:1027:8080"
+      - "127.0.0.1:${BROKER_SUITE_RECORDER_PORT:-1027}:8080"
     healthcheck:
       test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /__admin/health HTTP/1.0\r\n\r\n" >&3 && grep -q healthy <&3']
       interval: 2s
@@ -17,7 +17,7 @@ services:
     image: wiremock/wiremock:3.13.2
     command: ["--port", "8080", "--disable-banner"]
     ports:
-      - "127.0.0.1:1028:8080"
+      - "127.0.0.1:${BROKER_SUITE_PROVIDER_PORT:-1028}:8080"
     healthcheck:
       test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /__admin/health HTTP/1.0\r\n\r\n" >&3 && grep -q healthy <&3']
       interval: 2s
@@ -45,7 +45,7 @@ services:
     environment:
       ANDROMEDA__DATABASE__CONNECTION: postgres://andromeda:andromeda@postgresql:5432/andromeda
     ports:
-      - "127.0.0.1:1056:1056"
+      - "127.0.0.1:${BROKER_SUITE_LD_PORT:-1056}:1056"
     healthcheck:
       test: ["CMD", "andromeda", "health"]
       interval: 2s

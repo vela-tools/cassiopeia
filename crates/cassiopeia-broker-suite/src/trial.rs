@@ -64,7 +64,7 @@ pub fn trials(trials_folder: &Path) -> StackTrials {
         .scenarios()
         .iter()
         .enumerate()
-        .filter(|(_, folder)| stack.as_ref().is_none_or(|stack| folder.scenario.brokers.admits(stack)))
+        .filter(|(_, folder)| stack.as_ref().is_none_or(|stack| stack.runs(&folder.scenario)))
         .map(|(index, folder)| {
             let prefix = match folder.scenario.serial {
                 Concurrency::Serial => "serial::",
@@ -164,10 +164,11 @@ fn run_scenario(catalogue: &Catalogue, stack: &Stack, folder: &ScenarioFolder, t
     let prepared = prepare(stack, folder, trials_folder, &tenant).map_err(at(TrialStage::Preparation, &pending))?;
     let Prepared { binary, trial_folder, client } = prepared;
     let folders = catalogue.folders();
-    let normalisation = Normalisation::for_trial(trial_folder.path(), folders, &tenant, started);
+    let normalisation = Normalisation::for_trial(trial_folder.path(), folders, &tenant, started, client.ports());
     let outages = Outages::default();
     let place = SnapshotPlace::new(&folder.folder, stack.traits().snapshot_suffix(&scenario.snapshot_by));
-    let placeholders = |via: Via, run: usize| Placeholders::new(via.service(), &tenant, trial_folder.path(), &trial_folder.out(run), folders);
+    let ports = client.ports();
+    let placeholders = |via: Via, run: usize| Placeholders::new(via.service(), ports, &tenant, trial_folder.path(), &trial_folder.out(run), folders);
     let load_placeholders = placeholders(Via::Orion, 1);
     let commands = CommandSteps {
         binary: &binary,

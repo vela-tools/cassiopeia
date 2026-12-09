@@ -1,6 +1,13 @@
 //! Requests from the harness to the services of a stack.
 
-use crate::{harness_error::HarnessError, ngsi_entity::ServicePath, request_expectation::HttpMethod, service::Service, tenant::Tenant};
+use crate::{
+    harness_error::HarnessError,
+    ngsi_entity::ServicePath,
+    request_expectation::HttpMethod,
+    service::Service,
+    service_ports::{Origin, ServicePorts},
+    tenant::Tenant,
+};
 use reqwest::blocking::Client;
 use serde::Serialize;
 use serde_json::Value;
@@ -74,19 +81,36 @@ impl Answer {
     }
 }
 
-/// The harness's HTTP client.
+/// The harness's HTTP client of the stack's services, published on the ports the environment names.
 #[derive(Debug, Clone)]
 pub(crate) struct StackClient {
     client: Client,
+    ports: ServicePorts,
 }
 
 impl StackClient {
     /// A client for one trial.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HarnessError::Port`] when a port variable holds no port, and
+    /// [`HarnessError::Client`] when the HTTP client cannot be built.
     pub(crate) fn new() -> Result<StackClient, HarnessError> {
+        let ports = ServicePorts::from_environment()?;
         Client::builder()
             .build()
-            .map(|client| StackClient { client })
+            .map(|client| StackClient { client, ports })
             .map_err(|source| HarnessError::Client { source })
+    }
+
+    /// The ports the stack's services are published on.
+    pub(crate) const fn ports(&self) -> ServicePorts {
+        self.ports
+    }
+
+    /// Where the host reaches `service`.
+    pub(crate) const fn origin(&self, service: Service) -> Origin {
+        self.ports.origin(service)
     }
 
     /// Asks `service` the request that answers once it is up, and reads its answer, whatever its
@@ -104,7 +128,7 @@ impl StackClient {
 
     /// Sends `request` and reads its answer, whatever its status.
     pub(crate) fn send<B: Serialize>(&self, request: &StackRequest<'_, B>) -> Result<Answer, HarnessError> {
-        let url = format!("{}{}", request.service.origin(), request.path);
+        let url = format!("{}{}", self.origin(request.service), request.path);
         let mut builder = self.client.request(request.method.method(), &url);
         if let Some(tenant) = &request.tenancy.tenant {
             builder = builder.header("Fiware-Service", tenant.as_ref());

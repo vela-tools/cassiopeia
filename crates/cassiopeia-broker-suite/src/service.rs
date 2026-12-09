@@ -1,8 +1,6 @@
 //! The services of a stack and where each answers.
 
-use derive_more::Display;
 use serde::Deserialize;
-use std::net::{Ipv4Addr, SocketAddrV4};
 use strum::EnumIter;
 
 /// A service of a stack, as the compose files name it and the scenarios refer to it.
@@ -23,8 +21,8 @@ pub(crate) enum Service {
 }
 
 impl Service {
-    /// The port the service is published on, on `127.0.0.1`.
-    pub(crate) const fn port(self) -> u16 {
+    /// The port the service is published on, on `127.0.0.1`, unless its variable names another.
+    pub(crate) const fn default_port(self) -> u16 {
         match self {
             Service::Orion => 1026,
             Service::Recorder => 1027,
@@ -34,10 +32,15 @@ impl Service {
         }
     }
 
-    /// Where the host reaches the service.
-    pub(crate) const fn origin(self) -> Origin {
-        Origin {
-            address: SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port()),
+    /// The environment variable that names the port the service is published on, which the compose
+    /// files and the harness both read.
+    pub(crate) const fn port_variable(self) -> &'static str {
+        match self {
+            Service::Orion => "BROKER_SUITE_ORION_PORT",
+            Service::Recorder => "BROKER_SUITE_RECORDER_PORT",
+            Service::Provider => "BROKER_SUITE_PROVIDER_PORT",
+            Service::OrionSingle => "BROKER_SUITE_ORION_SINGLE_PORT",
+            Service::Ld => "BROKER_SUITE_LD_PORT",
         }
     }
 
@@ -73,45 +76,5 @@ impl Service {
     }
 }
 
-/// The origin of a service published on the host's loopback interface, such as
-/// `http://127.0.0.1:1026`.
-#[derive(Debug, Display, Clone, Copy, PartialEq, Eq)]
-#[display("http://{address}")]
-pub(crate) struct Origin {
-    address: SocketAddrV4,
-}
-
-impl Origin {
-    /// The host and port of the origin, such as `127.0.0.1:1026`, for a URL a scenario writes
-    /// around them.
-    pub(crate) const fn address(self) -> SocketAddrV4 {
-        self.address
-    }
-}
-
 /// Where Orion reaches the provider inside the stack's network: `WireMock`'s own port.
 pub(crate) const PROVIDER_IN_NETWORK: &str = "http://provider:8080";
-
-#[cfg(test)]
-mod tests {
-    use crate::service::Service;
-    use pretty_assertions::assert_eq;
-    use strum::IntoEnumIterator;
-
-    #[test]
-    fn every_service_answers_on_its_own_port_of_the_loopback_interface() {
-        let origins: Vec<String> = Service::iter().map(|service| service.origin().to_string()).collect();
-
-        assert_eq!(
-            origins,
-            [
-                "http://127.0.0.1:1026",
-                "http://127.0.0.1:1027",
-                "http://127.0.0.1:1028",
-                "http://127.0.0.1:1029",
-                "http://127.0.0.1:1056",
-            ]
-        );
-        assert_eq!(Service::Recorder.origin().address().to_string(), "127.0.0.1:1027");
-    }
-}

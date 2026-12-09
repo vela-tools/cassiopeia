@@ -213,7 +213,7 @@ impl CheckedCatalogue<'_> {
                 let referenced: BTreeSet<_> = self
                     .stacks
                     .iter()
-                    .filter(|stack| scenario.brokers.admits(stack))
+                    .filter(|stack| stack.runs(scenario))
                     .flat_map(|stack| {
                         let place = SnapshotPlace::new(&folder.folder, stack.traits().snapshot_suffix(&scenario.snapshot_by));
                         scenario

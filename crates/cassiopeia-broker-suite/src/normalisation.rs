@@ -8,7 +8,7 @@
 //! `{now}`, and is replaced by `<instant>`; one further away is a time the scenario's own data sets,
 //! such as `2026-01-01T10:00:00Z`, and is never replaced.
 
-use crate::{service::Service, suite_folders::SuiteFolders, tenant::Tenant};
+use crate::{service::Service, service_ports::ServicePorts, suite_folders::SuiteFolders, tenant::Tenant};
 use humantime::parse_rfc3339;
 use lazy_regex::{Captures, regex};
 use serde_json::Value;
@@ -30,14 +30,14 @@ pub(crate) struct Normalisation {
 
 impl Normalisation {
     /// The replacements of the trial in `trial_folder` that owns `tenant` and started at `started`,
-    /// of a suite kept in `folders`.
-    pub(crate) fn for_trial(trial_folder: &Path, folders: &SuiteFolders, tenant: &Tenant, started: SystemTime) -> Normalisation {
+    /// of a suite kept in `folders`, against services published on `ports`.
+    pub(crate) fn for_trial(trial_folder: &Path, folders: &SuiteFolders, tenant: &Tenant, started: SystemTime, ports: ServicePorts) -> Normalisation {
         let paths = [
             (trial_folder.display().to_string(), "<dir>"),
             (folders.fixtures().display().to_string(), "<fixtures>"),
             (folders.scenarios().display().to_string(), "<scenarios>"),
         ];
-        let origins = Service::iter().map(|service| (service.origin().to_string(), service.normalised()));
+        let origins = Service::iter().map(|service| (ports.origin(service).to_string(), service.normalised()));
         let tenant = (tenant.to_string(), "<tenant>");
         Normalisation {
             literals: paths.into_iter().chain(origins).chain([tenant]).collect(),
@@ -104,7 +104,7 @@ impl Normalisation {
 
 #[cfg(test)]
 mod tests {
-    use crate::{normalisation::Normalisation, scenario_id::ScenarioId, suite_folders::SuiteFolders, tenant::Tenant};
+    use crate::{normalisation::Normalisation, scenario_id::ScenarioId, service_ports::ServicePorts, suite_folders::SuiteFolders, tenant::Tenant};
     use humantime::format_rfc3339_millis;
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -116,6 +116,7 @@ mod tests {
             &SuiteFolders::of_crate(),
             &Tenant::of_scenario(ScenarioId::from_str("A02").unwrap()),
             SystemTime::now(),
+            ServicePorts::reading(|_| None).unwrap(),
         )
     }
 

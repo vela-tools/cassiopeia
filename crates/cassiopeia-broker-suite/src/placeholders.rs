@@ -7,6 +7,7 @@
 
 use crate::{
     service::{PROVIDER_IN_NETWORK, Service},
+    service_ports::ServicePorts,
     suite_folders::SuiteFolders,
     tenant::Tenant,
 };
@@ -69,14 +70,15 @@ pub(crate) struct Placeholders {
 }
 
 impl Placeholders {
-    /// The values of a run whose commands read the broker through `root`.
-    pub(crate) fn new(root: Service, tenant: &Tenant, trial_folder: &Path, out: &Path, folders: &SuiteFolders) -> Placeholders {
+    /// The values of a run whose commands read the broker through `root`, of services published on
+    /// `ports`.
+    pub(crate) fn new(root: Service, ports: ServicePorts, tenant: &Tenant, trial_folder: &Path, out: &Path, folders: &SuiteFolders) -> Placeholders {
         let values = Placeholder::iter()
             .map(|placeholder| {
                 let value = match placeholder {
-                    Placeholder::Root => format!("{}/v2", root.origin()),
-                    Placeholder::Host => root.origin().address().to_string(),
-                    Placeholder::Ld => Service::Ld.origin().to_string(),
+                    Placeholder::Root => format!("{}/v2", ports.origin(root)),
+                    Placeholder::Host => ports.origin(root).address().to_string(),
+                    Placeholder::Ld => ports.origin(Service::Ld).to_string(),
                     Placeholder::Tenant => tenant.to_string(),
                     Placeholder::Dir => trial_folder.display().to_string(),
                     Placeholder::Out => out.display().to_string(),
@@ -128,7 +130,14 @@ impl Placeholders {
 
 #[cfg(test)]
 mod tests {
-    use crate::{placeholders::Placeholders, scenario_id::ScenarioId, service::Service, suite_folders::SuiteFolders, tenant::Tenant};
+    use crate::{
+        placeholders::Placeholders,
+        scenario_id::ScenarioId,
+        service::Service,
+        service_ports::ServicePorts,
+        suite_folders::SuiteFolders,
+        tenant::Tenant,
+    };
     use humantime::parse_rfc3339;
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -140,7 +149,14 @@ mod tests {
 
     fn placeholders(root: Service) -> Placeholders {
         let tenant = Tenant::of_scenario(ScenarioId::from_str("A02").unwrap());
-        Placeholders::new(root, &tenant, Path::new("/trials/A02"), Path::new("/trials/A02/out"), &SuiteFolders::of_crate())
+        Placeholders::new(
+            root,
+            ServicePorts::reading(|_| None).unwrap(),
+            &tenant,
+            Path::new("/trials/A02"),
+            Path::new("/trials/A02/out"),
+            &SuiteFolders::of_crate(),
+        )
     }
 
     #[test]
