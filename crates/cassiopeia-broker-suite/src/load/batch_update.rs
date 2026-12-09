@@ -4,6 +4,7 @@
 //! paths are written in one batch per path, in the order each path first appears.
 
 use crate::{
+    broker_traits::{BrokerTraits, TraitName},
     harness_error::HarnessError,
     load::{Destination, Loader},
     ngsi_entity::{NgsiEntity, PlacedEntity, ServicePath},
@@ -19,8 +20,29 @@ use std::{collections::BTreeMap, num::NonZeroUsize};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BatchBody<'b> {
-    action_type: BatchAction,
+    action_type: SpelledAction,
     entities: Vec<&'b Map<String, Value>>,
+}
+
+/// A batch's `actionType`, spelled as the broker reads it.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum SpelledAction {
+    /// As NGSI-v2 spells it, such as `appendStrict`.
+    Ngsiv2(BatchAction),
+    /// As `NGSIv1` spells it, such as `APPEND_STRICT`.
+    Ngsiv1(&'static str),
+}
+
+impl SpelledAction {
+    /// `action` spelled as a broker with `traits` reads it.
+    fn of(action: BatchAction, traits: &BrokerTraits) -> SpelledAction {
+        if traits.holds(TraitName::CamelCaseActionType) {
+            SpelledAction::Ngsiv2(action)
+        } else {
+            SpelledAction::Ngsiv1(action.into())
+        }
+    }
 }
 
 /// Writes the step's dataset with its action, one batch per service path.
@@ -72,7 +94,7 @@ fn post_batch(
     own: Option<&ServicePath>,
 ) -> Result<(), HarnessError> {
     let body = BatchBody {
-        action_type: action,
+        action_type: SpelledAction::of(action, loader.stack.traits()),
         entities: entities.iter().map(|entity| entity.members()).collect(),
     };
     let tenancy = destination.tenancy(own);
@@ -89,4 +111,25 @@ fn post_batch(
         .send(&request)?
         .successful(&format!("writing a batch of {} entities", entities.len()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{broker_traits::BrokerTraits, load::batch_update::SpelledAction, stack::MongoDbVersion, step::BatchAction};
+    use pretty_assertions::assert_eq;
+    use semver::Version;
+    use serde_json::{json, to_value};
+    use std::str::FromStr;
+
+    #[test]
+    fn append_strict_is_sent_in_the_ngsiv1_form_before_orion_1_14_0_and_in_camel_case_from_it() {
+        let mongodb = MongoDbVersion::from_str("3.4").unwrap();
+        let spelled = |release| {
+            let traits = BrokerTraits::of(&Version::parse(release).unwrap(), mongodb);
+            to_value(SpelledAction::of(BatchAction::AppendStrict, &traits)).unwrap()
+        };
+
+        assert_eq!(spelled("1.13.0"), json!("APPEND_STRICT"));
+        assert_eq!(spelled("1.14.0"), json!("appendStrict"));
+    }
 }

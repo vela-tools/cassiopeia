@@ -154,9 +154,12 @@ pub(crate) struct EntitiesStep {
     pub(crate) tenant: TenantChoice,
 }
 
-/// The `actionType` of a batch update.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// The `actionType` of a batch update, serialized as NGSI-v2 spells it, such as `appendStrict`. Its
+/// `&'static str` is the `NGSIv1` form, such as `APPEND_STRICT`, the only one a broker before Orion
+/// 1.14.0 reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, strum::IntoStaticStr)]
 #[serde(rename_all = "camelCase")]
+#[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum BatchAction {
     /// Creates each entity, or adds and replaces its attributes.
     Append,
