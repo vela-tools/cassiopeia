@@ -6,7 +6,8 @@
 //! are compose stacks under `stacks/`, one per Orion release, started by hand or by the workflow
 //! `broker-suite.yaml`. The test target `scenarios` makes one trial per scenario that applies to the
 //! stack `BROKER_SUITE_STACK` names; every trial is ignored unless asked for with `--ignored`, so the
-//! workspace's own test run lists them without contacting anything.
+//! workspace's own test run lists them without contacting anything. The trials of a stack whose Orion
+//! is older than 2.5.0 run one at a time, since that broker can serve one request's dates to another.
 //!
 //! The crate depends on no crate of the pipeline: it reads only the binary it runs, the files it
 //! writes and what the brokers and the recorder hold.
@@ -51,6 +52,7 @@ mod snapshot_check;
 mod span;
 mod stack;
 mod stack_client;
+pub mod stack_trials;
 mod step;
 mod suite_folders;
 mod tenant;

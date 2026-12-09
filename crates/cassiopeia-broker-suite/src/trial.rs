@@ -15,6 +15,7 @@ use crate::{
     scenario_run::{RunAction, ScenarioRun, Via},
     snapshot_check::SnapshotPlace,
     stack::{Stack, StackName},
+    stack_trials::{StackTrials, TrialThreads},
     suite_folders::SuiteFolders,
     tenant::Tenant,
     trial_failure::{TrialCause, TrialFailure, TrialStage},
@@ -35,28 +36,31 @@ use std::{
 /// The environment variable that names the stack the trials run against.
 const STACK_VARIABLE: &str = "BROKER_SUITE_STACK";
 
-/// The trials of the stack `BROKER_SUITE_STACK` names, each keeping its folder under `trials_folder`.
+/// The trials of the stack `BROKER_SUITE_STACK` names, each keeping its folder under `trials_folder`,
+/// and how many of them run at once.
 ///
 /// Every trial is ignored, so a test run lists them without contacting anything, and `--ignored`
 /// runs them. A trial is named after its family and its scenario's folder, such as
-/// `A::A02-older-broker-without-registration`, after `serial::` when it runs alone. Without
+/// `A::A02-older-broker-without-registration`, after `serial::` when it runs alone. The trials of a
+/// stack whose broker can serve one request's dates to another run one at a time. Without
 /// `BROKER_SUITE_STACK` every scenario is listed, and each fails naming the variable once run; a
 /// catalogue or a stack that cannot be read is one failing trial that says why.
 #[must_use]
-pub fn trials(trials_folder: &Path) -> Vec<Trial> {
+pub fn trials(trials_folder: &Path) -> StackTrials {
     let catalogue = match Catalogue::read(SuiteFolders::of_crate()) {
         Ok(catalogue) => Arc::new(catalogue),
-        Err(error) => return vec![failing("catalogue", error.to_string())],
+        Err(error) => return failing("catalogue", error.to_string()),
     };
     let stack = match var(STACK_VARIABLE).ok().map(|name| StackName::from_str(&name)) {
         None => None,
         Some(Ok(name)) => match Stack::read(catalogue.folders(), name) {
             Ok(stack) => Some(Arc::new(stack)),
-            Err(error) => return vec![failing("stack", unknown_stack(catalogue.folders(), &error.to_string()))],
+            Err(error) => return failing("stack", unknown_stack(catalogue.folders(), &error.to_string())),
         },
-        Some(Err(error)) => return vec![failing("stack", error.to_string())],
+        Some(Err(error)) => return failing("stack", error.to_string()),
     };
-    catalogue
+    let threads = stack.as_deref().map_or(TrialThreads::AsAsked, |stack| TrialThreads::of(stack.traits()));
+    let trials = catalogue
         .scenarios()
         .iter()
         .enumerate()
@@ -73,7 +77,8 @@ pub fn trials(trials_folder: &Path) -> Vec<Trial> {
             let trials_folder = trials_folder.to_path_buf();
             Trial::test(name, move || run_trial(&catalogue, stack.as_deref(), index, &trials_folder)).with_ignored_flag(true)
         })
-        .collect()
+        .collect();
+    StackTrials::new(trials, threads)
 }
 
 /// Why the stack named cannot be read, and the stacks there are.
@@ -87,9 +92,9 @@ fn unknown_stack(folders: &SuiteFolders, reason: &str) -> String {
     }
 }
 
-/// A trial that fails at once with `message`, for what keeps every other trial from being made.
-fn failing(name: &str, message: String) -> Trial {
-    Trial::test(name, move || Err(Failed::from(message)))
+/// The one trial, failing at once with `message`, of what keeps every other trial from being made.
+fn failing(name: &str, message: String) -> StackTrials {
+    StackTrials::new(vec![Trial::test(name, move || Err(Failed::from(message)))], TrialThreads::AsAsked)
 }
 
 /// Runs the scenario at `index` on `stack`, and reports a known failure as such.
