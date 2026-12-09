@@ -1429,6 +1429,7 @@ dependencies = [
  "secrecy",
  "smart-default",
  "tabular",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tracing",

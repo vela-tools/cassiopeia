@@ -36,6 +36,7 @@ http = "1.6.0"
 iri-rs = "4.1.1"
 pretty_assertions = "1.4.1"
 secrecy = "0.10.3"
+tempfile = "3.27.0"
 url = "2.5.9"
 
 [lints]

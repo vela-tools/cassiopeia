@@ -85,6 +85,7 @@ RUN doc=/usr/share/doc/cassiopeia \
 FROM chef AS rootfs
 
 RUN mkdir -p /rootfs/etc/cassiopeia/mappings /rootfs/var/lib/cassiopeia/schemas /rootfs/var/lib/cassiopeia/cursors /rootfs/var/log/cassiopeia/logs /rootfs/var/lib/dpkg/status.d \
+    && chmod 1777 /rootfs/etc/cassiopeia/mappings /rootfs/var/lib/cassiopeia/schemas /rootfs/var/lib/cassiopeia/cursors /rootfs/var/log/cassiopeia/logs \
     && dpkg -L libopenjp2-7 | grep -E '\.so|/copyright$' | xargs cp -a --parents -t /rootfs \
     && dpkg-query -s libopenjp2-7 > /rootfs/var/lib/dpkg/status.d/libopenjp2-7
 
