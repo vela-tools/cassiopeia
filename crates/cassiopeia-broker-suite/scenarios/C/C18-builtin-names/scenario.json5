@@ -9,7 +9,11 @@
         {
             command: ["map", "--manifest", "{dir}/scaffolded.json5"],
             manifests: { "scaffolded.json5": { base: "scaffolded", mappingsFrom: "m" } },
-            expect: { diagnostics: ["collect-entities-undated", "collect-service-paths-unreported"], files: { snapshot: "files" } },
+            expect: {
+                diagnostics: ["collect-entities-undated", "collect-service-paths-unreported"],
+                stderr: { contains: ["a user's attribute named `servicePath` stands where the builtin would in `u-4` of type `Unit`"] },
+                files: { snapshot: "files" },
+            },
         },
     ],
 }

@@ -57,6 +57,16 @@ impl BuiltinAttribute {
         self.served_in(entity).and_then(|member| member.get(VALUE_MEMBER)).and_then(Value::as_str)
     }
 
+    /// Whether `entity` serves a user's attribute in this builtin's place: a member of its name that
+    /// is an object and carries metadata.
+    #[must_use]
+    pub fn shadowed_in(self, entity: &Map<String, Value>) -> bool {
+        entity
+            .get(self.name())
+            .and_then(Value::as_object)
+            .is_some_and(|member| !self.is_served_as(member))
+    }
+
     /// Whether `member`, served under this builtin's name, is the builtin rather than a user's
     /// attribute.
     fn is_served_as(self, member: &Map<String, Value>) -> bool {
@@ -162,5 +172,26 @@ mod tests {
         assert_eq!(BuiltinAttribute::ServicePath.served_in(&entity), None, "a user's servicePath");
         assert_eq!(BuiltinAttribute::DateModified.served_in(&entity), None, "a member that is no object");
         assert_eq!(BuiltinAttribute::DateExpires.served_in(&entity), None, "no member");
+    }
+
+    #[test]
+    fn a_builtin_is_shadowed_only_where_a_users_attribute_of_its_name_is_served() {
+        let entity = member(json!({
+            "id": "a",
+            "type": "T",
+            "dateCreated": {"type": "DateTime", "value": "2026-11-02T08:00:00.000Z", "metadata": {}},
+            "servicePath": {"type": "Text", "value": "/A", "metadata": {"dateCreated": {}}},
+            "dateModified": "2026-11-02T08:00:00.000Z",
+            "dateExpires": {"type": "DateTime", "value": "x", "metadata": {"dateCreated": {}}}
+        }));
+
+        assert!(BuiltinAttribute::ServicePath.shadowed_in(&entity), "a user's servicePath");
+        assert!(!BuiltinAttribute::DateCreated.shadowed_in(&entity), "the builtin");
+        assert!(!BuiltinAttribute::DateModified.shadowed_in(&entity), "a member that is no object");
+        assert!(!BuiltinAttribute::DateExpires.shadowed_in(&entity), "always the entity's");
+        assert!(
+            !BuiltinAttribute::ServicePath.shadowed_in(&member(json!({"id": "a", "type": "T"}))),
+            "no member"
+        );
     }
 }

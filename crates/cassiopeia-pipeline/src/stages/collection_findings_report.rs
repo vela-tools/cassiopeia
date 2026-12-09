@@ -61,7 +61,7 @@ mod tests {
             collection_findings::NgsiV2Findings,
             cursor_selection_changed::CursorSelectionChanged,
             entities_undated::EntitiesUndated,
-            service_paths_unreported::ServicePathsUnreported,
+            service_paths_unreported::{ServicePathsUnreported, UnreportedCause},
         },
         sensorthings::{
             collection_findings::SensorThingsFindings,
@@ -113,7 +113,7 @@ mod tests {
             ))
             .cursor_selection_changed(CursorSelectionChanged::new(broker.clone(), "madrid-air".parse().unwrap()))
             .entities_undated(EntitiesUndated::new(broker.clone(), SeekKey::DateModified, None, NonZeroU64::MIN))
-            .service_paths_unreported(ServicePathsUnreported::new(broker, NonZeroU64::MIN))
+            .service_paths_unreported(ServicePathsUnreported::new(broker, UnreportedCause::NotServed(NonZeroU64::MIN)))
             .build();
 
         let total = report_collection_findings(&sink, &CollectionFindings::NgsiV2(Box::new(findings)));

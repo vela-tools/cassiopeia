@@ -1,5 +1,8 @@
 use crate::{
-    entity::{broker_instant::BrokerInstant, entity_key::EntityKey},
+    entity::{
+        broker_instant::BrokerInstant,
+        entity_key::{EntityKey, PathAbsence},
+    },
     json_array::json_array,
     json_kind::JsonKind,
     request::seek_key::SeekKey,
@@ -70,6 +73,12 @@ impl PageEntity {
     #[must_use]
     pub const fn key(&self) -> Option<&EntityKey> {
         self.key.as_ref()
+    }
+
+    /// Why the entity's key holds no service path, when it has a key without one.
+    #[must_use]
+    pub fn path_absence(&self) -> Option<PathAbsence<'_>> {
+        self.key.as_ref().and_then(|key| PathAbsence::of(key, &self.served))
     }
 
     /// The entity's time under the key the read orders and seeks by, when the broker served it: when

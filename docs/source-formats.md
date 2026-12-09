@@ -1462,7 +1462,7 @@ A record whose location gave no geometry resolves the reference to nothing, so t
 
 A broker tells entities apart, inside a tenant, by id, type and service path together. A mapping gives each its own NGSI-LD id: an id built from `entity.type` and `entity.id` covers types that reuse ids, and a mapping that expects two entities to differ only in their service path adds the path.
 
-On a broker older than Orion 3.11.0 an entity has no service path to read: the broker serves no `servicePath`, and its record has none. A read of several service paths then identifies each entity by its id and type alone, and the warning `collect-service-paths-unreported` counts the entities it wrote without their path.
+On a broker older than Orion 3.11.0 an entity has no service path to read: the broker serves no `servicePath`, and its record has none. A read of several service paths then identifies each entity by its id and type alone, and the warning `collect-service-paths-unreported` counts the entities it wrote without their path. An entity that carries a user's attribute named `servicePath` has no path to read on any broker either: the broker serves the attribute where the builtin would be, and the read takes it as the user's attribute, by its metadata. The warning counts such entities apart, and names the first, so a newer broker is not taken for an older one.
 
 ### Listing a broker's types
 
