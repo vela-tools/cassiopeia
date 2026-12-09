@@ -39,7 +39,7 @@ impl StopCheck {
     /// # Errors
     ///
     /// Returns [`CollectorError::Interrupted`] when the run's stop cuts the wait short.
-    pub(crate) fn wait_turn(&self, pacing: &mut RequestPacing) -> Result<(), CollectorError> {
+    pub(crate) fn wait_turn(&self, pacing: &RequestPacing) -> Result<(), CollectorError> {
         match pacing.wait_turn(self.shutdown) {
             BackoffSleep::Completed => Ok(()),
             BackoffSleep::ShutdownRequested => Err(self.interrupted()),
@@ -84,7 +84,7 @@ mod tests {
         let check = StopCheck::new(source(), &RUNNING);
 
         assert!(check.ensure_running().is_ok());
-        assert!(check.wait_turn(&mut RequestPacing::new(None)).is_ok());
+        assert!(check.wait_turn(&RequestPacing::new(None)).is_ok());
     }
 
     #[test]
@@ -98,8 +98,9 @@ mod tests {
     fn a_stop_during_the_wait_between_two_requests_fails_the_read_as_stopped() {
         let check = StopCheck::new(source(), &STOPPING);
         let mut pacing = RequestPacing::new(Some(RequestDelay::try_from(Duration::from_secs(5)).unwrap()));
-        check.wait_turn(&mut pacing).unwrap();
+        check.wait_turn(&pacing).unwrap();
+        pacing.record_answer();
 
-        assert_eq!(stopped_source(check.wait_turn(&mut pacing).unwrap_err()), source());
+        assert_eq!(stopped_source(check.wait_turn(&pacing).unwrap_err()), source());
     }
 }
