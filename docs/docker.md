@@ -245,7 +245,9 @@ The [manifest guide](manifest.md) and [running guide](running.md) describe the s
 
 ## File ownership
 
-The container runs as `root` by default, so files written to a mounted host directory belong to `root`. To use your own user, pass `--user "$(id -u):$(id -g)"`. Make sure that user can write to every output and schema directory. If the run downloads the catalog, point `CASSIOPEIA_SCHEMAS__FOLDER` at a writable directory because the image's `/var/lib/cassiopeia/schemas` directory belongs to `root`. An incremental read writes its cursors, so point `CASSIOPEIA_CURSORS__FOLDER` at a writable directory for the same reason.
+The container runs as `root` by default, so files written to a mounted host directory belong to `root`. To use your own user, pass `--user "$(id -u):$(id -g)"`, and make sure that user can write to every host directory you mount for output. The image's own directories for the catalog, cursor stores, saved mappings, and logs accept any user, as `/tmp` does. A named volume that Docker creates on one of them, as `-v cassiopeia-schemas:/var/lib/cassiopeia/schemas` does on first use, takes the same permissions.
+
+A file belongs to the user who created it, so a run under another user cannot write to it: a cursor store or a catalog that a `root` run created fails a later run under `--user`. The same holds for a volume that an image older than 1.4.0 created, which only `root` can write to. Give the volume to the new user once, for example with `docker run --rm -v cassiopeia-cursors:/v busybox chown -R 1000:1000 /v`, and replace `1000:1000` with the user and group you pass to `--user`.
 
 ## A scheduled container
 
