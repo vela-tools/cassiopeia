@@ -1581,7 +1581,7 @@ Such a line is a note for whoever reads the mapping, not an error:
 | An attribute was written as a JsonProperty, since a value holds a key a broker would expand | That consumers can read the value as raw JSON. |
 | An attribute was left out, since a value is an array that holds such a key and an item that is no object | How to write the value, or that it is not needed. |
 | An attribute was left out, since no template can read its name, which holds a `\` or both quotes | How to read it, or that it is not needed. |
-| A relationship's target type was guessed, or is unknown, or its values are arrays and ids outside the namespace | `object` and `objectType`. |
+| A relationship's target type was guessed; or a relationship was written as a Property, since its target type is unknown and it holds a value outside the namespace or no value at all, or since its values are arrays and ids outside the namespace | `object` and `objectType`. |
 | A relationship written as one has `objectType` metadata that names another type than its name, differs between entities, or is no legal type name | `object` and `objectType`. |
 | One id of a type is in more than one service path | Whether those entities are one entity, or need the id form that includes the service path, which the note gives. |
 | A service path gives no scope | Whether those entities need a scope written another way. |
@@ -1675,8 +1675,8 @@ A mapping of NGSI-v2 records follows these rules, which the scaffold applies. Cl
 | The values | Written | Clause |
 | --- | --- | --- |
 | Single values, with a known target type | The template that tests each value, as the `id` above, inside a guard for a record without the attribute, and `objectType`. It is written whatever values the snapshot holds, since a value read later can be of the other kind. | 4.5.3.2 |
-| Single ids that all start with `urn:ngsi-ld:`, with no known target type | `object: "{{ attributes.<name>.value }}"`. A value read later that is outside the namespace gives no object, under the `expander-object-not-a-uri` warning. | 4.5.3.2 |
-| Ids that start with `urn:ngsi-ld:`, some values arrays of them | `object: ["{{ attributes.<name>.value }}"]`, which gives one object per item of an array and one for a single id. | 4.5.3.2 |
+| Single ids that all start with `urn:ngsi-ld:`, with no known target type | `object: "{{ attributes.<name>.value }}"`, with no `objectType` and no note, since the object is the id as served. A value read later that is outside the namespace gives no object, under the `expander-object-not-a-uri` warning. | 4.5.3.2 |
+| Ids that start with `urn:ngsi-ld:`, some values arrays of them | `object: ["{{ attributes.<name>.value }}"]`, which gives one object per item of an array and one for a single id, and `objectType` when the target type is known. With no known target type there is no note, as for single ids. | 4.5.3.2 |
 | Arrays among the values, and an id outside the namespace | A Property holding the value as served: a URI template inserts one value. [URI segments](templates.md#uri-segments) shows the expression that builds one target per item. | |
 | A value outside the namespace, or no value at all, with no known target type | A Property holding the value as served. | |
 
