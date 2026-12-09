@@ -16,7 +16,7 @@ cassiopeia-ngsi-v2.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
 indexmap = "2.14.2"
 lazy-regex = "3.6.2"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 strum = "0.28.0"
 thiserror = "2.0.21"
 vec1 = "1.12.1"

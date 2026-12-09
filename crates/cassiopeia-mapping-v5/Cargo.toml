@@ -13,8 +13,8 @@ cassiopeia-mapping.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 indexmap = "2.14.2"
 lazy-regex = "3.6.2"
-serde = "1.0.229"
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde = "1.0.230"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_json5 = "0.2.1"
 strum = "0.28.0"
 thiserror = "2.0.21"
