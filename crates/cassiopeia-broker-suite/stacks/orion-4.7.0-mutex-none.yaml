@@ -3,6 +3,7 @@ name: broker-suite-orion-4-7-0-mutex-none
 services:
   mongo:
     image: mongo:8.0
+    command: --setParameter ttlMonitorSleepSecs=1
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
       interval: 2s
