@@ -29,6 +29,8 @@ jobs:
       IMAGE: ghcr.io/vela-tools/cassiopeia
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo run --package cassiopeia-vex-generator --locked -- check

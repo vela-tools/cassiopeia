@@ -27,6 +27,7 @@ jobs:
           repository: vela-tools/cassiopeia-docs
           ref: ${{ inputs.ref || 'main' }}
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
