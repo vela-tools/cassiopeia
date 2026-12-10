@@ -1908,7 +1908,9 @@ Each record has this general shape:
 }
 ~~~
 
-dBase fields are under `properties`. Cassiopeia converts their values to JSON where possible: character and memo fields become strings, numeric fields become numbers, logical fields become booleans, and date fields become ISO-style date strings. It omits null fields. dBase tooling may uppercase field names, so inspect the actual property names when writing a mapping.
+dBase fields are under `properties`, in the order the table declares them. Cassiopeia converts their values to JSON where possible: character and memo fields become strings, numeric fields become numbers, logical fields become booleans, and date fields become ISO-style date strings. It omits null fields. dBase tooling may uppercase field names, so inspect the actual property names when writing a mapping.
+
+A numeric (`N`) or float (`F`) field stores its number as text, and Cassiopeia reads the number from that text, as it reads a CSV number. A whole number that fits a 64-bit integer becomes an integer with every digit, and any other number becomes the double nearest its text. GDAL writes an integer column as an `N` field without decimals, so a stored `1` reaches the record as `1`, not `1.0`, and an `Integer64` value such as `9007199254740993` keeps its last digit. The same column read from a CSV, a GeoPackage, or a Shapefile therefore reaches the record as the same number, and an identifier built from it names the same entity. A field with decimals that stores `2.50` becomes `2.5`.
 
 ### Geometry and coordinate reference systems
 

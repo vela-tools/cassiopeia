@@ -1020,6 +1020,7 @@ dependencies = [
  "pretty_assertions",
  "quick-xml 0.42.0",
  "serde",
+ "serde_bytes",
  "serde_json",
  "shapefile",
  "simd-json",
@@ -2531,6 +2532,7 @@ dependencies = [
  "byteorder",
  "codepage",
  "encoding_rs",
+ "serde",
  "time",
  "yore",
 ]

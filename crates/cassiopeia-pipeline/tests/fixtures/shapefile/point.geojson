@@ -1,0 +1,6 @@
+{
+    "type": "FeatureCollection",
+    "features": [
+        { "type": "Feature", "properties": { "id": 1, "osm_id": 9007199254740993 }, "geometry": { "type": "Point", "coordinates": [14.5058, 46.0569] } }
+    ]
+}

@@ -4,9 +4,11 @@ use crate::{
     record_batches::RecordBatches,
     shapefile::{
         crs_source::read_source_crs,
+        decoded_fields::DecodedFields,
         error::ShapefileIngestError,
         layer::{Layer, ShapefileSource},
         record::shape_and_record_to_record,
+        stored_fields::{StoredFields, open_stored_fields},
     },
 };
 use cassiopeia_common::{channel::ChannelSender, signal::Signal};
@@ -14,7 +16,7 @@ use cassiopeia_ir::{
     payload::{CollectedPayload, ProfiledPayload},
     record::Record,
 };
-use shapefile::{Error as ShapefileError, Reader};
+use shapefile::{Error as ShapefileError, Reader, Shape};
 use std::path::Path;
 
 /// Ingestor for ESRI Shapefiles, in either carrier: a bare local `.shp` (its `.dbf`/`.shx`/`.prj`/
@@ -87,9 +89,16 @@ fn ingest_layer(layer: &Layer, batches: &mut RecordBatches<'_>) -> Result<(), In
         Err(other) => return Err(ShapefileIngestError::Read(other).into()),
     };
 
-    for result in reader.iter_shapes_and_records() {
-        let (shape, attributes) = result.map_err(ShapefileIngestError::Read)?;
-        let record = shape_and_record_to_record(shape, attributes, crs.as_ref(), layer.collection.clone())?;
+    let mut stored_reader = open_stored_fields(&layer.shp_path)?;
+    // Both readers walk the same `.dbf` record by record, skipping the same deleted records, so the
+    // stored fields of each feature are those of its decoded record and the zip drops no feature.
+    let features = reader
+        .iter_shapes_and_records_as::<Shape, DecodedFields>()
+        .zip(stored_reader.iter_records_as::<StoredFields>());
+    for (feature, stored) in features {
+        let (shape, decoded) = feature.map_err(ShapefileIngestError::Read)?;
+        let stored = stored.map_err(ShapefileIngestError::StoredFields)?;
+        let record = shape_and_record_to_record(shape, decoded, stored, crs.as_ref(), layer.collection.clone())?;
         batches.push(record)?;
     }
 
@@ -121,13 +130,13 @@ mod tests {
     use dbase::{Date, FieldName, FieldValue, Record as DbaseRecord, TableWriterBuilder, yore::code_pages};
     use mediatype::media_type;
     use pretty_assertions::assert_eq;
-    use serde_json::{Map, Value};
-    use shapefile::{Point as ShpPoint, Writer};
+    use serde_json::{Map, Value, json};
+    use shapefile::{Point as ShpPoint, ShapeWriter, Writer};
     use std::{
         collections::HashMap,
         fs,
         io::{Cursor, Read, Write},
-        path::Path,
+        path::{Path, PathBuf},
         sync::mpsc::sync_channel,
         thread,
     };
@@ -141,6 +150,70 @@ mod tests {
     /// EPSG:3857 (Web Mercator). At the equator easting is `a * lon` regardless of ellipsoid, so an
     /// easting of 1113194.9079 m at northing 0 reprojects to lon 10, lat 0.
     const WEB_MERCATOR_WKT: &str = r#"PROJCS["WGS 84 / Pseudo-Mercator",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Mercator_1SP"],PARAMETER["central_meridian",0],PARAMETER["scale_factor",1],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1]]"#;
+
+    /// One field of a hand-built `.dbf` holding one record: its name, its dBase type letter, its width
+    /// and decimal count, and the text the record stores in it.
+    struct DbfField {
+        name: &'static str,
+        kind: u8,
+        width: u8,
+        decimals: u8,
+        text: &'static str,
+    }
+
+    /// The fields of the one record the numbers layer stores. GDAL writes an integer column as an `N`
+    /// field without decimals and a real column as an `N` field with them, and writes no `F` field.
+    const NUMBER_FIELDS: [DbfField; 7] = [
+        DbfField {
+            name: "ID",
+            kind: b'N',
+            width: 9,
+            decimals: 0,
+            text: "1",
+        },
+        DbfField {
+            name: "NEGATIVE",
+            kind: b'N',
+            width: 9,
+            decimals: 0,
+            text: "-42",
+        },
+        DbfField {
+            name: "OSM_ID",
+            kind: b'N',
+            width: 18,
+            decimals: 0,
+            text: "9007199254740993",
+        },
+        DbfField {
+            name: "SHARE",
+            kind: b'N',
+            width: 10,
+            decimals: 2,
+            text: "2.50",
+        },
+        DbfField {
+            name: "LATITUDE",
+            kind: b'F',
+            width: 19,
+            decimals: 11,
+            text: "46.05690000000",
+        },
+        DbfField {
+            name: "HUGE",
+            kind: b'N',
+            width: 20,
+            decimals: 0,
+            text: "99999999999999999999",
+        },
+        DbfField {
+            name: "EMPTY",
+            kind: b'N',
+            width: 9,
+            decimals: 0,
+            text: "",
+        },
+    ];
 
     /// One point feature: its coordinates plus a name and a numeric attribute.
     struct Feature<'a> {
@@ -172,6 +245,62 @@ mod tests {
         drop(writer);
         if let Some(prj) = prj {
             fs::write(dir.join(format!("{stem}.prj")), prj).unwrap();
+        }
+    }
+
+    /// The bytes of a dBase III table holding one record, which stores each field's text right-aligned
+    /// in the field, as dBase writes a number.
+    ///
+    /// Built by hand because `dbase` writes a number from an `f64`, which cannot hold every text under
+    /// test, and cannot write an `F` field's text at all.
+    fn dbf_with_one_record(fields: &[DbfField]) -> Vec<u8> {
+        let header_length = u16::try_from(32 + 32 * fields.len() + 1).unwrap();
+        let record_length = u16::try_from(1 + fields.iter().map(|field| usize::from(field.width)).sum::<usize>()).unwrap();
+        // Version 0x03 (dBase III without memo), last updated 2026-12-10, one record.
+        let mut bytes = vec![0x03, 126, 12, 10];
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&header_length.to_le_bytes());
+        bytes.extend_from_slice(&record_length.to_le_bytes());
+        bytes.extend_from_slice(&[0; 20]);
+        for field in fields {
+            let mut name = [0; 11];
+            name[..field.name.len()].copy_from_slice(field.name.as_bytes());
+            bytes.extend_from_slice(&name);
+            bytes.push(field.kind);
+            bytes.extend_from_slice(&[0; 4]);
+            bytes.push(field.width);
+            bytes.push(field.decimals);
+            bytes.extend_from_slice(&[0; 14]);
+        }
+        bytes.push(0x0D);
+        // The deletion flag of a record that is not deleted.
+        bytes.push(b' ');
+        for field in fields {
+            bytes.extend_from_slice(format!("{:>width$}", field.text, width = usize::from(field.width)).as_bytes());
+        }
+        bytes.push(0x1A);
+        bytes
+    }
+
+    /// Writes a one-point layer whose `.dbf` holds the one record of [`NUMBER_FIELDS`], and returns
+    /// the path of its `.shp`.
+    fn write_numbers_layer(dir: &Path) -> PathBuf {
+        let shp_path = dir.join("numbers.shp");
+        let mut shapes = ShapeWriter::from_path(&shp_path).unwrap();
+        shapes.write_shape(&ShpPoint::new(14.5058, 46.0569)).unwrap();
+        drop(shapes);
+        fs::write(dir.join("numbers.dbf"), dbf_with_one_record(&NUMBER_FIELDS)).unwrap();
+        shp_path
+    }
+
+    /// The properties of the one record the numbers layer reads as.
+    fn numbers_properties() -> Map<String, Value> {
+        let dir = TempDir::new().unwrap();
+        let records = ingest(bare_payload(&write_numbers_layer(dir.path()))).unwrap();
+        let [record] = <[Record; 1]>::try_from(records).unwrap();
+        match record.into_data().remove("properties") {
+            Some(Value::Object(properties)) => properties,
+            other => panic!("expected a properties object, got {other:?}"),
         }
     }
 
@@ -489,5 +618,44 @@ mod tests {
 
         let records = ingest(payload).unwrap();
         assert_eq!(records.len(), 3);
+    }
+
+    #[test]
+    fn a_whole_number_in_a_numeric_field_reaches_the_record_as_an_integer() {
+        let properties = numbers_properties();
+        assert_eq!(properties.get("ID"), Some(&json!(1)));
+        assert_eq!(properties.get("NEGATIVE"), Some(&json!(-42)));
+    }
+
+    #[test]
+    fn a_whole_number_past_two_to_the_fifty_third_keeps_every_digit() {
+        assert_eq!(numbers_properties().get("OSM_ID"), Some(&json!(9_007_199_254_740_993_i64)));
+    }
+
+    #[test]
+    fn a_numeric_field_with_decimals_reaches_the_record_as_the_double_its_text_states() {
+        assert_eq!(numbers_properties().get("SHARE"), Some(&json!(2.5)));
+    }
+
+    #[test]
+    fn a_float_field_reaches_the_record_as_the_double_its_text_states_not_a_widened_single() {
+        assert_eq!(numbers_properties().get("LATITUDE"), Some(&json!(46.0569)));
+    }
+
+    #[test]
+    fn a_whole_number_past_the_integer_range_reaches_the_record_as_the_double_nearest_its_text() {
+        assert_eq!(numbers_properties().get("HUGE"), Some(&json!(1e20)));
+    }
+
+    #[test]
+    fn a_null_numeric_field_is_left_out_of_the_record() {
+        assert_eq!(numbers_properties().get("EMPTY"), None);
+    }
+
+    #[test]
+    fn fields_reach_the_record_in_the_order_the_table_declares_them() {
+        let properties = numbers_properties();
+        let names: Vec<&str> = properties.keys().map(String::as_str).collect();
+        assert_eq!(names, ["ID", "NEGATIVE", "OSM_ID", "SHARE", "LATITUDE", "HUGE"]);
     }
 }
