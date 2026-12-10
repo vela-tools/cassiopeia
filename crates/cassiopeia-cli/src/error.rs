@@ -1,5 +1,6 @@
 use cassiopeia_collector::error::CollectorError;
 use cassiopeia_data_profiler::error::DataProfilerError;
+use cassiopeia_feedback_notice::error::StateFileError;
 use cassiopeia_manifest::error::ManifestError;
 use cassiopeia_mapping_v4::migration::migration_error::MigrationError;
 use cassiopeia_ngsi_ld::data_model::DataModel;
@@ -196,6 +197,10 @@ pub enum CliError {
     /// A cursor of an incremental NGSI-v2 read could not be listed, opened, read or reset.
     #[error(transparent)]
     NgsiV2Cursor(#[from] NgsiV2CursorError),
+
+    /// The feedback notice state could not be read or written.
+    #[error(transparent)]
+    FeedbackState(#[from] StateFileError),
 
     /// A cursor reset, of any kind of input, names a target after the moment of the reset.
     #[error("`--to {to}` is after now, and a cursor reset to it would skip everything before it")]

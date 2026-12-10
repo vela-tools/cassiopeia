@@ -37,6 +37,10 @@ This document contains the help content for the `cassiopeia` command-line progra
 * [`cassiopeia ngsi-v2 cursor show`↴](#cassiopeia-ngsi-v2-cursor-show)
 * [`cassiopeia ngsi-v2 cursor reset`↴](#cassiopeia-ngsi-v2-cursor-reset)
 * [`cassiopeia bugreport`↴](#cassiopeia-bugreport)
+* [`cassiopeia feedback`↴](#cassiopeia-feedback)
+* [`cassiopeia feedback on`↴](#cassiopeia-feedback-on)
+* [`cassiopeia feedback off`↴](#cassiopeia-feedback-off)
+* [`cassiopeia feedback status`↴](#cassiopeia-feedback-status)
 
 ## `cassiopeia`
 
@@ -58,6 +62,7 @@ Map and transform source data into standards-compliant NGSI-LD entities.
 * `sensorthings` — SensorThings API server operations
 * `ngsi-v2` — NGSI-v2 context broker operations
 * `bugreport` — Print a diagnostic report to attach when filing a bug
+* `feedback` — Turn the occasional feedback notice on or off, or show its status
 
 ###### **Options:**
 
@@ -861,6 +866,44 @@ Without `--to`, removes the position, so the next cycle starts at the input's `i
 Print a diagnostic report to attach when filing a bug
 
 **Usage:** `cassiopeia bugreport`
+
+
+
+## `cassiopeia feedback`
+
+Turn the occasional feedback notice on or off, or show its status
+
+**Usage:** `cassiopeia feedback <COMMAND>`
+
+###### **Subcommands:**
+
+* `on` — Allow the occasional feedback notice again
+* `off` — Stop feedback notices for good
+* `status` — Show whether feedback notices are on, what is counted, and when the next one is due
+
+
+
+## `cassiopeia feedback on`
+
+Allow the occasional feedback notice again
+
+**Usage:** `cassiopeia feedback on`
+
+
+
+## `cassiopeia feedback off`
+
+Stop feedback notices for good
+
+**Usage:** `cassiopeia feedback off`
+
+
+
+## `cassiopeia feedback status`
+
+Show whether feedback notices are on, what is counted, and when the next one is due
+
+**Usage:** `cassiopeia feedback status`
 
 
 

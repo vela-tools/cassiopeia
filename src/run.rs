@@ -4,6 +4,7 @@ use crate::{
         Cli,
         Commands,
         config::ConfigSubcommand,
+        feedback::FeedbackSubcommand,
         manifest::ManifestSubcommand,
         mapping::MappingSubcommand,
         ngsi_v2::NgsiV2Subcommand,
@@ -18,6 +19,7 @@ use crate::{
     manifest_build::manifest_from_gen_args,
     ngsi_v2_scaffold_setup::scaffold_mappings,
     ngsi_v2_types_setup::list_broker_types,
+    notice_eligibility::{NoticeEligibility, notice_eligibility},
     pipeline_setup::run_mapping,
     readings_setup::list_server_readings,
     reporter_setup::init_terminal_reporter,
@@ -31,6 +33,9 @@ use cassiopeia_cli::{
     cursors_table::{render_cursor_list, render_cursor_positions},
     dereference,
     explorer,
+    feedback::{current_feedback_status, set_feedback_preference},
+    feedback_notice::offer_feedback_notice,
+    feedback_status_report::render_feedback_status,
     format::{self, FormatOutcome},
     markdown,
     migrate::{MigrationTarget, migrate_mappings},
@@ -49,7 +54,8 @@ use cassiopeia_cli::{
 };
 use cassiopeia_configuration::{config::Config, loader::ConfigLoader};
 use cassiopeia_diagnostic::verbosity::Verbosity;
-use cassiopeia_directories::locations::config_file;
+use cassiopeia_directories::locations::{config_file, feedback_state_file};
+use cassiopeia_feedback_notice::preference::Preference;
 use cassiopeia_ngsi_v2_scaffold::type_notes::TypeNotes;
 use cassiopeia_reporter::reporter::Reporter;
 use cassiopeia_terminal_style::rendering::{Stream, detect_rendering};
@@ -63,6 +69,8 @@ const WORKER_STACK_SIZE: usize = 8 * 1024 * 1024;
 
 /// Parses the command line, loads configuration, initializes reporting, and dispatches the command,
 /// giving the exit status it completes with.
+///
+/// A command that succeeded and may end with a feedback notice offers one after its own output.
 pub fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
     let config = load_config(&cli)?;
@@ -76,7 +84,11 @@ pub fn run() -> Result<ExitCode> {
         download: &config.download,
     };
 
-    dispatch(&cli.command, &config, &cli_config, reporter, cli.verbosity())
+    let code = dispatch(&cli.command, &config, &cli_config, reporter, cli.verbosity())?;
+    if code == ExitCode::SUCCESS && notice_eligibility(&cli.command) == NoticeEligibility::Eligible {
+        offer_feedback_notice(&feedback_state_file());
+    }
+    Ok(code)
 }
 
 /// Loads the configuration, layering the file and the command's CLI overrides.
@@ -147,6 +159,7 @@ fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig<'_>, rep
             bug_report::print_report();
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Feedback(command) => dispatch_feedback(&command.command).map(|()| ExitCode::SUCCESS),
         Commands::Markdown => {
             let path = markdown::generate_markdown::<Cli>("cli.md")?;
             report_outcome(&Outcome::MarkdownWritten {
@@ -296,6 +309,27 @@ fn dispatch_mapping(command: &MappingSubcommand, verbosity: Verbosity) -> Result
             })
         }
     }
+}
+
+/// Dispatches a `feedback` subcommand over the state file feedback notices keep. `on` and `off`
+/// report the file they changed, and `status` writes its report to stdout, so a pipe sees it.
+fn dispatch_feedback(command: &FeedbackSubcommand) -> Result<()> {
+    let state = feedback_state_file();
+    match command {
+        FeedbackSubcommand::On => {
+            set_feedback_preference(&state, Preference::Enabled)?;
+            report_outcome(&Outcome::FeedbackNoticesTurnedOn { state });
+        }
+        FeedbackSubcommand::Off => {
+            set_feedback_preference(&state, Preference::Disabled)?;
+            report_outcome(&Outcome::FeedbackNoticesTurnedOff { state });
+        }
+        FeedbackSubcommand::Status => {
+            let status = current_feedback_status(&state)?;
+            println!("{}", render_feedback_status(&status, &state, detect_rendering(Stream::Stdout)));
+        }
+    }
+    Ok(())
 }
 
 /// Dispatches a `schema` subcommand.

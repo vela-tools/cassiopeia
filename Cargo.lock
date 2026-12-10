@@ -584,9 +584,11 @@ dependencies = [
  "cassiopeia-collector",
  "cassiopeia-common",
  "cassiopeia-configuration",
+ "cassiopeia-contact",
  "cassiopeia-cursor-store",
  "cassiopeia-diagnostic",
  "cassiopeia-directories",
+ "cassiopeia-feedback-notice",
  "cassiopeia-manifest",
  "cassiopeia-mapping-v4",
  "cassiopeia-ngsi-ld",
@@ -673,11 +675,13 @@ dependencies = [
  "cassiopeia-collector",
  "cassiopeia-common",
  "cassiopeia-configuration",
+ "cassiopeia-contact",
  "cassiopeia-csv-dialect",
  "cassiopeia-cursor-store",
  "cassiopeia-data-profiler",
  "cassiopeia-diagnostic",
  "cassiopeia-encoding-detection",
+ "cassiopeia-feedback-notice",
  "cassiopeia-manifest",
  "cassiopeia-mapping",
  "cassiopeia-mapping-v4",
@@ -712,6 +716,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "tracing",
  "url",
 ]
 
@@ -787,6 +792,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "cassiopeia-contact"
+version = "1.3.1"
+dependencies = [
+ "iri-rs",
+ "pretty_assertions",
 ]
 
 [[package]]
@@ -955,6 +968,22 @@ dependencies = [
  "smallvec",
  "thiserror 2.0.21",
  "vec1",
+]
+
+[[package]]
+name = "cassiopeia-feedback-notice"
+version = "1.3.1"
+dependencies = [
+ "cassiopeia-contact",
+ "chrono",
+ "derive_more",
+ "getset",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "strum",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

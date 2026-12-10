@@ -1,0 +1,97 @@
+# Feedback notices
+
+Once in a while, after a command finishes, Cassiopeia prints a short note that asks how you use it and where to reply. This page explains when the note appears, what Cassiopeia keeps on your machine to schedule it, and how to turn it off.
+
+## What a notice looks like
+
+A notice is three lines on standard error, printed after the command's own output and a blank line:
+
+~~~text
+Building something with Cassiopeia? Tell us what the data is and where it ends up.
+Find us on GitHub Discussions at https://github.com/vela-tools/cassiopeia/discussions or write to us privately at <mailbox>
+Hide these messages: cassiopeia feedback off
+~~~
+
+The first line asks one question. The second line names two places to reply: the public [discussions](https://github.com/vela-tools/cassiopeia/discussions), and a private mailbox for anything you cannot share in public, such as work done inside a company. The notice itself shows the mailbox address. The third line is always the same and tells you how to turn notices off.
+
+Replying is always your own act. A person reads every reply, and writing to the mailbox never signs you up to a mailing list.
+
+Bug reports belong in the [issue tracker](https://github.com/vela-tools/cassiopeia/issues), not in a reply to a notice.
+
+## Nothing is sent
+
+Notices are local text. Cassiopeia makes no network request for them, creates no identifier, and reports no count anywhere. The only state is one small file on your machine, described below.
+
+## When a notice appears
+
+A notice appears only when all of these hold:
+
+- Notices are not turned off, either with `cassiopeia feedback off` or through the environment.
+- Standard error is a terminal, so a person can read the notice. Piped, redirected, and captured output never gets one.
+- The `CI` environment variable is unset or empty.
+- `TERM` is not `dumb`.
+- The command succeeded and is a short one a person runs by hand.
+- At least 5 such runs have completed.
+- At least 21 days have passed since the last notice.
+
+A daily user therefore sees at most one notice every three weeks, and never during their first few runs.
+
+Some commands never end with a notice: a `map` run with a schedule or a `--manifest`, `explorer`, `wizard`, `bugreport`, and `feedback` itself. A failed command never shows one either.
+
+Runs are counted only while a notice could be seen. A run in continuous integration, with standard error redirected, or with notices turned off is not counted, and does not write the state file.
+
+The notices walk through a fixed list of questions, so every question is asked once before any repeats.
+
+## The state file
+
+Cassiopeia keeps one JSON file, `feedback-notices.json`, in its state directory, next to the `logs` folder. In a container it is `/var/log/cassiopeia/feedback-notices.json`. `cassiopeia feedback status` prints the exact path.
+
+The file holds four fields and nothing else:
+
+~~~json
+{
+  "preference": "enabled",
+  "runs_completed": 5,
+  "last_shown": "2026-11-16T09:00:00Z",
+  "notices_shown": 3
+}
+~~~
+
+- `preference`: `enabled` or `disabled`, as set by `cassiopeia feedback on` and `cassiopeia feedback off`.
+- `runs_completed`: the number of counted runs. It stops at 5, the number the first notice waits for, so the file is not rewritten on every run after that.
+- `last_shown`: when the last notice appeared, or `null` if none has.
+- `notices_shown`: how many notices have appeared, which picks the next question.
+
+Cassiopeia writes the file atomically, so a reader never sees a partial file. If the file cannot be read or written, the command still succeeds and no notice appears. A file Cassiopeia cannot read is left as it is, so a damaged file silences notices instead of resetting their schedule. Deleting the file starts the count over.
+
+## Turning notices off
+
+Run:
+
+~~~bash
+cassiopeia feedback off
+~~~
+
+Notices stop for good, with no prompt and no second step. `cassiopeia feedback on` allows them again, keeping the counts.
+
+To turn notices off without writing the state file, for a container or a fleet of machines, set the environment variable:
+
+~~~bash
+CASSIOPEIA_FEEDBACK_NOTICES=disabled
+~~~
+
+Any other value, or none, leaves notices to the state file. Cassiopeia does not read `DO_NOT_TRACK`: that variable switches off telemetry, and Cassiopeia has none to switch off.
+
+## Checking the status
+
+`cassiopeia feedback status` prints whether notices are on, the counts, the environment's opt-out, whether the next notice is due or what holds it back, and the state file's path:
+
+~~~text
+feedback notices · enabled
+runs 3 of 5 · last shown never · notices shown 0
+environment notices allowed
+next notice held back, too few runs
+state file /home/user/.local/state/cassiopeia/feedback-notices.json
+~~~
+
+Asking for the status is not a run: it counts nothing and writes nothing.

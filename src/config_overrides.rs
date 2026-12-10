@@ -29,6 +29,7 @@ pub fn overrides_from_cli(command: &Commands) -> Vec<ConfigOverride> {
         | Commands::SensorThings(_)
         | Commands::NgsiV2(_)
         | Commands::Bugreport
+        | Commands::Feedback(_)
         | Commands::Markdown => Vec::new(),
     }
 }

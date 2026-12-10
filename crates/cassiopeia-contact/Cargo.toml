@@ -1,0 +1,17 @@
+[package]
+name = "cassiopeia-contact"
+description = "The places people reach the Cassiopeia maintainers: the public discussions, the issue tracker, and the private mailbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+iri-rs = { version = "4.1.1", features = ["static"] }
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+
+[lints]
+workspace = true

@@ -304,6 +304,7 @@ Repeated problems are collapsed whether or not the flag is given: an identical f
 - `cassiopeia schema dereference <file>` inlines a JSON Schema's external references into a single self-contained schema.
 - `cassiopeia manifest generate` writes a manifest file from the same run-shaping flags accepted by `map`. You can build one interactively and then run it with `--manifest`. See the [manifest guide](manifest.md).
 - `cassiopeia config generate` creates a fully populated default configuration file at the location a later run discovers automatically.
+- `cassiopeia feedback off` turns off the occasional note that asks how you use Cassiopeia, `cassiopeia feedback on` allows it again, and `cassiopeia feedback status` shows when the next one is due. See [Feedback notices](feedback-notices.md).
 
 ## Next steps
 

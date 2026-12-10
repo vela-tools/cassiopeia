@@ -1,5 +1,6 @@
 use crate::cli::{
     config::ConfigCommand,
+    feedback::FeedbackCommand,
     manifest::ManifestCommand,
     map::MapArgs,
     mapping::MappingCommand,
@@ -20,6 +21,7 @@ pub mod config;
 pub mod context;
 pub mod cursor_args;
 pub mod failure;
+pub mod feedback;
 pub mod input_read;
 pub mod manifest;
 pub mod map;
@@ -129,6 +131,10 @@ pub enum Commands {
 
     /// Print a diagnostic report to attach when filing a bug.
     Bugreport,
+
+    /// Turn the occasional feedback notice on or off, or show its status.
+    #[command(arg_required_else_help = true)]
+    Feedback(FeedbackCommand),
 
     /// Generate command-line reference documentation.
     #[command(hide = true)]

@@ -29,6 +29,7 @@ These pages cover individual subjects in detail. Use them from a guide or go str
 - [Command-line reference](cli.md): every `cassiopeia` flag and subcommand with its default, generated from the CLI itself.
 - [Migrate a mapping to format v5](mapping-migration.md): the conversion `cassiopeia mapping migrate` performs, construct by construct, and its report.
 - [Mapping format support](mapping-format-support.md): how long a mapping format version stays supported, the release that removes format v4, and how to report what format v5 cannot express.
+- [Feedback notices](feedback-notices.md): the occasional note that asks how you use Cassiopeia, when it appears, the one local file that schedules it, and how to turn it off.
 - [Running with Docker](docker.md): run the container, mount the paths it needs, and keep the catalog, inputs, and outputs between runs.
 - [Advisory rulings](advisory-rulings.md): the advisories that don't affect the container image, the proof behind each, and the VEX document that tells scanners so.
 - [NGSI-LD attribute types](ngsi-ld/attribute-types.md): the eight attribute types, with each one's canonical payload, value member, defining ETSI GS CIM 009 clause, and guidance on when to use it.
