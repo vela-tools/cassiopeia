@@ -54,6 +54,18 @@ impl NonexistentDateLog {
         }
     }
 
+    /// Adds `dates`, found in one part of their variable, to those the parts read before it gave: the
+    /// first date stays the first part's, and the counts add up.
+    ///
+    /// A station file's observation variables are read a block at a time, and each block records the
+    /// dates among the values no earlier block read.
+    pub fn record_part(&mut self, dates: NonexistentDates) {
+        match self.variables.iter_mut().find(|kept| kept.variable == dates.variable) {
+            Some(kept) => kept.count = kept.count.saturating_add(dates.count.get()),
+            None => self.variables.push(dates),
+        }
+    }
+
     /// The time variables holding dates the Gregorian calendar does not have, in the order they were
     /// first read.
     #[must_use]
@@ -121,6 +133,22 @@ mod tests {
         assert_eq!(
             NonexistentDates::among(&variable("time"), Calendar::Day360, &times),
             Some(dates("time", "2026-02-29T00:00:00+00:00", 2))
+        );
+    }
+
+    #[test]
+    fn a_variable_read_in_parts_keeps_the_first_date_of_its_first_part_and_counts_every_part() {
+        let mut log = NonexistentDateLog::default();
+        log.record_part(dates("time", "2026-02-29T00:00:00+00:00", 2));
+        log.record_part(dates("valid_time", "2026-02-30T00:00:00+00:00", 1));
+        log.record_part(dates("time", "2027-02-29T00:00:00+00:00", 3));
+
+        assert_eq!(
+            log.variables(),
+            [
+                dates("time", "2026-02-29T00:00:00+00:00", 5),
+                dates("valid_time", "2026-02-30T00:00:00+00:00", 1)
+            ]
         );
     }
 

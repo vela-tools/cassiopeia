@@ -4,9 +4,9 @@ use crate::{
     netcdf::{
         error::NetCdfIngestError,
         feature_type::FeatureType,
-        grid::{plane::ingest_grid_group, variables::grid_groups},
+        grid::{plane::ingest_grid_group, plane_walk_cache::PlaneWalkCache, variables::grid_groups},
         nonexistent_dates::NonexistentDateLog,
-        time_series::observations::ingest_time_series,
+        time_series::{blocks::BLOCK_OBSERVATIONS, observations::ingest_time_series},
     },
     record_batches::RecordBatches,
 };
@@ -18,7 +18,7 @@ use cassiopeia_ir::{
 use derive_more::Debug;
 use netcdf_reader::NcFile;
 use parking_lot::Mutex;
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 /// Ingestor for `NetCDF` files: classic CDF-1, CDF-2 and CDF-5, and `NetCDF-4` on HDF5.
 ///
@@ -32,10 +32,16 @@ use std::sync::Arc;
 /// A time coordinate's dates in a model calendar keep their labels, and those the Gregorian calendar
 /// does not have, such as `360_day` February 30, are recorded among the
 /// [`nonexistent dates`](NetCdfIngestor::nonexistent_dates) as the file is read.
+///
+/// Memory holds a bounded part of the file at a time: a grid is read one latitude-longitude plane at a
+/// time, through a chunk cache that holds one row of a `NetCDF-4` grid's chunks (see
+/// [`PlaneWalkCache`]), and a station file one block of observations at a time.
 #[derive(Debug)]
 pub struct NetCdfIngestor {
     #[debug(skip)]
     file: Option<NcFile>,
+    /// The file's path, to open it again with a larger chunk cache.
+    path: PathBuf,
     /// The input the file was collected from.
     source: Input,
     batch_size: usize,
@@ -58,6 +64,7 @@ impl NetCdfIngestor {
         let file = NcFile::open(&path).map_err(NetCdfIngestError::from)?;
         Ok(NetCdfIngestor {
             file: Some(file),
+            path,
             source,
             batch_size,
             nonexistent: Arc::default(),
@@ -89,11 +96,19 @@ impl Ingestor for NetCdfIngestor {
         match FeatureType::of(file.global_attributes().map_err(NetCdfIngestError::from)?)? {
             FeatureType::Grid => {
                 let groups = grid_groups(file.root_group().map_err(NetCdfIngestError::from)?)?;
+                // The groups go on describing the variables through the first opening, and the data is
+                // read through a second one of the same file, whose chunk cache holds a row of chunks.
+                let widened = PlaneWalkCache::of(&file, &self.path, &groups)?
+                    .open_options()
+                    .map(|options| NcFile::open_with_options(&self.path, options))
+                    .transpose()
+                    .map_err(NetCdfIngestError::from)?;
+                let reader = widened.as_ref().unwrap_or(&file);
                 groups
                     .iter()
-                    .try_for_each(|group| ingest_grid_group(&file, group, &mut nonexistent, &mut batches))?;
+                    .try_for_each(|group| ingest_grid_group(reader, group, &mut nonexistent, &mut batches))?;
             }
-            FeatureType::TimeSeries => ingest_time_series(&file, &mut nonexistent, &mut batches)?,
+            FeatureType::TimeSeries => ingest_time_series(&file, BLOCK_OBSERVATIONS, &mut nonexistent, &mut batches)?,
         }
         batches.finish()
     }
@@ -524,6 +539,7 @@ mod tests {
     fn a_consumed_ingestor_cannot_be_streamed_again() {
         let ingestor = NetCdfIngestor {
             file: None,
+            path: PathBuf::from("grid.nc"),
             source: Input::Local(PathBuf::from("grid.nc")),
             batch_size: 8,
             nonexistent: Arc::default(),

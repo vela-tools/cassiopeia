@@ -114,46 +114,57 @@ impl<'k> CoordinateFacets<'k> {
         decode: Decode,
         nonexistent: &mut NonexistentDateLog,
     ) -> Result<CoordinateFacets<'k>, NetCdfIngestError> {
+        if let CoordinateKey::Named(key) = key
+            && ValueKind::of(variable.dtype()) != ValueKind::Numeric
+        {
+            let texts = file
+                .read_variable_as_strings(variable.name())?
+                .into_iter()
+                .map(|mut text| {
+                    text.truncate(text.trim_end().len());
+                    text
+                })
+                .collect();
+            return Ok(CoordinateFacets::Texts { key, texts });
+        }
+        let (facets, dates) = CoordinateFacets::from_numbers(variable, key, decode.read(file, variable)?)?;
+        if let Some(dates) = dates {
+            nonexistent.record(dates);
+        }
+        Ok(facets)
+    }
+
+    /// Decodes some of a numeric coordinate's values, already masked and unpacked, under `key`: into
+    /// levels under a level key, and under a named key into RFC 3339 timestamps when the variable
+    /// carries CF time units, and plain numbers otherwise. The dates among them that the Gregorian
+    /// calendar does not have are returned beside them, for the caller to record once it has seen every
+    /// value it reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NetCdfIngestError`] when the variable carries time units that cannot be decoded.
+    pub fn from_numbers(
+        variable: &NcVariable,
+        key: &'k CoordinateKey,
+        numbers: Vec<f64>,
+    ) -> Result<(CoordinateFacets<'k>, Option<NonexistentDates>), NetCdfIngestError> {
         let key = match key {
             CoordinateKey::Level(axis) => {
-                let levels = decode
-                    .read(file, variable)?
-                    .into_iter()
-                    .map(|value| (!value.is_nan()).then(|| axis.level(value)));
-                return Ok(CoordinateFacets::Levels(levels.collect()));
+                let levels = numbers.into_iter().map(|value| (!value.is_nan()).then(|| axis.level(value)));
+                return Ok((CoordinateFacets::Levels(levels.collect()), None));
             }
             CoordinateKey::Named(key) => key,
         };
-        match ValueKind::of(variable.dtype()) {
-            ValueKind::Text | ValueKind::UserDefined => {
-                let texts = file
-                    .read_variable_as_strings(variable.name())?
-                    .into_iter()
-                    .map(|mut text| {
-                        text.truncate(text.trim_end().len());
-                        text
-                    })
-                    .collect();
-                Ok(CoordinateFacets::Texts { key, texts })
-            }
-            ValueKind::Numeric => {
-                let numbers = decode.read(file, variable)?;
-                match TimeAxis::from_variable(variable)? {
-                    Some(axis) => {
-                        let decoded = numbers
-                            .into_iter()
-                            .map(|value| if value.is_nan() { Ok(None) } else { axis.decode(value).map(Some) })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        if let Some(dates) = NonexistentDates::among(variable, axis.calendar(), &decoded) {
-                            nonexistent.record(dates);
-                        }
-                        let times = decoded.into_iter().map(|time| time.map(DecodedTime::into_timestamp)).collect();
-                        Ok(CoordinateFacets::Times { key, times })
-                    }
-                    None => Ok(CoordinateFacets::Numbers { key, numbers }),
-                }
-            }
-        }
+        let Some(axis) = TimeAxis::from_variable(variable)? else {
+            return Ok((CoordinateFacets::Numbers { key, numbers }, None));
+        };
+        let decoded = numbers
+            .into_iter()
+            .map(|value| if value.is_nan() { Ok(None) } else { axis.decode(value).map(Some) })
+            .collect::<Result<Vec<_>, _>>()?;
+        let dates = NonexistentDates::among(variable, axis.calendar(), &decoded);
+        let times = decoded.into_iter().map(|time| time.map(DecodedTime::into_timestamp)).collect();
+        Ok((CoordinateFacets::Times { key, times }, dates))
     }
 
     /// Whether the coordinate has a value at `index`.

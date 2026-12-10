@@ -1,13 +1,17 @@
 use crate::netcdf::{
     cf_attribute::CfAttribute,
     decode::Decode,
-    dimension_length::dimension_length,
+    dimension_length::{dimension_length, too_long},
     error::NetCdfIngestError,
-    time_series::stations::TimeSeriesCoordinates,
+    time_series::{
+        blocks::{ObservationBlocks, Window},
+        stations::TimeSeriesCoordinates,
+    },
     value_kind::value_dimensions,
 };
-use netcdf_reader::{NcDimension, NcFile, NcGroup, NcVariable};
+use netcdf_reader::{NcDimension, NcFile, NcGroup, NcSliceInfo, NcSliceInfoElem, NcVariable};
 use num_traits::ToPrimitive;
+use std::{num::NonZeroUsize, ops::Range};
 
 /// One observation of a time series: the station it belongs to and its place along the element
 /// dimension.
@@ -19,8 +23,28 @@ pub struct Observation {
     pub element: usize,
 }
 
-/// The dimensions a `timeSeries` file's observations range over, and every observation's place in
-/// them, resolved from whichever of the five CF 1.11 Appendix H.2 layouts the file uses.
+/// How a layout assigns its elements to stations.
+#[derive(Debug, Clone)]
+pub enum Arrangement<'f> {
+    /// The single, orthogonal and incomplete multidimensional layouts: every station has an
+    /// observation at every element, padding included.
+    Multidimensional,
+    /// The contiguous ragged layout: each station's observations are one run of elements, and the runs
+    /// follow one another from the first element.
+    Contiguous {
+        /// Each station's run of elements, in station order.
+        runs: Vec<Range<usize>>,
+    },
+    /// The indexed ragged layout: each element names its station in the index variable, and an element
+    /// whose index is masked belongs to no station.
+    Indexed {
+        /// The variable holding each element's station.
+        index: &'f NcVariable,
+    },
+}
+
+/// The dimensions a `timeSeries` file's observations range over, and how its elements are assigned to
+/// stations, resolved from whichever of the five CF 1.11 Appendix H.2 layouts the file uses.
 ///
 /// Every variable of the file is indexed through these two dimensions alone: a station variable
 /// along the instance dimension, an observation variable along the element dimension, the station
@@ -28,11 +52,18 @@ pub struct Observation {
 /// in all five layouts. A further dimension of length one, such as the single `HEIGHT`, `LATITUDE` or
 /// `LONGITUDE` an `OceanSITES` station file declares, holds one value for every observation, so it is
 /// indexed at zero rather than refused.
+///
+/// The observations themselves are never listed whole: [`ObservationLayout::blocks`] produces them a
+/// block at a time.
 #[derive(Debug, Clone)]
 pub struct ObservationLayout<'f> {
     instance: Option<&'f NcDimension>,
     element: &'f NcDimension,
-    observations: Vec<Observation>,
+    /// The number of stations: the length of the instance dimension, or one in the single layout.
+    stations: usize,
+    /// The length of the element dimension.
+    elements: usize,
+    arrangement: Arrangement<'f>,
 }
 
 impl<'f> ObservationLayout<'f> {
@@ -48,11 +79,14 @@ impl<'f> ObservationLayout<'f> {
     /// - incomplete multidimensional: the time runs along the station dimension and the element
     ///   dimension, padded with fill values where a station has fewer observations.
     ///
+    /// The counts of a contiguous ragged array, one per station, are read and checked here. The indices
+    /// of an indexed ragged array, one per element, are read and checked a block at a time.
+    ///
     /// # Errors
     ///
-    /// Returns [`NetCdfIngestError::InvalidRaggedArray`] when a count or index points outside its
-    /// dimension, [`NetCdfIngestError::UnrecognizedTimeSeriesLayout`] when the coordinates fit no
-    /// layout, and [`NetCdfIngestError::Read`] when a count or index variable cannot be read.
+    /// Returns [`NetCdfIngestError::InvalidRaggedArray`] when a count points outside its dimension,
+    /// [`NetCdfIngestError::UnrecognizedTimeSeriesLayout`] when the coordinates fit no layout, and
+    /// [`NetCdfIngestError::Read`] when a count variable cannot be read.
     pub fn detect(file: &NcFile, root: &'f NcGroup, coordinates: &TimeSeriesCoordinates<'f>) -> Result<ObservationLayout<'f>, NetCdfIngestError> {
         let carrying = |attribute: CfAttribute| {
             root.variables
@@ -63,15 +97,42 @@ impl<'f> ObservationLayout<'f> {
             return contiguous(file, root, counts, sample_dimension);
         }
         if let Some((index, instance_dimension)) = carrying(CfAttribute::InstanceDimension) {
-            return indexed(file, root, index, instance_dimension);
+            return indexed(root, index, instance_dimension);
         }
         multidimensional(root, coordinates)
     }
 
-    /// Every observation, in file order.
+    /// The number of stations: the length of the instance dimension, or one in the single layout.
     #[must_use]
-    pub fn observations(&self) -> &[Observation] {
-        &self.observations
+    pub const fn stations(&self) -> usize {
+        self.stations
+    }
+
+    /// The length of the element dimension.
+    #[must_use]
+    pub const fn elements(&self) -> usize {
+        self.elements
+    }
+
+    /// How the layout assigns its elements to stations.
+    #[must_use]
+    pub const fn arrangement(&self) -> &Arrangement<'f> {
+        &self.arrangement
+    }
+
+    /// The file's observations, in file order, a block of at most `length` at a time.
+    #[must_use]
+    pub fn blocks<'b>(&'b self, file: &'b NcFile, length: NonZeroUsize) -> ObservationBlocks<'b, 'f> {
+        ObservationBlocks::new(file, self, length)
+    }
+
+    /// The window of a variable read whole: every station and every element.
+    #[must_use]
+    pub const fn whole(&self) -> Window {
+        Window {
+            stations: 0..self.stations,
+            elements: 0..self.elements,
+        }
     }
 
     /// Whether `dimensions` are all the instance dimension, the element dimension or of length one, so
@@ -89,22 +150,65 @@ impl<'f> ObservationLayout<'f> {
         dimensions.iter().any(|dimension| self.is_element(dimension))
     }
 
-    /// The row-major position of `observation`'s value in a variable over `dimensions`, or `None` when
-    /// the layout does not place the variable.
+    /// Whether `dimensions` include the instance dimension, so a variable over them holds a value of its
+    /// own for each station.
     #[must_use]
-    pub fn flat_index(&self, dimensions: &[NcDimension], observation: Observation) -> Option<usize> {
+    pub fn varies_by_station(&self, dimensions: &[NcDimension]) -> bool {
+        dimensions.iter().any(|dimension| self.is_instance(dimension))
+    }
+
+    /// The row-major position of `observation`'s value among the values a variable over `dimensions`
+    /// holds within `window`, or `None` when the layout does not place the variable or the window does
+    /// not hold the observation.
+    #[must_use]
+    pub fn flat_index(&self, dimensions: &[NcDimension], observation: Observation, window: &Window) -> Option<usize> {
         dimensions.iter().try_fold(0_usize, |flat, dimension| {
-            let index = if self.is_instance(dimension) {
-                observation.station
+            let (index, extent) = if self.is_instance(dimension) {
+                (observation.station.checked_sub(window.stations.start)?, window.stations.len())
             } else if self.is_element(dimension) {
-                observation.element
+                (observation.element.checked_sub(window.elements.start)?, window.elements.len())
             } else if dimension.size == 1 {
-                0
+                (0, 1)
             } else {
                 return None;
             };
-            flat.checked_mul(usize::try_from(dimension.size).ok()?)?.checked_add(index)
+            if index >= extent {
+                return None;
+            }
+            flat.checked_mul(extent)?.checked_add(index)
         })
+    }
+
+    /// The hyperslab of a variable over `dimensions` that `window` covers: its stations along the
+    /// instance dimension, its elements along the element dimension, and the one index of a dimension of
+    /// length one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NetCdfIngestError::UnrecognizedTimeSeriesLayout`] when the layout does not place the
+    /// variable, and [`NetCdfIngestError::DimensionTooLong`] when an index does not fit the reader's.
+    pub fn selection(&self, dimensions: &[NcDimension], window: &Window) -> Result<NcSliceInfo, NetCdfIngestError> {
+        let selections = dimensions
+            .iter()
+            .map(|dimension| {
+                let range = if self.is_instance(dimension) {
+                    window.stations.clone()
+                } else if self.is_element(dimension) {
+                    window.elements.clone()
+                } else if dimension.size == 1 {
+                    0..1
+                } else {
+                    return Err(NetCdfIngestError::UnrecognizedTimeSeriesLayout);
+                };
+                let bound = |index: usize| u64::try_from(index).map_err(|_| too_long(dimension));
+                Ok(NcSliceInfoElem::Slice {
+                    start: bound(range.start)?,
+                    end: bound(range.end)?,
+                    step: 1,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(NcSliceInfo { selections })
     }
 
     fn is_instance(&self, dimension: &NcDimension) -> bool {
@@ -131,35 +235,36 @@ fn contiguous<'f>(file: &NcFile, root: &'f NcGroup, counts: &'f NcVariable, samp
         .iter()
         .find(|dimension| dimension.name == sample_dimension)
         .ok_or_else(invalid)?;
-    let element_size = dimension_length(element)?;
+    let elements = dimension_length(element)?;
 
-    let mut observations = Vec::new();
+    let mut runs = Vec::new();
     let mut start = 0_usize;
-    for (station, count) in Decode::Unpack.read(file, counts)?.into_iter().enumerate() {
+    for count in Decode::Unpack.read(file, counts)? {
         let end = whole(count)
             .and_then(|count| start.checked_add(count))
-            .filter(|end| *end <= element_size)
+            .filter(|end| *end <= elements)
             .ok_or_else(invalid)?;
-        observations.extend((start..end).map(|element| Observation { station, element }));
+        runs.push(start..end);
         start = end;
     }
-    if start < element_size {
+    if start < elements {
         tracing::warn!(
             variable = counts.name(),
-            skipped = element_size - start,
+            skipped = elements - start,
             "NetCDF contiguous ragged array: elements past the last station's count belong to no station and are skipped"
         );
     }
     Ok(ObservationLayout {
         instance: Some(instance),
         element,
-        observations,
+        stations: dimension_length(instance)?,
+        elements,
+        arrangement: Arrangement::Contiguous { runs },
     })
 }
 
-/// The indexed ragged layout (CF 1.11 §9.3.4): element `j` belongs to station `index[j]`. An element
-/// whose index is masked belongs to no station and is no observation.
-fn indexed<'f>(file: &NcFile, root: &'f NcGroup, index: &'f NcVariable, instance_dimension: &str) -> Result<ObservationLayout<'f>, NetCdfIngestError> {
+/// The indexed ragged layout (CF 1.11 §9.3.4): element `j` belongs to station `index[j]`.
+fn indexed<'f>(root: &'f NcGroup, index: &'f NcVariable, instance_dimension: &str) -> Result<ObservationLayout<'f>, NetCdfIngestError> {
     let invalid = || NetCdfIngestError::InvalidRaggedArray {
         variable: index.name().to_owned(),
     };
@@ -171,20 +276,12 @@ fn indexed<'f>(file: &NcFile, root: &'f NcGroup, index: &'f NcVariable, instance
         .iter()
         .find(|dimension| dimension.name == instance_dimension)
         .ok_or_else(invalid)?;
-    let instance_size = dimension_length(instance)?;
-
-    let mut observations = Vec::new();
-    for (element, station) in Decode::MaskAndUnpack.read(file, index)?.into_iter().enumerate() {
-        if station.is_nan() {
-            continue;
-        }
-        let station = whole(station).filter(|station| *station < instance_size).ok_or_else(invalid)?;
-        observations.push(Observation { station, element });
-    }
     Ok(ObservationLayout {
         instance: Some(instance),
         element,
-        observations,
+        stations: dimension_length(instance)?,
+        elements: dimension_length(element)?,
+        arrangement: Arrangement::Indexed { index },
     })
 }
 
@@ -210,16 +307,12 @@ fn multidimensional<'f>(root: &'f NcGroup, coordinates: &TimeSeriesCoordinates<'
         ([instance], [first, second]) if second.name == instance.name => (Some(instance), first),
         (_, _) => return Err(NetCdfIngestError::UnrecognizedTimeSeriesLayout),
     };
-
-    let element_size = dimension_length(element)?;
-    let stations = instance.map_or(Ok(1), dimension_length)?;
-    let observations = (0..stations)
-        .flat_map(|station| (0..element_size).map(move |element| Observation { station, element }))
-        .collect();
     Ok(ObservationLayout {
         instance,
         element,
-        observations,
+        stations: instance.map_or(Ok(1), dimension_length)?,
+        elements: dimension_length(element)?,
+        arrangement: Arrangement::Multidimensional,
     })
 }
 
@@ -233,14 +326,38 @@ fn spans_both(root: &NcGroup, instance: &NcDimension, element: &NcDimension) -> 
 }
 
 /// A count or index read as a float, when it is a non-negative whole number.
-fn whole(value: f64) -> Option<usize> {
+#[must_use]
+pub fn whole(value: f64) -> Option<usize> {
     (value.fract() == 0.0).then(|| value.to_usize()).flatten()
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::netcdf::time_series::layout::whole;
+    use crate::netcdf::time_series::{
+        blocks::Window,
+        layout::{Arrangement, Observation, ObservationLayout, whole},
+    };
+    use netcdf_reader::{NcDimension, NcSliceInfoElem};
     use pretty_assertions::assert_eq;
+
+    fn dimension(name: &str, size: u64) -> NcDimension {
+        NcDimension {
+            name: name.to_string(),
+            size,
+            is_unlimited: false,
+        }
+    }
+
+    /// An orthogonal layout of `stations` stations observed at `times` times.
+    fn orthogonal<'f>(station: &'f NcDimension, time: &'f NcDimension) -> ObservationLayout<'f> {
+        ObservationLayout {
+            instance: Some(station),
+            element: time,
+            stations: usize::try_from(station.size).unwrap(),
+            elements: usize::try_from(time.size).unwrap(),
+            arrangement: Arrangement::Multidimensional,
+        }
+    }
 
     #[test]
     fn a_whole_non_negative_float_is_a_count() {
@@ -254,5 +371,49 @@ mod tests {
         assert_eq!(whole(-1.0), None);
         assert_eq!(whole(f64::NAN), None);
         assert_eq!(whole(f64::INFINITY), None);
+    }
+
+    #[test]
+    fn a_value_is_found_within_the_window_it_was_read_over_in_either_dimension_order() {
+        let (station, time, height) = (dimension("station", 4), dimension("time", 10), dimension("height", 1));
+        let layout = orthogonal(&station, &time);
+        let window = Window {
+            stations: 1..3,
+            elements: 4..7,
+        };
+        let observation = Observation { station: 2, element: 5 };
+
+        let station_major = [station.clone(), time.clone(), height];
+        assert_eq!(layout.flat_index(&station_major, observation, &window), Some(3 + 1));
+        let time_major = [time.clone(), station.clone()];
+        assert_eq!(layout.flat_index(&time_major, observation, &window), Some(2 + 1));
+        assert_eq!(layout.flat_index(&station_major, observation, &layout.whole()), Some(2 * 10 + 5));
+    }
+
+    #[test]
+    fn an_observation_outside_the_window_has_no_value_in_it() {
+        let (station, time) = (dimension("station", 4), dimension("time", 10));
+        let layout = orthogonal(&station, &time);
+        let window = Window {
+            stations: 1..3,
+            elements: 4..7,
+        };
+        let dimensions = [station.clone(), time.clone()];
+        assert_eq!(layout.flat_index(&dimensions, Observation { station: 0, element: 5 }, &window), None);
+        assert_eq!(layout.flat_index(&dimensions, Observation { station: 1, element: 7 }, &window), None);
+    }
+
+    #[test]
+    fn a_window_selects_its_stations_and_elements_and_the_one_index_of_a_dimension_of_length_one() {
+        let (station, time, height) = (dimension("station", 4), dimension("time", 10), dimension("height", 1));
+        let layout = orthogonal(&station, &time);
+        let window = Window {
+            stations: 1..3,
+            elements: 4..7,
+        };
+        let selection = layout.selection(&[time.clone(), height, station.clone()], &window).unwrap();
+        let slice = |start, end| NcSliceInfoElem::Slice { start, end, step: 1 };
+        assert_eq!(selection.selections, vec![slice(4, 7), slice(0, 1), slice(1, 3)]);
+        assert!(layout.selection(&[dimension("band", 2)], &window).is_err());
     }
 }
