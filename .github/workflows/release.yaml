@@ -55,9 +55,6 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
 
       - name: Install musl toolchain
         if: endsWith(matrix.target, '-musl')
