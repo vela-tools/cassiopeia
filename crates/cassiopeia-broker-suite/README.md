@@ -2,7 +2,7 @@
 
 This crate runs the `cassiopeia` binary against real Orion Context Brokers, of every release Cassiopeia reads, and against Andromeda, an NGSI-LD broker it writes to. Each scenario loads data into a broker the way a producer writes it, runs one or more commands of the binary, and checks what each wrote, printed, sent and kept. The unit and command tests of the workspace run against `mockito` servers and the golden corpus against fixtures; this suite covers what only a real broker shows, such as how it pages, what it stores, and what it answers to the requests a read makes.
 
-The suite is excluded from the default test run. `cargo test --workspace` builds its test target and lists every trial as ignored without contacting anything, and runs its unit tests and the catalogue check, which needs no broker. The trials run with `-- --ignored` against a stack started by hand, or in the workflow `broker-suite.yaml`, weekly and on dispatch.
+The suite is excluded from the default test run. `cargo test --workspace` builds its test target and lists every trial as ignored without contacting anything, and runs its unit tests and the catalogue check, which needs no broker. The trials run with `-- --ignored` against a stack started by hand, or in the workflow `broker-suite.yaml`, weekly, on dispatch, and when a change touches the workflow or a stack.
 
 ## What it holds
 
@@ -106,4 +106,4 @@ A scenario that shows Cassiopeia doing something other than its guide says stays
 
 ## In CI
 
-`.github/workflows/broker-suite.yaml` runs every Monday and on dispatch, never on push or pull request. Dispatch takes the stacks to run, every one by default, and the profile the binary is built in. A first job builds the binary and the suite's test target; then one job per stack starts it, runs the parallel trials and the serial ones, and stops it. A stack that fails uploads its `.snap.new` files, its compose logs and its trials' folders.
+`.github/workflows/broker-suite.yaml` runs every Monday, on dispatch, and on a push or pull request that changes the workflow or a file of `stacks/`. Any other push or pull request does not run it. Dispatch takes the stacks to run, every one by default, and the profile the binary is built in. A first job builds the binary and the suite's test target; then one job per stack starts it, runs the parallel trials and the serial ones, and stops it. A stack that fails uploads its `.snap.new` files, its compose logs and its trials' folders.
