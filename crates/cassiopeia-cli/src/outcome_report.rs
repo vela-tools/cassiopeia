@@ -27,6 +27,10 @@ pub enum Outcome {
     CursorReset { store: PathBuf },
     /// First mappings of NGSI-v2 entity types were written, beside the list that routes to them.
     MappingsScaffolded { list: PathBuf },
+    /// Feedback notices were turned on in their state file.
+    FeedbackNoticesTurnedOn { state: PathBuf },
+    /// Feedback notices were turned off in their state file.
+    FeedbackNoticesTurnedOff { state: PathBuf },
 }
 
 impl Outcome {
@@ -42,6 +46,8 @@ impl Outcome {
             Outcome::SchemaDereferenced { schema } => (schema, None, "dereferenced", "JSON Schema"),
             Outcome::CursorReset { store } => (store, None, "reset", "cursor store"),
             Outcome::MappingsScaffolded { list } => (list, None, "scaffolded", "NGSI-v2 mappings"),
+            Outcome::FeedbackNoticesTurnedOn { state } => (state, None, "turned on", "feedback notices"),
+            Outcome::FeedbackNoticesTurnedOff { state } => (state, None, "turned off", "feedback notices"),
         }
     }
 }
@@ -100,6 +106,30 @@ mod tests {
         };
 
         assert_eq!(render_outcome(&outcome, Rendering::Plain), "mappings.json5\nscaffolded \u{b7} NGSI-v2 mappings");
+    }
+
+    #[test]
+    fn turning_feedback_notices_off_names_their_state_file() {
+        let outcome = Outcome::FeedbackNoticesTurnedOff {
+            state: PathBuf::from("state/feedback-notices.json"),
+        };
+
+        assert_eq!(
+            render_outcome(&outcome, Rendering::Plain),
+            "feedback-notices.json\nturned off \u{b7} feedback notices"
+        );
+    }
+
+    #[test]
+    fn turning_feedback_notices_on_names_their_state_file() {
+        let outcome = Outcome::FeedbackNoticesTurnedOn {
+            state: PathBuf::from("state/feedback-notices.json"),
+        };
+
+        assert_eq!(
+            render_outcome(&outcome, Rendering::Plain),
+            "feedback-notices.json\nturned on \u{b7} feedback notices"
+        );
     }
 
     #[test]

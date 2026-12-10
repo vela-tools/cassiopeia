@@ -8,6 +8,7 @@ mod manifest_build;
 mod ngsi_v2_broker_setup;
 mod ngsi_v2_scaffold_setup;
 mod ngsi_v2_types_setup;
+mod notice_eligibility;
 mod pipeline_config;
 mod pipeline_setup;
 mod readings_setup;
@@ -22,6 +23,7 @@ mod test_shutdown;
 mod worker_threads;
 
 use crate::failure_code::failure_code;
+use cassiopeia_contact::contact_points::{ISSUES, mailbox_address};
 use cassiopeia_reporter::error_report::report_error;
 use human_panic::{Metadata, setup_panic};
 use mimalloc::MiMalloc;
@@ -33,10 +35,13 @@ static GLOBAL: MiMalloc = MiMalloc;
 fn main() -> ExitCode {
     setup_panic!(
         Metadata::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
-            .authors("Vela Context <info@senlab.io>")
+            .authors(format!("Vela Context <{}>", mailbox_address()))
             .homepage("https://velacontext.com/")
-            .repository("https://github.com/vela-tools/cassiopeia")
-            .support("- Open an issue at https://github.com/vela-tools/cassiopeia/issues and attach the generated report file, or email info@senlab.io.")
+            .repository(env!("CARGO_PKG_REPOSITORY"))
+            .support(format!(
+                "- Open an issue at {ISSUES} and attach the generated report file, or email {}.",
+                mailbox_address()
+            ))
     );
 
     match run::run() {

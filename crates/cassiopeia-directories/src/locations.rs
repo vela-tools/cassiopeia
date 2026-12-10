@@ -11,6 +11,8 @@ const MAPPINGS_LEAF: &str = "mappings";
 const LOG_LEAF: &str = "logs";
 /// The name of the configuration file within the config directory.
 const CONFIG_FILE_NAME: &str = "config.toml";
+/// The name of the feedback notice state file within the state directory.
+const FEEDBACK_STATE_FILE_NAME: &str = "feedback-notices.json";
 
 /// Where downloaded Smart Data Models JSON Schemas are kept.
 ///
@@ -54,11 +56,20 @@ pub fn config_file() -> PathBuf {
     config_dir().join(CONFIG_FILE_NAME)
 }
 
+/// The file that records when a feedback notice was last shown, and whether notices are turned off.
+///
+/// It is local bookkeeping of this machine's runs, never sent anywhere, so it belongs under the
+/// state directory.
+#[must_use]
+pub fn feedback_state_file() -> PathBuf {
+    state_dir().join(FEEDBACK_STATE_FILE_NAME)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{
-        base::{config_dir, data_dir},
-        locations::{config_file, cursors_dir, log_dir, mappings_dir, schemas_dir},
+        base::{config_dir, data_dir, state_dir},
+        locations::{config_file, cursors_dir, feedback_state_file, log_dir, mappings_dir, schemas_dir},
     };
 
     #[test]
@@ -88,5 +99,11 @@ mod tests {
     fn the_configuration_file_lives_in_the_config_directory() {
         assert!(config_file().starts_with(config_dir()));
         assert!(config_file().ends_with("config.toml"));
+    }
+
+    #[test]
+    fn the_feedback_state_file_is_classified_under_the_state_directory() {
+        assert!(feedback_state_file().starts_with(state_dir()));
+        assert!(feedback_state_file().ends_with("feedback-notices.json"));
     }
 }
