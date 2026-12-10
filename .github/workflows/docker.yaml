@@ -30,6 +30,8 @@ jobs:
           echo "PLATFORM_SLUG=${platform//\//-}" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Image metadata
         id: meta
@@ -86,6 +88,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Download digests
         uses: actions/download-artifact@v8

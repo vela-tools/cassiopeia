@@ -31,6 +31,8 @@ jobs:
       stacks: ${{ steps.stacks.outputs.stacks }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/native-dependencies
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -77,6 +79,8 @@ jobs:
       COMPOSE_PROFILES: ld
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/native-dependencies
       - uses: actions/download-artifact@v8
         with:
