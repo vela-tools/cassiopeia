@@ -3,13 +3,6 @@ name: broker-suite
 on:
   push:
     branches: [main]
-    paths:
-      - .github/workflows/broker-suite.yaml
-      - crates/cassiopeia-broker-suite/stacks/**
-  pull_request:
-    paths:
-      - .github/workflows/broker-suite.yaml
-      - crates/cassiopeia-broker-suite/stacks/**
   workflow_dispatch:
     inputs:
       stacks:
@@ -23,12 +16,10 @@ on:
           - dev
           - release
         default: dev
-  schedule:
-    - cron: "43 3 * * 1"
 
 concurrency:
   group: broker-suite-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
