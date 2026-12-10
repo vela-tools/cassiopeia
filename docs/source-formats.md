@@ -2197,11 +2197,17 @@ The coordinates come from the variables the data variables list in their `coordi
 
 An observation whose time is masked is padding and is skipped. A masked data value is omitted from its record, and an observation masked in every data variable produces no record. A count or index that points outside its dimension fails the run. When the counts of a contiguous ragged array cover fewer elements than its sample dimension, the elements left over belong to no station and are skipped with a warning.
 
+### Reading large files
+
+A grid is read one latitude-longitude plane at a time, for all the data variables that share the plane's dimensions, so memory holds one plane of each variable and never a whole variable. A NetCDF-4 file stores each variable in compressed chunks, and a chunk can span many planes, such as a chunk of 100 time steps by 4 by 4 cells written with `nccopy -c time/100,lat/4,lon/4`. Such a chunk serves every plane it spans, so Cassiopeia keeps one row of chunks decompressed: one chunk along the slowest dimension whose chunks span more than one plane, and the whole extent of every faster dimension and of the plane, for all the variables read together. Each chunk is then decompressed once, and memory holds one row of chunks, 12 MB for three `float` variables on a 100 by 100 grid in those chunks. Cassiopeia keeps no row larger than 1 GiB. It reads such a file with a cache of 521 chunks and 64 MiB, which decompresses a chunk again for every plane it spans, and logs a warning.
+
+A station file is read in blocks of at most 65,536 observations. The numeric variables that vary by observation are read one block at a time: the data variables, the time, and any other coordinate that has a value for each observation. The station variables, such as a station's position, name, or altitude, are read once. Memory therefore holds one block of observations, however long the archive is. A station with more observations than a block holds is read in several blocks, and several stations with fewer observations are read together. The records come in the same order either way. In a NetCDF-4 station file whose chunks each hold several stations, a chunk serves each of those stations in turn. A cache of 64 MiB keeps the chunks one station reads for the next, as long as they fit, and past that a chunk is decompressed again for every station it holds.
+
 ### Limitations
 
 - Only the root group is read. A NetCDF-4 file with subgroups logs a warning and ignores them.
 - Projected and curvilinear grids are skipped, because their cells have no latitude and longitude coordinate variables to read. That includes a Lambert grid whose two-dimensional latitude and longitude are auxiliary coordinates, as the HRRR and MEPS forecasts are. Feature types other than `timeSeries`, such as `point`, `trajectory`, `profile`, `timeSeriesProfile`, and `trajectoryProfile`, are rejected.
-- A station file's coordinates and data variables are read whole and held in memory together, along with one entry per observation, so a very large station archive needs memory for all of its variables at once.
+- A text variable that varies by observation, such as the per-observation `station_name` ERDDAP writes, is read whole, because the NetCDF reader reads text only whole. A very long station archive with one needs memory for all of that variable's strings.
 - NetCDF-4 variables compressed with deflate, shuffle, Fletcher-32, SZIP, N-bit, scale-offset, or LZ4 are read. A variable compressed with another HDF5 filter, such as zstd or Blosc, or stored as an HDF5 virtual dataset fails to read.
 
 ## Choosing a format for a mapping

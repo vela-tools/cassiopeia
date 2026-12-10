@@ -1008,6 +1008,7 @@ dependencies = [
  "grib",
  "grib-core",
  "grib-writer",
+ "hdf5-reader",
  "indexmap 2.14.2",
  "kml",
  "mediatype",
