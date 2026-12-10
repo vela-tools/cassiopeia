@@ -1,12 +1,32 @@
 name: docker
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/docker.yaml
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/docker.yaml
   workflow_call:
+    inputs:
+      publish:
+        description: Push the image to GHCR, sign it and attest it.
+        type: boolean
+        default: true
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the image to GHCR, sign it and attest it.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE: ghcr.io/vela-tools/cassiopeia
@@ -23,6 +43,9 @@ jobs:
             runner: ubuntu-26.04-arm
 
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Prepare platform slug
         run: |
@@ -43,13 +66,14 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Login to GHCR
+        if: inputs.publish
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push by digest
+      - name: Build the image
         id: build
         uses: docker/build-push-action@v7
         with:
@@ -61,15 +85,17 @@ jobs:
             org.opencontainers.image.version=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.version'] }}
           cache-from: type=gha,scope=${{ env.PLATFORM_SLUG }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_SLUG }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=${{ inputs.publish == true }}
 
       - name: Export digest
+        if: inputs.publish
         run: |
           mkdir -p "${{ runner.temp }}/digests"
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
       - name: Upload digest
+        if: inputs.publish
         uses: actions/upload-artifact@v7
         with:
           name: digests-${{ env.PLATFORM_SLUG }}
@@ -79,6 +105,7 @@ jobs:
 
   merge:
     needs: build
+    if: inputs.publish
     runs-on: ubuntu-latest
     permissions:
       artifact-metadata: write
