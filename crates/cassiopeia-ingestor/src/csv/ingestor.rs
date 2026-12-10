@@ -7,6 +7,7 @@ use crate::{
     },
     error::IngestorError,
     ingestor::Ingestor,
+    number_text::json_number,
     record_batches::RecordBatches,
 };
 use ::csv::StringRecord;
@@ -238,11 +239,7 @@ impl CsvIngestor {
             DecimalSeparator::Comma if field.contains(',') => Cow::Owned(field.replacen(',', ".", 1)),
             DecimalSeparator::Dot | DecimalSeparator::Comma => Cow::Borrowed(field),
         };
-
-        if let Ok(integer) = text.parse::<i64>() {
-            return Some(integer.into());
-        }
-        text.parse::<f64>().ok().and_then(Number::from_f64)
+        json_number(&text)
     }
 
     /// Builds a record's data map from the header, keying each value by its column's key.

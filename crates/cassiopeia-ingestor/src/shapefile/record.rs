@@ -1,15 +1,24 @@
-use crate::{shapefile::error::ShapefileIngestError, wgs84_geometry::wgs84_geometry_value};
+use crate::{
+    number_text::json_number,
+    shapefile::{
+        decoded_fields::DecodedFields,
+        error::ShapefileIngestError,
+        stored_fields::{StoredField, StoredFields},
+    },
+    wgs84_geometry::wgs84_geometry_value,
+};
 use cassiopeia_common::collection::CollectionName;
 use cassiopeia_crs::source::SourceCrs;
 use cassiopeia_ir::record::Record;
-use dbase::{FieldValue, Record as DbaseRecord};
+use dbase::FieldValue;
 use geo_types::Geometry;
 use serde_json::{Map, Number, Value};
 use shapefile::Shape;
 
-/// Converts one shapefile feature (its geometry [`Shape`] and its `.dbf` attribute [`DbaseRecord`])
-/// into a pipeline [`Record`] with the same shape the `GeoJSON`/KML ingestors produce: a `properties`
-/// object plus a `geometry` `GeoJSON` value.
+/// Converts one shapefile feature (its geometry [`Shape`] and its `.dbf` attributes, as `dbase`
+/// decodes them and as the file stores them) into a pipeline [`Record`] with the same shape the
+/// `GeoJSON`/KML ingestors produce: a `properties` object, its fields in the order the table declares
+/// them, plus a `geometry` `GeoJSON` value.
 ///
 /// The geometry is reprojected onto EPSG:4326 via `crs` when a source CRS is known, so the emitted
 /// `geometry` is a WGS84 lon/lat `GeoJSON` geometry as NGSI-LD `GeoProperty` values require (RFC 7946
@@ -21,16 +30,17 @@ use shapefile::Shape;
 /// be reprojected to EPSG:4326.
 pub fn shape_and_record_to_record(
     shape: Shape,
-    attributes: DbaseRecord,
+    decoded: DecodedFields,
+    stored: StoredFields,
     crs: Option<&SourceCrs>,
     collection: Option<CollectionName>,
 ) -> Result<Record, ShapefileIngestError> {
-    let mut properties = Map::new();
-    for (name, value) in attributes {
-        if let Some(json) = field_value_to_json(value) {
-            properties.insert(name, json);
-        }
-    }
+    // Both hold the same record's fields in the order the table declares them, one entry per field.
+    let properties: Map<String, Value> = decoded
+        .into_iter()
+        .zip(stored)
+        .filter_map(|((name, value), stored)| field_value_to_json(value, &stored).map(|json| (name, json)))
+        .collect();
 
     let mut data = Map::new();
     data.insert("properties".to_string(), Value::Object(properties));
@@ -56,15 +66,19 @@ fn shape_to_geojson(shape: Shape, crs: Option<&SourceCrs>) -> Result<Option<Valu
 
 /// Converts a `.dbf` field value to a JSON value, returning `None` for a null field so it is omitted.
 ///
-/// Dates and datetimes serialise to ISO-8601 strings; the numeric kinds to JSON numbers; a non-finite
-/// number (which JSON cannot represent) is dropped like a null.
-fn field_value_to_json(value: FieldValue) -> Option<Value> {
+/// A numeric (`N`) or float (`F`) field is read from the text it stores, which `stored` holds, by the
+/// rule every source's numeric text follows: a whole number that fits an `i64` is an integer, with
+/// every digit, and any other number the `f64` nearest its text. Dates and datetimes serialise to
+/// ISO-8601 strings; the binary numeric kinds to JSON numbers. A non-finite number, which JSON cannot
+/// represent, is dropped like a null.
+fn field_value_to_json(value: FieldValue, stored: &StoredField) -> Option<Value> {
     match value {
         FieldValue::Character(text) => text.map(Value::String),
         FieldValue::Memo(text) => Some(Value::String(text)),
-        FieldValue::Numeric(number) => number.and_then(json_number),
-        FieldValue::Float(number) => number.map(f64::from).and_then(json_number),
-        FieldValue::Double(number) | FieldValue::Currency(number) => json_number(number),
+        // `dbase` parsed the same text into the value, so the text is numeric whenever there is one.
+        FieldValue::Numeric(Some(_)) | FieldValue::Float(Some(_)) => stored.text().and_then(json_number).map(Value::Number),
+        FieldValue::Numeric(None) | FieldValue::Float(None) => None,
+        FieldValue::Double(number) | FieldValue::Currency(number) => Number::from_f64(number).map(Value::Number),
         FieldValue::Integer(number) => Some(Value::Number(Number::from(number))),
         FieldValue::Logical(flag) => flag.map(Value::Bool),
         FieldValue::Date(date) => date.map(|date| Value::String(format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day()))),
@@ -82,9 +96,4 @@ fn field_value_to_json(value: FieldValue) -> Option<Value> {
             )))
         }
     }
-}
-
-/// Builds a JSON number from an `f64`, returning `None` for a non-finite value JSON cannot represent.
-fn json_number(number: f64) -> Option<Value> {
-    Number::from_f64(number).map(Value::Number)
 }

@@ -31,6 +31,10 @@ pub enum ShapefileIngestError {
     #[error(transparent)]
     Read(#[from] shapefile::Error),
 
+    /// The `dbase` reader of a layer's stored field bytes failed to open or read its `.dbf`.
+    #[error(transparent)]
+    StoredFields(#[from] dbase::Error),
+
     /// The zip bundle could not be opened or a member could not be extracted.
     #[error(transparent)]
     Zip(#[from] ZipError),
