@@ -2,7 +2,7 @@
 
 This crate runs the `cassiopeia` binary against real Orion Context Brokers, of every release Cassiopeia reads, and against Andromeda, an NGSI-LD broker it writes to. Each scenario loads data into a broker the way a producer writes it, runs one or more commands of the binary, and checks what each wrote, printed, sent and kept. The unit and command tests of the workspace run against `mockito` servers and the golden corpus against fixtures; this suite covers what only a real broker shows, such as how it pages, what it stores, and what it answers to the requests a read makes.
 
-The suite is excluded from the default test run. `cargo test --workspace` builds its test target and lists every trial as ignored without contacting anything, and runs its unit tests and the catalogue check, which needs no broker. The trials run with `-- --ignored` against a stack started by hand, or in the workflow `broker-suite.yaml`, weekly, on dispatch, and when a change touches the workflow or a stack.
+The suite is excluded from the default test run. `cargo test --workspace` builds its test target and lists every trial as ignored without contacting anything, and runs its unit tests and the catalogue check, which needs no broker. The trials run with `-- --ignored` against a stack started by hand, or in the workflow `broker-suite.yaml`, after each merge to main and on dispatch.
 
 ## What it holds
 
@@ -92,7 +92,7 @@ The placeholders, expanded in the arguments, the manifests, the steps and every 
 
 Before a comparison, what differs from one trial to the next is replaced: the trial's folder by `<dir>`, the suite's folders by `<fixtures>` and `<scenarios>`, the tenant by `<tenant>`, the origins of the services by `<orion>`, `<recorder>` and the like, durations and clock times, every instant within a day of the trial by `<instant>`, and the instants a read seeks from in a request by `<seek>`. A fixed instant a scenario's data sets, such as `2026-01-01T10:00:00Z`, is kept.
 
-The catalogue check, an ordinary test of the crate, reads every scenario and refuses one whose id does not match its folder, a scenario of the list that is missing, a file or dataset it names that is not there or does not parse, a command that asserts nothing beyond its exit status, a journal or a retry rule expected of a run that does not go through the recorder, a retry rule without a restart of Orion, a restart in a scenario that does not run alone, `ids` of a run expected to fail, a service used and not named, an unknown stack, a comparison with a scenario that keeps no such snapshot, and a snapshot file no scenario names on any stack. It runs in the `ci` workflow, so a broken scenario fails a pull request rather than the weekly run.
+The catalogue check, an ordinary test of the crate, reads every scenario and refuses one whose id does not match its folder, a scenario of the list that is missing, a file or dataset it names that is not there or does not parse, a command that asserts nothing beyond its exit status, a journal or a retry rule expected of a run that does not go through the recorder, a retry rule without a restart of Orion, a restart in a scenario that does not run alone, `ids` of a run expected to fail, a service used and not named, an unknown stack, a comparison with a scenario that keeps no such snapshot, and a snapshot file no scenario names on any stack. It runs in the `ci` workflow, so a broken scenario fails a pull request rather than the run after the merge.
 
 ## Snapshots
 
@@ -106,4 +106,4 @@ A scenario that shows Cassiopeia doing something other than its guide says stays
 
 ## In CI
 
-`.github/workflows/broker-suite.yaml` runs every Monday, on dispatch, and on a push or pull request that changes the workflow or a file of `stacks/`. Any other push or pull request does not run it. Dispatch takes the stacks to run, every one by default, and the profile the binary is built in. A first job builds the binary and the suite's test target; then one job per stack starts it, runs the parallel trials and the serial ones, and stops it. A stack that fails uploads its `.snap.new` files, its compose logs and its trials' folders.
+`.github/workflows/broker-suite.yaml` runs on every push to main, that is after each merge, and on dispatch, never on a pull request. A newer push to main cancels the run of the one before it, so only the latest commit is run to its end. Dispatch takes the stacks to run, every one by default, and the profile the binary is built in. A first job builds the binary and the suite's test target; then one job per stack starts it, runs the parallel trials and the serial ones, and stops it. A stack that fails uploads its `.snap.new` files, its compose logs and its trials' folders.
