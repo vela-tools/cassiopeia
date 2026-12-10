@@ -1,0 +1,271 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: cargo +nightly fmt --check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+      - run: cargo +nightly fmt --all --check
+
+  clippy:
+    name: cargo clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-dependencies
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  test:
+    name: cargo test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-dependencies
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-features --locked -- --skip 'end_to_end::golden::'
+
+  snapshots:
+    name: cargo insta test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-dependencies
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-insta
+      - run: cargo fetch --locked
+      - run: cargo insta test --check --unreferenced=reject -p cassiopeia-pipeline --all-features -- 'end_to_end::golden::'
+
+  msrv:
+    name: cargo msrv verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-dependencies
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-msrv@0.19.6
+      - run: |
+          set -euo pipefail
+          declared="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          cargo msrv verify --rust-version "$declared" -- cargo check --workspace --all-targets --all-features --locked
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Split so a new advisory does not mask a licence regression, and so the
+        # failing check names which policy was broken.
+        checks:
+          - licenses sources
+          - advisories
+          - bans
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check ${{ matrix.checks }}
+
+  about:
+    name: cargo about generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+          fallback: none
+      - run: cargo fetch --locked
+      - run: cargo about generate --frozen --fail --all-features --output-file "${RUNNER_TEMP}/third-party-licenses.md" third-party-licenses/template.hbs
+
+  vex:
+    name: vex check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run --package cassiopeia-vex-generator --locked -- check
+
+  taplo:
+    name: taplo fmt --check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: taplo@0.10.0
+      - run: taplo fmt --check --diff
+
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: pipx run zizmor==1.33.1 --min-severity medium .github
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  shellcheck-scripts:
+    name: shellcheck scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty docker run --rm -v "$GITHUB_WORKSPACE:/mnt" koalaman/shellcheck:v0.11.0
+
+  shellcheck-actions:
+    name: shellcheck composite actions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          status=0
+          for action in .github/actions/*/action.yaml; do
+            count="$(yq '[.runs.steps[] | select(has("run"))] | length' "$action")"
+            for ((step = 0; step < count; step++)); do
+              shell="$(yq "[.runs.steps[] | select(has(\"run\"))][${step}].shell" "$action")"
+              case "$shell" in
+                bash | sh) ;;
+                *) continue ;;
+              esac
+              if ! yq "[.runs.steps[] | select(has(\"run\"))][${step}].run" "$action" \
+                | docker run --rm -i koalaman/shellcheck:v0.11.0 --shell="$shell" -; then
+                echo "::error file=${action}::shellcheck rejects run step ${step}"
+                status=1
+              fi
+            done
+          done
+          exit "$status"
+
+  hadolint:
+    name: hadolint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" -w /repo hadolint/hadolint:v2.16.1 hadolint Dockerfile
+
+  buildkit:
+    name: docker build --check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker build --check .
+
+  gitleaks:
+    name: gitleaks git
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: docker run --rm -v "$GITHUB_WORKSPACE:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --no-banner --redact
+
+  commits:
+    name: git-cliff commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff@2.14.2
+          fallback: none
+      - run: git cliff "${BASE}..${HEAD}" --context --output /dev/null
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+
+  ci-ok:
+    name: ci-ok
+    if: ${{ !cancelled() }}
+    needs:
+      - fmt
+      - clippy
+      - test
+      - snapshots
+      - msrv
+      - deny
+      - about
+      - vex
+      - taplo
+      - actionlint
+      - zizmor
+      - shellcheck-scripts
+      - shellcheck-actions
+      - hadolint
+      - buildkit
+      - gitleaks
+      - commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: re-actors/alls-green@v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          allowed-skips: ${{ github.event_name == 'pull_request' && '[]' || 'commits' }}
