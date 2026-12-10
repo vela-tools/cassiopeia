@@ -1,0 +1,58 @@
+name: shellcheck
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/*.sh"
+      - ".github/actions/**"
+      - ".github/workflows/shellcheck.yaml"
+  pull_request:
+    paths:
+      - "**/*.sh"
+      - ".github/actions/**"
+      - ".github/workflows/shellcheck.yaml"
+
+concurrency:
+  group: shellcheck-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: shellcheck scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty docker run --rm -v "$GITHUB_WORKSPACE:/mnt" koalaman/shellcheck:v0.11.0
+
+  actions:
+    name: shellcheck composite actions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          status=0
+          for action in .github/actions/*/action.yaml; do
+            count="$(yq '[.runs.steps[] | select(has("run"))] | length' "$action")"
+            for ((step = 0; step < count; step++)); do
+              shell="$(yq "[.runs.steps[] | select(has(\"run\"))][${step}].shell" "$action")"
+              case "$shell" in
+                bash | sh) ;;
+                *) continue ;;
+              esac
+              if ! yq "[.runs.steps[] | select(has(\"run\"))][${step}].run" "$action" \
+                | docker run --rm -i koalaman/shellcheck:v0.11.0 --shell="$shell" -; then
+                echo "::error file=${action}::shellcheck rejects run step ${step}"
+                status=1
+              fi
+            done
+          done
+          exit "$status"
