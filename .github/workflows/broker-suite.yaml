@@ -44,7 +44,7 @@ jobs:
         run: echo "stacks=${INPUT_STACKS:-$STACKS}" >> "$GITHUB_OUTPUT"
         env:
           INPUT_STACKS: ${{ inputs.stacks }}
-      - run: cargo build --locked --profile "$PROFILE" --bin cassiopeia
+      - run: cargo build --locked --profile "$PROFILE" --no-default-features --bin cassiopeia
         env:
           PROFILE: ${{ inputs.profile || 'dev' }}
       - run: cargo test --locked -p cassiopeia-broker-suite --lib
