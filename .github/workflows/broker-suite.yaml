@@ -73,7 +73,8 @@ jobs:
       CASSIOPEIA_BIN: ${{ github.workspace }}/artefacts/cassiopeia
       INSTA_UPDATE: new
       INSTA_WORKSPACE_ROOT: ${{ github.workspace }}
-      COMPOSE_FILES: -f crates/cassiopeia-broker-suite/stacks/${{ matrix.stack }}.yaml -f crates/cassiopeia-broker-suite/stacks/shared.yaml --profile ld
+      COMPOSE_FILE: crates/cassiopeia-broker-suite/stacks/${{ matrix.stack }}.yaml:crates/cassiopeia-broker-suite/stacks/shared.yaml
+      COMPOSE_PROFILES: ld
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/native-dependencies
@@ -82,16 +83,16 @@ jobs:
           name: broker-suite
           path: artefacts
       - run: chmod +x artefacts/scenarios artefacts/cassiopeia
-      - run: docker compose $COMPOSE_FILES up -d --wait
-      - run: artefacts/scenarios --ignored --skip serial::
+      - run: docker compose up -d --wait
+      - run: artefacts/scenarios --ignored --skip 'serial::'
       - if: ${{ !cancelled() }}
-        run: artefacts/scenarios --ignored serial:: --test-threads=1
+        run: artefacts/scenarios --ignored 'serial::' --test-threads=1
       - if: failure()
         run: |
           mkdir -p failure
-          docker compose $COMPOSE_FILES logs --no-color > failure/compose.log 2>&1 || true
+          docker compose logs --no-color > failure/compose.log 2>&1 || true
           find crates/cassiopeia-broker-suite/scenarios -name '*.snap.new' -exec cp --parents {} failure/ \;
-          cp -r target/tmp/broker-suite failure/trials 2>/dev/null || true
+          cp -R target/tmp/broker-suite failure/trials 2>/dev/null || true
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -99,4 +100,4 @@ jobs:
           path: failure/
           retention-days: 14
       - if: always()
-        run: docker compose $COMPOSE_FILES down -v
+        run: docker compose down -v
