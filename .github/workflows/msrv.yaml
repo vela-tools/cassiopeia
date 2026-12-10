@@ -1,27 +1,31 @@
 name: msrv
 
 on:
-  schedule:
-    - cron: "17 6 1,15 * *"
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: msrv-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   msrv:
-    name: cargo msrv find
+    name: cargo msrv verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/native-dependencies
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-msrv
+          tool: cargo-msrv@0.19.6
       - run: |
+          set -euo pipefail
           declared="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
-          found="$(cargo msrv find --min "$declared" --include-all-patch-releases --output-format json --no-log -- cargo check --workspace --all-targets --all-features --locked | jq -r 'select(.type == "subcommand_result" and .subcommand_id == "find") | .result.version // empty')"
-          if [ "$found" != "$declared" ]; then
-            echo "::error::rust-version is $declared, but the lowest toolchain that builds the workspace is ${found:-none found}"
-            exit 1
-          fi
+          cargo msrv verify --rust-version "$declared" -- cargo check --workspace --all-targets --all-features --locked
