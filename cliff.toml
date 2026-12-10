@@ -85,7 +85,7 @@ trim = true
 
 [git]
 conventional_commits = true
-filter_unconventional = true
+require_conventional = true
 protect_breaking_commits = true
 filter_commits = false
 tag_pattern = "^v[1-9][0-9]*\\."
@@ -95,6 +95,7 @@ sort_commits = "newest"
 commit_preprocessors = [{ pattern = '(?m)(^|[^`\w@"])@([A-Za-z][\w-]*)', replace = '${1}`@${2}`' }]
 commit_parsers = [
     { message = "^chore\\(release\\)", skip = true },
+    { sha = "241201f9f421333ab561c4bea46f2a10a401bfc9", skip = true },
     { message = "^[a-z]+\\(security\\)", group = "🔒 Security" },
     { message = "^[a-z]+(\\(.+\\))?: deprecate ", group = "🗑️ Deprecations" },
     { message = "^feat", group = "🚀 Features" },
