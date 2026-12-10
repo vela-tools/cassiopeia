@@ -14,8 +14,66 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.native == 'true' }}
+      toml: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.toml == 'true' }}
+      workflows: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.workflows == 'true' }}
+      shell: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.shell == 'true' }}
+      dockerfile: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.dockerfile == 'true' }}
+      image: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.image == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+      - id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v4
+        with:
+          predicate-quantifier: some-with-excludes
+          filters: |
+            ci:
+              - .github/workflows/ci.yaml
+            rust:
+              - "**"
+              - "!.claude/**"
+              - "!.github/**"
+              - "!.dockerignore"
+              - "!.gitleaksignore"
+              - "!.hadolint.yaml"
+              - "!.taplo.toml"
+              - "!CHANGELOG.md"
+              - "!cliff.toml"
+              - "!Dockerfile"
+            native:
+              - .github/actions/native-dependencies/**
+            toml:
+              - "**/*.toml"
+            workflows:
+              - .github/**
+            shell:
+              - "**/*.sh"
+              - .github/actions/**
+            dockerfile:
+              - Dockerfile
+              - .dockerignore
+              - .hadolint.yaml
+            image:
+              - Dockerfile
+              - .dockerignore
+              - .github/workflows/docker.yaml
+              - third-party-licenses/**
+
   fmt:
     name: cargo +nightly fmt --check
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -28,6 +86,8 @@ jobs:
 
   clippy:
     name: cargo clippy
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,6 +100,8 @@ jobs:
 
   test:
     name: cargo test
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -52,6 +114,8 @@ jobs:
 
   snapshots:
     name: cargo insta test
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -68,6 +132,8 @@ jobs:
 
   msrv:
     name: cargo msrv verify
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -84,6 +150,8 @@ jobs:
 
   deny:
     name: cargo deny
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -104,6 +172,8 @@ jobs:
 
   about:
     name: cargo about generate
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -119,6 +189,8 @@ jobs:
 
   vex:
     name: vex check
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -130,6 +202,8 @@ jobs:
 
   taplo:
     name: taplo fmt --check
+    needs: changes
+    if: needs.changes.outputs.toml == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -142,6 +216,8 @@ jobs:
 
   actionlint:
     name: actionlint
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -151,6 +227,8 @@ jobs:
 
   zizmor:
     name: zizmor
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -162,6 +240,8 @@ jobs:
 
   shellcheck-scripts:
     name: shellcheck scripts
+    needs: changes
+    if: needs.changes.outputs.shell == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -171,6 +251,8 @@ jobs:
 
   shellcheck-actions:
     name: shellcheck composite actions
+    needs: changes
+    if: needs.changes.outputs.shell == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -198,6 +280,8 @@ jobs:
 
   hadolint:
     name: hadolint
+    needs: changes
+    if: needs.changes.outputs.dockerfile == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -207,6 +291,8 @@ jobs:
 
   buildkit:
     name: docker build --check
+    needs: changes
+    if: needs.changes.outputs.dockerfile == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -242,10 +328,22 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
 
+  image:
+    name: image
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yaml
+    with:
+      publish: false
+
   ci-ok:
     name: ci-ok
     if: ${{ !cancelled() }}
     needs:
+      - changes
       - fmt
       - clippy
       - test
@@ -263,9 +361,10 @@ jobs:
       - buildkit
       - gitleaks
       - commits
+      - image
     runs-on: ubuntu-latest
     steps:
       - uses: re-actors/alls-green@v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: ${{ github.event_name == 'pull_request' && '[]' || 'commits' }}
+          allowed-skips: fmt, clippy, test, snapshots, msrv, deny, about, vex, taplo, actionlint, zizmor, shellcheck-scripts, shellcheck-actions, hadolint, buildkit, image, commits

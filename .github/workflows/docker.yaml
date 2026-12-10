@@ -1,17 +1,6 @@
 name: docker
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - .github/workflows/docker.yaml
-  pull_request:
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - .github/workflows/docker.yaml
   workflow_call:
     inputs:
       publish:
