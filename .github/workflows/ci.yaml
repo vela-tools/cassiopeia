@@ -26,7 +26,6 @@ jobs:
       workflows: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.workflows == 'true' }}
       shell: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.shell == 'true' }}
       dockerfile: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.dockerfile == 'true' }}
-      image: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.ci == 'true' || steps.filter.outputs.image == 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'push'
@@ -64,11 +63,6 @@ jobs:
               - Dockerfile
               - .dockerignore
               - .hadolint.yaml
-            image:
-              - Dockerfile
-              - .dockerignore
-              - .github/workflows/docker.yaml
-              - third-party-licenses/**
 
   fmt:
     name: cargo +nightly fmt --check
@@ -328,17 +322,6 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
 
-  image:
-    name: image
-    needs: changes
-    if: needs.changes.outputs.image == 'true'
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/docker.yaml
-    with:
-      publish: false
-
   ci-ok:
     name: ci-ok
     if: ${{ !cancelled() }}
@@ -361,10 +344,9 @@ jobs:
       - buildkit
       - gitleaks
       - commits
-      - image
     runs-on: ubuntu-latest
     steps:
       - uses: re-actors/alls-green@v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: fmt, clippy, test, snapshots, msrv, deny, about, vex, taplo, actionlint, zizmor, shellcheck-scripts, shellcheck-actions, hadolint, buildkit, image, commits
+          allowed-skips: fmt, clippy, test, snapshots, msrv, deny, about, vex, taplo, actionlint, zizmor, shellcheck-scripts, shellcheck-actions, hadolint, buildkit, commits
