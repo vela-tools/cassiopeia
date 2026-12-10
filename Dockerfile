@@ -1,5 +1,7 @@
 FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS toolchain
 
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 FROM toolchain AS chef
 
 RUN apt-get update \
@@ -64,8 +66,8 @@ ENV CARGO_INSTALL_ROOT=/usr/local \
     SQLITE3_STATIC=1
 COPY --from=sqlite /opt/sqlite /opt/sqlite
 COPY --from=planner /cassiopeia/recipe.json recipe.json
-RUN cargo chef cook --release --locked --no-default-features --features geopackage,grib1,grib2-full --recipe-path recipe.json
-RUN cargo fetch --locked
+RUN cargo chef cook --release --locked --no-default-features --features geopackage,grib1,grib2-full --recipe-path recipe.json \
+    && cargo fetch --locked
 COPY . .
 RUN cargo auditable build --release --locked --no-default-features --features geopackage,grib1,grib2-full --bin cassiopeia
 RUN features="$(target/release/cassiopeia --version | grep '^features ')" \
