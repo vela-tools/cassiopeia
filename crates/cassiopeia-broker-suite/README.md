@@ -24,7 +24,7 @@ The suite needs Docker with Compose, and pulls several gigabytes of images the f
 
 ```sh
 docker compose -f crates/cassiopeia-broker-suite/stacks/orion-4.7.0.yaml -f crates/cassiopeia-broker-suite/stacks/shared.yaml --profile ld up -d --wait
-cargo build --bin cassiopeia
+cargo build --no-default-features --bin cassiopeia
 export BROKER_SUITE_STACK=orion-4.7.0 CASSIOPEIA_BIN="$PWD/target/debug/cassiopeia"
 cargo test -p cassiopeia-broker-suite --test scenarios -- --ignored --skip serial::
 cargo test -p cassiopeia-broker-suite --test scenarios -- --ignored serial:: --test-threads=1
@@ -106,4 +106,4 @@ A scenario that shows Cassiopeia doing something other than its guide says stays
 
 ## In CI
 
-`.github/workflows/broker-suite.yaml` runs on every push to main, that is after each merge, and on dispatch, never on a pull request. A newer push to main cancels the run of the one before it, so only the latest commit is run to its end. Dispatch takes the stacks to run, every one by default, and the profile the binary is built in. A first job builds the binary and the suite's test target; then one job per stack starts it, runs the parallel trials and the serial ones, and stops it. A stack that fails uploads its `.snap.new` files, its compose logs and its trials' folders.
+`.github/workflows/broker-suite.yaml` runs on every push to main, that is after each merge, and on dispatch, never on a pull request. A newer push to main cancels the run of the one before it, so only the latest commit is run to its end. Dispatch takes the stacks to run, every one by default, and the profile the binary is built in. A first job builds the binary without default features, as a release archive is built, and the suite's test target; then one job per stack starts it, runs the parallel trials and the serial ones, and stops it. A stack that fails uploads its `.snap.new` files, its compose logs and its trials' folders.
