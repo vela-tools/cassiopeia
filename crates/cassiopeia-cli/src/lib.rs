@@ -6,6 +6,7 @@ mod cursor_reset;
 pub mod cursors_table;
 pub mod dereference;
 pub mod error;
+pub mod error_help;
 pub mod explorer;
 pub mod feedback;
 pub mod feedback_notice;

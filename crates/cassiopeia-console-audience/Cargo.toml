@@ -1,0 +1,14 @@
+[package]
+name = "cassiopeia-console-audience"
+description = "Who reads the console: whether standard error is a terminal, whether continuous integration runs the process, and whether the terminal shows more than bare text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+
+[lints]
+workspace = true

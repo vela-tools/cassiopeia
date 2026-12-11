@@ -82,9 +82,10 @@ pub fn notice_after_run(state_file: &Path, environment: NoticeEnvironment, now: 
 #[cfg(test)]
 mod tests {
     use crate::feedback_notice::notice_after_run;
+    use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
     use cassiopeia_feedback_notice::{
         catalogue::CATALOGUE,
-        environment::{CiPresence, EnvironmentOptOut, NoticeEnvironment, StderrKind, TermKind},
+        environment::{EnvironmentOptOut, NoticeEnvironment},
         locked_state_file::LockedStateFile,
         preference::Preference,
         state::NoticeState,

@@ -123,6 +123,7 @@ cassiopeia-cli = { path = "crates/cassiopeia-cli" }
 cassiopeia-collector = { path = "crates/cassiopeia-collector" }
 cassiopeia-common = { path = "crates/cassiopeia-common" }
 cassiopeia-configuration = { path = "crates/cassiopeia-configuration" }
+cassiopeia-console-audience = { path = "crates/cassiopeia-console-audience" }
 cassiopeia-contact = { path = "crates/cassiopeia-contact" }
 cassiopeia-crs = { path = "crates/cassiopeia-crs" }
 cassiopeia-csv-column = { path = "crates/cassiopeia-csv-column" }
@@ -132,6 +133,7 @@ cassiopeia-data-profiler = { path = "crates/cassiopeia-data-profiler" }
 cassiopeia-diagnostic = { path = "crates/cassiopeia-diagnostic" }
 cassiopeia-directories = { path = "crates/cassiopeia-directories" }
 cassiopeia-encoding-detection = { path = "crates/cassiopeia-encoding-detection" }
+cassiopeia-error-help = { path = "crates/cassiopeia-error-help" }
 cassiopeia-expander = { path = "crates/cassiopeia-expander" }
 cassiopeia-extractor = { path = "crates/cassiopeia-extractor" }
 cassiopeia-feedback-notice = { path = "crates/cassiopeia-feedback-notice" }

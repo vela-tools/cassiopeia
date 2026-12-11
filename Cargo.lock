@@ -675,12 +675,14 @@ dependencies = [
  "cassiopeia-collector",
  "cassiopeia-common",
  "cassiopeia-configuration",
+ "cassiopeia-console-audience",
  "cassiopeia-contact",
  "cassiopeia-csv-dialect",
  "cassiopeia-cursor-store",
  "cassiopeia-data-profiler",
  "cassiopeia-diagnostic",
  "cassiopeia-encoding-detection",
+ "cassiopeia-error-help",
  "cassiopeia-feedback-notice",
  "cassiopeia-manifest",
  "cassiopeia-mapping",
@@ -792,6 +794,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+]
+
+[[package]]
+name = "cassiopeia-console-audience"
+version = "1.3.1"
+dependencies = [
+ "pretty_assertions",
 ]
 
 [[package]]
@@ -917,6 +926,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassiopeia-error-help"
+version = "1.3.1"
+dependencies = [
+ "cassiopeia-console-audience",
+ "cassiopeia-contact",
+ "cassiopeia-diagnostic",
+ "derive_more",
+ "pretty_assertions",
+]
+
+[[package]]
 name = "cassiopeia-expander"
 version = "1.3.1"
 dependencies = [
@@ -974,6 +994,7 @@ dependencies = [
 name = "cassiopeia-feedback-notice"
 version = "1.3.1"
 dependencies = [
+ "cassiopeia-console-audience",
  "cassiopeia-contact",
  "chrono",
  "derive_more",

@@ -23,6 +23,7 @@ mod test_shutdown;
 mod worker_threads;
 
 use crate::failure_code::failure_code;
+use cassiopeia_cli::error_help::offer_error_help;
 use cassiopeia_contact::contact_points::{ISSUES, mailbox_address};
 use cassiopeia_reporter::{error_report::report_error, global::close_log_file};
 use human_panic::{Metadata, setup_panic};
@@ -39,7 +40,7 @@ fn main() -> ExitCode {
             .homepage("https://velacontext.com/")
             .repository(env!("CARGO_PKG_REPOSITORY"))
             .support(format!(
-                "- Open an issue at {ISSUES} and attach the generated report file, or email {}.",
+                "- Open an issue at {ISSUES} with the report file and the output of cassiopeia bugreport, or email {} if your data is confidential",
                 mailbox_address()
             ))
     );
@@ -47,7 +48,9 @@ fn main() -> ExitCode {
     let code = match run::run() {
         Ok(code) => code,
         Err(error) => {
-            report_error(failure_code(&error), &error);
+            let failure = failure_code(&error);
+            report_error(failure, &error);
+            offer_error_help(failure);
             ExitCode::FAILURE
         }
     };

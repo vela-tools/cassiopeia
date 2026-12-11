@@ -152,6 +152,20 @@ Each row is one reason code, how many occurrences it accounted for, and one exam
 
 The block is drawn only when the run actually counted something to explain. A clean run ends at the counters.
 
+### Get help with a failure
+
+When a run ends on a fatal error and standard error is a terminal outside continuous integration, Cassiopeia prints one more line under the error that says where to ask about it. The line names the error's reason code, so it can be quoted as it is:
+
+~~~text
+Stuck on run-mapping-unusable? Ask at https://github.com/vela-tools/cassiopeia/discussions and paste this error, or write privately to <mailbox>
+~~~
+
+A failure at a server the run talks to, such as a broker that rejected entities or a schema catalog that could not be downloaded, gets a line that asks which server and version it was instead. The line for a given failure is always the same, so running the same failing command again prints the same words.
+
+The line is part of the error, not a [feedback notice](feedback-notices.md): `cassiopeia feedback off` and `CASSIOPEIA_FEEDBACK_NOTICES` do not hide it, and nothing is counted or stored for it. Redirected or captured output and runs in continuous integration never get it, so logs and scripts carry the error alone. A panic gets no such line, because the crash report it prints already says where to send it.
+
+An error shows each value read from the environment as its placeholder, as [Environment variables](manifest.md#environment-variables) describes, but it can still name files, URLs and values from your data. Anything you cannot post in public goes to the private address the line names.
+
 ### Mapping problems
 
 Cassiopeia checks every template in a mapping when it loads the mapping. A template it cannot compile fails the cycle before any record is read, and `--on-failure` decides the exit status as for any other failed cycle. The error names the template's place in the mapping and the mapping file, and its second line says what to change:

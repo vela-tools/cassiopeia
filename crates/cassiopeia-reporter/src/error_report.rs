@@ -1,4 +1,5 @@
-//! The one place a failure is turned into a report, cause chain and all.
+//! The one place a failure is turned into a report, cause chain and all, and the help line under
+//! it is written.
 
 use crate::{backend::terminal::diagnostic_lines::diagnostic_lines, global::try_reporter};
 use cassiopeia_common::environment::registry::mask;
@@ -6,7 +7,7 @@ use cassiopeia_diagnostic::{code::diagnostic_code::DiagnosticCode, diagnostic_bu
 use cassiopeia_terminal_style::rendering::{Stream, detect_rendering};
 use std::{
     error::Error,
-    io::{Write, stderr},
+    io::{self, Write, stderr},
 };
 
 /// Reports a fatal error under `code`, with its full cause chain.
@@ -30,9 +31,27 @@ pub fn report_error(code: DiagnosticCode, error: &dyn Error) {
     }
 }
 
+/// Writes `line` under the fatal error [`report_error`] reported, by the same route: through the
+/// global reporter when it is installed, so the line lands below the diagnostic and the run's bars
+/// rather than racing their redraw, or straight to stderr before the reporter exists.
+///
+/// # Errors
+/// Returns the I/O error when stderr cannot be written, on the path without a reporter.
+pub fn report_error_help(line: &str) -> io::Result<()> {
+    if let Some(reporter) = try_reporter() {
+        reporter.raw_log(line);
+        return Ok(());
+    }
+
+    writeln!(stderr().lock(), "{}", mask(line))
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::{backend::terminal::diagnostic_lines::diagnostic_lines, error_report::report_error};
+    use crate::{
+        backend::terminal::diagnostic_lines::diagnostic_lines,
+        error_report::{report_error, report_error_help},
+    };
     use cassiopeia_common::error::io::{IoAction, IoError};
     use cassiopeia_diagnostic::{
         code::{diagnostic_code::DiagnosticCode, run_code::RunCode},
@@ -50,6 +69,12 @@ mod tests {
             path: PathBuf::from("/out/AirQualityObserved.json"),
             action: IoAction::Write,
         }
+    }
+
+    #[test]
+    fn a_help_line_written_before_the_reporter_exists_goes_straight_to_stderr() {
+        // No test in this crate installs a global reporter, so this takes the stderr path.
+        assert!(report_error_help("Stuck on run-failed?").is_ok());
     }
 
     #[test]

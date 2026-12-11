@@ -93,8 +93,9 @@ fn next_notice(decision: Decision) -> String {
 #[cfg(test)]
 mod tests {
     use crate::{feedback::feedback_status, feedback_status_report::render_feedback_status};
+    use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
     use cassiopeia_feedback_notice::{
-        environment::{CiPresence, EnvironmentOptOut, NoticeEnvironment, StderrKind, TermKind},
+        environment::{EnvironmentOptOut, NoticeEnvironment},
         locked_state_file::LockedStateFile,
         preference::Preference,
         state::NoticeState,
