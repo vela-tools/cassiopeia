@@ -2,13 +2,14 @@ use crate::{
     error::IngestorError,
     ingestor::Ingestor,
     netcdf::{
+        chunk_cache_size::CacheSizing,
         error::NetCdfIngestError,
         feature_type::FeatureType,
-        grid::{plane::ingest_grid_group, plane_walk_cache::PlaneWalkCache, variables::grid_groups},
+        grid::{plane::ingest_grid_group, plane_walk_cache::plane_walk_cache, variables::grid_groups},
         group_name::GroupName,
         ingest_losses::NetCdfLosses,
         nonexistent_dates::NonexistentDateLog,
-        time_series::{blocks::BLOCK_OBSERVATIONS, observations::ingest_time_series},
+        time_series::{blocks::BLOCK_OBSERVATIONS, observations::ingest_time_series, series::TimeSeries, station_walk_cache::station_walk_cache},
     },
     record_batches::RecordBatches,
 };
@@ -20,7 +21,10 @@ use cassiopeia_ir::{
 use derive_more::Debug;
 use netcdf_reader::NcFile;
 use parking_lot::Mutex;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Ingestor for `NetCDF` files: classic CDF-1, CDF-2 and CDF-5, and `NetCDF-4` on HDF5.
 ///
@@ -40,12 +44,13 @@ use std::{path::PathBuf, sync::Arc};
 ///
 /// Memory holds a bounded part of the file at a time: a grid is read one latitude-longitude plane at a
 /// time, through a chunk cache that holds one row of a `NetCDF-4` grid's chunks (see
-/// [`PlaneWalkCache`]), and a station file one block of observations at a time.
+/// [`plane_walk_cache`]), and a station file one block of observations at a time, through a chunk cache
+/// that holds the chunks its blocks share (see [`station_walk_cache`]).
 #[derive(Debug)]
 pub struct NetCdfIngestor {
     #[debug(skip)]
     file: Option<NcFile>,
-    /// The file's path, to open it again with a larger chunk cache.
+    /// The file's path, to open it again with a chunk cache sized for the walk over its data.
     path: PathBuf,
     /// The input the file was collected from.
     source: Input,
@@ -117,23 +122,34 @@ impl Ingestor for NetCdfIngestor {
         // file's feature type.
         losses.unread_subgroups = root.groups.iter().map(|group| GroupName::from(group.name.as_str())).collect();
         match feature_type {
+            // The variables go on being described through the first opening, and the data is read
+            // through a second one of the same file when the walk over it needs another chunk cache.
             FeatureType::Grid => {
                 let groups = grid_groups(root, &mut losses.skipped_variables)?;
-                // The groups go on describing the variables through the first opening, and the data is
-                // read through a second one of the same file, whose chunk cache holds a row of chunks.
-                let widened = PlaneWalkCache::of(&file, &self.path, &groups)?
-                    .open_options()
-                    .map(|options| NcFile::open_with_options(&self.path, options))
-                    .transpose()
-                    .map_err(NetCdfIngestError::from)?;
-                let reader = widened.as_ref().unwrap_or(&file);
+                let sized = reopened(&self.path, plane_walk_cache(&file, &self.path, &groups)?)?;
+                let reader = sized.as_ref().unwrap_or(&file);
                 groups
                     .iter()
                     .try_for_each(|group| ingest_grid_group(reader, group, &mut nonexistent, &mut batches))?;
             }
-            FeatureType::TimeSeries => ingest_time_series(&file, BLOCK_OBSERVATIONS, &mut nonexistent, &mut losses, &mut batches)?,
+            FeatureType::TimeSeries => {
+                let series = TimeSeries::resolve(&file, root, &mut losses.skipped_variables)?;
+                losses.unassigned_elements = series.layout.unassigned_elements();
+                let sized = reopened(&self.path, station_walk_cache(&file, &self.path, &series, BLOCK_OBSERVATIONS)?)?;
+                let reader = sized.as_ref().unwrap_or(&file);
+                ingest_time_series(reader, &series, BLOCK_OBSERVATIONS, &mut nonexistent, &mut batches)?;
+            }
         }
         batches.finish()
+    }
+}
+
+/// The file at `path` opened again with the chunk cache `sizing` gives, or `None` when the reader's
+/// default cache serves.
+fn reopened(path: &Path, sizing: CacheSizing) -> Result<Option<NcFile>, NetCdfIngestError> {
+    match sizing {
+        CacheSizing::Sized(options) => Ok(Some(NcFile::open_with_options(path, options)?)),
+        CacheSizing::Default | CacheSizing::OverLimit => Ok(None),
     }
 }
 

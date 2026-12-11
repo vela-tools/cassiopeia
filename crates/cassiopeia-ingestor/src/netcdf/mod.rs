@@ -1,5 +1,6 @@
 pub mod calendar;
 pub mod cf_attribute;
+pub mod chunk_cache_size;
 pub mod coordinate_facets;
 pub mod coordinate_role;
 pub mod decode;
@@ -28,5 +29,6 @@ pub mod time_series;
 pub mod time_unit;
 pub mod unpacked_type;
 pub mod value_kind;
+pub mod variable_chunks;
 pub mod variable_name;
 pub mod vertical_level;

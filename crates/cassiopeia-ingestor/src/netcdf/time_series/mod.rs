@@ -6,4 +6,5 @@ pub mod layout;
 pub mod observations;
 pub mod read_values;
 pub mod series;
+pub mod station_walk_cache;
 pub mod stations;
