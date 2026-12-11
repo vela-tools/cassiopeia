@@ -12,3 +12,4 @@
 
 pub mod error;
 pub mod source;
+pub mod wkt_nesting;

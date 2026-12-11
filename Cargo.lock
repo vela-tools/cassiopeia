@@ -1072,6 +1072,7 @@ dependencies = [
  "num-traits",
  "parking_lot 0.13.0",
  "pretty_assertions",
+ "quick-xml 0.41.0",
  "quick-xml 0.42.0",
  "serde",
  "serde_bytes",

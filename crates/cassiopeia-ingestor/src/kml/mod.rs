@@ -1,3 +1,4 @@
+pub mod element_depth;
 pub mod error;
 pub mod extended_data;
 pub mod geometry;

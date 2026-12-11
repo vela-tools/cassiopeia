@@ -37,6 +37,7 @@ grib = { version = "0.21.0", default-features = false, features = ["ccsds-unpack
 hdf5-reader = { version = "0.13.0", default-features = false }
 indexmap = "2.15.0"
 kml = { version = "0.15.0", default-features = false, features = ["geo-types"] }
+kml-quick-xml = { package = "quick-xml", version = "0.41.0" }
 ndarray = "0.17.2"
 netcdf-core = "0.13.0"
 netcdf-reader = { version = "0.13.0", default-features = false, features = ["cf", "netcdf4"] }

@@ -10,6 +10,10 @@ pub enum CrsError {
     #[error("failed to parse the CRS WKT into a proj definition: {0}")]
     WktParse(String),
 
+    /// The WKT nests its brackets deeper than the parser may follow.
+    #[error("the CRS WKT nests its brackets more than {limit} deep")]
+    WktNestedTooDeep { limit: usize },
+
     /// A proj4 definition parsed from the WKT names a projection `proj4rs` cannot build (an unsupported
     /// CRS).
     #[error("unsupported CRS: failed to build a projection from '{proj_string}': {source}")]

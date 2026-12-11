@@ -11,6 +11,13 @@ use quick_xml::{
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
+/// The deepest the elements of an XML document may nest, its root element counting as one.
+///
+/// The fold itself keeps an explicit stack, but the value it builds is dropped, compared and
+/// serialized by recursion, one level or two for every element, so an unbounded depth would let a
+/// document overflow the stack of the thread holding its records. The limit is libxml2's default.
+pub const MAX_ELEMENT_DEPTH: usize = 256;
+
 /// Folds an XML document into a `serde_json` value under Cassiopeia's XML convention.
 ///
 /// The result is always an object keyed by the single root element name, optionally carrying a `#pi`
@@ -24,7 +31,7 @@ use std::borrow::Cow;
 /// # Errors
 ///
 /// Returns [`XmlIngestError`] when the input is not well-formed XML, references an unknown custom
-/// entity, or contains no root element.
+/// entity, nests elements deeper than [`MAX_ELEMENT_DEPTH`], or contains no root element.
 pub fn document_to_value(bytes: &[u8]) -> Result<Value, XmlIngestError> {
     // Since quick-xml 0.42 the core reader operates on UTF-8 only, so a non-UTF-8 source (declared
     // via a BOM or the XML `encoding=` attribute) is transcoded up front rather than during parsing.
@@ -38,8 +45,12 @@ pub fn document_to_value(bytes: &[u8]) -> Result<Value, XmlIngestError> {
     loop {
         let event = reader.read_event_into(&mut buf)?;
         match event {
-            Event::Start(start) => stack.push(element_builder(&start)?),
+            Event::Start(start) => {
+                refuse_past_depth_limit(&stack)?;
+                stack.push(element_builder(&start)?);
+            }
             Event::Empty(start) => {
+                refuse_past_depth_limit(&stack)?;
                 let (name, value) = element_builder(&start)?.finish();
                 attach(&mut stack, &mut root, name, value);
             }
@@ -84,6 +95,16 @@ pub fn document_to_value(bytes: &[u8]) -> Result<Value, XmlIngestError> {
         document.insert("#pi".to_owned(), Value::Array(document_pis));
     }
     Ok(Value::Object(document))
+}
+
+/// Refuses to open an element inside the elements `stack` holds open when that would nest it deeper
+/// than [`MAX_ELEMENT_DEPTH`].
+const fn refuse_past_depth_limit(stack: &[ElementBuilder]) -> Result<(), XmlIngestError> {
+    if stack.len() < MAX_ELEMENT_DEPTH {
+        Ok(())
+    } else {
+        Err(XmlIngestError::NestedTooDeep { limit: MAX_ELEMENT_DEPTH })
+    }
 }
 
 /// Transcodes the raw input to UTF-8 using the encoding a BOM or the XML declaration names.
@@ -274,7 +295,10 @@ fn map_value_error(error: Error) -> XmlIngestError {
 
 #[cfg(test)]
 mod tests {
-    use crate::xml::{error::XmlIngestError, value::document_to_value};
+    use crate::xml::{
+        error::XmlIngestError,
+        value::{MAX_ELEMENT_DEPTH, document_to_value},
+    };
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -384,6 +408,42 @@ mod tests {
         // a U+FFFD replacement character.
         let bytes = b"<?xml version=\"1.0\" encoding=\"utf-8\"?><x>\xFF</x>";
         assert!(matches!(document_to_value(bytes), Err(XmlIngestError::Decode(_))));
+    }
+
+    fn nested(depth: usize, innermost: &str) -> Vec<u8> {
+        format!("{}{innermost}{}", "<a>".repeat(depth), "</a>".repeat(depth)).into_bytes()
+    }
+
+    #[test]
+    fn elements_nested_to_the_depth_limit_are_folded() {
+        let value = document_to_value(&nested(MAX_ELEMENT_DEPTH - 1, "<b/>")).unwrap();
+        let innermost = (0..MAX_ELEMENT_DEPTH - 1).try_fold(&value, |value, _| value.get("a")).unwrap();
+
+        assert_eq!(innermost, &json!({ "b": null }));
+    }
+
+    #[test]
+    fn an_element_opened_past_the_depth_limit_is_refused() {
+        assert!(matches!(
+            document_to_value(&nested(MAX_ELEMENT_DEPTH + 1, "")),
+            Err(XmlIngestError::NestedTooDeep { limit: MAX_ELEMENT_DEPTH })
+        ));
+    }
+
+    #[test]
+    fn an_empty_element_past_the_depth_limit_is_refused() {
+        assert!(matches!(
+            document_to_value(&nested(MAX_ELEMENT_DEPTH, "<b/>")),
+            Err(XmlIngestError::NestedTooDeep { limit: MAX_ELEMENT_DEPTH })
+        ));
+    }
+
+    #[test]
+    fn a_document_nested_far_past_the_depth_limit_is_refused_without_overflowing_the_stack() {
+        assert!(matches!(
+            document_to_value(&nested(200_000, "<name>x</name>")),
+            Err(XmlIngestError::NestedTooDeep { .. })
+        ));
     }
 
     #[test]

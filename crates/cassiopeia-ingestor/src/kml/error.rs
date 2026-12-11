@@ -1,3 +1,4 @@
+use std::io;
 use zip::result::ZipError;
 
 /// Errors that can occur while parsing KML or KMZ input.
@@ -19,6 +20,15 @@ pub enum KmlIngestError {
     /// to, so it is refused before any of it is read.
     #[error("the KMZ archive's root document declares {declared} bytes, more than the {limit} bytes the archive may inflate to")]
     InflatesPastLimit { declared: u64, limit: u64 },
+
+    /// The document nests its elements deeper than the parser may follow, so it is refused before
+    /// it is parsed.
+    #[error("the KML document nests its elements more than {limit} deep")]
+    NestedTooDeep { limit: usize },
+
+    /// The thread that parses the document could not be started.
+    #[error("failed to start the thread that parses the KML document")]
+    ParseThread(#[source] io::Error),
 
     /// The input could not be parsed as KML.
     #[error(transparent)]

@@ -41,6 +41,10 @@ pub enum XmlIngestError {
     /// The input contained no root element.
     #[error("the XML document had no root element")]
     EmptyDocument,
+
+    /// The document nests its elements deeper than the fold may follow.
+    #[error("the XML document nests its elements more than {limit} deep")]
+    NestedTooDeep { limit: usize },
 }
 
 #[cfg(test)]

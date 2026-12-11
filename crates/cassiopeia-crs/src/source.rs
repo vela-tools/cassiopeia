@@ -1,4 +1,4 @@
-use crate::error::CrsError;
+use crate::{error::CrsError, wkt_nesting::check_nesting};
 use geo::MapCoords;
 use geo_types::{Coord, Geometry};
 use proj4rs::{Proj, transform::transform};
@@ -32,10 +32,12 @@ impl SourceCrs {
     ///
     /// # Errors
     ///
-    /// Returns [`CrsError::WktParse`] when the WKT cannot be translated to a proj4 definition, or
-    /// [`CrsError::UnsupportedCrs`] when the resulting definition names a projection `proj4rs` cannot
-    /// build.
+    /// Returns [`CrsError::WktNestedTooDeep`] when the brackets of the WKT nest deeper than
+    /// [`MAX_WKT_DEPTH`](crate::wkt_nesting::MAX_WKT_DEPTH), [`CrsError::WktParse`] when the WKT cannot
+    /// be translated to a proj4 definition, or [`CrsError::UnsupportedCrs`] when the resulting
+    /// definition names a projection `proj4rs` cannot build.
     pub fn from_wkt(wkt: &str) -> Result<SourceCrs, CrsError> {
+        check_nesting(wkt)?;
         let proj_string = proj4wkt::wkt_to_projstring(wkt).map_err(|error| CrsError::WktParse(error.to_string()))?;
         SourceCrs::from_proj_string(&proj_string)
     }
@@ -119,7 +121,7 @@ const fn bit_patterns((x, y): (f64, f64)) -> (u64, u64) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{error::CrsError, source::SourceCrs};
+    use crate::{error::CrsError, source::SourceCrs, wkt_nesting::MAX_WKT_DEPTH};
     use geo_types::{Geometry, Point, line_string};
 
     /// EPSG:3857 (Web Mercator) on a WGS84 sphere: `x = lon * a * pi / 180`, so an equatorial point at
@@ -219,6 +221,28 @@ mod tests {
         let (lon, lat) = point(&crs, LJUBLJANA.0, LJUBLJANA.1);
         assert!((lon - 14.504_855_581_109).abs() < 1e-9, "lon was {lon}");
         assert!((lat - 46.056_027_650_618).abs() < 1e-9, "lat was {lat}");
+    }
+
+    #[test]
+    fn a_wkt_nested_past_the_limit_is_refused_before_it_is_parsed() {
+        let error = SourceCrs::from_wkt(&"A[".repeat(100_000)).unwrap_err();
+
+        assert!(matches!(error, CrsError::WktNestedTooDeep { limit: MAX_WKT_DEPTH }));
+    }
+
+    #[test]
+    fn a_wkt_nested_to_the_limit_is_parsed_without_overflowing_the_stack() {
+        let wkt = format!("{}1{}", "A[".repeat(MAX_WKT_DEPTH), "]".repeat(MAX_WKT_DEPTH));
+
+        assert!(matches!(SourceCrs::from_wkt(&wkt), Err(CrsError::WktParse(_))));
+    }
+
+    #[test]
+    fn brackets_in_the_quoted_name_of_a_wkt_do_not_count_towards_its_depth() {
+        let wkt = WGS84_WKT.replacen(r#""WGS 84""#, &format!(r#""WGS 84 {}""#, "[".repeat(100)), 1);
+        let crs = SourceCrs::from_wkt(&wkt).unwrap();
+
+        assert_eq!(point(&crs, LJUBLJANA.0, LJUBLJANA.1), LJUBLJANA);
     }
 
     #[test]

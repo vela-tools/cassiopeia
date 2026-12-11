@@ -38,11 +38,12 @@ impl<R: Read + Seek> KmzArchive<R> {
     /// Opens the root KML document for reading.
     ///
     /// The root document is the first entry whose name ends in `.kml`, in any ASCII case: Google
-    /// Earth reads that entry whatever its name, and KMZ archives in the wild rely on it. The entry is
-    /// returned as a reader so that it is parsed as it inflates, and nothing is reserved from the
-    /// uncompressed size the archive declares for it. That size bounds the entry all the same: the zip
-    /// reader fails an entry once it inflates past its declared size, so refusing a declared size over
-    /// the archive's inflation limit bounds how much the entry can inflate to.
+    /// Earth reads that entry whatever its name, and KMZ archives in the wild rely on it. Each call
+    /// opens the entry afresh, so the document can be read more than once. The entry is returned as
+    /// a reader so that it is parsed as it inflates, and nothing is reserved from the uncompressed
+    /// size the archive declares for it. That size bounds the entry all the same: the zip reader
+    /// fails an entry once it inflates past its declared size, so refusing a declared size over the
+    /// archive's inflation limit bounds how much the entry can inflate to.
     ///
     /// # Errors
     ///
@@ -95,11 +96,14 @@ mod tests {
         KmzArchive::open(Cursor::new(bytes)).unwrap()
     }
 
-    fn root_document_text(entries: &[(&str, &str)]) -> String {
-        let mut archive = open(archive_bytes(entries));
+    fn read_root_document(archive: &mut KmzArchive<Cursor<Vec<u8>>>) -> String {
         let mut text = String::new();
         archive.root_document().unwrap().read_to_string(&mut text).unwrap();
         text
+    }
+
+    fn root_document_text(entries: &[(&str, &str)]) -> String {
+        read_root_document(&mut open(archive_bytes(entries)))
     }
 
     /// A KML document holding `padding` bytes of spaces, which deflate shrinks about a thousandfold.
@@ -231,5 +235,15 @@ mod tests {
             Err(KmlIngestError::InflatesPastLimit { declared, limit: refused_at })
                 if declared == u64::try_from(kml.len()).unwrap() && refused_at == limit
         ));
+    }
+
+    #[test]
+    fn the_root_document_reads_whole_again_after_it_was_read() {
+        let mut archive = open(archive_bytes(&[("doc.kml", "document")]));
+
+        let first = read_root_document(&mut archive);
+        let second = read_root_document(&mut archive);
+
+        assert_eq!((first.as_str(), second.as_str()), ("document", "document"));
     }
 }

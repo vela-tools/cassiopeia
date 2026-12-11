@@ -2,6 +2,7 @@ use crate::{
     error::IngestorError,
     ingestor::Ingestor,
     kml::{
+        element_depth::check_element_depth,
         error::KmlIngestError,
         extended_data::extract_extended_data,
         geometry::kml_geometry_to_geojson,
@@ -10,7 +11,7 @@ use crate::{
     },
     record_batches::RecordBatches,
 };
-use ::kml::{Kml, KmlReader, types::Placemark};
+use ::kml::{Error as KmlError, Kml, KmlReader, types::Placemark};
 use cassiopeia_common::{channel::ChannelSender, collection::CollectionName, format::DataFormat, signal::Signal};
 use cassiopeia_ir::{
     payload::{CollectedPayload, ProfiledPayload},
@@ -20,8 +21,19 @@ use convert_case::ccase;
 use serde_json::{Map, Value};
 use std::{
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Seek},
+    panic::resume_unwind,
+    thread::Builder,
 };
+
+/// The stack a KML document is parsed on.
+///
+/// The `kml` crate parses nested elements by recursion. A document nested [`MAX_ELEMENT_DEPTH`]
+/// folders deep needs several megabytes of stack in an unoptimised build, more than the 2 MiB a
+/// spawned thread has by default, and a fraction of that in an optimised one.
+///
+/// [`MAX_ELEMENT_DEPTH`]: crate::kml::element_depth::MAX_ELEMENT_DEPTH
+const PARSE_STACK_SIZE: usize = 8 * 1024 * 1024;
 
 enum KmlSource {
     Kml(BufReader<File>),
@@ -32,7 +44,10 @@ enum KmlSource {
 ///
 /// Supports KML and KMZ files with nested `Document` and `Folder` structures. Each
 /// `Placemark` becomes a record with the same shape as `GeoJSON`: a `properties`
-/// object plus a `geometry` field.
+/// object plus a `geometry` field. A document whose elements nest deeper than
+/// [`MAX_ELEMENT_DEPTH`] is refused.
+///
+/// [`MAX_ELEMENT_DEPTH`]: crate::kml::element_depth::MAX_ELEMENT_DEPTH
 pub struct KmlIngestor {
     reader: Option<KmlSource>,
     batch_size: usize,
@@ -78,6 +93,24 @@ impl KmlIngestor {
     /// Parses a whole KML document from a reader.
     fn read_document<B: BufRead>(reader: B) -> Result<Kml<f64>, KmlIngestError> {
         KmlReader::from_reader(reader).read().map_err(KmlIngestError::Read)
+    }
+
+    /// Parses the document of `source`, refusing it before the parse when its elements nest deeper
+    /// than [`MAX_ELEMENT_DEPTH`].
+    ///
+    /// [`MAX_ELEMENT_DEPTH`]: crate::kml::element_depth::MAX_ELEMENT_DEPTH
+    fn parse(source: KmlSource) -> Result<Kml<f64>, KmlIngestError> {
+        match source {
+            KmlSource::Kml(mut reader) => {
+                check_element_depth(&mut reader)?;
+                reader.rewind().map_err(KmlError::from)?;
+                Self::read_document(reader)
+            }
+            KmlSource::Kmz(mut archive) => {
+                check_element_depth(BufReader::new(archive.root_document()?))?;
+                Self::read_document(BufReader::new(archive.root_document()?))
+            }
+        }
     }
 
     /// Converts a KML placemark into a GeoJSON-style record.
@@ -129,6 +162,27 @@ impl KmlIngestor {
         };
 
         Record::new(collection, data)
+    }
+
+    /// Parses the document and collects its placemarks on a thread of their own, whose stack holds
+    /// the parse of a document nested [`MAX_ELEMENT_DEPTH`] deep.
+    ///
+    /// [`MAX_ELEMENT_DEPTH`]: crate::kml::element_depth::MAX_ELEMENT_DEPTH
+    fn read_placemarks(source: KmlSource) -> Result<Vec<(Option<String>, Placemark)>, KmlIngestError> {
+        let parse = Builder::new()
+            .stack_size(PARSE_STACK_SIZE)
+            .spawn(move || Self::parse_placemarks(source))
+            .map_err(KmlIngestError::ParseThread)?;
+        // A panic in the parse is raised again, so the ingestor fails as it did when it parsed on its
+        // own thread.
+        parse.join().unwrap_or_else(|panic| resume_unwind(panic))
+    }
+
+    /// Parses the document and collects its placemarks.
+    fn parse_placemarks(source: KmlSource) -> Result<Vec<(Option<String>, Placemark)>, KmlIngestError> {
+        let mut placemarks = Vec::new();
+        Self::collect_placemarks(Self::parse(source)?, None, &mut placemarks);
+        Ok(placemarks)
     }
 
     /// Recursively collects all placemarks, tracking the enclosing folder name
@@ -192,13 +246,7 @@ impl KmlIngestor {
 impl Ingestor for KmlIngestor {
     fn ingest(mut self: Box<Self>, sender: ChannelSender<Signal<Vec<Record>, IngestorError>>) -> Result<(), IngestorError> {
         let source = self.reader.take().ok_or(IngestorError::CannotBeStreamedTwice)?;
-        let kml = match source {
-            KmlSource::Kml(reader) => Self::read_document(reader)?,
-            KmlSource::Kmz(mut archive) => Self::read_document(BufReader::new(archive.root_document()?))?,
-        };
-
-        let mut placemarks = Vec::new();
-        Self::collect_placemarks(kml, None, &mut placemarks);
+        let placemarks = Self::read_placemarks(source)?;
 
         let mut batches = RecordBatches::new(&sender, self.batch_size);
 
@@ -219,7 +267,7 @@ mod tests {
     use crate::{
         error::IngestorError,
         ingestor::Ingestor,
-        kml::{error::KmlIngestError, ingestor::KmlIngestor},
+        kml::{element_depth::MAX_ELEMENT_DEPTH, error::KmlIngestError, ingestor::KmlIngestor},
     };
     use cassiopeia_common::{channel::ChannelSender, collection::CollectionName, format::DataFormat, signal::Signal};
     use cassiopeia_data_profiler::profile::Profile;
@@ -531,5 +579,75 @@ mod tests {
         let result = Box::new(ingestor).ingest(ChannelSender::bounded(tx));
 
         assert!(matches!(result, Err(IngestorError::Kml(KmlIngestError::InflatesPastLimit { .. }))));
+    }
+
+    /// A KML document holding one placemark inside `folders` nested folders.
+    fn nested_folders(folders: usize) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>{}<Placemark><name>A</name><Point><coordinates>14.5,46.05,0</coordinates></Point></Placemark>{}</Document></kml>"#,
+            "<Folder>".repeat(folders),
+            "</Folder>".repeat(folders)
+        )
+    }
+
+    fn try_ingest(payload: ProfiledPayload) -> Result<(), IngestorError> {
+        let ingestor = KmlIngestor::from_payload(payload, 8).unwrap();
+        let (tx, _rx) = sync_channel(4);
+        Box::new(ingestor).ingest(ChannelSender::bounded(tx))
+    }
+
+    #[test]
+    fn a_kml_whose_elements_nest_to_the_depth_limit_is_ingested() {
+        // `kml`, `Document`, the folders, then `Placemark`, `Point` and `coordinates`.
+        let records = ingest_all(profiled_kml(&nested_folders(MAX_ELEMENT_DEPTH - 5)).1);
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(properties_of(&records[0]).get("name"), Some(&json!("A")));
+    }
+
+    #[test]
+    fn a_kml_whose_elements_nest_past_the_depth_limit_is_refused() {
+        let result = try_ingest(profiled_kml(&nested_folders(MAX_ELEMENT_DEPTH - 4)).1);
+
+        assert!(matches!(
+            result,
+            Err(IngestorError::Kml(KmlIngestError::NestedTooDeep { limit: MAX_ELEMENT_DEPTH }))
+        ));
+    }
+
+    #[test]
+    fn a_kml_nested_a_hundred_thousand_folders_deep_is_refused_without_overflowing_the_stack() {
+        let result = try_ingest(profiled_kml(&nested_folders(100_000)).1);
+
+        assert!(matches!(result, Err(IngestorError::Kml(KmlIngestError::NestedTooDeep { .. }))));
+    }
+
+    #[test]
+    fn a_kmz_whose_root_document_nests_past_the_depth_limit_is_refused() {
+        // Shallow enough to stay under the archive's inflation limit, so the depth check is what refuses it.
+        let result = try_ingest(profiled_kmz(&nested_folders(MAX_ELEMENT_DEPTH - 4)).1);
+
+        assert!(matches!(
+            result,
+            Err(IngestorError::Kml(KmlIngestError::NestedTooDeep { limit: MAX_ELEMENT_DEPTH }))
+        ));
+    }
+
+    #[test]
+    fn a_kml_document_that_is_not_utf_8_is_still_ingested() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("data.kml");
+        let latin1 = SAMPLE
+            .replace("Station A", "Caf\u{e9}")
+            .chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap())
+            .collect::<Vec<u8>>();
+        File::create(&path).unwrap().write_all(&latin1).unwrap();
+        let payload = ProfiledPayload::new(
+            CollectedPayload::File(FilePayload::local(path, Some(DataFormat::Kml), EncodingHint::NONE)),
+            Profile::new(DataFormat::Kml, media_type!(APPLICATION / vnd::GOOGLE_EARTH_KML + XML), 1.0),
+        );
+
+        assert_eq!(ingest_all(payload).len(), 1);
     }
 }
