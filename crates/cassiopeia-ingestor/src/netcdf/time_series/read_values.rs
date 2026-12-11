@@ -5,7 +5,7 @@ use crate::netcdf::{
     nonexistent_dates::{NonexistentDateLog, NonexistentDates},
     time_series::{
         blocks::Window,
-        layout::{Observation, ObservationLayout},
+        layout::{Arrangement, Observation, ObservationLayout},
     },
     value_kind::{ValueKind, value_dimensions},
 };
@@ -15,18 +15,30 @@ use netcdf_reader::{NcFile, NcVariable};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
     /// Whole, once for the whole file: a variable that does not vary by observation, which holds at
-    /// most one value per station, and a text variable, which the reader reads only whole.
+    /// most one value per station; a text variable, which the reader reads only whole; and a numeric
+    /// variable over the element dimension alone that several stations share, such as the `time(time)`
+    /// of the orthogonal layout, which holds one value per element.
     Whole,
-    /// Over the window of each block of observations: a numeric variable that varies by observation.
+    /// Over the window of each block of observations: a numeric variable that varies by observation,
+    /// each of whose values the blocks read once.
     ByBlock,
 }
 
 impl Reading {
     /// How `variable` of a time series of `layout` is read.
+    ///
+    /// The stations of a multidimensional layout share its elements, and its blocks cover one station,
+    /// or one run of stations, after the other. Read block by block, a variable over the element
+    /// dimension alone would be read and decoded again for every station, a time coordinate formatted
+    /// into the same timestamps each time, so it is read whole instead.
     #[must_use]
     pub fn of(layout: &ObservationLayout<'_>, variable: &NcVariable) -> Reading {
+        let dimensions = value_dimensions(variable);
         match ValueKind::of(variable.dtype()) {
-            ValueKind::Numeric if layout.varies_by_observation(value_dimensions(variable)) => Reading::ByBlock,
+            ValueKind::Numeric if layout.varies_by_observation(dimensions) => match layout.arrangement() {
+                Arrangement::Multidimensional if layout.stations() > 1 && !layout.varies_by_station(dimensions) => Reading::Whole,
+                Arrangement::Multidimensional | Arrangement::Contiguous { .. } | Arrangement::Indexed { .. } => Reading::ByBlock,
+            },
             ValueKind::Numeric | ValueKind::Text | ValueKind::UserDefined => Reading::Whole,
         }
     }
@@ -177,7 +189,7 @@ mod tests {
         skipped_variables::SkippedVariableLog,
         time_series::{
             blocks::Window,
-            fixture::{Order, feature, opened, orthogonal, stations},
+            fixture::{LATITUDE, LONGITUDE, Order, TIME, feature, opened, orthogonal, stations},
             layout::Observation,
             read_values::{ReadFacet, ReadValues, Reading},
             series::TimeSeries,
@@ -188,15 +200,42 @@ mod tests {
     use std::num::NonZeroU64;
 
     #[test]
-    fn a_station_variable_and_a_text_variable_are_read_whole_and_a_numeric_observation_variable_by_block() {
+    fn station_variables_text_variables_and_a_time_the_stations_share_are_read_whole_and_the_observations_by_block() {
         let (_dir, file) = opened(&orthogonal(&Order::StationTime), NcWriteFormat::Classic);
         let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let reading = |name: &str| Reading::of(&series.layout, file.variable(name).unwrap());
 
         assert_eq!(reading("lat"), Reading::Whole);
         assert_eq!(reading("station_name"), Reading::Whole);
-        assert_eq!(reading("time"), Reading::ByBlock);
+        assert_eq!(reading("time"), Reading::Whole);
         assert_eq!(reading("temp"), Reading::ByBlock);
+    }
+
+    #[test]
+    fn a_time_over_the_element_dimension_of_a_single_station_is_read_by_block() {
+        let mut builder = feature("timeSeries");
+        let time = coordinate(&mut builder, "time", &[0.0, 1.0, 2.0], TIME);
+        variable(&mut builder, "lat", &[], &[46.0], LATITUDE);
+        variable(&mut builder, "lon", &[], &[14.0], LONGITUDE);
+        variable(&mut builder, "temp", &[time], &[10.0, 11.0, 12.0], &[("coordinates", "lat lon")]);
+        let (_dir, file) = opened(&builder, NcWriteFormat::Classic);
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
+
+        assert_eq!(Reading::of(&series.layout, series.time), Reading::ByBlock);
+    }
+
+    #[test]
+    fn a_time_of_each_station_and_element_is_read_by_block() {
+        let mut builder = feature("timeSeries");
+        let station = builder.add_dimension("station", 2).unwrap();
+        stations(&mut builder, station);
+        let obs = builder.add_dimension("obs", 2).unwrap();
+        variable(&mut builder, "time", &[station, obs], &[0.0, 1.0, 5.0, 6.0], TIME);
+        variable(&mut builder, "temp", &[station, obs], &[1.0, 2.0, 3.0, 4.0], &[("coordinates", "time lat lon")]);
+        let (_dir, file) = opened(&builder, NcWriteFormat::Classic);
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
+
+        assert_eq!(Reading::of(&series.layout, series.time), Reading::ByBlock);
     }
 
     #[test]
