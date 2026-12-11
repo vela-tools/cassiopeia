@@ -1,11 +1,21 @@
 use crate::broker::{
-    batch_settlement::{RetryStep, on_retryable, on_transport_error, settle_opaque, settle_partial, settle_rejected, settle_too_large, settle_unreadable},
+    batch_settlement::{
+        RetryStep,
+        on_retryable,
+        on_transport_error,
+        settle_opaque,
+        settle_partial,
+        settle_redirected,
+        settle_rejected,
+        settle_too_large,
+        settle_unreadable,
+    },
     delivery_report::DeliveryContext,
     response_verdict::{ResponseVerdict, interpret_response},
     sender::SenderContext,
 };
 use bytes::Bytes;
-use cassiopeia_common::{captured_body::CapturedBody, http_retry::retry_after::RetryAfter};
+use cassiopeia_common::{captured_body::CapturedBody, http_retry::retry_after::RetryAfter, masked_url::MaskedUrl};
 use cassiopeia_ngsi_ld::entity::NgsiLdEntity;
 use http::StatusCode;
 use reqwest::{
@@ -61,8 +71,14 @@ pub fn post_batch(ctx: &SenderContext, payload: &Bytes, entities: &[NgsiLdEntity
         };
 
         let status = response.status();
-        // The body consumes the response, so the wait the broker asks for is read off it first.
+        // The body consumes the response, so the wait the broker asks for, and where a redirect
+        // leads, are read off it first.
         let retry_after = RetryAfter::from_headers(response.headers());
+        let redirected_to = if status.is_redirection() {
+            redirect_location(&response, &ctx.request.endpoint)
+        } else {
+            None
+        };
         // A full-success response carries no body; every other status is read so the broker's own
         // problem details (clause 6.3.3 requires them) reach the report.
         let body = if status.is_success() && status != StatusCode::MULTI_STATUS {
@@ -85,6 +101,7 @@ pub fn post_batch(ctx: &SenderContext, payload: &Bytes, entities: &[NgsiLdEntity
                 record_healthy(ctx, started, payload_len);
                 return settle_unreadable(ctx, &delivery, source, &body, status);
             }
+            ResponseVerdict::Redirected { status } => return settle_redirected(ctx, &delivery, status, redirected_to.as_ref()),
             ResponseVerdict::TooLarge { problem } => return settle_too_large(ctx, &delivery, problem.as_ref(), status, payload_len),
             ResponseVerdict::Retryable { status, problem } => {
                 match on_retryable(ctx, &delivery, status, problem.as_ref(), retry_after, payload_len, &mut attempt) {
@@ -131,6 +148,14 @@ fn record_healthy(ctx: &SenderContext, started: Instant, payload_len: usize) {
         .fetch_add(u64::try_from(payload_len).unwrap_or(u64::MAX), Ordering::Relaxed);
 }
 
+/// Where a redirecting `response` leads: its `Location`, resolved against the URL that answered (RFC
+/// 9110 section 10.2.2) and masked as `endpoint` is, or nothing when it names no URL.
+fn redirect_location(response: &Response, endpoint: &MaskedUrl) -> Option<MaskedUrl> {
+    let location = response.headers().get(header::LOCATION)?.to_str().ok()?;
+    let url = response.url().join(location).ok()?;
+    Some(endpoint.led_to(url))
+}
+
 /// Reads a response body into a capped capture, recording a read failure as such rather than as an
 /// empty body: an empty body and one that could not be read say very different things.
 fn read_body(response: Response, cap: usize) -> CapturedBody {
@@ -144,6 +169,8 @@ fn read_body(response: Response, cap: usize) -> CapturedBody {
 mod tests {
     use crate::broker::{
         batch_settlement::report_entity_dropped,
+        client_builder::{ClientSettings, build_client},
+        http2_prior_knowledge::Http2PriorKnowledge,
         post::{SendOutcome, post_batch},
         request_shape::RequestShape,
         sender::test_support::{context, thing},
@@ -156,9 +183,12 @@ mod tests {
             variable_name::VariableName,
         },
         masked_url::MaskedUrl,
+        user_agent::UserAgent,
     };
     use cassiopeia_diagnostic::code::{broker_code::BrokerCode, diagnostic_code::DiagnosticCode};
+    use mockito::Matcher;
     use pretty_assertions::assert_eq;
+    use reqwest::header::HeaderName;
     use secrecy::SecretString;
     use std::{
         net::TcpListener,
@@ -230,6 +260,51 @@ mod tests {
         assert_eq!(reported.len(), 1);
         assert_eq!(reported[0].code, DiagnosticCode::Broker(BrokerCode::EntityDropped));
         assert!(reported[0].headline.contains("urn:ngsi-ld:AirQualityObserved:LJ-001"));
+    }
+
+    #[test]
+    fn a_broker_redirect_is_not_followed_and_its_batch_fails_naming_where_it_led() {
+        static REPORTER: TestReporter = TestReporter::new();
+        for code in [301, 302, 303, 307, 308] {
+            let mut elsewhere = mockito::Server::new();
+            let unreached_post = elsewhere.mock("POST", Matcher::Any).expect(0).create();
+            let unreached_get = elsewhere.mock("GET", Matcher::Any).expect(0).create();
+            let mut broker = mockito::Server::new();
+            let redirecting = broker
+                .mock("POST", "/ngsi-ld/v1/entityOperations/upsert")
+                .with_status(code)
+                .with_header("Location", &format!("{}/login", elsewhere.url()))
+                .expect(1)
+                .create();
+            let mut ctx = context(RequestShape::Array);
+            ctx.request.client = build_client(&ClientSettings {
+                timeout: Duration::from_secs(30),
+                pool_max_idle_per_host: 1,
+                tcp_keepalive: Duration::from_secs(60),
+                user_agent: UserAgent::from("cassiopeia/test".to_owned()),
+                http2_prior_knowledge: Http2PriorKnowledge::Off,
+            })
+            .unwrap();
+            ctx.request.endpoint = Arc::new(MaskedUrl::plain(
+                Url::parse(&format!("{}/ngsi-ld/v1/entityOperations/upsert", broker.url())).unwrap(),
+            ));
+            ctx.request.auth_headers = vec![(HeaderName::from_static("x-auth-token"), "TOKEN-SECRET".parse().unwrap())].into();
+            ctx.runtime.reporter = &REPORTER;
+
+            let outcome = post_batch(&ctx, &Bytes::from_static(b"[]"), &[thing("urn:ngsi-ld:Thing:1"), thing("urn:ngsi-ld:Thing:2")]);
+
+            redirecting.assert();
+            unreached_post.assert();
+            unreached_get.assert();
+            assert!(matches!(outcome, SendOutcome::Done), "{code}");
+            assert_eq!(ctx.counters.written.load(Ordering::Relaxed), 0, "{code}");
+            assert_eq!(ctx.counters.failed.load(Ordering::Relaxed), 2, "{code}");
+            let reported = REPORTER.diagnostics();
+            let last = reported.last().expect("a diagnostic");
+            assert_eq!(last.code, DiagnosticCode::Broker(BrokerCode::BatchRedirected), "{code}");
+            assert!(last.headline.contains(&format!("{}/login", elsewhere.url())), "{}", last.headline);
+        }
+        assert_eq!(REPORTER.diagnostics().len(), 5);
     }
 
     #[test]

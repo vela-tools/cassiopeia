@@ -1,4 +1,7 @@
-use crate::oversize::{Oversize, RaiseMaximum};
+use crate::{
+    oversize::{Oversize, RaiseMaximum},
+    redirect::refusal::RedirectRefusal,
+};
 use cassiopeia_common::{
     captured_body::CapturedBody,
     http_retry::backoff::RetryAfterTooLong,
@@ -106,6 +109,21 @@ pub enum CollectorError {
         /// The wait the server asked for.
         #[source]
         source: RetryAfterTooLong,
+    },
+
+    /// A redirect led where a request does not follow: to another server while the request carries
+    /// headers, from `https` to `http`, to an address that is not public, or past the most redirects
+    /// a request follows.
+    #[error("'{url}' redirected to '{to}', which is not followed")]
+    RedirectRefused {
+        /// The URL the request targeted, masked. Boxed so a URL does not enlarge every `Result` in the
+        /// collector and every pipeline error that wraps one.
+        url: Box<MaskedUrl>,
+        /// The URL the redirect led to, masked as the request's own. Boxed for the same reason.
+        to: Box<MaskedUrl>,
+        /// Why the redirect is not followed.
+        #[source]
+        reason: RedirectRefusal,
     },
 
     /// An I/O error occurred while accessing a file.

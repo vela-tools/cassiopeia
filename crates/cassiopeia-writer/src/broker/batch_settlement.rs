@@ -21,6 +21,7 @@ use cassiopeia_common::{
         backoff::{BackoffSleep, RetryAfterTooLong, backoff_delay, retry_delay, sleep_or_shutdown},
         retry_after::RetryAfter,
     },
+    masked_url::MaskedUrl,
 };
 use cassiopeia_diagnostic::{code::broker_code::BrokerCode, context_field::ContextField, severity::Severity};
 use cassiopeia_ngsi_ld::entity::NgsiLdEntity;
@@ -151,6 +152,32 @@ pub fn settle_opaque(ctx: &SenderContext, delivery: &DeliveryContext<'_>, status
         },
         delivery,
         vec![ContextField::HttpStatus(status), ContextField::BodyEcho(body.echo(BODY_ECHO_CAP))],
+    );
+    SendOutcome::Done
+}
+
+/// Accounts for a batch the broker answered with a redirect, which is not followed: sent again to
+/// where it leads, the batch and its headers would reach another server, and a write turned into a
+/// `GET` writes nothing, yet may be answered with a success. Neither splitting nor asking again
+/// changes where the broker redirects, so the whole batch fails.
+pub fn settle_redirected(ctx: &SenderContext, delivery: &DeliveryContext<'_>, status: StatusCode, redirected_to: Option<&MaskedUrl>) -> SendOutcome {
+    let entity_count = delivery.entities.len();
+    ctx.counters.failed.fetch_add(entity_count, Ordering::Relaxed);
+    let headline = match redirected_to {
+        Some(to) => format!("Broker answered {status} and redirected to {to}, which is not followed; {entity_count} entities were not written"),
+        None => format!("Broker answered {status}, a redirect, which is not followed; {entity_count} entities were not written"),
+    };
+    fail(
+        ctx,
+        BrokerCode::BatchRedirected,
+        Severity::Error,
+        headline,
+        WriterError::BrokerRedirected {
+            status: status.as_u16(),
+            count: entity_count,
+        },
+        delivery,
+        vec![ContextField::HttpStatus(status)],
     );
     SendOutcome::Done
 }

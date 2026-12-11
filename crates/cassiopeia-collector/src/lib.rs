@@ -33,6 +33,7 @@ pub mod oversize;
 mod paced_requests;
 #[cfg(test)]
 mod recording_server;
+pub mod redirect;
 mod request_pacing;
 pub mod scratch_files;
 pub mod sensorthings;

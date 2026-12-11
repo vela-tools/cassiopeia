@@ -333,6 +333,8 @@ The broker writer retries transport failures, HTTP 429 responses, and server-sid
 
 The writer does not retry or split other client-side 4xx responses because they usually indicate a request, schema, authentication, or tenant configuration problem. It reports those entities as failed. A single entity that still fails after retry and splitting is also counted as failed.
 
+The writer does not follow a redirect. Sending the batch on would hand it and its headers to another server, and a `301`, `302` or `303` would turn the write into a `GET` that writes nothing, yet may be answered with a success, as a sign-in page is. So a `3xx` answer is not sent again, whole or split: its entities are reported as failed under `broker-batch-redirected`, naming where the redirect led. To write there, point the output `url` at the server it leads to.
+
 A batch endpoint reports a partly rejected batch with `207 Multi-Status` and a `BatchOperationResult` body (ETSI GS CIM 009 v1.9.1 clause 5.2.16). The writer parses that body, counts accepted entities as written and rejected entities as failed, and reports each rejected entity's ID and problem details. A 207 is a per-entity data outcome, not a size or congestion signal, so it is neither retried nor split.
 
 The writer checks that body against the batch it answers. If the two lists together account for fewer entities than were sent, the unaccounted entities are counted as failed and reported: their outcome is unknown, and a producer that guesses in its own favour would report data it may never have delivered. If the body cannot be read at all, the whole batch is counted as failed for the same reason.

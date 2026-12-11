@@ -62,14 +62,15 @@ pub(crate) fn ensure_kept_to_own_entities(guard: ForwardingGuard, broker: &NgsiV
 
 /// `failure` of the registrations check made before a read's first page, as the read reports it: a
 /// request that failed, once its attempts were spent or its answer asked for too long a wait to be
-/// asked again, or a body that is no list of registrations means the broker's registrations cannot be
-/// listed. Any other failure is reported unchanged, a body larger than an input may read among them,
-/// since its own failure says what to change.
+/// asked again, a redirect that was not followed, or a body that is no list of registrations means
+/// the broker's registrations cannot be listed. Any other failure is reported unchanged, a body
+/// larger than an input may read among them, since its own failure says what to change.
 fn unlisted(broker: &NgsiV2Broker, failure: CollectorError) -> CollectorError {
     match failure {
         reason @ (CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
         | CollectorError::RetryAfterTooLong { .. }
+        | CollectorError::RedirectRefused { .. }
         | CollectorError::RegistrationsUnreadable { .. }) => CollectorError::RegistrationsUnlisted {
             url: Box::new(registrations_request(broker.root())),
             reason: Box::new(reason),

@@ -12,6 +12,9 @@ pub enum BrokerCode {
     /// The broker (or something in front of it) rejected a whole batch with a body that is not
     /// RFC 7807 problem details, so there is nothing typed to report but the status.
     BatchRejectedOpaque,
+    /// The broker answered a whole batch with a redirect, which the writer does not follow, so the
+    /// batch was not written.
+    BatchRedirected,
     /// A 207 Multi-Status arrived whose body could not be parsed, so which entities were written is
     /// unknown.
     BatchUnreadable,

@@ -70,6 +70,16 @@ pub enum WriterError {
         count: usize,
     },
 
+    /// The broker answered a batch with a redirect, which is not followed, so the batch was not
+    /// written.
+    #[error("Broker answered status {status} for a batch of {count} entities with a redirect, which is not followed")]
+    BrokerRedirected {
+        /// The HTTP status code returned.
+        status: u16,
+        /// How many entities were in the batch.
+        count: usize,
+    },
+
     /// A 207 Multi-Status arrived whose body could not be read, so which of its entities were
     /// written is unknown.
     #[error("Broker 207 Multi-Status body for {count} entities could not be read")]

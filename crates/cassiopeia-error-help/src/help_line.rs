@@ -84,6 +84,7 @@ const fn broker_side(code: BrokerCode) -> Option<Side> {
         BrokerCode::EntityRejected
         | BrokerCode::BatchRejected
         | BrokerCode::BatchRejectedOpaque
+        | BrokerCode::BatchRedirected
         | BrokerCode::BatchUnreadable
         | BrokerCode::BatchUnaccounted
         | BrokerCode::PayloadTooLarge

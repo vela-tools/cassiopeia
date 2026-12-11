@@ -1,6 +1,6 @@
 use crate::{broker::http2_prior_knowledge::Http2PriorKnowledge, error::Result};
 use cassiopeia_common::user_agent::UserAgent;
-use reqwest::blocking::Client;
+use reqwest::{blocking::Client, redirect::Policy};
 use std::time::Duration;
 
 /// The transport knobs the blocking HTTP client is built with.
@@ -23,6 +23,10 @@ pub struct ClientSettings {
 /// is inert for HTTP/1.1; the blocking builder exposes only this subset of the h2 knobs, so that is
 /// what is set.
 ///
+/// The client follows no redirect. A broker writes at the URL it was configured with, and a redirect
+/// would either send the batch and its headers on to another server, or turn the write into a `GET`
+/// that writes nothing and may still be answered with a success. A redirect is reported in its place.
+///
 /// # Errors
 /// Returns [`WriterError::ClientInit`](crate::error::WriterError::ClientInit) when the client cannot
 /// be constructed.
@@ -33,7 +37,8 @@ pub fn build_client(settings: &ClientSettings) -> Result<Client> {
         .tcp_keepalive(settings.tcp_keepalive)
         .user_agent(settings.user_agent.as_str())
         .gzip(true)
-        .http2_adaptive_window(true);
+        .http2_adaptive_window(true)
+        .redirect(Policy::none());
     if settings.http2_prior_knowledge.is_on() {
         builder = builder.http2_prior_knowledge();
     }

@@ -4,6 +4,7 @@ use crate::{
     error::{CollectorError, ERROR_BODY_CAP},
     fetched_body::FetchedBody,
     oversize::RaiseMaximum,
+    redirect::follower::RedirectFollower,
 };
 use cassiopeia_common::{
     http_retry::{
@@ -18,7 +19,7 @@ use cassiopeia_common::{
 };
 use http::StatusCode;
 use mediatype::MediaTypeBuf;
-use reqwest::{blocking::Client, header::CONTENT_TYPE};
+use reqwest::header::CONTENT_TYPE;
 use std::{
     io::{ErrorKind, Result as IoResult, Write},
     path::Path,
@@ -28,22 +29,20 @@ use tempfile::NamedTempFile;
 use tracing::debug;
 
 /// Fetches remote sources over HTTP, announcing every request with one fixed `User-Agent`,
-/// attaching the same user-supplied headers to each, and reading no response body past one maximum.
+/// attaching the same user-supplied headers to each request to the origin it is meant for, and
+/// reading no response body past one maximum.
 ///
-/// The HTTP client is built on the first download rather than at construction: a blocking reqwest
-/// client eagerly spawns its own runtime thread, and a run whose sources are all local files never
-/// reaches the network.
+/// The HTTP clients are built on first use rather than at construction: a blocking reqwest client
+/// eagerly spawns its own runtime thread, and a run whose sources are all local files never reaches
+/// the network.
 pub struct Downloader {
-    /// The identifier every request announces itself with.
-    user_agent: UserAgent,
-    /// The headers attached to every request, typically carrying the source's API key.
-    headers: RequestHeaders,
+    /// Sends each request and follows its redirects, carrying the user-supplied headers, typically the
+    /// source's API key, within the origin alone.
+    follower: RedirectFollower,
     /// The most bytes one response body may hold.
     maximum: MaxBodySize,
     /// The process-wide shutdown flag, which ends a wait between attempts.
     shutdown: &'static AtomicBool,
-    /// The blocking HTTP client, built on the first download and reused by every later one.
-    client: Option<Client>,
 }
 
 /// One answer a server gave to a download request, its body read up to the maximum, a success's
@@ -63,16 +62,14 @@ struct Answer<S> {
 
 impl Downloader {
     /// Creates a downloader that identifies itself as `user_agent`, attaches `headers` to every
-    /// request, reads no response body past `maximum`, stops waiting to retry once `shutdown` is set,
-    /// and has not yet touched the network.
+    /// request to the origin it is meant for, reads no response body past `maximum`, stops waiting to
+    /// retry once `shutdown` is set, and has not yet touched the network.
     #[must_use]
     pub const fn new(user_agent: UserAgent, headers: RequestHeaders, maximum: MaxBodySize, shutdown: &'static AtomicBool) -> Downloader {
         Downloader {
-            user_agent,
-            headers,
+            follower: RedirectFollower::new(user_agent, headers),
             maximum,
             shutdown,
-            client: None,
         }
     }
 
@@ -113,6 +110,12 @@ impl Downloader {
     /// this one request, such as those that name where in a server a read reads. Every attempt sends
     /// them.
     ///
+    /// A redirect within the origin, or from `http` to `https` on the same host, is followed with the
+    /// headers. A redirect to another server is followed only by a request that carries no headers,
+    /// and then without them, never from `https` to `http`, and only to a public address. Any other
+    /// redirect, and one past the tenth, fails the fetch at once, naming where it led, since asking
+    /// again cannot change it.
+    ///
     /// A server that answers `429` or a `5xx` is asked again with backoff, waiting at least the
     /// `Retry-After` it sent, up to [`DEFAULT_MAX_ATTEMPTS`] attempts in all; its last answer is the
     /// failure once they are spent. One whose `Retry-After` asks for a longer wait than
@@ -134,9 +137,10 @@ impl Downloader {
     ///
     /// # Errors
     ///
-    /// Returns [`CollectorError::ClientInit`] when the HTTP client cannot be built,
+    /// Returns [`CollectorError::ClientInit`] when an HTTP client cannot be built,
     /// [`CollectorError::Http`] when the request does not complete on any attempt,
     /// [`CollectorError::HttpStatus`] when the server answers with a non-success status,
+    /// [`CollectorError::RedirectRefused`] when a redirect is not followed,
     /// [`CollectorError::RetryAfterTooLong`] when it answers `429` or a `5xx` and asks for too long a
     /// wait to be asked again, [`CollectorError::BodyTooLarge`] when a success's body is larger than
     /// the maximum, and [`CollectorError::Interrupted`] when the run is stopped during a wait to ask
@@ -163,11 +167,10 @@ impl Downloader {
     ) -> Result<FetchedBody<S>, CollectorError> {
         let shutdown = self.shutdown;
         let maximum = self.maximum;
-        let client = self.client()?;
         let mut attempt: u32 = 1;
         let answer = loop {
             let spent = attempt >= DEFAULT_MAX_ATTEMPTS;
-            let asked = Self::ask(client, url, headers, maximum, &mut open);
+            let asked = self.ask(url, headers, &mut open)?;
             let delay = match &asked {
                 // A `429` or `5xx` is no success, so its body is always read as a refusal's.
                 Ok(Answer {
@@ -243,26 +246,25 @@ impl Downloader {
         }
     }
 
-    /// Sends one request for `url` with `client`, carrying `headers` beside the client's own, and reads
-    /// the answer, whatever its status, with its body read up to `maximum`, a success's into the store
-    /// `open` opens.
+    /// Sends one request for `url`, carrying `headers` beside the downloader's own, follows its
+    /// redirects, and reads the answer, whatever its status, with its body read up to the maximum, a
+    /// success's into the store `open` opens.
     ///
     /// The status is checked by the caller rather than through `error_for_status`, which consumes the
     /// response and throws the body away, and that body is the server's only explanation of a refusal.
-    /// A transport failure is stripped of the URL reqwest would quote, so it can be logged and
-    /// reported as it is.
+    /// The outer error ends the fetch at once: a client that cannot be built, or a redirect that is
+    /// not followed. The inner error is a transport failure, stripped of the URL reqwest would quote,
+    /// so it can be logged and reported as it is, and asked again.
     fn ask<S: Write>(
-        client: &Client,
+        &mut self,
         url: &MaskedUrl,
         headers: &RequestHeaders,
-        maximum: MaxBodySize,
         open: impl FnOnce() -> IoResult<S>,
-    ) -> Result<Answer<S>, reqwest::Error> {
-        let response = client
-            .get(url.url().as_str())
-            .headers(headers.sensitive().collect())
-            .send()
-            .map_err(reqwest::Error::without_url)?;
+    ) -> Result<Result<Answer<S>, reqwest::Error>, CollectorError> {
+        let response = match self.follower.get(url, headers)? {
+            Ok(response) => response,
+            Err(source) => return Ok(Err(source)),
+        };
 
         let status = response.status();
         // The body consumes the response, while the download keeps naming where it was served from.
@@ -274,41 +276,13 @@ impl Downloader {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<MediaTypeBuf>().ok());
         let retry_after = RetryAfter::from_headers(response.headers());
-        Ok(Answer {
+        Ok(read_body(response, self.maximum, open).map(|body| Answer {
             status,
             served_from,
             content_type,
             retry_after,
-            body: read_body(response, maximum, open)?,
-        })
-    }
-
-    /// The HTTP client, built with this downloader's `User-Agent` and headers on first use and reused
-    /// after.
-    fn client(&mut self) -> Result<&Client, CollectorError> {
-        let client = match self.client.take() {
-            Some(client) => client,
-            // Another workspace crate enables reqwest's `gzip` feature, which feature unification turns
-            // on for this client as well. Some servers (the City of Vienna WFS among them) interleave a
-            // gzip-encoded HTTP/2 body with empty DATA frames. h2 accepts at most 100 empty non-final
-            // DATA frames over a connection's lifetime, a fixed limit nothing above h2 can raise, and
-            // closes the connection with `too_many_data_frames` past it (hyperium/h2#961). The same
-            // servers send an uncompressed body in full frames, so the download asks for that instead.
-            // No other compressed encoding is asked for either, whatever feature unification turns
-            // on, so a body is counted against the maximum, and stored, as the server sent it, and no
-            // small body inflates into a large one.
-            None => Client::builder()
-                .user_agent(self.user_agent.as_str())
-                .default_headers(self.headers.sensitive().collect())
-                .no_gzip()
-                .no_brotli()
-                .no_deflate()
-                .no_zstd()
-                .build()
-                .map_err(|source| CollectorError::ClientInit { source })?,
-        };
-
-        Ok(self.client.insert(client))
+            body,
+        }))
     }
 }
 
@@ -317,6 +291,7 @@ mod tests {
     use crate::{
         downloader::Downloader,
         error::CollectorError,
+        redirect::refusal::RedirectRefusal,
         test_collection::{reading, rendered},
     };
     use cassiopeia_common::{
@@ -325,6 +300,7 @@ mod tests {
         request_header::{RequestHeader, RequestHeaders},
         user_agent::UserAgent,
     };
+    use mockito::Matcher;
     use pretty_assertions::assert_eq;
     use std::{
         fs::read_to_string,
@@ -486,16 +462,22 @@ mod tests {
 
     #[test]
     fn a_redirected_download_masks_the_secret_on_the_url_it_was_served_from() {
-        let (target, _target_requests) = serve_once("200 OK", "id;name\n");
-        let (requested, _requests) = serve_once_with_headers("302 Found", format!("Location: {}?apikey=moved-key-3b9\r\n", target.url()), "");
-        let requested = reading(&format!("{requested}?apikey=moved-key-3b9"), "SOURCE_KEY", "moved-key-3b9");
+        let mut server = mockito::Server::new();
+        let _moved = server
+            .mock("GET", "/feed.csv")
+            .match_query(Matcher::Any)
+            .with_status(302)
+            .with_header("Location", "/moved.csv?apikey=moved-key-3b9")
+            .create();
+        let _delivered = server.mock("GET", "/moved.csv").match_query(Matcher::Any).with_body("id;name\n").create();
+        let requested = reading(&format!("{}/feed.csv?apikey=moved-key-3b9", server.url()), "SOURCE_KEY", "moved-key-3b9");
         let directory = TempDir::new().expect("a temporary directory");
 
         let downloaded = downloader()
             .download_to_file(&requested, &directory.path().join("feed.csv"))
             .expect("a download");
 
-        assert_eq!(downloaded.url().to_string(), format!("{target}?apikey=${{SOURCE_KEY}}"));
+        assert_eq!(downloaded.url().to_string(), format!("{}/moved.csv?apikey=${{SOURCE_KEY}}", server.url()));
     }
 
     #[test]
@@ -635,16 +617,170 @@ mod tests {
 
     #[test]
     fn a_redirected_download_is_served_from_the_url_redirected_to() {
-        let (target, _target_requests) = serve_once("200 OK", "id;name\n");
-        let (requested, _requests) = serve_once_with_headers("302 Found", format!("Location: {target}\r\n"), "");
+        let mut server = mockito::Server::new();
+        let _moved = server.mock("GET", "/feed.csv").with_status(301).with_header("Location", "/moved.csv").create();
+        let _delivered = server.mock("GET", "/moved.csv").with_body("id;name\n").create();
         let directory = TempDir::new().expect("a temporary directory");
 
         let downloaded = downloader()
-            .download_to_file(&requested, &directory.path().join("feed.csv"))
+            .download_to_file(&feed(&server), &directory.path().join("feed.csv"))
             .expect("a download");
 
-        assert_eq!(downloaded.url(), &target);
-        assert_ne!(downloaded.url(), &requested);
+        assert_eq!(downloaded.url().to_string(), format!("{}/moved.csv", server.url()));
+    }
+
+    #[test]
+    fn a_redirect_within_the_origin_carries_every_header_to_where_it_leads() {
+        let mut server = mockito::Server::new();
+        let moved = server
+            .mock("GET", "/feed.csv")
+            .with_status(307)
+            .with_header("Location", "/moved.csv")
+            .expect(1)
+            .create();
+        let delivered = server
+            .mock("GET", "/moved.csv")
+            .match_header("x-api-key", "k")
+            .match_header("fiware-service", "smartcity")
+            .with_body("abc")
+            .expect(1)
+            .create();
+        let mut downloader = downloader_with_headers(vec![RequestHeader::new("X-Api-Key", "k").expect("a valid header")]);
+        let tenancy = RequestHeaders::new(vec![RequestHeader::new("Fiware-Service", "smartcity").expect("a valid header")]);
+
+        let fetched = downloader.fetch(&feed(&server), &tenancy).expect("a body");
+
+        moved.assert();
+        delivered.assert();
+        assert_eq!(fetched.bytes(), b"abc");
+    }
+
+    #[test]
+    fn a_redirect_to_another_server_is_not_followed_when_the_request_carries_headers() {
+        for (own, per_request) in [
+            (vec![RequestHeader::new("X-Api-Key", "HEADER-SECRET").expect("a valid header")], Vec::new()),
+            (Vec::new(), vec![RequestHeader::new("Fiware-Service", "smartcity").expect("a valid header")]),
+        ] {
+            let mut elsewhere = mockito::Server::new();
+            let unreached = elsewhere.mock("GET", Matcher::Any).expect(0).create();
+            let mut origin = mockito::Server::new();
+            let redirecting = origin
+                .mock("GET", "/feed.csv")
+                .match_query(Matcher::Any)
+                .with_status(302)
+                .with_header("Location", &format!("{}/collect.csv?apikey=QUERY-SECRET", elsewhere.url()))
+                .expect(1)
+                .create();
+            let requested = reading(&format!("{}/feed.csv?apikey=QUERY-SECRET", origin.url()), "SOURCE_KEY", "QUERY-SECRET");
+
+            let error = downloader_with_headers(own)
+                .fetch(&requested, &RequestHeaders::new(per_request))
+                .expect_err("a refused redirect");
+
+            redirecting.assert();
+            unreached.assert();
+            let text = rendered(&error);
+            let CollectorError::RedirectRefused { url, to, reason } = error else {
+                panic!("expected a refused redirect: {text}");
+            };
+            assert_eq!(*url, requested);
+            assert_eq!(to.to_string(), format!("{}/collect.csv?apikey=${{SOURCE_KEY}}", elsewhere.url()));
+            assert_eq!(reason, RedirectRefusal::LeavesOrigin);
+            assert!(!text.contains("QUERY-SECRET"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_to_an_address_of_the_network_is_not_followed() {
+        let mut internal = mockito::Server::new();
+        let unreached = internal.mock("GET", Matcher::Any).expect(0).create();
+        let port = internal.socket_address().port();
+        for location in [
+            format!("http://127.0.0.1:{port}/latest/meta-data/"),
+            format!("http://localhost:{port}/latest/meta-data/"),
+        ] {
+            let mut origin = mockito::Server::new();
+            let redirecting = origin
+                .mock("GET", "/feed.csv")
+                .with_status(302)
+                .with_header("Location", &location)
+                .expect(1)
+                .create();
+
+            let error = downloader().fetch(&feed(&origin), &RequestHeaders::default()).expect_err("a refused redirect");
+
+            redirecting.assert();
+            let text = rendered(&error);
+            assert!(
+                matches!(&error, CollectorError::RedirectRefused { to, reason: RedirectRefusal::NotPublic, .. } if to.to_string() == location),
+                "{location}: {text}"
+            );
+        }
+        unreached.assert();
+    }
+
+    #[test]
+    fn a_redirect_to_a_url_that_is_neither_http_nor_https_is_not_followed() {
+        let mut server = mockito::Server::new();
+        let _redirecting = server
+            .mock("GET", "/feed.csv")
+            .with_status(302)
+            .with_header("Location", "file:///etc/passwd")
+            .create();
+
+        let error = downloader().fetch(&feed(&server), &RequestHeaders::default()).expect_err("a refused redirect");
+
+        assert!(
+            matches!(
+                error,
+                CollectorError::RedirectRefused {
+                    reason: RedirectRefusal::UnsupportedScheme,
+                    ..
+                }
+            ),
+            "{}",
+            rendered(&error)
+        );
+    }
+
+    #[test]
+    fn a_request_that_keeps_redirecting_stops_after_ten_redirects() {
+        let mut server = mockito::Server::new();
+        let looping = server
+            .mock("GET", "/feed.csv")
+            .with_status(302)
+            .with_header("Location", "/feed.csv")
+            .expect(11)
+            .create();
+
+        let error = downloader().fetch(&feed(&server), &RequestHeaders::default()).expect_err("a refused redirect");
+
+        looping.assert();
+        assert!(
+            matches!(
+                error,
+                CollectorError::RedirectRefused {
+                    reason: RedirectRefusal::TooMany,
+                    ..
+                }
+            ),
+            "{}",
+            rendered(&error)
+        );
+    }
+
+    #[test]
+    fn a_redirect_without_a_location_fails_with_the_status_it_answered() {
+        let mut server = mockito::Server::new();
+        let _unplaced = server.mock("GET", "/feed.csv").with_status(302).with_body("moved somewhere").create();
+
+        let error = downloader().fetch(&feed(&server), &RequestHeaders::default()).expect_err("a failure");
+
+        let CollectorError::HttpStatus { status, body, .. } = error else {
+            panic!("expected a status failure");
+        };
+        assert_eq!(status.as_u16(), 302);
+        assert_eq!(body.text(), "moved somewhere");
     }
 
     #[test]

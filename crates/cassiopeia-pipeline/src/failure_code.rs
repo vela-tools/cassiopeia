@@ -59,16 +59,18 @@ const fn collector_code(error: &CollectorError) -> DiagnosticCode {
     match error {
         CollectorError::BodyTooLarge { .. } => DiagnosticCode::Collect(CollectCode::BodyTooLarge),
         CollectorError::ChannelClosed => DiagnosticCode::Ingest(IngestCode::StreamClosed),
-        // A stopped run, an incremental read without its cursor, a link that loops or leaves the
-        // server, a page that is no collection or no page of entities, a broker that forwards queries
-        // or cannot list its registrations, and a tenancy header that cannot be written all leave the
-        // source as unread as a refused download does. No run lists a broker's entity types, so a list
-        // of them that cannot be read or paged is classed with the broker's other unreadable answers.
+        // A stopped run, an incremental read without its cursor, a redirect that is not followed, a
+        // link that loops or leaves the server, a page that is no collection or no page of entities, a
+        // broker that forwards queries or cannot list its registrations, and a tenancy header that
+        // cannot be written all leave the source as unread as a refused download does. No run lists a
+        // broker's entity types, so a list of them that cannot be read or paged is classed with the
+        // broker's other unreadable answers.
         CollectorError::ClientInit { .. }
         | CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
         | CollectorError::BodyUnstored { .. }
         | CollectorError::RetryAfterTooLong { .. }
+        | CollectorError::RedirectRefused { .. }
         | CollectorError::Io { .. }
         | CollectorError::SnapshotHeaderTooLong { .. }
         | CollectorError::Interrupted { .. }
@@ -126,6 +128,7 @@ fn writer_code(error: &WriterError) -> DiagnosticCode {
         WriterError::BrokerRejectedBatch { .. } => BrokerCode::BatchRejected.into(),
         WriterError::BrokerRetryAfterTooLong { .. } => BrokerCode::RetryAfterTooLong.into(),
         WriterError::BrokerOpaqueStatus { .. } => BrokerCode::BatchRejectedOpaque.into(),
+        WriterError::BrokerRedirected { .. } => BrokerCode::BatchRedirected.into(),
         WriterError::BrokerMultiStatusUnreadable { .. } => BrokerCode::BatchUnreadable.into(),
         WriterError::BrokerBatchUnaccounted { .. } => BrokerCode::BatchUnaccounted.into(),
         WriterError::BrokerEntityDropped { .. } => BrokerCode::EntityDropped.into(),

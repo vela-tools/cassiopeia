@@ -21,6 +21,11 @@ pub enum ResponseVerdict {
         /// The broker's explanation, when it sent a problem body.
         problem: Option<BrokerRejection>,
     },
+    /// A 3xx: a redirect, which the writer does not follow, so the batch is not written.
+    Redirected {
+        /// The status the broker answered with.
+        status: StatusCode,
+    },
     /// A 413 Payload Too Large: split and retry the smaller halves.
     TooLarge {
         /// The broker's explanation, when it sent a problem body.
@@ -61,6 +66,9 @@ pub fn interpret_response(status: StatusCode, body: &CapturedBody, entity_count:
     if status.is_success() {
         return ResponseVerdict::Written(entity_count);
     }
+    if status.is_redirection() {
+        return ResponseVerdict::Redirected { status };
+    }
 
     let problem = serde_json::from_slice::<ProblemDetails>(body.bytes()).ok().map(BrokerRejection::new);
     if status == StatusCode::PAYLOAD_TOO_LARGE {
@@ -94,6 +102,18 @@ mod tests {
     fn a_full_success_status_writes_the_whole_batch() {
         assert!(matches!(interpret_response(status(201), &body(b""), 5), ResponseVerdict::Written(5)));
         assert!(matches!(interpret_response(status(204), &body(b""), 5), ResponseVerdict::Written(5)));
+    }
+
+    #[test]
+    fn a_redirect_is_never_counted_as_written() {
+        for code in [300, 301, 302, 303, 307, 308] {
+            let verdict = interpret_response(status(code), &body(b"<html>sign in</html>"), 5);
+
+            assert!(
+                matches!(verdict, ResponseVerdict::Redirected { status } if status.as_u16() == code),
+                "{code}: {verdict:?}"
+            );
+        }
     }
 
     #[test]

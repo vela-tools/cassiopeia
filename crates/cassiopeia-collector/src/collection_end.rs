@@ -34,6 +34,7 @@ impl CollectionEnd {
             | CollectorError::BodyTooLarge { .. }
             | CollectorError::BodyUnstored { .. }
             | CollectorError::RetryAfterTooLong { .. }
+            | CollectorError::RedirectRefused { .. }
             | CollectorError::Io { .. }
             | CollectorError::SnapshotHeaderTooLong { .. }
             | CollectorError::ChannelClosed
