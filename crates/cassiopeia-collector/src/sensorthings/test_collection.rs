@@ -10,7 +10,7 @@ use crate::{
     sensorthings::{collection_findings::SensorThingsFindings, collector::SensorThingsCollector, unread_check::UnreadCheck},
     test_collection::{RUNNING, collect_to_end},
 };
-use cassiopeia_common::{cycle_start::CycleStart, masked_url::MaskedUrl, request_header::RequestHeaders, user_agent::UserAgent};
+use cassiopeia_common::{cycle_start::CycleStart, masked_url::MaskedUrl, max_body_size::MaxBodySize, request_header::RequestHeaders, user_agent::UserAgent};
 use cassiopeia_ir::payload::FilePayload;
 use cassiopeia_sensorthings::{service::SensorThingsService, service_root::ServiceRoot};
 use cassiopeia_sensorthings_cursor::{cursor_update::CursorUpdate, positions::Positions};
@@ -39,7 +39,18 @@ pub(crate) fn cycle_start() -> CycleStart {
 /// `headers`, in a cycle after the run's check for unread `MultiDatastreams`, that stops once
 /// `shutdown` is set.
 pub(crate) fn collector(server: &ServerGuard, settings: &str, headers: RequestHeaders, shutdown: &'static AtomicBool) -> Box<SensorThingsCollector> {
-    let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, shutdown);
+    limited_collector(server, settings, headers, MaxBodySize::default(), shutdown)
+}
+
+/// A collector like [`collector`] that reads no response body past `maximum`.
+pub(crate) fn limited_collector(
+    server: &ServerGuard,
+    settings: &str,
+    headers: RequestHeaders,
+    maximum: MaxBodySize,
+    shutdown: &'static AtomicBool,
+) -> Box<SensorThingsCollector> {
+    let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, maximum, shutdown);
     let service = SensorThingsService::new(root(server), serde_json::from_str(settings).unwrap());
     Box::new(SensorThingsCollector::new(
         service,
@@ -54,7 +65,12 @@ pub(crate) fn collector(server: &ServerGuard, settings: &str, headers: RequestHe
 /// A collector of the mock server's root with the settings `settings`, in the cycle that checks for
 /// unread `MultiDatastreams`, that nobody stops.
 pub(crate) fn checking_collector(server: &ServerGuard, settings: &str) -> Box<SensorThingsCollector> {
-    let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING);
+    let downloader = Downloader::new(
+        UserAgent::from("cassiopeia/test".to_owned()),
+        RequestHeaders::default(),
+        MaxBodySize::default(),
+        &RUNNING,
+    );
     let service = SensorThingsService::new(root(server), serde_json::from_str(settings).unwrap());
     Box::new(SensorThingsCollector::new(service, None, UnreadCheck::Due, cycle_start(), downloader, &RUNNING))
 }
@@ -62,7 +78,12 @@ pub(crate) fn checking_collector(server: &ServerGuard, settings: &str) -> Box<Se
 /// A collector of the mock server's root with the settings `settings`, resuming from `cursor`, that
 /// nobody stops.
 pub(crate) fn resuming_collector(server: &ServerGuard, settings: &str, cursor: CursorCycle<Positions, CursorUpdate>) -> Box<SensorThingsCollector> {
-    let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING);
+    let downloader = Downloader::new(
+        UserAgent::from("cassiopeia/test".to_owned()),
+        RequestHeaders::default(),
+        MaxBodySize::default(),
+        &RUNNING,
+    );
     let service = SensorThingsService::new(root(server), serde_json::from_str(settings).unwrap());
     Box::new(SensorThingsCollector::new(
         service,

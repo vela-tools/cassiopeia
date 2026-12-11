@@ -26,6 +26,7 @@ pub mod http_retry;
 pub mod input;
 pub mod log;
 pub mod masked_url;
+pub mod max_body_size;
 pub mod memory_profile;
 pub mod parallelism;
 pub mod pipeline_mode;

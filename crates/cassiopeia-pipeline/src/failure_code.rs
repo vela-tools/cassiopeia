@@ -2,6 +2,7 @@ use crate::{error::PipelineError, local_context_error::LocalContextError, stages
 use cassiopeia_collector::error::CollectorError;
 use cassiopeia_diagnostic::code::{
     broker_code::BrokerCode,
+    collect_code::CollectCode,
     context_code::ContextCode,
     diagnostic_code::DiagnosticCode,
     ingest_code::IngestCode,
@@ -22,7 +23,7 @@ use cassiopeia_writer::error::WriterError;
 impl From<&PipelineError> for DiagnosticCode {
     fn from(error: &PipelineError) -> DiagnosticCode {
         match error {
-            PipelineError::Collector(error) => collector_code(error).into(),
+            PipelineError::Collector(error) => collector_code(error),
             PipelineError::Profiler(error) => profiler_code(error).into(),
             PipelineError::Ingestor(error) => ingestor_code(error).into(),
             // A resolution failure is the composition's, not one stage's: the fragment resolver and
@@ -51,9 +52,13 @@ impl From<&PipelineError> for DiagnosticCode {
 }
 
 /// Why a source could not be collected.
-const fn collector_code(error: &CollectorError) -> IngestCode {
+///
+/// A body larger than an input may read keeps a code of its own, since the input's `maxBodySize`
+/// is what changes it, where every other failure leaves the source as unread as a refused download.
+const fn collector_code(error: &CollectorError) -> DiagnosticCode {
     match error {
-        CollectorError::ChannelClosed => IngestCode::StreamClosed,
+        CollectorError::BodyTooLarge { .. } => DiagnosticCode::Collect(CollectCode::BodyTooLarge),
+        CollectorError::ChannelClosed => DiagnosticCode::Ingest(IngestCode::StreamClosed),
         // A stopped run, an incremental read without its cursor, a link that loops or leaves the
         // server, a page that is no collection or no page of entities, a broker that forwards queries
         // or cannot list its registrations, and a tenancy header that cannot be written all leave the
@@ -76,7 +81,7 @@ const fn collector_code(error: &CollectorError) -> IngestCode {
         | CollectorError::NgsiV2TypesUnreadable { .. }
         | CollectorError::NgsiV2TypesUnpaged { .. }
         | CollectorError::TenancyHeader { .. }
-        | CollectorError::InvalidFileExtension { .. } => IngestCode::SourceUnavailable,
+        | CollectorError::InvalidFileExtension { .. } => DiagnosticCode::Ingest(IngestCode::SourceUnavailable),
     }
 }
 
@@ -163,10 +168,14 @@ const fn validator_code(error: &ValidatorError) -> SchemaCode {
 #[cfg(test)]
 mod tests {
     use crate::{error::PipelineError, pipeline_stage::PipelineStage};
-    use cassiopeia_collector::error::CollectorError;
-    use cassiopeia_common::{collection::CollectionName, format::DataFormat};
+    use cassiopeia_collector::{
+        error::CollectorError,
+        oversize::{Oversize, RaiseMaximum},
+    };
+    use cassiopeia_common::{collection::CollectionName, format::DataFormat, masked_url::MaskedUrl, max_body_size::MaxBodySize};
     use cassiopeia_cursor_store::store_error::StoreError;
     use cassiopeia_diagnostic::code::{
+        collect_code::CollectCode,
         diagnostic_code::DiagnosticCode,
         expander_code::ExpanderCode,
         ingest_code::IngestCode,
@@ -205,6 +214,22 @@ mod tests {
 
             assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Ingest(IngestCode::SourceUnavailable), "{error}");
         }
+    }
+
+    #[test]
+    fn a_body_larger_than_an_input_may_read_keeps_a_code_of_its_own() {
+        let error = PipelineError::Collector(CollectorError::BodyTooLarge {
+            url: Box::new(MaskedUrl::plain(Url::parse("https://data.example/feed").unwrap())),
+            maximum: MaxBodySize::default(),
+            oversize: Oversize::Counted(4_294_967_296),
+            advice: RaiseMaximum,
+        });
+
+        assert_eq!(DiagnosticCode::from(&error), DiagnosticCode::Collect(CollectCode::BodyTooLarge));
+        assert_eq!(
+            error.to_string(),
+            "'https://data.example/feed' is larger than the 4GiB an input may read: it went on past 4294967296 bytes"
+        );
     }
 
     #[test]

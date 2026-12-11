@@ -31,6 +31,7 @@ impl CollectionEnd {
             failure @ (CollectorError::ClientInit { .. }
             | CollectorError::Http { .. }
             | CollectorError::HttpStatus { .. }
+            | CollectorError::BodyTooLarge { .. }
             | CollectorError::Io { .. }
             | CollectorError::SnapshotHeaderTooLong { .. }
             | CollectorError::ChannelClosed

@@ -1,6 +1,12 @@
 use crate::error::Result;
 use cassiopeia_collector::{file_extension::FileExtension, source::CollectorSource};
-use cassiopeia_common::{context::mode::AtContextMode, format::DataFormat, request_header::RequestHeaders, schema_source::SchemaSource};
+use cassiopeia_common::{
+    context::mode::AtContextMode,
+    format::DataFormat,
+    max_body_size::MaxBodySize,
+    request_header::RequestHeaders,
+    schema_source::SchemaSource,
+};
 use cassiopeia_csv_dialect::statement::DialectStatement;
 use cassiopeia_manifest::{
     input::{ManifestInput, remote_read::RemoteRead},
@@ -14,8 +20,8 @@ use serde_json::{Map, Value};
 /// The extension used to name a downloaded source whose format is not declared.
 const DEFAULT_EXTENSION: &str = "dat";
 
-/// One input lane resolved from a manifest input: where to collect from and with which request
-/// headers, its declared format, how its records are routed to mappings, and any per-input
+/// One input lane resolved from a manifest input: where to collect from, with which request
+/// headers and reading no response body past which maximum, its declared format, how its records are routed to mappings, and any per-input
 /// `@context` override.
 ///
 /// Each lane runs collector -> profiler -> ingestor -> expander independently before all lanes
@@ -26,6 +32,9 @@ pub(crate) struct InputConfig {
     pub(crate) source: LaneSource,
     /// The headers the collector attaches to every request that fetches the source.
     pub(crate) headers: RequestHeaders,
+    /// The most bytes one response body the collector reads for the source may hold: the input's
+    /// `maxBodySize`, or the default when it states none.
+    pub(crate) max_body_size: MaxBodySize,
     /// The declared format, or `None` to auto-detect.
     pub(crate) format_override: Option<DataFormat>,
     /// What the input states about a CSV source's dialect; nothing when it states no `dialect`.
@@ -91,6 +100,7 @@ pub(crate) fn build_input_config(input: &ManifestInput, effective_global: &Map<S
         source,
         // The lane owns its headers, while the manifest keeps its own.
         headers: input.headers().clone(),
+        max_body_size: input.max_body_size().unwrap_or_default(),
         format_override,
         // The lane owns its statement and the zone it states, while the manifest keeps its own.
         dialect: input.dialect().clone().unwrap_or_default(),
@@ -132,6 +142,7 @@ mod tests {
     use cassiopeia_common::{
         format::DataFormat,
         input::Input,
+        max_body_size::MaxBodySize,
         request_header::{RequestHeader, RequestHeaders},
     };
     use cassiopeia_csv_dialect::{dialect_byte::DialectByte, statement::DialectStatement};
@@ -175,6 +186,23 @@ mod tests {
         let config = build_input_config(&manifest_input(DataFormat::Csv), &Map::new()).unwrap();
 
         assert!(config.headers.is_empty());
+    }
+
+    #[test]
+    fn a_remote_inputs_maximum_carries_through_to_the_lane() {
+        let input: ManifestInput =
+            serde_json::from_str(r#"{"source": "https://data.example/archive.nc", "mapping": "m.json5", "maxBodySize": "8GiB"}"#).unwrap();
+
+        let config = build_input_config(&input, &Map::new()).unwrap();
+
+        assert_eq!(config.max_body_size, MaxBodySize::from_str("8GiB").unwrap());
+    }
+
+    #[test]
+    fn an_input_that_states_no_maximum_gives_its_lane_the_default() {
+        let config = build_input_config(&manifest_input(DataFormat::Csv), &Map::new()).unwrap();
+
+        assert_eq!(config.max_body_size, MaxBodySize::default());
     }
 
     #[test]

@@ -46,7 +46,7 @@ mod tests {
         error::CollectorError,
         limit_reached::{LeftUnread, LimitReached},
     };
-    use cassiopeia_common::{request_header::RequestHeaders, user_agent::UserAgent};
+    use cassiopeia_common::{max_body_size::MaxBodySize, request_header::RequestHeaders, user_agent::UserAgent};
     use cassiopeia_sensorthings::{
         entity_id::EntityId,
         offered_readings::error::OfferedReadingError,
@@ -72,7 +72,12 @@ mod tests {
     }
 
     fn downloader() -> Downloader {
-        Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING)
+        Downloader::new(
+            UserAgent::from("cassiopeia/test".to_owned()),
+            RequestHeaders::default(),
+            MaxBodySize::default(),
+            &RUNNING,
+        )
     }
 
     /// A served Datastream `id` of Thing 1, whose readings are named `pm10`.

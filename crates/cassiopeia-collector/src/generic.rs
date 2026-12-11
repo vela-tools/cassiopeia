@@ -126,6 +126,7 @@ mod tests {
         format::DataFormat,
         input::Input,
         masked_url::MaskedUrl,
+        max_body_size::MaxBodySize,
         request_header::RequestHeaders,
         signal::Signal,
         user_agent::UserAgent,
@@ -148,7 +149,12 @@ mod tests {
         Box::new(GenericCollector::new(
             source,
             format_hint,
-            Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING),
+            Downloader::new(
+                UserAgent::from("cassiopeia/test".to_owned()),
+                RequestHeaders::default(),
+                MaxBodySize::default(),
+                &RUNNING,
+            ),
         ))
     }
 

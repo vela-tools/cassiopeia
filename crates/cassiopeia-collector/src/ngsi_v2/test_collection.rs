@@ -13,7 +13,7 @@ use crate::{
     ngsi_v2::{collection_findings::NgsiV2Findings, collector::NgsiV2Collector},
     test_collection::{RUNNING, collect_to_end, snapshot_lines},
 };
-use cassiopeia_common::{cycle_start::CycleStart, request_header::RequestHeaders, user_agent::UserAgent};
+use cassiopeia_common::{cycle_start::CycleStart, max_body_size::MaxBodySize, request_header::RequestHeaders, user_agent::UserAgent};
 use cassiopeia_cursor_store::seen_entities::SeenEntities;
 use cassiopeia_ir::payload::FilePayload;
 use cassiopeia_ngsi_v2::{
@@ -408,7 +408,7 @@ fn collector_of(
 /// A downloader that sends the input's request headers `headers` with every request, and stops once
 /// `shutdown` is set.
 pub(crate) fn test_downloader(headers: RequestHeaders, shutdown: &'static AtomicBool) -> Downloader {
-    Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, shutdown)
+    Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), headers, MaxBodySize::default(), shutdown)
 }
 
 /// A collector of `broker` with the settings `settings`, an incremental read, for an input whose

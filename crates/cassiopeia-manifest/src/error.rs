@@ -1,4 +1,11 @@
-use cassiopeia_common::{collection::CollectionName, error::io::IoError, format::DataFormat, input::Input, masked_url::MaskedUrl};
+use cassiopeia_common::{
+    collection::CollectionName,
+    error::io::IoError,
+    format::DataFormat,
+    input::Input,
+    masked_url::MaskedUrl,
+    max_body_size::MaxBodySizeError,
+};
 use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_json_lines::write_error::WriteError;
 use cassiopeia_ngsi_v2::{api_root::ApiRootError, tenancy::tenancy_header::TenancyHeader};
@@ -57,6 +64,27 @@ pub enum ManifestError {
     HeadersOnLocalSource {
         /// The local path the input reads.
         path: PathBuf,
+    },
+
+    /// An input stated a `maxBodySize` on a local file source, which is read without any request
+    /// whose body a maximum could bound.
+    #[error("The input '{}' is a local file, so it cannot declare 'maxBodySize'; a body is counted only when fetching a URL", path.display())]
+    MaxBodySizeOnLocalSource {
+        /// The local path the input reads.
+        path: PathBuf,
+    },
+
+    /// An input stated a `maxBodySize` that is no size.
+    #[error("The input '{input}' sets 'maxBodySize' to {stated}, which is no size: {reason}")]
+    MaxBodySizeUnreadable {
+        /// The input's source. Boxed so a source does not enlarge every `Result` in the crate.
+        input: Box<Input>,
+        /// The value as the manifest states it, shown as JSON. Boxed so a value does not enlarge
+        /// every `Result` in the crate.
+        stated: Box<serde_json::Value>,
+        /// Why the value is no size, named in the message, since a manifest that fails to load
+        /// reports the message alone.
+        reason: MaxBodySizeError,
     },
 
     /// An input stated `sensorthings` settings without declaring the SensorThings format, so the

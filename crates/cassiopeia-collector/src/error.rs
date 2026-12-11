@@ -1,4 +1,5 @@
-use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl, request_header::RequestHeaderError};
+use crate::oversize::{Oversize, RaiseMaximum};
+use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl, max_body_size::MaxBodySize, request_header::RequestHeaderError};
 use cassiopeia_json_lines::write_error::WriteError;
 use cassiopeia_ngsi_v2::{
     paging::entity_page::PageDefect,
@@ -50,6 +51,24 @@ pub enum CollectorError {
         /// The server's explanation, as far as it was captured. Boxed so a captured body does not
         /// enlarge every `Result` in the collector and every pipeline error that wraps one.
         body: Box<CapturedBody>,
+    },
+
+    /// A server answered with a body larger than the most an input may read, so the read stopped
+    /// there and nothing of the body is handed on.
+    ///
+    /// The body is not asked for again, since asking again meets the same body.
+    #[error("'{url}' is larger than the {maximum} an input may read: {oversize}")]
+    BodyTooLarge {
+        /// The URL the request targeted, masked. Boxed so a URL does not enlarge every `Result` in the
+        /// collector and every pipeline error that wraps one.
+        url: Box<MaskedUrl>,
+        /// The most bytes the body could hold.
+        maximum: MaxBodySize,
+        /// What showed the body to be larger.
+        oversize: Oversize,
+        /// What raises the maximum, the failure's second line.
+        #[source]
+        advice: RaiseMaximum,
     },
 
     /// An I/O error occurred while accessing a file.

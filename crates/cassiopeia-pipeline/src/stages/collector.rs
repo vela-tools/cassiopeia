@@ -29,7 +29,7 @@ use std::{
 };
 
 /// The collector that reads the source of `input`'s lane this cycle, fetching as `user_agent` with
-/// the input's headers.
+/// the input's headers and reading no response body past the input's maximum.
 ///
 /// Files are read as they are, tagged with the input's declared format. A SensorThings server is read
 /// into a snapshot built from `cycle_start`, so every attempt at one scheduled run asks the server for
@@ -51,6 +51,7 @@ pub(crate) fn lane_collector(
         user_agent.clone(),
         // The lane configuration is borrowed and reused every cycle, so the downloader owns a copy.
         input.headers.clone(),
+        input.max_body_size,
         shutdown,
     );
     match &input.source {

@@ -1,18 +1,33 @@
-//! What the collectors' tests share: a shutdown flag nobody sets, a collector run to its end in a
-//! scratch folder of its own, the snapshot it wrote, and a failure as a diagnostic shows it.
+//! What the collectors' tests share: a shutdown flag nobody sets, a URL that read a secret from the
+//! environment, a collector run to its end in a scratch folder of its own, the snapshot it wrote, and
+//! a failure as a diagnostic shows it.
 
 use crate::{collection_end::CollectionEnd, collector::Collector, error::CollectorError, scratch_files::ScratchFiles};
 use cassiopeia_common::{
     channel::{ChannelPolicy, channel},
+    environment::{
+        secret::{Secret, Secrets},
+        variable_name::VariableName,
+    },
+    masked_url::MaskedUrl,
     signal::Signal,
 };
 use cassiopeia_ir::payload::{CollectedPayload, FilePayload};
+use secrecy::SecretString;
 use serde_json::Value;
-use std::{error::Error, fs, sync::atomic::AtomicBool};
+use std::{error::Error, fs, str::FromStr, sync::atomic::AtomicBool};
 use tempfile::TempDir;
+use url::Url;
 
 /// A shutdown flag never set, as in a run nobody stops.
 pub(crate) static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Wraps `url`, which carries `value`, as a URL that read `value` from the variable `name`.
+pub(crate) fn reading(url: &str, name: &str, value: &str) -> MaskedUrl {
+    let mut secrets = Secrets::new();
+    secrets.insert(Secret::new(VariableName::from_str(name).unwrap(), &SecretString::from(value)));
+    MaskedUrl::with_secrets(Url::parse(url).unwrap(), secrets)
+}
 
 /// Runs `collector` in a scratch folder of its own, returning how its collection ended, every
 /// payload it sent, and the scratch folder, which holds what it wrote until it is dropped.
