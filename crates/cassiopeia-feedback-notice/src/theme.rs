@@ -19,3 +19,18 @@ pub enum Theme {
     /// The project speaking for itself: how replies are read and what they change.
     ShapingProject,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::theme::Theme;
+    use pretty_assertions::assert_eq;
+    use strum::IntoEnumIterator;
+
+    #[test]
+    fn there_are_five_themes() {
+        assert_eq!(
+            Theme::iter().collect::<Vec<_>>(),
+            vec![Theme::UseCase, Theme::NextFeatures, Theme::RoughEdges, Theme::Production, Theme::ShapingProject]
+        );
+    }
+}

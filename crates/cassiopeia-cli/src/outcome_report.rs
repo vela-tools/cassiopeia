@@ -1,3 +1,4 @@
+use crate::feedback::PriorState;
 use cassiopeia_terminal_style::{
     byte_size::human_size,
     paint::{join, paint},
@@ -6,9 +7,13 @@ use cassiopeia_terminal_style::{
 };
 use std::path::{Path, PathBuf};
 
+/// The line under a feedback outcome whose command replaced a damaged state file.
+const DAMAGED_STATE_REPLACED: &str = "replaced a damaged state file, so runs are counted from zero again";
+
 /// A terminal-final outcome of a one-shot CLI command: an artefact was written or produced and the
 /// command is done. One cohesive concept (command completion), so every variant renders through the
-/// same compact, `--version`-style two-line report.
+/// same compact, `--version`-style two-line report, with a third line only for a note the command
+/// has to add.
 #[derive(Debug, Clone)]
 pub enum Outcome {
     /// A default configuration file was written.
@@ -27,10 +32,10 @@ pub enum Outcome {
     CursorReset { store: PathBuf },
     /// First mappings of NGSI-v2 entity types were written, beside the list that routes to them.
     MappingsScaffolded { list: PathBuf },
-    /// Feedback notices were turned on in their state file.
-    FeedbackNoticesTurnedOn { state: PathBuf },
-    /// Feedback notices were turned off in their state file.
-    FeedbackNoticesTurnedOff { state: PathBuf },
+    /// Feedback notices were turned on in their state file, which held `prior` before.
+    FeedbackNoticesTurnedOn { state: PathBuf, prior: PriorState },
+    /// Feedback notices were turned off in their state file, which held `prior` before.
+    FeedbackNoticesTurnedOff { state: PathBuf, prior: PriorState },
 }
 
 impl Outcome {
@@ -46,15 +51,41 @@ impl Outcome {
             Outcome::SchemaDereferenced { schema } => (schema, None, "dereferenced", "JSON Schema"),
             Outcome::CursorReset { store } => (store, None, "reset", "cursor store"),
             Outcome::MappingsScaffolded { list } => (list, None, "scaffolded", "NGSI-v2 mappings"),
-            Outcome::FeedbackNoticesTurnedOn { state } => (state, None, "turned on", "feedback notices"),
-            Outcome::FeedbackNoticesTurnedOff { state } => (state, None, "turned off", "feedback notices"),
+            Outcome::FeedbackNoticesTurnedOn { state, .. } => (state, None, "turned on", "feedback notices"),
+            Outcome::FeedbackNoticesTurnedOff { state, .. } => (state, None, "turned off", "feedback notices"),
+        }
+    }
+
+    /// What the command has to add under the report, if anything.
+    const fn note(&self) -> Option<&'static str> {
+        match self {
+            Outcome::FeedbackNoticesTurnedOn {
+                prior: PriorState::Damaged, ..
+            }
+            | Outcome::FeedbackNoticesTurnedOff {
+                prior: PriorState::Damaged, ..
+            } => Some(DAMAGED_STATE_REPLACED),
+            Outcome::FeedbackNoticesTurnedOn {
+                prior: PriorState::Readable, ..
+            }
+            | Outcome::FeedbackNoticesTurnedOff {
+                prior: PriorState::Readable, ..
+            }
+            | Outcome::ConfigurationWritten { .. }
+            | Outcome::ManifestWritten { .. }
+            | Outcome::MarkdownWritten { .. }
+            | Outcome::MappingConverted { .. }
+            | Outcome::MappingFormatted { .. }
+            | Outcome::SchemaDereferenced { .. }
+            | Outcome::CursorReset { .. }
+            | Outcome::MappingsScaffolded { .. } => None,
         }
     }
 }
 
 /// Renders a one-shot command outcome as a compact report matching `--version` and `profile`: an
 /// identity line (file name, and size when known) over a detail line (the action and its subject),
-/// with no leading status symbol.
+/// with no leading status symbol, and a muted note line under them when the outcome has one.
 ///
 /// Parameterised over [`Rendering`] so both the coloured and plain forms are testable without a
 /// terminal.
@@ -68,7 +99,11 @@ pub fn render_outcome(outcome: &Outcome, rendering: Rendering) -> String {
     }
 
     let detail = join(&[paint(ACCENT, action, rendering), paint(HIGHLIGHT, subject, rendering)], rendering);
-    format!("{}\n{}", join(&identity, rendering), detail)
+    let report = format!("{}\n{}", join(&identity, rendering), detail);
+    match outcome.note() {
+        Some(note) => format!("{report}\n{}", paint(MUTED, note, rendering)),
+        None => report,
+    }
 }
 
 /// The file name of a path as a display string, falling back to the whole path when it has none.
@@ -79,7 +114,10 @@ fn file_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::outcome_report::{Outcome, render_outcome};
+    use crate::{
+        feedback::PriorState,
+        outcome_report::{Outcome, render_outcome},
+    };
     use cassiopeia_terminal_style::rendering::Rendering;
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
@@ -112,6 +150,7 @@ mod tests {
     fn turning_feedback_notices_off_names_their_state_file() {
         let outcome = Outcome::FeedbackNoticesTurnedOff {
             state: PathBuf::from("state/feedback-notices.json"),
+            prior: PriorState::Readable,
         };
 
         assert_eq!(
@@ -124,11 +163,38 @@ mod tests {
     fn turning_feedback_notices_on_names_their_state_file() {
         let outcome = Outcome::FeedbackNoticesTurnedOn {
             state: PathBuf::from("state/feedback-notices.json"),
+            prior: PriorState::Readable,
         };
 
         assert_eq!(
             render_outcome(&outcome, Rendering::Plain),
             "feedback-notices.json\nturned on \u{b7} feedback notices"
+        );
+    }
+
+    #[test]
+    fn turning_feedback_notices_off_over_a_damaged_state_file_says_it_was_replaced() {
+        let outcome = Outcome::FeedbackNoticesTurnedOff {
+            state: PathBuf::from("state/feedback-notices.json"),
+            prior: PriorState::Damaged,
+        };
+
+        assert_eq!(
+            render_outcome(&outcome, Rendering::Plain),
+            "feedback-notices.json\nturned off \u{b7} feedback notices\nreplaced a damaged state file, so runs are counted from zero again"
+        );
+    }
+
+    #[test]
+    fn turning_feedback_notices_on_over_a_damaged_state_file_says_it_was_replaced() {
+        let outcome = Outcome::FeedbackNoticesTurnedOn {
+            state: PathBuf::from("state/feedback-notices.json"),
+            prior: PriorState::Damaged,
+        };
+
+        assert_eq!(
+            render_outcome(&outcome, Rendering::Plain),
+            "feedback-notices.json\nturned on \u{b7} feedback notices\nreplaced a damaged state file, so runs are counted from zero again"
         );
     }
 
