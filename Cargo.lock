@@ -878,6 +878,7 @@ dependencies = [
  "lazy-regex",
  "mediatype",
  "memmap2",
+ "peak_alloc",
  "pretty_assertions",
  "quick-xml 0.42.0",
  "serde",
@@ -1046,6 +1047,7 @@ dependencies = [
  "cassiopeia-sensorthings",
  "cassiopeia-time-point",
  "convert_case 0.12.0",
+ "crc32fast",
  "csv",
  "dbase",
  "derive_more",
@@ -4943,7 +4945,6 @@ dependencies = [
  "num-traits",
  "quick-xml 0.41.0",
  "thiserror 2.0.21",
- "zip",
 ]
 
 [[package]]

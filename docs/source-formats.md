@@ -26,7 +26,7 @@ The collection column matters when a source contains several logical groups that
 
 ## Automatic detection and explicit format
 
-Automatic detection uses the source content. A JSON document that is also valid GeoJSON is classified as GeoJSON rather than generic JSON, and a SensorThings or NGSI-v2 snapshot is recognized by its header line before the JSON check runs. Cassiopeia checks for KML before generic XML and distinguishes a Shapefile archive from other ZIP files by its contents. It identifies GRIB from its binary marker and reads the edition from the header. It identifies NetCDF from the classic `CDF` marker and version byte, or from the HDF5 signature of a NetCDF-4 file, including one placed behind an HDF5 user block. It recognizes a GeoPackage from its SQLite header and the `application_id` it declares, including the `GP10` and `GP11` identifiers of GeoPackage 1.0 and 1.1, so a plain SQLite database is not mistaken for one.
+Automatic detection uses the source content. A JSON document that is also valid GeoJSON is classified as GeoJSON rather than generic JSON, and a SensorThings or NGSI-v2 snapshot is recognized by its header line before the JSON check runs. Cassiopeia checks for KML before generic XML and distinguishes a Shapefile archive from other ZIP files by its contents. It recognizes a KMZ archive by the KML root element within the first 64 KiB of its first `.kml` file, the one Cassiopeia reads, so a KMZ file whose root element comes later needs `kmz` declared. It identifies GRIB from its binary marker and reads the edition from the header. It identifies NetCDF from the classic `CDF` marker and version byte, or from the HDF5 signature of a NetCDF-4 file, including one placed behind an HDF5 user block. It recognizes a GeoPackage from its SQLite header and the `application_id` it declares, including the `GP10` and `GP11` identifiers of GeoPackage 1.0 and 1.1, so a plain SQLite database is not mistaken for one.
 
 Use an explicit format when detection does not have enough context. For example, a small or unusual delimited file may need to be declared as CSV. A source downloaded without a meaningful filename may also need an explicit format in the run configuration.
 
@@ -1794,6 +1794,8 @@ A collection with no foreign members and no `bbox` gives its features an empty `
 ## KML and KMZ
 
 KML and KMZ are geospatial document formats, with KMZ being the zipped form of KML. Cassiopeia walks nested `Document` and `Folder` structures and emits one record for each `Placemark`.
+
+From a KMZ archive, Cassiopeia reads only the root document: the first file whose name ends in `.kml`, in any letter case. Other files in the archive, such as images and further `.kml` files, are not read. The root document may unpack to at most 100 times the size of the archive, or 1 MiB when that is more. Cassiopeia refuses a larger one before reading any of it.
 
 A placemark record has the same general shape as a GeoJSON feature. This placemark sits in a folder named `Stations`, so its data is nested under the folder's snake-case name, `stations` (see [Folders and collections](#folders-and-collections)):
 

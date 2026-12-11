@@ -32,5 +32,6 @@ zip = { version = "9.9.0", default-features = false, features = ["bzip2", "defla
 workspace = true
 
 [dev-dependencies]
+peak_alloc = "0.3.0"
 pretty_assertions = "1.4.1"
 tempfile = "3.27.0"

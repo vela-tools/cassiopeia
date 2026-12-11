@@ -1,7 +1,13 @@
 use crate::{
     error::IngestorError,
     ingestor::Ingestor,
-    kml::{error::KmlIngestError, extended_data::extract_extended_data, geometry::kml_geometry_to_geojson, time_primitive::extract_time_primitive},
+    kml::{
+        error::KmlIngestError,
+        extended_data::extract_extended_data,
+        geometry::kml_geometry_to_geojson,
+        kmz::KmzArchive,
+        time_primitive::extract_time_primitive,
+    },
     record_batches::RecordBatches,
 };
 use ::kml::{Kml, KmlReader, types::Placemark};
@@ -12,11 +18,14 @@ use cassiopeia_ir::{
 };
 use convert_case::ccase;
 use serde_json::{Map, Value};
-use std::{fs::File, io::BufReader, path::PathBuf};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader},
+};
 
 enum KmlSource {
     Kml(BufReader<File>),
-    Kmz(PathBuf),
+    Kmz(KmzArchive<File>),
 }
 
 /// Ingestor for KML and KMZ (Keyhole Markup Language) data.
@@ -34,18 +43,18 @@ impl KmlIngestor {
     ///
     /// # Errors
     ///
-    /// Returns [`IngestorError`] when the payload is not a file or the file cannot be opened.
+    /// Returns [`IngestorError`] when the payload is not a file, the file cannot be opened, or a KMZ
+    /// file cannot be opened as a zip archive.
     pub fn from_payload(payload: ProfiledPayload, batch_size: usize) -> Result<KmlIngestor, IngestorError> {
         let format = *payload.profile().format();
         let path = match payload.into_payload() {
             CollectedPayload::File(f) => f.into_path(),
             CollectedPayload::Bytes(_) => return Err(KmlIngestError::RequiresFile.into()),
         };
+        let file = File::open(&path).map_err(|e| IngestorError::Io { source: e, path })?;
 
-        // KMZ is opened by `KmlReader::from_kmz_path`, which owns the zip machinery; only the
-        // plain-KML branch reads the file directly and so needs it opened here.
         let source = match format {
-            DataFormat::Kmz => KmlSource::Kmz(path),
+            DataFormat::Kmz => KmlSource::Kmz(KmzArchive::open(file)?),
             DataFormat::Auto
             | DataFormat::Csv
             | DataFormat::Json
@@ -57,16 +66,18 @@ impl KmlIngestor {
             | DataFormat::NetCdf
             | DataFormat::Xml
             | DataFormat::SensorThings
-            | DataFormat::NgsiV2 => {
-                let file = File::open(&path).map_err(|e| IngestorError::Io { source: e, path })?;
-                KmlSource::Kml(BufReader::new(file))
-            }
+            | DataFormat::NgsiV2 => KmlSource::Kml(BufReader::new(file)),
         };
 
         Ok(KmlIngestor {
             reader: Some(source),
             batch_size,
         })
+    }
+
+    /// Parses a whole KML document from a reader.
+    fn read_document<B: BufRead>(reader: B) -> Result<Kml<f64>, KmlIngestError> {
+        KmlReader::from_reader(reader).read().map_err(KmlIngestError::Read)
     }
 
     /// Converts a KML placemark into a GeoJSON-style record.
@@ -182,11 +193,8 @@ impl Ingestor for KmlIngestor {
     fn ingest(mut self: Box<Self>, sender: ChannelSender<Signal<Vec<Record>, IngestorError>>) -> Result<(), IngestorError> {
         let source = self.reader.take().ok_or(IngestorError::CannotBeStreamedTwice)?;
         let kml = match source {
-            KmlSource::Kml(reader) => KmlReader::<_, f64>::from_reader(reader).read().map_err(KmlIngestError::Read)?,
-            KmlSource::Kmz(path) => KmlReader::<_, f64>::from_kmz_path(path)
-                .map_err(KmlIngestError::Read)?
-                .read()
-                .map_err(KmlIngestError::Read)?,
+            KmlSource::Kml(reader) => Self::read_document(reader)?,
+            KmlSource::Kmz(mut archive) => Self::read_document(BufReader::new(archive.root_document()?))?,
         };
 
         let mut placemarks = Vec::new();
@@ -208,7 +216,11 @@ impl Ingestor for KmlIngestor {
 
 #[cfg(test)]
 mod tests {
-    use crate::{ingestor::Ingestor, kml::ingestor::KmlIngestor};
+    use crate::{
+        error::IngestorError,
+        ingestor::Ingestor,
+        kml::{error::KmlIngestError, ingestor::KmlIngestor},
+    };
     use cassiopeia_common::{channel::ChannelSender, collection::CollectionName, format::DataFormat, signal::Signal};
     use cassiopeia_data_profiler::profile::Profile;
     use cassiopeia_encoding_detection::encoding_hint::EncodingHint;
@@ -507,5 +519,17 @@ mod tests {
         let properties = data.get("properties").and_then(Value::as_object).unwrap();
         assert_eq!(properties.get("name"), Some(&Value::String("Station A".to_string())));
         assert!(data.contains_key("geometry"));
+    }
+
+    #[test]
+    fn a_kmz_whose_root_document_inflates_past_its_limit_is_refused() {
+        let padded = SAMPLE.replace("<Document>", &format!("<Document>{}", " ".repeat(4 << 20)));
+        let (_dir, payload) = profiled_kmz(&padded);
+        let ingestor = KmlIngestor::from_payload(payload, 8).unwrap();
+        let (tx, _rx) = sync_channel(4);
+
+        let result = Box::new(ingestor).ingest(ChannelSender::bounded(tx));
+
+        assert!(matches!(result, Err(IngestorError::Kml(KmlIngestError::InflatesPastLimit { .. }))));
     }
 }
