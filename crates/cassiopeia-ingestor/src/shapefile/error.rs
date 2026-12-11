@@ -27,13 +27,14 @@ pub enum ShapefileIngestError {
     #[error("I/O error at '{}'", path.display())]
     Io { source: io::Error, path: PathBuf },
 
-    /// The `shapefile`/`dbase` reader failed to open or parse a layer.
+    /// The `shapefile` reader failed to open a layer's `.shp`, read a shape of it, or turn one into a
+    /// geometry.
     #[error(transparent)]
     Read(#[from] shapefile::Error),
 
-    /// The `dbase` reader of a layer's stored field bytes failed to open or read its `.dbf`.
+    /// A layer's `.dbf` attribute table could not be opened or a record of it read.
     #[error(transparent)]
-    StoredFields(#[from] dbase::Error),
+    Attributes(#[from] dbase::Error),
 
     /// The zip bundle could not be opened or a member could not be extracted.
     #[error(transparent)]

@@ -1918,6 +1918,8 @@ Shapefile geometries are emitted as GeoJSON for use as NGSI-LD `GeoProperty` val
 
 The `.dbf` companion is required because it carries the feature attributes. A bare `.shp` without its required companion files is not a complete input.
 
+Record `n` of the `.dbf` holds the attributes of shape `n` of the `.shp`. A record marked deleted, which dBase tools keep in the table until it is packed, marks its feature deleted: Cassiopeia leaves that feature out, as GDAL does, and every other feature keeps its own attributes. A `.dbf` with fewer records than the `.shp` has shapes ends the layer at its last record.
+
 ### Multiple layers
 
 A ZIP containing one Shapefile layer produces ordinary records without a collection label. A ZIP containing several `.shp` layers gives each layer a collection label based on its filename without the extension. Use collection-specific manifest bindings when the layers need different mappings.
