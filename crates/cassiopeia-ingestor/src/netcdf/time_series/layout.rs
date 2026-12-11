@@ -28,6 +28,17 @@ pub struct Observation {
     pub element: usize,
 }
 
+/// What a dimension of a time series variable indexes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationAxis {
+    /// The instance dimension: one index per station.
+    Instance,
+    /// The element dimension: one index per element.
+    Element,
+    /// A further dimension of length one, indexed at zero for every observation.
+    Single,
+}
+
 /// How a layout assigns its elements to stations.
 #[derive(Debug, Clone)]
 pub enum Arrangement<'f> {
@@ -165,9 +176,7 @@ impl<'f> ObservationLayout<'f> {
     /// every observation has one value in a variable over them.
     #[must_use]
     pub fn places(&self, dimensions: &[NcDimension]) -> bool {
-        dimensions
-            .iter()
-            .all(|dimension| self.is_instance(dimension) || self.is_element(dimension) || dimension.size == 1)
+        dimensions.iter().all(|dimension| self.axis(dimension).is_some())
     }
 
     /// Whether `dimensions` include the element dimension, as an observation variable's do.
@@ -183,20 +192,31 @@ impl<'f> ObservationLayout<'f> {
         dimensions.iter().any(|dimension| self.is_instance(dimension))
     }
 
+    /// What `dimension` indexes, or `None` for a dimension the layout cannot place: one that is neither
+    /// the instance nor the element dimension and has more than one index.
+    #[must_use]
+    pub fn axis(&self, dimension: &NcDimension) -> Option<ObservationAxis> {
+        if self.is_instance(dimension) {
+            Some(ObservationAxis::Instance)
+        } else if self.is_element(dimension) {
+            Some(ObservationAxis::Element)
+        } else if dimension.size == 1 {
+            Some(ObservationAxis::Single)
+        } else {
+            None
+        }
+    }
+
     /// The row-major position of `observation`'s value among the values a variable over `dimensions`
     /// holds within `window`, or `None` when the layout does not place the variable or the window does
     /// not hold the observation.
     #[must_use]
     pub fn flat_index(&self, dimensions: &[NcDimension], observation: Observation, window: &Window) -> Option<usize> {
         dimensions.iter().try_fold(0_usize, |flat, dimension| {
-            let (index, extent) = if self.is_instance(dimension) {
-                (observation.station.checked_sub(window.stations.start)?, window.stations.len())
-            } else if self.is_element(dimension) {
-                (observation.element.checked_sub(window.elements.start)?, window.elements.len())
-            } else if dimension.size == 1 {
-                (0, 1)
-            } else {
-                return None;
+            let (index, extent) = match self.axis(dimension)? {
+                ObservationAxis::Instance => (observation.station.checked_sub(window.stations.start)?, window.stations.len()),
+                ObservationAxis::Element => (observation.element.checked_sub(window.elements.start)?, window.elements.len()),
+                ObservationAxis::Single => (0, 1),
             };
             if index >= extent {
                 return None;
@@ -217,14 +237,11 @@ impl<'f> ObservationLayout<'f> {
         let selections = dimensions
             .iter()
             .map(|dimension| {
-                let range = if self.is_instance(dimension) {
-                    window.stations.clone()
-                } else if self.is_element(dimension) {
-                    window.elements.clone()
-                } else if dimension.size == 1 {
-                    0..1
-                } else {
-                    return Err(NetCdfIngestError::UnrecognizedTimeSeriesLayout);
+                let range = match self.axis(dimension) {
+                    Some(ObservationAxis::Instance) => window.stations.clone(),
+                    Some(ObservationAxis::Element) => window.elements.clone(),
+                    Some(ObservationAxis::Single) => 0..1,
+                    None => return Err(NetCdfIngestError::UnrecognizedTimeSeriesLayout),
                 };
                 let bound = |index: usize| u64::try_from(index).map_err(|_| too_long(dimension));
                 Ok(NcSliceInfoElem::Slice {

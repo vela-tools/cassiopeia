@@ -1,8 +1,6 @@
 use crate::{
     error::IngestorError,
     netcdf::{
-        error::NetCdfIngestError,
-        ingest_losses::NetCdfLosses,
         nonexistent_dates::NonexistentDateLog,
         time_series::{
             block_values::{BlockValues, StationValues},
@@ -23,9 +21,7 @@ use std::num::NonZeroUsize;
 /// array's count or index, or a bounds or grid mapping variable, and that varies along the element
 /// dimension. An observation whose time is masked is padding (the incomplete layout fills unused
 /// slots) and is skipped, as is one where every numeric value is masked. The dates of its time
-/// coordinates that the Gregorian calendar does not have are recorded in `nonexistent`, and the
-/// variables the records cannot carry and the elements of a contiguous ragged array that belong to no
-/// station in `losses`.
+/// coordinates that the Gregorian calendar does not have are recorded in `nonexistent`.
 ///
 /// The observations are read in blocks of at most `block_length`: the numeric variables that vary by
 /// observation are read for one block at a time, so memory holds a block of their values whatever the
@@ -35,27 +31,27 @@ use std::num::NonZeroUsize;
 /// orthogonal layout, one value per element, so its values are decoded once rather than once for every
 /// station.
 ///
+/// The values are read through `reader`, an opening of the file `series` was resolved from whose chunk
+/// cache suits the walk over the blocks, as `station_walk_cache` sizes it.
+///
 /// # Errors
 ///
-/// Returns [`IngestorError::NetCdf`] when the coordinates or layout cannot be resolved or a variable
-/// cannot be read, and [`IngestorError::ChannelClosed`] when the downstream channel has closed.
+/// Returns [`IngestorError::NetCdf`] when a variable cannot be read, and
+/// [`IngestorError::ChannelClosed`] when the downstream channel has closed.
 pub fn ingest_time_series(
-    file: &NcFile,
+    reader: &NcFile,
+    series: &TimeSeries<'_>,
     block_length: NonZeroUsize,
     nonexistent: &mut NonexistentDateLog,
-    losses: &mut NetCdfLosses,
     batches: &mut RecordBatches<'_>,
 ) -> Result<(), IngestorError> {
-    let root = file.root_group().map_err(NetCdfIngestError::from)?;
-    let series = TimeSeries::resolve(file, root, &mut losses.skipped_variables)?;
-    losses.unassigned_elements = series.layout.unassigned_elements();
-    let station = StationValues::read(file, &series, nonexistent)?;
-    for block in series.layout.blocks(file, block_length) {
+    let station = StationValues::read(reader, series, nonexistent)?;
+    for block in series.layout.blocks(reader, block_length) {
         let block = block?;
         if block.observations().is_empty() {
             continue;
         }
-        let values = BlockValues::read(file, &series, &station, &block, nonexistent)?;
+        let values = BlockValues::read(reader, series, &station, &block, nonexistent)?;
         block
             .observations()
             .iter()
@@ -76,10 +72,11 @@ mod tests {
             fixture::{annotate, coordinate, filled_variable, ingest, ingest_logged, ingest_losses, variable, write},
             ingest_losses::{NetCdfLosses, UnassignedElements},
             nonexistent_dates::{NonexistentDateLog, NonexistentDates},
-            skipped_variables::{SkipReason, SkippedVariable},
+            skipped_variables::{SkipReason, SkippedVariable, SkippedVariableLog},
             time_series::{
                 fixture::{LATITUDE, LONGITUDE, Order, TIME, feature, opened, orthogonal, stations},
                 observations::ingest_time_series,
+                series::TimeSeries,
             },
             variable_name::VariableName,
         },
@@ -205,14 +202,8 @@ mod tests {
         let sender = ChannelSender::bounded(sender);
         let mut nonexistent = NonexistentDateLog::default();
         let mut batches = RecordBatches::new(&sender, 4);
-        ingest_time_series(
-            &file,
-            NonZeroUsize::new(length).unwrap(),
-            &mut nonexistent,
-            &mut NetCdfLosses::default(),
-            &mut batches,
-        )
-        .unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
+        ingest_time_series(&file, &series, NonZeroUsize::new(length).unwrap(), &mut nonexistent, &mut batches).unwrap();
         batches.finish().unwrap();
         drop(sender);
         let records = receiver
