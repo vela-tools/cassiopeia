@@ -23,6 +23,11 @@ pub enum ShapefileIngestError {
     #[error("no shapefile layer was found in the input")]
     NoLayers,
 
+    /// The layer files of a zip bundle declare more uncompressed bytes than the bundle may inflate to,
+    /// so the bundle is refused before any of them is extracted.
+    #[error("the Shapefile archive's layer files declare {declared} bytes, more than the {limit} bytes the archive may inflate to")]
+    InflatesPastLimit { declared: u64, limit: u64 },
+
     /// An I/O error occurred while reading a companion file or extracting the zip bundle.
     #[error("I/O error at '{}'", path.display())]
     Io { source: io::Error, path: PathBuf },

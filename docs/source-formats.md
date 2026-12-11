@@ -1893,6 +1893,8 @@ Each record therefore has a `#text` member containing `21.5` or `20.9`.
 
 A Shapefile source can be a local `.shp` main file with its companion files beside it, or a ZIP bundle containing one or more layers and their companions. Cassiopeia reads the feature geometry and dBase attributes, then emits one record per feature.
 
+From a ZIP bundle, Cassiopeia extracts only the files it reads a layer from: the `.shp`, `.shx`, `.dbf`, `.prj` and `.cpg` files, with their extensions in any letter case. Other files in the bundle, such as metadata and spatial indexes, are not extracted. The files it extracts may unpack to at most 1,032 times the size of the bundle, the most that deflate, the compression ZIP archives normally use, can expand data. Cassiopeia refuses a bundle whose files would unpack to more before it extracts any of them.
+
 Each record has this general shape:
 
 ~~~json

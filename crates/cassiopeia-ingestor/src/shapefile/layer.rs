@@ -1,12 +1,11 @@
-use crate::shapefile::error::ShapefileIngestError;
+use crate::shapefile::{bundle::ExtractedBundle, error::ShapefileIngestError};
 use cassiopeia_common::collection::CollectionName;
 use std::{
     fs::File,
-    io::{self, Read},
+    io::Read,
     path::{Path, PathBuf},
 };
 use temp_dir::TempDir;
-use zip::ZipArchive;
 
 /// The zip local-file-header magic (`PK\x03\x04`) that opens a shapefile bundle.
 const ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
@@ -80,8 +79,8 @@ impl ShapefileSource {
     ///
     /// # Errors
     ///
-    /// Returns [`ShapefileIngestError`] when the bundle cannot be opened or extracted, or when it holds
-    /// no `.shp` layer.
+    /// Returns [`ShapefileIngestError`] when the bundle cannot be opened or extracted, when its layer
+    /// files declare more than it may inflate to, or when it holds no `.shp` layer.
     pub fn discover(&self) -> Result<DiscoveredLayers, ShapefileIngestError> {
         match self {
             ShapefileSource::Bare(shp_path) => Ok(DiscoveredLayers {
@@ -96,44 +95,12 @@ impl ShapefileSource {
     }
 }
 
-/// Extracts a zip bundle to a temporary directory and discovers its `.shp` layers.
+/// Extracts the layer files of a zip bundle to a temporary directory and discovers its `.shp` layers.
 fn discover_zip(archive_path: &Path) -> Result<DiscoveredLayers, ShapefileIngestError> {
-    let file = File::open(archive_path).map_err(|source| ShapefileIngestError::Io {
-        source,
-        path: archive_path.to_path_buf(),
-    })?;
-    let mut archive = ZipArchive::new(file)?;
-    let extraction = TempDir::new().map_err(|source| ShapefileIngestError::Io {
-        source,
-        path: archive_path.to_path_buf(),
-    })?;
-    let directory = extraction.path();
-
-    let mut shp_paths: Vec<PathBuf> = Vec::new();
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index)?;
-        if entry.is_dir() {
-            continue;
-        }
-        // Flatten to the basename: a shapefile's siblings must be co-located under one stem, so nested
-        // members are placed side by side rather than in mirrored subdirectories.
-        let Some(name) = entry.enclosed_name().and_then(|path| path.file_name().map(ToOwned::to_owned)) else {
-            continue;
-        };
-        let out_path = directory.join(&name);
-        let mut out = File::create(&out_path).map_err(|source| ShapefileIngestError::Io {
-            source,
-            path: out_path.clone(),
-        })?;
-        io::copy(&mut entry, &mut out).map_err(|source| ShapefileIngestError::Io {
-            source,
-            path: out_path.clone(),
-        })?;
-
-        if out_path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("shp")) {
-            shp_paths.push(out_path);
-        }
-    }
+    let ExtractedBundle {
+        directory: extraction,
+        mut shp_paths,
+    } = ExtractedBundle::extract(archive_path)?;
 
     if shp_paths.is_empty() {
         return Err(ShapefileIngestError::NoLayers);
