@@ -5,7 +5,7 @@ use crate::netcdf::{
     nonexistent_dates::{NonexistentDateLog, NonexistentDates},
     time_series::{
         blocks::Window,
-        layout::{Arrangement, Observation, ObservationLayout},
+        layout::{Arrangement, Extent, Observation, ObservationLayout},
     },
     value_kind::{ValueKind, value_dimensions},
 };
@@ -33,13 +33,14 @@ impl Reading {
     /// into the same timestamps each time, so it is read whole instead.
     #[must_use]
     pub fn of(layout: &ObservationLayout<'_>, variable: &NcVariable) -> Reading {
-        let dimensions = value_dimensions(variable);
-        match ValueKind::of(variable.dtype()) {
-            ValueKind::Numeric if layout.varies_by_observation(dimensions) => match layout.arrangement() {
-                Arrangement::Multidimensional if layout.stations() > 1 && !layout.varies_by_station(dimensions) => Reading::Whole,
+        match (ValueKind::of(variable.dtype()), layout.extent(value_dimensions(variable))) {
+            (ValueKind::Numeric, Extent::Observation) => Reading::ByBlock,
+            (ValueKind::Numeric, Extent::Element) => match layout.arrangement() {
+                Arrangement::Multidimensional if layout.stations() > 1 => Reading::Whole,
                 Arrangement::Multidimensional | Arrangement::Contiguous { .. } | Arrangement::Indexed { .. } => Reading::ByBlock,
             },
-            ValueKind::Numeric | ValueKind::Text | ValueKind::UserDefined => Reading::Whole,
+            (ValueKind::Numeric, Extent::Constant | Extent::Station)
+            | (ValueKind::Text | ValueKind::UserDefined, Extent::Constant | Extent::Station | Extent::Element | Extent::Observation) => Reading::Whole,
         }
     }
 }
@@ -64,7 +65,7 @@ impl<'k> ReadValues<'k> {
     pub fn within(file: &NcFile, variable: &'k NcVariable, layout: &ObservationLayout<'_>, window: &Window) -> Result<ReadValues<'k>, NetCdfIngestError> {
         Ok(ReadValues {
             variable,
-            window: window.clone(),
+            window: *window,
             values: numbers_within(file, variable, layout, window)?,
         })
     }
@@ -148,7 +149,7 @@ impl<'k> ReadFacet<'k> {
         let (facets, dates) = CoordinateFacets::from_numbers(variable, key, numbers_within(file, variable, layout, window)?)?;
         let read = ReadFacet {
             variable,
-            window: window.clone(),
+            window: *window,
             facets,
         };
         Ok((read, dates))
@@ -243,8 +244,8 @@ mod tests {
         let (_dir, file) = opened(&orthogonal(&Order::TimeStation), NcWriteFormat::Classic);
         let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let window = Window {
-            stations: 1..2,
-            elements: 1..3,
+            stations: (1..2).into(),
+            elements: (1..3).into(),
         };
         let temperatures = ReadValues::within(&file, file.variable("temp").unwrap(), &series.layout, &window).unwrap();
 
@@ -270,8 +271,8 @@ mod tests {
         let (_dir, file) = opened(&builder, NcWriteFormat::Classic);
         let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let window = Window {
-            stations: 0..1,
-            elements: 2..3,
+            stations: (0..1).into(),
+            elements: (2..3).into(),
         };
 
         let (read, dates) = ReadFacet::within(&file, series.time, &series.time_key, &series.layout, &window).unwrap();

@@ -5,7 +5,7 @@ use crate::netcdf::{
 };
 use derive_more::Debug;
 use netcdf_reader::{NcFile, NcVariable};
-use std::{num::NonZeroUsize, ops::Range};
+use std::{num::NonZeroUsize, ops::Range, range};
 
 /// The most observations one block holds: 65 536, so a block's values of one numeric variable take
 /// half a mebibyte, whatever the size of the file.
@@ -13,12 +13,12 @@ pub const BLOCK_OBSERVATIONS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(65
 
 /// The stations and elements a read covers: every one for a variable read whole, those of one block
 /// for a variable read block by block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     /// The stations, as indices along the instance dimension.
-    pub stations: Range<usize>,
+    pub stations: range::Range<usize>,
     /// The elements, as indices along the element dimension.
-    pub elements: Range<usize>,
+    pub elements: range::Range<usize>,
 }
 
 /// A stretch of a time series' observations, read together.
@@ -91,8 +91,8 @@ impl<'b, 'f> ObservationBlocks<'b, 'f> {
             let end = station.saturating_add(self.length / elements).min(stations);
             self.next = Cursor { station: end, element: 0 };
             Window {
-                stations: station..end,
-                elements: 0..elements,
+                stations: range::Range { start: station, end },
+                elements: range::Range { start: 0, end: elements },
             }
         } else {
             let end = element.saturating_add(self.length).min(elements);
@@ -105,14 +105,17 @@ impl<'b, 'f> ObservationBlocks<'b, 'f> {
                 Cursor { station, element: end }
             };
             Window {
-                stations: station..station + 1,
-                elements: element..end,
+                stations: range::Range {
+                    start: station,
+                    end: station + 1,
+                },
+                elements: range::Range { start: element, end },
             }
         };
         let observations = window
             .stations
-            .clone()
-            .flat_map(|station| window.elements.clone().map(move |element| Observation { station, element }))
+            .iter()
+            .flat_map(|station| window.elements.iter().map(move |element| Observation { station, element }))
             .collect();
         Some(ObservationBlock { window, observations })
     }
@@ -141,8 +144,8 @@ impl<'b, 'f> ObservationBlocks<'b, 'f> {
         };
         Some(ObservationBlock {
             window: Window {
-                stations: first..last + 1,
-                elements,
+                stations: range::Range { start: first, end: last + 1 },
+                elements: elements.into(),
             },
             observations,
         })
@@ -155,7 +158,10 @@ impl<'b, 'f> ObservationBlocks<'b, 'f> {
         if start >= elements {
             return None;
         }
-        let block = start..start.saturating_add(self.length).min(elements);
+        let block = range::Range {
+            start,
+            end: start.saturating_add(self.length).min(elements),
+        };
         self.next.element = block.end;
         Some(indexed_block(self.file, self.layout, index, block))
     }
@@ -176,30 +182,40 @@ impl Iterator for ObservationBlocks<'_, '_> {
 
 /// The block of the indexed ragged layout over `elements`: each element whose index is not masked, with
 /// the station it names. An element whose index is masked belongs to no station and is no observation.
-fn indexed_block(file: &NcFile, layout: &ObservationLayout<'_>, index: &NcVariable, elements: Range<usize>) -> Result<ObservationBlock, NetCdfIngestError> {
+fn indexed_block(
+    file: &NcFile,
+    layout: &ObservationLayout<'_>,
+    index: &NcVariable,
+    elements: range::Range<usize>,
+) -> Result<ObservationBlock, NetCdfIngestError> {
     let invalid = || NetCdfIngestError::InvalidRaggedArray {
         variable: index.name().to_owned(),
     };
     let read = Window {
-        stations: 0..layout.stations(),
-        elements: elements.clone(),
+        stations: range::Range {
+            start: 0,
+            end: layout.stations(),
+        },
+        elements,
     };
     let selection = layout.selection(index.dimensions(), &read)?;
     let observations = Decode::MaskAndUnpack
         .read_slice(file, index, &selection)?
         .into_iter()
-        .zip(elements.clone())
+        .zip(elements)
         .filter(|(station, _)| !station.is_nan())
         .map(|(station, element)| {
             let station = whole(station).filter(|station| *station < layout.stations()).ok_or_else(invalid)?;
             Ok(Observation { station, element })
         })
         .collect::<Result<Vec<_>, NetCdfIngestError>>()?;
-    let stations = observations.iter().map(|observation| observation.station);
-    let stations = match stations.clone().min().zip(stations.max()) {
-        Some((first, last)) => first..last + 1,
-        None => 0..0,
-    };
+    let stations = observations
+        .iter()
+        .fold(None, |span: Option<(usize, usize)>, observation| {
+            let station = observation.station;
+            Some(span.map_or((station, station), |(first, last)| (first.min(station), last.max(station))))
+        })
+        .map_or(range::Range { start: 0, end: 0 }, |(first, last)| range::Range { start: first, end: last + 1 });
     Ok(ObservationBlock {
         window: Window { stations, elements },
         observations,
@@ -267,7 +283,10 @@ mod tests {
 
     fn block(stations: Range<usize>, elements: Range<usize>, pairs: &[(usize, usize)]) -> ObservationBlock {
         ObservationBlock {
-            window: Window { stations, elements },
+            window: Window {
+                stations: stations.into(),
+                elements: elements.into(),
+            },
             observations: observations(pairs),
         }
     }

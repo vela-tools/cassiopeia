@@ -11,7 +11,10 @@ use crate::{
         record_keys::{RecordKey, ensure_distinct},
         referenced_variables::referenced_variables,
         skipped_variables::{SkipReason, SkippedVariable, SkippedVariableLog},
-        time_series::{layout::ObservationLayout, stations::TimeSeriesCoordinates},
+        time_series::{
+            layout::{Extent, ObservationLayout, Placement},
+            stations::TimeSeriesCoordinates,
+        },
         value_kind::{ValueKind, value_dimensions},
         variable_name::VariableName,
     },
@@ -67,7 +70,13 @@ impl<'f> TimeSeries<'f> {
             .map(|variable| (variable, CoordinateKey::Named(ParameterName::from(variable.name()))));
         let facets = facets
             .into_iter()
-            .filter(|(variable, _)| placed(&layout, variable, skipped))
+            .filter_map(|(variable, key)| match layout.placement(value_dimensions(variable)) {
+                Placement::Placed => Some((variable, key)),
+                Placement::Outside => {
+                    skip(skipped, variable, SkipReason::OutsideStations);
+                    None
+                }
+            })
             .chain(texts)
             .collect();
         let columns = columns.into_iter().map(|variable| (variable, ParameterName::from(variable.name()))).collect();
@@ -81,9 +90,9 @@ impl<'f> TimeSeries<'f> {
             columns,
         };
         series.ensure_distinct_keys()?;
-        if ![series.latitude, series.longitude, series.time]
+        if [series.latitude, series.longitude, series.time]
             .iter()
-            .all(|variable| series.layout.places(value_dimensions(variable)))
+            .any(|variable| series.layout.placement(value_dimensions(variable)) == Placement::Outside)
         {
             return Err(NetCdfIngestError::UnrecognizedTimeSeriesLayout);
         }
@@ -124,34 +133,22 @@ impl<'f> DataVariables<'f> {
                 && !referenced.contains(variable.name())
                 && CfAttribute::SampleDimension.text(variable.attributes()).is_none()
                 && CfAttribute::InstanceDimension.text(variable.attributes()).is_none()
-                && layout.varies_by_observation(value_dimensions(variable))
+                && matches!(layout.extent(value_dimensions(variable)), Extent::Element | Extent::Observation)
         });
         let mut selected = DataVariables {
             columns: Vec::new(),
             texts: Vec::new(),
         };
         for variable in candidates {
-            if !layout.places(value_dimensions(variable)) {
-                skip(skipped, variable, SkipReason::OutsideStations);
-                continue;
-            }
-            match ValueKind::of(variable.dtype()) {
-                ValueKind::Numeric => selected.columns.push(variable),
-                ValueKind::Text => selected.texts.push(variable),
-                ValueKind::UserDefined => skip(skipped, variable, SkipReason::UserDefined),
+            match (layout.placement(value_dimensions(variable)), ValueKind::of(variable.dtype())) {
+                (Placement::Outside, ValueKind::Numeric | ValueKind::Text | ValueKind::UserDefined) => skip(skipped, variable, SkipReason::OutsideStations),
+                (Placement::Placed, ValueKind::Numeric) => selected.columns.push(variable),
+                (Placement::Placed, ValueKind::Text) => selected.texts.push(variable),
+                (Placement::Placed, ValueKind::UserDefined) => skip(skipped, variable, SkipReason::UserDefined),
             }
         }
         selected
     }
-}
-
-/// Whether the layout places a coordinate, recording it in `skipped` when it does not.
-fn placed(layout: &ObservationLayout<'_>, variable: &NcVariable, skipped: &mut SkippedVariableLog) -> bool {
-    let placed = layout.places(value_dimensions(variable));
-    if !placed {
-        skip(skipped, variable, SkipReason::OutsideStations);
-    }
-    placed
 }
 
 /// Records in `skipped` that the records do not carry `variable`, and why.
