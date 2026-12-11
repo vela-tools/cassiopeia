@@ -21,7 +21,7 @@ pub struct ChunkCacheSize {
 pub enum CacheSizing {
     /// With the reader's default cache, which already holds the chunks.
     Default,
-    /// With these options, whose cache holds the chunks.
+    /// With these options, whose cache is sized for the chunks.
     Sized(NcOpenOptions),
     /// With the reader's default cache, because the chunks are larger than 1 GiB: a chunk the cache
     /// evicted is decompressed again when the walk comes back to it.
@@ -88,6 +88,36 @@ impl ChunkCacheSize {
             ..defaults
         })
     }
+
+    /// How to open the file so its cache holds the chunks and nothing more, unless they are larger than
+    /// 1 GiB.
+    ///
+    /// A cache of as many slots as there are chunks evicts each chunk once the walk is done with it,
+    /// where the default cache would keep up to 64 MiB of chunks the walk never reads again. The slots
+    /// bound the cache, and its byte limit is put out of reach: the reader takes a chunk's bytes off its
+    /// count when its byte limit evicts the chunk, but not when its slot limit does, so a byte limit
+    /// that the slots reach first goes on counting chunks long evicted, and once that count passes the
+    /// limit the cache evicts every chunk as soon as the next one is read. No chunks need no cache: the
+    /// reader then decompresses every chunk it reads without keeping it.
+    #[must_use]
+    pub fn exact(self) -> CacheSizing {
+        let Ok(slots) = usize::try_from(self.slots) else {
+            return CacheSizing::OverLimit;
+        };
+        if self.bytes > CACHED_BYTES_LIMIT {
+            return CacheSizing::OverLimit;
+        }
+        let (chunk_cache_slots, chunk_cache_bytes) = match slots {
+            // The reader replaces a cache of no slots with its default 521.
+            0 => (1, 0),
+            slots => (slots, usize::MAX),
+        };
+        CacheSizing::Sized(NcOpenOptions {
+            chunk_cache_slots,
+            chunk_cache_bytes,
+            ..NcOpenOptions::default()
+        })
+    }
 }
 
 #[cfg(test)]
@@ -134,5 +164,26 @@ mod tests {
     #[test]
     fn chunks_larger_than_one_gibibyte_keep_the_default_cache() {
         assert!(matches!(ChunkCacheSize::of_chunks(2, 1 << 30).widened(), CacheSizing::OverLimit));
+        assert!(matches!(ChunkCacheSize::of_chunks(2, 1 << 30).exact(), CacheSizing::OverLimit));
+    }
+
+    #[test]
+    fn an_exact_cache_has_a_slot_for_each_chunk_whether_more_or_fewer_than_the_default_and_no_byte_limit_in_reach() {
+        let CacheSizing::Sized(fewer) = ChunkCacheSize::of_chunks(3, 9_000_000).exact() else {
+            panic!("expected a sized cache");
+        };
+        assert_eq!((fewer.chunk_cache_slots, fewer.chunk_cache_bytes), (3, usize::MAX));
+        let CacheSizing::Sized(more) = ChunkCacheSize::of_chunks(1_875, 6_400).exact() else {
+            panic!("expected a sized cache");
+        };
+        assert_eq!((more.chunk_cache_slots, more.chunk_cache_bytes), (1_875, usize::MAX));
+    }
+
+    #[test]
+    fn no_chunks_take_an_exact_cache_that_keeps_none() {
+        let CacheSizing::Sized(options) = ChunkCacheSize::default().exact() else {
+            panic!("expected a sized cache");
+        };
+        assert_eq!((options.chunk_cache_slots, options.chunk_cache_bytes), (1, 0));
     }
 }

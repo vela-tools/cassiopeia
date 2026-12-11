@@ -13,7 +13,8 @@ use netcdf_reader::{NcFile, NcFormat, NcVariable};
 use std::{num::NonZeroUsize, path::Path};
 
 /// How to open a station file for the walk over its blocks of observations: with a chunk cache that
-/// holds every chunk a later block reads again, so each chunk is decompressed once.
+/// holds every chunk a later block reads again, so each chunk is decompressed once, and no other, so
+/// memory holds no chunk the walk is done with.
 ///
 /// The blocks of a multidimensional layout cover one station, or one run of stations, after the other.
 /// A chunk that spans several stations serves each of them in turn, so it has to stay cached from the
@@ -24,25 +25,25 @@ use std::{num::NonZeroUsize, path::Path};
 /// shared by every variable read block by block, so the chunks of all of them have to fit at once; when
 /// they do not, a chunk that spans several stations is decompressed again for every station it holds.
 ///
-/// A classic file stores no chunks and keeps the default cache, and so does a file whose chunks the
-/// default cache holds. Chunks past 1 GiB are not cached whole: the file keeps the default cache, and a
-/// warning says so.
+/// The default cache would keep up to 64 MiB of chunks after the walk is done with them, such as the
+/// columns of the stations before, so the cache is sized to the chunks exactly, smaller than the
+/// default when they are fewer. A classic file stores no chunks and keeps the default cache. Chunks past
+/// 1 GiB are not cached whole: the file keeps the default cache, and a warning says so.
 ///
 /// # Errors
 ///
 /// Returns [`NetCdfIngestError::Read`] when the file's chunk layout cannot be read.
 pub fn station_walk_cache(file: &NcFile, path: &Path, series: &TimeSeries<'_>, block_length: NonZeroUsize) -> Result<CacheSizing, NetCdfIngestError> {
-    let needed = match file.format() {
-        NcFormat::Classic | NcFormat::Offset64 | NcFormat::Cdf5 => ChunkCacheSize::default(),
-        NcFormat::Nc4 | NcFormat::Nc4Classic => {
-            let hdf5 = Hdf5File::open(path).map_err(netcdf_reader::Error::from)?;
-            let span = BlockSpan::of(&series.layout, block_length);
-            block_variables(series).try_fold(ChunkCacheSize::default(), |needed, variable| {
-                Ok::<_, NetCdfIngestError>(needed.plus(variable_cache(&hdf5, &series.layout, span, variable)?))
-            })?
-        }
-    };
-    let sizing = needed.widened();
+    match file.format() {
+        NcFormat::Classic | NcFormat::Offset64 | NcFormat::Cdf5 => return Ok(CacheSizing::Default),
+        NcFormat::Nc4 | NcFormat::Nc4Classic => {}
+    }
+    let hdf5 = Hdf5File::open(path).map_err(netcdf_reader::Error::from)?;
+    let span = BlockSpan::of(&series.layout, block_length);
+    let needed = block_variables(series).try_fold(ChunkCacheSize::default(), |needed, variable| {
+        Ok::<_, NetCdfIngestError>(needed.plus(variable_cache(&hdf5, &series.layout, span, variable)?))
+    })?;
+    let sizing = needed.exact();
     if let CacheSizing::OverLimit = sizing {
         tracing::warn!(
             chunks = needed.slots(),
@@ -161,13 +162,16 @@ mod tests {
     use temp_dir::TempDir;
 
     /// Two stations observed at `steps` times in a `NetCDF-4` file whose `temp(station, time)` is
-    /// stored in chunks of both stations by two steps, written to `path`.
+    /// stored in chunks of both stations by two steps, and whose time coordinate, read whole before the
+    /// blocks, in four chunks, written to `path`.
     fn chunked_across_stations(path: &Path, steps: u32) {
         let mut builder = feature("timeSeries");
         let station = builder.add_dimension("station", 2).unwrap();
         stations(&mut builder, station);
         let times: Vec<f64> = (0..steps).map(f64::from).collect();
-        let time = coordinate(&mut builder, "time", &times, TIME);
+        let time = builder.add_dimension("time", u64::from(steps)).unwrap();
+        let time_coordinate = variable(&mut builder, "time", &[time], &times, TIME);
+        builder.set_variable_chunking(time_coordinate, [u64::from(steps / 4)]).unwrap();
         let values: Vec<f64> = (0..2 * steps).map(|value| f64::from(value % 97)).collect();
         let temp = variable(&mut builder, "temp", &[station, time], &values, &[("coordinates", "lat lon station_name")]);
         builder.set_variable_chunking(temp, [2_u64, 2]).unwrap();
@@ -247,13 +251,51 @@ mod tests {
         let file = NcFile::open(&path).unwrap();
         let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let CacheSizing::Sized(options) = station_walk_cache(&file, &path, &series, block_length).unwrap() else {
-            panic!("expected a widened cache");
+            panic!("expected a sized cache");
         };
-        assert_eq!(options.chunk_cache_slots, 600);
+        assert_eq!((options.chunk_cache_slots, options.chunk_cache_bytes), (600, usize::MAX));
         let sized = NcFile::open_with_options(&path, options).unwrap();
 
-        // The time coordinate is one chunk, read whole.
-        assert_eq!(decompressed(&path, &sized, block_length), 600 + 1);
-        assert_eq!(decompressed(&path, &NcFile::open(&path).unwrap(), block_length), 2 * 600 + 1);
+        // The time coordinate's four chunks are read whole, before the blocks.
+        assert_eq!(decompressed(&path, &sized, block_length), 4 + 600);
+        assert_eq!(decompressed(&path, &NcFile::open(&path).unwrap(), block_length), 4 + 2 * 600);
+    }
+
+    #[test]
+    fn a_column_the_default_cache_would_hold_takes_a_cache_of_that_column_alone() {
+        // 100 steps in chunks of two: a column of 50 chunks, well within the default 521 slots.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("stations.nc");
+        chunked_across_stations(&path, 100);
+        let block_length = NonZeroUsize::new(10).unwrap();
+
+        let file = NcFile::open(&path).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
+        let CacheSizing::Sized(options) = station_walk_cache(&file, &path, &series, block_length).unwrap() else {
+            panic!("expected a sized cache");
+        };
+        assert_eq!((options.chunk_cache_slots, options.chunk_cache_bytes), (50, usize::MAX));
+        let sized = NcFile::open_with_options(&path, options).unwrap();
+
+        // The four chunks of the time coordinate, read whole, take four of the 50 slots before the
+        // blocks evict them, and each chunk is still decompressed once.
+        assert_eq!(decompressed(&path, &sized, block_length), 4 + 50);
+    }
+
+    #[test]
+    fn a_classic_file_keeps_the_default_cache() {
+        let mut builder = feature("timeSeries");
+        let station = builder.add_dimension("station", 2).unwrap();
+        stations(&mut builder, station);
+        let time = coordinate(&mut builder, "time", &[0.0, 1.0], TIME);
+        variable(&mut builder, "temp", &[station, time], &[1.0; 4], &[("coordinates", "lat lon station_name")]);
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("stations.nc");
+        write(&builder, &path, NcWriteFormat::Classic);
+
+        let file = NcFile::open(&path).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
+        let sizing = station_walk_cache(&file, &path, &series, NonZeroUsize::MIN).unwrap();
+        assert!(matches!(sizing, CacheSizing::Default));
     }
 }
