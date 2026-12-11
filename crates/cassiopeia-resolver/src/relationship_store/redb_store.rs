@@ -10,8 +10,9 @@ use crate::{
 };
 use cassiopeia_ir::source_position::{SOURCE_POSITION_BYTES, SourcePosition};
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+use cassiopeia_private_folder::private_folder::create_private_folder;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, Table, TableDefinition};
-use std::{fs, path::PathBuf, str::from_utf8, sync::Arc};
+use std::{env, fs, path::PathBuf, str::from_utf8, sync::Arc};
 use tracing::info;
 
 /// Unit separator delimiting components in composite keys and values.
@@ -48,13 +49,14 @@ pub struct RedbRelationshipStore {
 }
 
 impl RedbRelationshipStore {
-    /// Creates a new redb-backed relationship store in a temporary directory.
+    /// Creates a new redb-backed relationship store in a temporary directory that only the user running
+    /// Cassiopeia can open.
     ///
     /// # Errors
     ///
     /// Returns [`RelationshipStoreError`] when the temporary directory or the database file cannot be created.
     pub fn new() -> Result<RedbRelationshipStore> {
-        let temp_dir = tempfile::tempdir().map_err(|source| RelationshipStoreError::CreateTempDirectory { source })?;
+        let temp_dir = create_private_folder(&env::temp_dir()).map_err(|source| RelationshipStoreError::CreateTempDirectory { source })?;
         let temp_dir_path = temp_dir.keep();
         let db_path = temp_dir_path.join("relationships.redb");
 
@@ -278,10 +280,20 @@ mod tests {
     use cassiopeia_ir::source_position::SourcePosition;
     use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
     use pretty_assertions::assert_eq;
+    #[cfg(unix)]
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
     fn honours_the_cross_backend_contract() {
         assert_honours_the_contract(|| Box::new(RedbRelationshipStore::new().unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_store_s_folder_opens_only_to_the_user_running_cassiopeia() {
+        let store = RedbRelationshipStore::new().unwrap();
+
+        assert_eq!(fs::metadata(&store.temp_dir_path).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

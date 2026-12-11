@@ -1,11 +1,13 @@
 use crate::shapefile::error::ShapefileIngestError;
+use cassiopeia_private_folder::private_folder::create_private_folder;
 use std::{
+    env,
     ffi::OsString,
     fs::File,
     io::{self, Read, Seek},
     path::{Path, PathBuf},
 };
-use temp_dir::TempDir;
+use tempfile::TempDir;
 use zip::{ZipArchive, result::ZipError};
 
 /// How many times its compressed length deflate can expand data to: a length and distance pair copies
@@ -21,7 +23,8 @@ pub const DEFLATE_MAX_EXPANSION: u64 = 1032;
 /// its `.dbf` attribute table, its `.prj` coordinate reference system and its `.cpg` code page.
 const LAYER_FILE_EXTENSIONS: [&str; 5] = ["shp", "shx", "dbf", "prj", "cpg"];
 
-/// The layer files of a zip bundle, extracted to a temporary directory.
+/// The layer files of a zip bundle, extracted to a temporary directory only the user running
+/// Cassiopeia can open.
 pub struct ExtractedBundle {
     /// The directory holding the extracted files. Its `Drop` deletes them.
     pub directory: TempDir,
@@ -40,7 +43,8 @@ struct LayerFile {
 }
 
 impl ExtractedBundle {
-    /// Extracts the layer files of the zip bundle at `archive_path` to a new temporary directory.
+    /// Extracts the layer files of the zip bundle at `archive_path` to a new temporary directory only
+    /// the user running Cassiopeia can open.
     ///
     /// Only the files a layer is read from are extracted, matched by extension in any ASCII case. The
     /// others, such as metadata and spatial indexes, never reach the disk. Each file is extracted under
@@ -78,7 +82,7 @@ impl ExtractedBundle {
             return Err(ShapefileIngestError::InflatesPastLimit { declared, limit });
         }
 
-        let directory = TempDir::new().map_err(archive_error)?;
+        let directory = create_private_folder(&env::temp_dir()).map_err(archive_error)?;
         let mut shp_paths = Vec::new();
         for layer_file in layer_files {
             let path = directory.path().join(&layer_file.name);

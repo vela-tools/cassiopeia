@@ -8,9 +8,11 @@ use crate::{
 };
 use cassiopeia_ir::source_position::{SOURCE_POSITION_BYTES, SourcePosition};
 use cassiopeia_ngsi_ld::entity::ngsi_ld_uri::NgsiLdUri;
+use cassiopeia_private_folder::private_folder::create_private_folder;
 use extsort::{ExternalSorter, Sortable};
 use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use std::{
+    env,
     io::{self, Error as IoError, Read, Write},
     mem,
 };
@@ -74,7 +76,16 @@ fn hand_on_in_source_order(
 ) -> Result<()> {
     let data_txn = db.database().begin_read().map_err(|e| db.err(e.into(), StoreAction::BeginTransaction))?;
     let data = data_txn.open_table(table).map_err(|e| db.err(e.into(), StoreAction::OpenTable))?;
-    let mut sorter = ExternalSorter::new().with_segment_size(run_ids).with_parallel_sort().pushed();
+    // Left to itself, extsort writes its run files into a folder other local users can read. A private
+    // folder of the sort's own keeps them out, and goes once the ids are handed on. It is not put in
+    // the database's folder: a dropped clone of the store removes that folder while the store works on.
+    let sort_folder = create_private_folder(&env::temp_dir()).map_err(sort_failure)?;
+    // extsort takes the folder's path by value, while `sort_folder` stays here to remove it.
+    let mut sorter = ExternalSorter::new()
+        .with_segment_size(run_ids)
+        .with_parallel_sort()
+        .with_sort_dir(sort_folder.path().to_path_buf())
+        .pushed();
     let mut scanned: Option<FirstRecord> = None;
     for entry in data.iter().map_err(|e| db.err(e.into(), StoreAction::Iterate))? {
         let (key, value) = entry.map_err(|e| db.err(e.into(), StoreAction::Iterate))?;

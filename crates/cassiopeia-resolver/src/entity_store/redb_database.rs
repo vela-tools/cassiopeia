@@ -2,18 +2,20 @@ use crate::{
     entity_store::error::{EntityStoreError, Result},
     store_action::StoreAction,
 };
+use cassiopeia_private_folder::private_folder::create_private_folder;
 use redb::{Database, TableDefinition};
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{env, fs, path::PathBuf, sync::Arc};
 
 /// Target cache size per database: 256 MiB, chosen to bound the disk-store working set.
 const CACHE_BYTES: usize = 256 * 1024 * 1024;
 
 /// A shared handle to a temporary redb database backing a disk entity store.
 ///
-/// Both the current-state and series redb stores are one physical database in a
-/// [`tempfile::tempdir`](tempfile::tempdir); this owns the open, the durability-free error wrapping,
-/// and the temp-directory cleanup so neither store re-implements them. Cloning `Arc`-shares the one
-/// database, matching how a store clone is another handle to the same backing file.
+/// Both the current-state and series redb stores are one physical database in a temporary folder of
+/// its own, which only the user running Cassiopeia can open ([`create_private_folder`]); this owns the
+/// open, the durability-free error wrapping, and the temp-directory cleanup so neither store
+/// re-implements them. Cloning `Arc`-shares the one database, matching how a store clone is another
+/// handle to the same backing file.
 #[derive(Debug)]
 pub(crate) struct RedbDatabase {
     db: Arc<Database>,
@@ -22,14 +24,15 @@ pub(crate) struct RedbDatabase {
 }
 
 impl RedbDatabase {
-    /// Opens a new redb database in a fresh temporary directory.
+    /// Opens a new redb database in a fresh temporary directory that only the user running Cassiopeia
+    /// can open.
     ///
     /// # Errors
     ///
     /// Returns [`EntityStoreError`](crate::entity_store::error::EntityStoreError) when the temporary
     /// directory or the database file cannot be created.
     pub(crate) fn open(file_name: &str) -> Result<RedbDatabase> {
-        let temp_dir = tempfile::tempdir().map_err(|source| EntityStoreError::CreateTempDirectory { source })?;
+        let temp_dir = create_private_folder(&env::temp_dir()).map_err(|source| EntityStoreError::CreateTempDirectory { source })?;
         let temp_dir_path = temp_dir.keep();
         let db_path = temp_dir_path.join(file_name);
 
@@ -93,5 +96,34 @@ impl Clone for RedbDatabase {
             temp_dir_path: self.temp_dir_path.clone(),
             db_path: self.db_path.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entity_store::redb_database::RedbDatabase;
+    use pretty_assertions::assert_eq;
+    #[cfg(unix)]
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn a_database_file_sits_in_the_folder_of_its_own() {
+        let db = RedbDatabase::open("entities.redb").unwrap();
+
+        let in_folder = db.db_path == db.temp_dir_path.join("entities.redb") && db.db_path.is_file();
+
+        db.remove_files();
+        assert!(in_folder, "{}", db.db_path.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_database_s_folder_opens_only_to_the_user_running_cassiopeia() {
+        let db = RedbDatabase::open("entities.redb").unwrap();
+
+        let mode = fs::metadata(&db.temp_dir_path).unwrap().permissions().mode();
+
+        db.remove_files();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }

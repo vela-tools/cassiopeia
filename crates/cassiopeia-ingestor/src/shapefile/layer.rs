@@ -5,7 +5,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-use temp_dir::TempDir;
+use tempfile::TempDir;
 
 /// The zip local-file-header magic (`PK\x03\x04`) that opens a shapefile bundle.
 const ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
@@ -95,7 +95,8 @@ impl ShapefileSource {
     }
 }
 
-/// Extracts the layer files of a zip bundle to a temporary directory and discovers its `.shp` layers.
+/// Extracts the layer files of a zip bundle to a temporary directory only the user running
+/// Cassiopeia can open, and discovers its `.shp` layers.
 fn discover_zip(archive_path: &Path) -> Result<DiscoveredLayers, ShapefileIngestError> {
     let ExtractedBundle {
         directory: extraction,
@@ -124,4 +125,54 @@ fn discover_zip(archive_path: &Path) -> Result<DiscoveredLayers, ShapefileIngest
         extraction: Some(extraction),
         layers,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::shapefile::layer::ShapefileSource;
+    use pretty_assertions::assert_eq;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::{
+        fs::{self, File},
+        io::Write,
+        path::{Path, PathBuf},
+    };
+    use tempfile::TempDir;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    /// Writes a zip bundle of one layer's `.shp`, `.shx` and `.dbf` into `folder` and returns its
+    /// path. Discovery only extracts the members, so they need not hold a readable layer.
+    fn bundle(folder: &Path) -> PathBuf {
+        let path = folder.join("stations.zip");
+        let mut archive = ZipWriter::new(File::create(&path).unwrap());
+        for name in ["stations.shp", "stations.shx", "stations.dbf"] {
+            archive.start_file(name, SimpleFileOptions::default()).unwrap();
+            archive.write_all(b"layer").unwrap();
+        }
+        archive.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn a_zip_bundle_s_layer_is_extracted_into_the_extraction_folder() {
+        let input = TempDir::new().unwrap();
+
+        let discovered = ShapefileSource::Zip(bundle(input.path())).discover().unwrap();
+
+        let extraction = discovered.extraction.unwrap();
+        let shp_paths: Vec<&Path> = discovered.layers.iter().map(|layer| layer.shp_path.as_path()).collect();
+        assert_eq!(shp_paths, [extraction.path().join("stations.shp").as_path()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_zip_bundle_is_extracted_into_a_folder_only_the_user_running_cassiopeia_can_open() {
+        let input = TempDir::new().unwrap();
+
+        let discovered = ShapefileSource::Zip(bundle(input.path())).discover().unwrap();
+
+        let extraction = discovered.extraction.unwrap();
+        assert_eq!(fs::metadata(extraction.path()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
 }

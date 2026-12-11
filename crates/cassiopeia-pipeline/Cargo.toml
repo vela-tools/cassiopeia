@@ -28,6 +28,7 @@ cassiopeia-mapping-v5.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-ngsi-v2.workspace = true
 cassiopeia-ngsi-v2-cursor.workspace = true
+cassiopeia-private-folder.workspace = true
 cassiopeia-profiler.workspace = true
 cassiopeia-reporter.workspace = true
 cassiopeia-resolver.workspace = true
@@ -52,7 +53,6 @@ serde_json = "1.0.157"
 serde_json5 = "0.2.1"
 smallvec = "1.16.6"
 strum = { version = "0.28.0", features = ["derive"] }
-temp-dir = "0.2.0"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 url = "2.5.9"
@@ -69,6 +69,7 @@ jsonschema = "0.66.0"
 mockito = { version = "1.7.2", default-features = false }
 pretty_assertions = "1.4.1"
 serde = { version = "1.0.230", features = ["derive"] }
+temp-dir = "0.2.0"
 vec1 = "1.12.1"
 
 [features]

@@ -13,6 +13,7 @@ use cassiopeia_common::{
 use cassiopeia_expander::router::MappingRouter;
 use cassiopeia_manifest::mapping_binding::MappingBinding;
 use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
+use cassiopeia_private_folder::private_folder::create_private_folder;
 use cassiopeia_reporter::reporter::MessageLog;
 use std::{
     collections::HashMap,
@@ -20,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
-use temp_dir::TempDir;
+use tempfile::TempDir;
 use url::Url;
 
 /// The custom validation schemas resolved for one run: each entity type mapped to the on-disk schema
@@ -106,7 +107,8 @@ fn input_schema_base(binding: &MappingBinding) -> &Path {
 }
 
 /// Fetches remote schema sources into one run-scoped temporary directory, created lazily on the
-/// first download and reused for every subsequent one. A given URL is downloaded only once.
+/// first download and reused for every subsequent one. A given URL is downloaded only once. Only the
+/// user running Cassiopeia can open the directory.
 struct SchemaDownloader<'a> {
     /// The reporter a download is announced to.
     reporter: &'a dyn MessageLog,
@@ -155,7 +157,7 @@ impl<'a> SchemaDownloader<'a> {
         // Take the cache out so the download borrows a local directory, then restore it after.
         let directory = match self.cache.take() {
             Some(directory) => directory,
-            None => TempDir::new().map_err(|source| PipelineError::SchemaFetch {
+            None => create_private_folder(&env::temp_dir()).map_err(|source| PipelineError::SchemaFetch {
                 url: url.clone(),
                 source: Box::new(CollectorError::Io { source, path: env::temp_dir() }),
             })?,
@@ -207,6 +209,8 @@ mod tests {
     use cassiopeia_reporter::backend::noop::NoopReporter;
     use pretty_assertions::assert_eq;
     use serde_json::Map;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::{
         fs,
         io::{Read, Write},
@@ -316,6 +320,20 @@ mod tests {
 
         let schema_path = &resolved.by_type[&EntityTypes::from(exoplanet())];
         assert_eq!(fs::read_to_string(schema_path).unwrap(), r#"{"type":"object","required":["mass"]}"#);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_schema_is_downloaded_into_a_folder_only_the_user_running_cassiopeia_can_open() {
+        let port = serve_once("200 OK", r#"{"type":"object"}"#.to_owned());
+        let (config, router) = lane("/maps/planet.json5", "ExoPlanet", Some(&format!("http://127.0.0.1:{port}/x.json")));
+        let loaded = vec![(&config, router)];
+        let reporter = NoopReporter::new();
+
+        let resolved = resolve_custom_schemas(&loaded, None, &reporter, &user_agent(), &RUNNING).unwrap();
+
+        let folder = resolved.by_type[&EntityTypes::from(exoplanet())].parent().unwrap();
+        assert_eq!(fs::metadata(folder).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

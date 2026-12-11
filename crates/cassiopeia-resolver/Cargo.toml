@@ -13,6 +13,7 @@ cassiopeia-common.workspace = true
 cassiopeia-ir.workspace = true
 cassiopeia-mapping.workspace = true
 cassiopeia-ngsi-ld.workspace = true
+cassiopeia-private-folder.workspace = true
 chrono = { version = "0.4.46", features = ["serde"] }
 dashmap = { version = "6.2.1", features = ["rayon"] }
 derive_more = { version = "2.1.1", features = ["display"] }
@@ -27,7 +28,6 @@ serde_bytes = "0.11.19"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 smallvec = { version = "1.16.6", features = ["serde", "union"] }
 strum = { version = "0.28.0", features = ["derive"] }
-tempfile = "3.27.0"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 

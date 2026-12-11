@@ -1,8 +1,8 @@
 use crate::error::{PipelineError, Result};
 use cassiopeia_collector::scratch_files::ScratchFiles;
+use cassiopeia_private_folder::private_folder::create_private_folder;
 use cassiopeia_reporter::reporter::MessageLog;
 use std::{fs, io::ErrorKind, path::Path, sync::Arc};
-use tempfile::Builder;
 
 /// The scratch folder of one attempt at a cycle: the folder every collector of the attempt writes
 /// what it downloads into.
@@ -12,7 +12,9 @@ use tempfile::Builder;
 /// attempt therefore starts from an empty folder, and nothing a cycle downloads outlives it. The
 /// folder goes only once the attempt's output phase has ended, when the stages of a completed
 /// attempt have read what its collectors handed on, so being the one owner of every download spares
-/// those stages knowing who cleans up.
+/// those stages knowing who cleans up. Only the user running Cassiopeia can open the folder, so other
+/// users of a shared temporary folder cannot read what a source served, even after a killed run leaves
+/// the folder behind.
 pub(crate) struct AttemptScratch {
     /// The folder, shared with every collector of the attempt.
     folder: Arc<Path>,
@@ -28,13 +30,10 @@ impl AttemptScratch {
     ///
     /// Returns [`PipelineError::ScratchFolder`] when the folder cannot be created.
     pub(crate) fn create(temporary_folder: &Path, log: &'static dyn MessageLog) -> Result<AttemptScratch> {
-        let folder = Builder::new()
-            .prefix("cassiopeia-")
-            .tempdir_in(temporary_folder)
-            .map_err(|source| PipelineError::ScratchFolder {
-                folder: temporary_folder.to_path_buf(),
-                source,
-            })?;
+        let folder = create_private_folder(temporary_folder).map_err(|source| PipelineError::ScratchFolder {
+            folder: temporary_folder.to_path_buf(),
+            source,
+        })?;
         Ok(AttemptScratch {
             // The attempt removes the folder itself, so that a removal that fails is reported.
             folder: Arc::from(folder.keep()),
@@ -69,6 +68,8 @@ mod tests {
     use cassiopeia_diagnostic::code::{diagnostic_code::DiagnosticCode, ingest_code::IngestCode};
     use cassiopeia_reporter::reporter::MessageLog;
     use pretty_assertions::assert_eq;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -102,6 +103,17 @@ mod tests {
 
         assert_eq!(entries(temporary.path()), Vec::<PathBuf>::new());
         assert_eq!(log.messages(), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_attempt_s_scratch_folder_opens_only_to_the_user_running_cassiopeia() {
+        let temporary = TempDir::new().unwrap();
+
+        let _scratch = AttemptScratch::create(temporary.path(), log() as &'static dyn MessageLog).unwrap();
+
+        let [folder] = <[PathBuf; 1]>::try_from(entries(temporary.path())).unwrap();
+        assert_eq!(fs::metadata(folder).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

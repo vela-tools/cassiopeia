@@ -1,0 +1,17 @@
+[package]
+name = "cassiopeia-private-folder"
+description = "Temporary folders that only the user running Cassiopeia can open, for the source data and entities a run keeps on disk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tempfile = "3.27.0"
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"
+
+[lints]
+workspace = true

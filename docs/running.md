@@ -31,7 +31,7 @@ Every run needs an input and a mapping that shapes it:
 
 The [source-format guide](source-formats.md) describes the records each format produces and how detection works.
 
-A local input is read where it is. A remote input is downloaded first, into a scratch folder in the system temporary folder: `TMPDIR` on Linux and macOS (`/tmp` when it is unset), `TMP` or `TEMP` on Windows. A SensorThings or NGSI-v2 read writes its snapshot there too. Each attempt at a cycle, a retried one included, creates its own scratch folder, named `cassiopeia-` and a random suffix, and removes it with everything in it when the attempt ends, whether it completed, failed, or was stopped. The temporary folder therefore needs room for one cycle's downloads at a time, and a run leaves nothing in it.
+A local input is read where it is. A remote input is downloaded first, into a scratch folder in the system temporary folder: `TMPDIR` on Linux and macOS (`/tmp` when it is unset), `TMP` or `TEMP` on Windows. A SensorThings or NGSI-v2 read writes its snapshot there too. Each attempt at a cycle, a retried one included, creates its own scratch folder, named `cassiopeia-` and a random suffix, and removes it with everything in it when the attempt ends, whether it completed, failed, or was stopped. The scratch folder, and every other folder Cassiopeia makes in the temporary folder, such as the one a zipped Shapefile is unpacked into or those of the disk-backed stores, opens only to the user running Cassiopeia (mode `0700` on Linux and macOS), so other users of a shared temporary folder cannot read what a run keeps there. The temporary folder therefore needs room for one cycle's downloads at a time, and a run leaves nothing in it.
 
 ## Choose the destination
 
