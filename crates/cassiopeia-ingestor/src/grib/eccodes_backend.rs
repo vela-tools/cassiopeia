@@ -5,6 +5,7 @@ use crate::{
         grid_slice::GridSliceSet,
         level::eccodes_level,
         parameter::{parameter_key_grib1, parameter_key_grib2},
+        point_budget::GridPointBudget,
     },
     location_record::{longitude::normalize_longitude, parameter_name::ParameterName},
 };
@@ -30,12 +31,21 @@ const MISSING_VALUE: f64 = 9999.0;
 /// # Errors
 ///
 /// Returns [`GribIngestError::Eccodes`] if the file cannot be opened as GRIB or a message key cannot be
-/// read, or [`GribIngestError::ParameterCode`] if a GRIB2 identity code does not fit its byte range.
+/// read, [`GribIngestError::ParameterCode`] if a GRIB2 identity code does not fit its byte range, or
+/// [`GribIngestError::TooManyGridPoints`] if the messages declare more grid points than Cassiopeia
+/// reads from one file.
 pub fn decode(path: &Path, set: &mut GridSliceSet, edition: GribEdition) -> Result<(), GribIngestError> {
     let file = GribFile::open(path)?;
+    let mut budget = GridPointBudget::default();
     for message in &file {
         let message = message?;
         let parameter = read_parameter(&message, edition)?;
+
+        // ecCodes sizes the values by the count the data sections declare and the coordinates by the
+        // grid's points, and checks that the two agree only as it decodes them. Reading their sizes
+        // decodes nothing, and the larger one is what the message may cost.
+        let declared = message.key("values").len()?.max(message.key("latitudes").len()?);
+        budget.admit(u64::try_from(declared).unwrap_or(u64::MAX))?;
 
         // When a bitmap is present ecCodes fills masked cells with `missingValue`; map that sentinel
         // back to `NaN` so the pivot drops those cells, matching the grib-rs path's NaN semantics.

@@ -148,8 +148,9 @@ mod tests {
         error::IngestorError,
         grib::{
             error::GribIngestError,
-            fixture::{Field, grib2_file},
+            fixture::{ConstantField, Field, constant_field_file, grib2_file},
             ingestor::GribIngestor,
+            point_budget::MAX_GRID_POINTS,
         },
         ingestor::Ingestor,
     };
@@ -379,6 +380,72 @@ mod tests {
         let (sender, _receiver) = sync_channel(4);
         let result = Box::new(ingestor).ingest(ChannelSender::bounded(sender));
         assert!(matches!(result, Err(IngestorError::CannotBeStreamedTwice)));
+    }
+
+    /// Ingests a file of constant fields through the decoder this build selects, and returns why it
+    /// failed.
+    fn refusal(fields: &[ConstantField]) -> IngestorError {
+        let dir = TempDir::new().unwrap();
+        let payload = ProfiledPayload::new(
+            CollectedPayload::File(FilePayload::local(
+                constant_field_file(&dir, fields),
+                Some(DataFormat::Grib),
+                EncodingHint::NONE,
+            )),
+            Profile::new(DataFormat::Grib, media_type!(APPLICATION / OCTET_STREAM), 1.0),
+        );
+        let ingestor = GribIngestor::from_payload(payload, 8).unwrap();
+        let (sender, _receiver) = sync_channel(4);
+        Box::new(ingestor).ingest(ChannelSender::bounded(sender)).unwrap_err()
+    }
+
+    #[test]
+    fn a_small_file_declaring_billions_of_grid_points_is_refused_before_it_is_decoded() {
+        let error = refusal(&[ConstantField {
+            ni: 65_535,
+            nj: 65_535,
+            encoded: 4_294_836_225,
+        }]);
+        assert!(matches!(
+            error,
+            IngestorError::Grib(GribIngestError::TooManyGridPoints {
+                declared: 4_294_836_225,
+                limit: MAX_GRID_POINTS
+            })
+        ));
+    }
+
+    #[test]
+    fn a_file_whose_fields_together_declare_more_grid_points_than_the_limit_is_refused() {
+        // The second field alone declares exactly the limit; after the first, it passes it.
+        let error = refusal(&[
+            ConstantField { ni: 4, nj: 3, encoded: 12 },
+            ConstantField {
+                ni: 2048,
+                nj: 2048,
+                encoded: 4_194_304,
+            },
+        ]);
+        assert!(matches!(
+            error,
+            IngestorError::Grib(GribIngestError::TooManyGridPoints {
+                declared: 4_194_316,
+                limit: MAX_GRID_POINTS
+            })
+        ));
+    }
+
+    #[test]
+    fn a_field_declaring_more_encoded_values_than_grid_points_is_refused() {
+        let error = refusal(&[ConstantField {
+            ni: 4,
+            nj: 3,
+            encoded: u32::MAX,
+        }]);
+        assert!(matches!(
+            error,
+            IngestorError::Grib(GribIngestError::TooManyGridPoints { declared: 4_294_967_295, .. })
+        ));
     }
 
     #[test]

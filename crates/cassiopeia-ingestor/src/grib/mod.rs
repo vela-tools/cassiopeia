@@ -9,3 +9,4 @@ pub mod grid_slice;
 pub mod ingestor;
 pub mod level;
 pub mod parameter;
+pub mod point_budget;

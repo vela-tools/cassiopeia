@@ -1,5 +1,12 @@
 use crate::{
-    grib::{error::GribIngestError, field::DecodedField, grid_slice::GridSliceSet, level::grib2_level, parameter::parameter_key_grib2},
+    grib::{
+        error::GribIngestError,
+        field::DecodedField,
+        grid_slice::GridSliceSet,
+        level::grib2_level,
+        parameter::parameter_key_grib2,
+        point_budget::GridPointBudget,
+    },
     single_precision::shortest_decimal,
 };
 use grib::{Grib2SubmessageDecoder, LatLons};
@@ -19,9 +26,11 @@ use std::{fs::File, io::BufReader};
 /// # Errors
 ///
 /// Returns [`GribIngestError::Parse`] if the stream is not valid GRIB2 or a submessage cannot be
-/// decoded.
+/// decoded, or [`GribIngestError::TooManyGridPoints`] if the submessages declare more grid points than
+/// Cassiopeia reads from one file.
 pub fn decode(reader: BufReader<File>, set: &mut GridSliceSet) -> Result<(), GribIngestError> {
     let grib2 = grib::from_reader(reader)?;
+    let mut budget = GridPointBudget::default();
 
     for (_index, submessage) in &grib2 {
         let discipline = submessage.indicator().discipline;
@@ -46,6 +55,12 @@ pub fn decode(reader: BufReader<File>, set: &mut GridSliceSet) -> Result<(), Gri
         // The raw Grid Definition Section bytes identify the grid: byte-equal definitions share
         // geometry and cell ordering, so their values line up cell for cell.
         let grid = submessage.grid_def().iter().copied().collect::<Vec<u8>>();
+
+        // grib-rs sizes the coordinates and values by the grid's points (Section 3), but some packings
+        // first decode into a buffer sized by the values Section 5 declares encoded, and only then
+        // check that the two agree. The larger count is what the submessage may cost.
+        let declared = submessage.grid_def().num_points().max(submessage.repr_def().num_points());
+        budget.admit(u64::from(declared))?;
 
         // `latlons` yields an owned iterator, so it outlives the decoder that consumes the submessage;
         // both must be drawn before the submessage is moved into the decoder. grib-rs yields
@@ -72,9 +87,11 @@ pub fn decode(reader: BufReader<File>, set: &mut GridSliceSet) -> Result<(), Gri
 #[cfg(test)]
 mod tests {
     use crate::grib::{
-        fixture::{Field, drain, grib2_file},
+        error::GribIngestError,
+        fixture::{ConstantField, Field, constant_field_file, drain, grib2_file},
         grib_rs_backend::decode,
         grid_slice::GridSliceSet,
+        point_budget::MAX_GRID_POINTS,
     };
     use pretty_assertions::assert_eq;
     use serde_json::Value;
@@ -101,6 +118,52 @@ mod tests {
             .iter()
             .map(|record| record.data().get("temperature").and_then(Value::as_f64))
             .collect()
+    }
+
+    /// Decodes a file of constant fields and returns why it failed.
+    fn refusal(fields: &[ConstantField]) -> GribIngestError {
+        let dir = TempDir::new().unwrap();
+        let path = constant_field_file(&dir, fields);
+        decode(BufReader::new(File::open(path).unwrap()), &mut GridSliceSet::new()).unwrap_err()
+    }
+
+    #[test]
+    fn a_constant_field_within_the_limit_gives_every_point_the_constant() {
+        let dir = TempDir::new().unwrap();
+        let path = constant_field_file(&dir, &[ConstantField { ni: 4, nj: 3, encoded: 12 }]);
+        let mut set = GridSliceSet::new();
+        decode(BufReader::new(File::open(path).unwrap()), &mut set).unwrap();
+        let temperatures: Vec<Option<f64>> = drain(set)
+            .iter()
+            .map(|record| record.data().get("temperature").and_then(Value::as_f64))
+            .collect();
+        assert_eq!(temperatures, vec![Some(280.0); 12]);
+    }
+
+    #[test]
+    fn a_field_declaring_more_grid_points_than_the_limit_is_refused_before_it_is_decoded() {
+        let error = refusal(&[ConstantField {
+            ni: 65_535,
+            nj: 65_535,
+            encoded: 4_294_836_225,
+        }]);
+        assert!(matches!(
+            error,
+            GribIngestError::TooManyGridPoints {
+                declared: 4_294_836_225,
+                limit: MAX_GRID_POINTS
+            }
+        ));
+    }
+
+    #[test]
+    fn a_field_declaring_more_encoded_values_than_grid_points_counts_its_encoded_values() {
+        let error = refusal(&[ConstantField {
+            ni: 4,
+            nj: 3,
+            encoded: u32::MAX,
+        }]);
+        assert!(matches!(error, GribIngestError::TooManyGridPoints { declared: 4_294_967_295, .. }));
     }
 
     #[test]

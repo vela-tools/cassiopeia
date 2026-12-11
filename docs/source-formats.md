@@ -2019,6 +2019,8 @@ For example, a record may look like:
 
 Masked parameter values are omitted from a record. A grid cell for which every parameter is masked produces no record.
 
+Cassiopeia reads at most 4,194,304 grid points from one GRIB file, counted across all its fields, which is enough for four fields of a quarter-degree global grid. Each point becomes a record, and a field whose points all share one stored value takes only a few hundred bytes whatever its grid, so the limit counts the points each field declares, not the size of the file. Cassiopeia reads that count before it decodes a field and refuses the file once its fields declare more. To read a larger file, first cut it into smaller files, by region or by field.
+
 ### Canonical parameter names
 
 Both editions use the same name for a physical quantity, regardless of backend: a short, space-free, level-independent `snake_case` key. The key is meant to be read directly in a template, as in `{{ temperature }}`. A spaced WMO name would require `this['...']` bracket access. A kebab-case name such as `wind-u` would need it too: Cassiopeia rejects `{{ wind-u }}` when it loads the mapping, because Tera would read it as the subtraction `wind - u`, and the error suggests `this['wind-u']` instead. The same mapping therefore works across editions and backends. The canonical set is a curated vocabulary. Here are some of the most common keys:

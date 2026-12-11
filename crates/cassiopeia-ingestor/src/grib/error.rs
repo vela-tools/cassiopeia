@@ -23,6 +23,11 @@ pub enum GribIngestError {
     #[error("unsupported GRIB edition: {0}")]
     UnsupportedEdition(u8),
 
+    /// The fields of the file declare more grid points than Cassiopeia reads from one file, so the
+    /// field that takes the total past the limit is refused before it is decoded.
+    #[error("the GRIB file's fields declare at least {declared} grid points, more than the {limit} Cassiopeia reads from one file")]
+    TooManyGridPoints { declared: u64, limit: u64 },
+
     /// The input could not be parsed as GRIB2 by grib-rs.
     #[error(transparent)]
     Parse(#[from] GribError),

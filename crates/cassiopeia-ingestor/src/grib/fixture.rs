@@ -134,6 +134,69 @@ pub(crate) fn grib2_file(dir: &TempDir, fields: &[Field]) -> PathBuf {
     path
 }
 
+/// One temperature field packed as a single constant (Data Representation Template 5.0 at zero bits
+/// per value) in a synthetic fixture.
+///
+/// Every point takes the reference value and Section 7 holds no data, so the message stays a few hundred
+/// bytes whatever grid it declares.
+pub(crate) struct ConstantField {
+    pub(crate) ni: usize,
+    pub(crate) nj: usize,
+    /// The number of values Section 5 declares encoded; a well-formed field declares its `ni * nj`
+    /// points.
+    pub(crate) encoded: u32,
+}
+
+/// Frames a section body with its length and number.
+fn section(number: u8, body: &[u8]) -> Vec<u8> {
+    let mut section = Vec::new();
+    section.extend_from_slice(&u32::try_from(body.len() + 5).unwrap().to_be_bytes());
+    section.push(number);
+    section.extend_from_slice(body);
+    section
+}
+
+/// Serialises a Section 5 (Data Representation) body for template 5.0: `encoded` values of 280.0 at
+/// zero bits per value.
+fn constant_section5_body(encoded: u32) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&encoded.to_be_bytes()); // number of values encoded
+    body.extend_from_slice(&0u16.to_be_bytes()); // data representation template number (5.0)
+    body.extend_from_slice(&280.0f32.to_be_bytes()); // reference value
+    body.extend_from_slice(&0i16.to_be_bytes()); // binary scale factor
+    body.extend_from_slice(&0i16.to_be_bytes()); // decimal scale factor
+    body.push(0); // bits per value
+    body.push(0); // type of original field values (floating point)
+    body
+}
+
+/// Encodes one GRIB2 message for a constant field, writing every section by hand because the encoder
+/// needs a value for every point.
+fn constant_message(field: &ConstantField) -> Vec<u8> {
+    let mut payload = section(1, &section1_body());
+    payload.extend(section(3, &section3_body(field.ni, field.nj)));
+    payload.extend(section(4, &section4_body(0, 0, 6)));
+    payload.extend(section(5, &constant_section5_body(field.encoded)));
+    payload.extend(section(6, &[255])); // bit-map indicator: no bit map
+    payload.extend(section(7, &[]));
+    payload.extend_from_slice(b"7777");
+
+    let mut message = b"GRIB".to_vec();
+    message.extend_from_slice(&[0, 0, 0, 2]); // reserved, discipline 0 (meteorological), edition 2
+    message.extend_from_slice(&u64::try_from(payload.len() + 16).unwrap().to_be_bytes());
+    message.extend(payload);
+    message
+}
+
+/// Concatenates one constant message per field into a single GRIB2 stream in `dir` and returns its
+/// path.
+pub(crate) fn constant_field_file(dir: &TempDir, fields: &[ConstantField]) -> PathBuf {
+    let bytes: Vec<u8> = fields.iter().flat_map(constant_message).collect();
+    let path = dir.path().join("constant.grib2");
+    File::create(&path).unwrap().write_all(&bytes).unwrap();
+    path
+}
+
 /// Drains a slice set's records through a buffered channel, for tests that decode into a set
 /// directly rather than through the ingestor.
 pub(crate) fn drain(set: GridSliceSet) -> Vec<Record> {
