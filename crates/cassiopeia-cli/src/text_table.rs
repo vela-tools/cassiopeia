@@ -1,3 +1,4 @@
+use cassiopeia_terminal_style::control_character::escape_control_characters;
 use cassiopeia_time_point::instant_text::instant_text;
 use chrono::{DateTime, Utc};
 use std::iter;
@@ -13,12 +14,13 @@ pub(crate) const UNSET: &str = "-";
 /// cell left-aligned and padded to the width of its column, so the columns align in a terminal.
 ///
 /// No line ends with space, and the table ends without a line break, as a command prints it with
-/// one.
+/// one. A cell is printed with its control characters escaped, as most cells hold what a server
+/// served, such as a type a broker lists or a reading's unit.
 pub(crate) fn render_table<const N: usize>(headings: [&str; N], rows: impl IntoIterator<Item = [String; N]>) -> String {
     let mut table = Table::new(&iter::repeat_n("{:<}", N).collect::<Vec<_>>().join(GAP));
     table.add_row(headings.into_iter().fold(Row::new(), Row::with_cell));
     for row in rows {
-        table.add_row(row.into_iter().fold(Row::new(), Row::with_cell));
+        table.add_row(row.iter().fold(Row::new(), |cells, cell| cells.with_cell(escape_control_characters(cell))));
     }
     table.to_string().lines().map(str::trim_end).collect::<Vec<_>>().join("\n")
 }
@@ -47,6 +49,16 @@ mod tests {
     #[test]
     fn an_empty_last_cell_leaves_no_trailing_space() {
         assert_eq!(render_table(["one", "two"], [["a".to_owned(), String::new()]]), "one  two\na");
+    }
+
+    #[test]
+    fn a_cell_is_printed_on_one_line_with_its_control_characters_escaped() {
+        let rows = [["\u{1b}]0;PWNED-TITLE\u{7}Room".to_owned(), "a\nb".to_owned()]];
+
+        assert_eq!(
+            render_table(["type", "attribute"], rows),
+            "type                           attribute\n\\u{1b}]0;PWNED-TITLE\\u{7}Room  a\\nb"
+        );
     }
 
     #[test]

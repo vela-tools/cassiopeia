@@ -195,18 +195,19 @@ mod tests {
         let concise = render_migration_report(run.files(), Verbosity::Concise, Rendering::Plain);
         let full = render_migration_report(run.files(), Verbosity::Full, Rendering::Plain);
 
-        // A cause can span lines of its own, such as a parser's excerpt of the document, so the
-        // report is searched for each cause rather than split into one line per cause.
+        // A cause can span lines of its own, such as a parser's excerpt of the document, which the
+        // report hangs under the cause's row, so the report is searched for each line of each cause.
         let [outermost, .., root] = causes.as_slice() else {
             panic!("a document that cannot be parsed fails with a cause beneath its outermost one: {error:?}");
         };
         let headline = format!("{}: cannot be migrated: {error}\n", path.display());
         assert!(concise.starts_with(&headline), "{concise}");
-        assert!(concise.contains(outermost.as_str()), "{concise}");
-        assert!(concise.contains(root.as_str()), "{concise}");
+        for line in outermost.as_str().lines().chain(root.as_str().lines()) {
+            assert!(concise.contains(line), "{line:?} not in {concise}");
+        }
         assert!(full.starts_with(&headline), "{full}");
-        for cause in &causes {
-            assert!(full.contains(cause.as_str()), "{cause:?} not in {full}");
+        for line in causes.iter().flat_map(|cause| cause.as_str().lines()) {
+            assert!(full.contains(line), "{line:?} not in {full}");
         }
     }
 }

@@ -317,6 +317,8 @@ The schedule flags (`--every`, `--cron`, `--at`, and the bounds `--repeat`, `--s
 
 Repeated problems are collapsed whether or not the flag is given: an identical failure is drawn once, however many times it happens, and the run summary's `Reasons` block says how often each one fired. See [Read the run summary](#read-the-run-summary).
 
+Whether or not the flag is given, text from outside is printed with every control character escaped, so a terminal shows it rather than acting on it: an escape character shows as `\u{1b}` and a tab as `\t`. That covers what a broker or a source says, such as a broker's explanation, a CSV column name in a warning or a server's error message, and the tables, names and notes that `sensorthings readings`, `ngsi-v2 types`, `ngsi-v2 scaffold`, `sdm list` and `sdm search` print. A line break in a problem's explanation or cause starts a line indented beneath it, as a parser's excerpt of a document needs; anywhere else, such as in a headline or a table cell, it shows as `\n`. A terminal acts on control characters, so such text could otherwise clear earlier lines, retitle the window or write the clipboard.
+
 ## Other commands
 
 `map` is the workhorse, but the CLI carries several sibling commands for the jobs around a run:

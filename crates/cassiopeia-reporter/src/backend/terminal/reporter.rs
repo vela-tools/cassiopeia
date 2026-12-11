@@ -6,10 +6,10 @@ use crate::{
     reporter::{DiagnosticSink, MessageLog, ProgressReporter, ProgressStage, RunSummary, StageOutput, StageReporter},
     stage_id::StageId,
 };
-use anstyle::Style;
 use cassiopeia_common::{environment::registry::mask, telemetry::run::TelemetrySnapshot};
 use cassiopeia_diagnostic::{diagnostic::Diagnostic, reason::Reason, verbosity::Verbosity};
 use cassiopeia_terminal_style::{
+    control_character::escape_control_characters,
     paint::paint,
     palette::{ACCENT, FRAME, SUCCESS},
     rendering::{Rendering, Stream, detect_rendering},
@@ -30,6 +30,9 @@ const TICK_INTERVAL: Duration = Duration::from_millis(80);
 ///
 /// The reporter itself owns only the message lines, the diagnostics, and the one-off progress
 /// indicator; the multi-stage display lives in its crate-private `StageRegistry`.
+///
+/// Every text a caller hands it is printed with its control characters escaped, since a message, a
+/// progress label or a diagnostic can carry text from outside, such as a downloaded schema's name.
 ///
 /// Both the styling and the verbosity are fixed at construction. Nothing downstream threads a level
 /// through a call graph or consults a global to decide how much to print.
@@ -98,37 +101,37 @@ impl TerminalReporter {
         spacer.finish();
     }
 
-    /// Prints a single symbol-prefixed message line.
-    fn print_message(&self, symbol: &str, color: Style, message: &str) {
+    /// Prints one message line: `prefix`, already painted, then `message`.
+    fn print_message(&self, prefix: &str, message: &str) {
         self.ensure_spacer();
-        if symbol.is_empty() {
-            self.emit(message);
-        } else {
-            self.emit(&format!("{} {message}", paint(color, symbol, self.rendering)));
-        }
+        self.emit(&message_line(prefix, message));
     }
+}
+
+/// One message line: `prefix`, already painted, then `message` with its control characters escaped.
+fn message_line(prefix: &str, message: &str) -> String {
+    format!("{prefix} {}", escape_control_characters(message))
 }
 
 impl MessageLog for TerminalReporter {
     fn info(&self, message: &str) {
-        self.print_message(INFO_SYMBOL, ACCENT, message);
+        self.print_message(&paint(ACCENT, INFO_SYMBOL, self.rendering), message);
     }
     fn success(&self, message: &str) {
-        self.print_message(SUCCESS_SYMBOL, SUCCESS, message);
+        self.print_message(&paint(SUCCESS, SUCCESS_SYMBOL, self.rendering), message);
     }
     fn debug(&self, message: &str) {
         // A debug line is background detail: it earns a line only once the reader asked for depth.
         match self.verbosity {
             Verbosity::Concise => {}
-            Verbosity::Full => self.print_message(INFO_SYMBOL, FRAME, message),
+            Verbosity::Full => self.print_message(&paint(FRAME, INFO_SYMBOL, self.rendering), message),
         }
     }
     fn step(&self, current: usize, total: usize, message: &str) {
-        let index = paint(FRAME, &format!("[{current}/{total}]"), self.rendering);
-        self.print_message("", Style::new(), &format!("{index} {message}"));
+        self.print_message(&paint(FRAME, &format!("[{current}/{total}]"), self.rendering), message);
     }
     fn raw_log(&self, message: &str) {
-        self.emit(message);
+        self.emit(&escape_control_characters(message));
     }
 }
 
@@ -167,14 +170,14 @@ impl ProgressReporter for TerminalReporter {
 
         let bar = self.multi_progress.add(ProgressBar::new(0));
         bar.set_style(style::progress());
-        bar.set_prefix(mask(message).into_owned());
+        bar.set_prefix(mask(&escape_control_characters(message)).into_owned());
         bar.enable_steady_tick(TICK_INTERVAL);
         *progress = Some(bar);
     }
 
     fn update_progress(&self, message: &str) {
         if let Some(bar) = self.progress_bar.lock().as_ref() {
-            bar.set_message(mask(message).into_owned());
+            bar.set_message(mask(&escape_control_characters(message)).into_owned());
         }
     }
 
@@ -211,14 +214,14 @@ impl StageReporter for TerminalReporter {
     }
 
     fn stage_set_message(&self, id: StageId, message: &str) {
-        self.stages.set_message(id, message);
+        self.stages.set_message(id, &escape_control_characters(message));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        backend::terminal::reporter::TerminalReporter,
+        backend::terminal::reporter::{TerminalReporter, message_line},
         reporter::{DiagnosticSink, MessageLog, ProgressStage, StageOutput, StageReporter},
         stage_id::{StageId, StageLabel},
     };
@@ -228,7 +231,7 @@ mod tests {
         severity::Severity,
         verbosity::Verbosity,
     };
-    use cassiopeia_terminal_style::rendering::Rendering;
+    use cassiopeia_terminal_style::{paint::paint, palette::ACCENT, rendering::Rendering, symbol::INFO_SYMBOL};
     use execution_time::ExecutionTime;
     use indicatif::ProgressDrawTarget;
     use pretty_assertions::assert_eq;
@@ -282,6 +285,15 @@ mod tests {
                 .with_cause("root")
                 .build(),
         );
+    }
+
+    #[test]
+    fn a_message_line_escapes_the_control_characters_of_the_message_but_not_of_its_prefix() {
+        let prefix = paint(ACCENT, INFO_SYMBOL, Rendering::Colored);
+
+        let line = message_line(&prefix, "Downloading \u{1b}]0;PWNED-TITLE\u{7}");
+
+        assert_eq!(line, format!("{prefix} Downloading \\u{{1b}}]0;PWNED-TITLE\\u{{7}}"));
     }
 
     #[test]

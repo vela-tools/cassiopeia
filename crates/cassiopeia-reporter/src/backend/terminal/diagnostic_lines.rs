@@ -3,13 +3,19 @@
 //! The function is pure: a diagnostic, a verbosity, and a rendering in, ready-to-print lines out.
 //! Both forms can be asserted exactly without a terminal, and the policy for what shows at
 //! which level lives in one readable place rather than spread through the backend.
+//!
+//! Every piece of text a diagnostic carries is printed with its control characters escaped. Most of
+//! it can come from outside: a broker's `detail`, the column names in a CSV header, a source's error
+//! message in the cause chain. A detail that spans lines keeps them, each hung under the text it
+//! belongs to, while the headline, a one-line summary, keeps to its line.
 
 use anstyle::Style;
 use cassiopeia_common::captured_body::{BodyCapture, CapturedBody};
 use cassiopeia_diagnostic::{cause::Cause, context_field::ContextField, diagnostic::Diagnostic, severity::Severity, verbosity::Verbosity};
 use cassiopeia_terminal_style::{
     byte_size::human_size,
-    connector::{DETAIL_INDENT, connector},
+    connector::{DETAIL_INDENT, connector, continuation},
+    control_character::escape_control_characters,
     paint::{join, paint},
     palette::{CAUTION, ERROR, FRAME},
     rendering::Rendering,
@@ -29,17 +35,41 @@ const CONCISE_DETAIL_LINES: usize = 2;
 /// a row of its own) and lists the cause chain ahead of every context field.
 #[must_use]
 pub fn diagnostic_lines(diagnostic: &Diagnostic, verbosity: Verbosity, rendering: Rendering) -> Vec<String> {
-    let (headline, details) = match verbosity {
-        Verbosity::Concise => (concise_headline(diagnostic, rendering), concise_details(diagnostic)),
-        Verbosity::Full => (plain_headline(diagnostic, rendering), full_details(diagnostic)),
+    let (headline, details, label_width) = match verbosity {
+        Verbosity::Concise => (concise_headline(diagnostic, rendering), concise_details(diagnostic), 0),
+        Verbosity::Full => (plain_headline(diagnostic, rendering), full_details(diagnostic), LABEL_WIDTH),
     };
 
-    let mut lines = Vec::with_capacity(details.len() + 1);
+    let total = details.len();
+    let mut lines = Vec::with_capacity(total + 1);
     lines.push(headline);
     for (index, detail) in details.iter().enumerate() {
-        lines.push(format!("{DETAIL_INDENT}{} {detail}", paint(FRAME, connector(index, details.len()), rendering)));
+        // The further lines of a detail start under its text: past the connector and, in the verbose
+        // form, past the label.
+        let hang = format!(
+            "{DETAIL_INDENT}{} {}",
+            paint(FRAME, continuation(index, total), rendering),
+            " ".repeat(label_width)
+        );
+        lines.push(format!(
+            "{DETAIL_INDENT}{} {}",
+            paint(FRAME, connector(index, total), rendering),
+            hung(detail, &hang)
+        ));
     }
     lines
+}
+
+/// `text` with every line after its first started after `indent`, and every control character but
+/// the line breaks escaped.
+///
+/// A cause can span lines of its own, such as a parser's excerpt of a document, and reads best laid
+/// out as it was written. Starting each further line after `indent` keeps it under the text it
+/// belongs to, so a line break in text from outside cannot print a line that passes for a headline
+/// or a row of Cassiopeia's own. A carriage return before a line feed is part of the line break; any
+/// other is escaped, so it cannot return to the start of a line and print over it.
+fn hung(text: &str, indent: &str) -> String {
+    text.lines().map(escape_control_characters).collect::<Vec<_>>().join(&format!("\n{indent}"))
 }
 
 /// The glyph a severity is prefixed with.
@@ -61,14 +91,18 @@ const fn style_for(severity: Severity) -> Style {
 /// The headline with only its glyph coloured, so the message itself stays readable on any terminal.
 fn plain_headline(diagnostic: &Diagnostic, rendering: Rendering) -> String {
     let severity = diagnostic.severity();
-    format!("{} {}", paint(style_for(severity), symbol_for(severity), rendering), diagnostic.headline())
+    format!(
+        "{} {}",
+        paint(style_for(severity), symbol_for(severity), rendering),
+        escape_control_characters(diagnostic.headline())
+    )
 }
 
 /// The concise headline, with the qualifier the verbose form would list as a row appended after the
 /// shared middot separator.
 fn concise_headline(diagnostic: &Diagnostic, rendering: Rendering) -> String {
     let severity = diagnostic.severity();
-    let mut segments = vec![diagnostic.headline().to_owned()];
+    let mut segments = vec![escape_control_characters(diagnostic.headline()).into_owned()];
     segments.extend(diagnostic.defining().iter().filter_map(qualifier));
 
     format!("{} {}", paint(style_for(severity), symbol_for(severity), rendering), join(&segments, rendering))
@@ -476,6 +510,102 @@ mod tests {
 
         assert!(headline.contains(ESCAPE));
         assert!(headline.ends_with("Broker rejected 100 entities"));
+    }
+
+    /// Text that sets the window title and then writes the clipboard, as a broker's `detail` or a CSV
+    /// header could carry it.
+    const PLANTED: &str = "\u{1b}]0;PWNED-TITLE\u{7}\u{1b}]52;c;UFdORUQ=\u{7}";
+
+    /// How [`PLANTED`] is printed.
+    const SHOWN: &str = "\\u{1b}]0;PWNED-TITLE\\u{7}\\u{1b}]52;c;UFdORUQ=\\u{7}";
+
+    /// The opening of an operating system command, which no line of Cassiopeia's own ever holds.
+    const OPERATING_SYSTEM_COMMAND: &str = "\u{1b}]";
+
+    #[test]
+    fn a_brokers_detail_is_printed_with_its_control_characters_escaped() {
+        let diagnostic = DiagnosticBuilder::new(Severity::Error, DiagnosticCode::Broker(BrokerCode::BatchRejected), "Broker rejected 1 entity")
+            .with_context(ContextField::HttpStatus(StatusCode::BAD_REQUEST))
+            .with_context(ContextField::Detail(Detail::new(PLANTED)))
+            .build();
+
+        assert_eq!(
+            diagnostic_lines(&diagnostic, Verbosity::Concise, Rendering::Plain)[1],
+            format!("  \u{2570}\u{2500} {SHOWN}")
+        );
+        assert_eq!(
+            diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Plain)[2],
+            format!("  \u{2570}\u{2500} detail      {SHOWN}")
+        );
+    }
+
+    #[test]
+    fn column_names_from_a_csv_header_are_printed_with_their_control_characters_escaped() {
+        let diagnostic = DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Ingest(IngestCode::ColumnsRenamed),
+            format!("The header of `/data/values.csv` gives more than one column the same record key, so 1 column was renamed: column 3 `{PLANTED}` is read as `{PLANTED}@3`, as column 2 keeps `{PLANTED}`"),
+        )
+        .with_context(ContextField::RenamedColumn(RenamedColumn {
+            wanted: ColumnKey::from(PLANTED.to_owned()),
+            holder: ColumnNumber::of_index(1),
+            column: ColumnNumber::of_index(2),
+            key: ColumnKey::from(format!("{PLANTED}@3")),
+        }))
+        .build();
+
+        let concise = diagnostic_lines(&diagnostic, Verbosity::Concise, Rendering::Colored);
+        let full = diagnostic_lines(&diagnostic, Verbosity::Full, Rendering::Colored);
+
+        assert!(concise[0].ends_with(&format!("column 3 `{SHOWN}` is read as `{SHOWN}@3`, as column 2 keeps `{SHOWN}`")));
+        assert!(full[1].ends_with(&format!("renamed     column 3 `{SHOWN}` is read as `{SHOWN}@3`, as column 2 keeps `{SHOWN}`")));
+        for line in concise.iter().chain(&full) {
+            assert!(!line.contains(OPERATING_SYSTEM_COMMAND), "{line:?}");
+        }
+    }
+
+    /// A failure whose outermost cause spans lines, the second written to overprint the line above
+    /// it, and whose root cause returns to the start of its line.
+    fn spanning_causes() -> Diagnostic {
+        DiagnosticBuilder::new(Severity::Error, DiagnosticCode::Run(RunCode::Failed), "Run failed")
+            .with_cause("the source answered\r\n\u{1b}[1A\u{1b}[2K\u{2713} 100 entities written")
+            .with_cause("refused\r\u{2713} written")
+            .build()
+    }
+
+    #[test]
+    fn each_further_line_of_a_cause_hangs_under_its_text_with_its_control_characters_escaped() {
+        assert_eq!(
+            diagnostic_lines(&spanning_causes(), Verbosity::Concise, Rendering::Plain),
+            vec![
+                "\u{d7} Run failed".to_owned(),
+                "  \u{251c}\u{2500} the source answered\n  \u{2502}  \\u{1b}[1A\\u{1b}[2K\u{2713} 100 entities written".to_owned(),
+                "  \u{2570}\u{2500} refused\\r\u{2713} written".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_verbose_form_hangs_each_further_line_of_a_cause_under_its_value() {
+        assert_eq!(
+            diagnostic_lines(&spanning_causes(), Verbosity::Full, Rendering::Plain)[1],
+            "  \u{251c}\u{2500} caused by   the source answered\n  \u{2502}              \\u{1b}[1A\\u{1b}[2K\u{2713} 100 entities written"
+        );
+    }
+
+    #[test]
+    fn a_headline_keeps_to_its_line() {
+        let diagnostic = DiagnosticBuilder::new(
+            Severity::Warning,
+            DiagnosticCode::Ingest(IngestCode::ColumnsRenamed),
+            "column 3 `a\n  \u{2570}\u{2500} b` is read as `a@3`",
+        )
+        .build();
+
+        assert_eq!(
+            diagnostic_lines(&diagnostic, Verbosity::Concise, Rendering::Plain),
+            vec!["! column 3 `a\\n  \u{2570}\u{2500} b` is read as `a@3`".to_owned()]
+        );
     }
 
     #[test]

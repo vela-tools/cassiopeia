@@ -8,10 +8,12 @@
 //! One concept per module: [`palette`] the semantic colours, [`symbol`] the status glyphs,
 //! [`connector`] the box-drawing glyphs that hang detail lines under a headline, [`rendering`] the
 //! colour-versus-plain decision per output stream, [`paint`] the styling and middot-joining helpers,
-//! [`field`] the `label value` fragment, and [`byte_size`] the human-readable byte formatter.
+//! [`field`] the `label value` fragment, [`byte_size`] the human-readable byte formatter, and
+//! [`control_character`] the escaping that keeps a terminal from acting on text from outside.
 
 pub mod byte_size;
 pub mod connector;
+pub mod control_character;
 pub mod field;
 pub mod paint;
 pub mod palette;

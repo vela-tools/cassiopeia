@@ -1,4 +1,5 @@
 use cassiopeia_terminal_style::{
+    control_character::escape_control_characters,
     paint::{join, paint},
     palette::{ACCENT, MUTED, PRIMARY},
     rendering::Rendering,
@@ -18,7 +19,8 @@ pub enum ListingSource<'a> {
 
 /// Renders a schema listing: a heading line naming the source and the count, then one indented name
 /// per line. Parameterised over [`Rendering`] so the plain form (for a pipe) and the coloured form
-/// (for a terminal) are both testable.
+/// (for a terminal) are both testable. A name is printed with its control characters escaped, as the
+/// catalog it comes from was downloaded.
 #[must_use]
 pub fn render_schema_listing(source: ListingSource, names: &[String], rendering: Rendering) -> String {
     let label = match source {
@@ -32,7 +34,7 @@ pub fn render_schema_listing(source: ListingSource, names: &[String], rendering:
 
     let mut lines = vec![heading];
     for name in names {
-        lines.push(format!("  {}", paint(ACCENT, name, rendering)));
+        lines.push(format!("  {}", paint(ACCENT, &escape_control_characters(name), rendering)));
     }
     lines.join("\n")
 }
@@ -87,6 +89,13 @@ mod tests {
             render_schema_listing(ListingSource::Query("absent"), &[], Rendering::Plain),
             "matches for 'absent' \u{b7} no schemas"
         );
+    }
+
+    #[test]
+    fn a_name_is_printed_with_its_control_characters_escaped() {
+        let listing = render_schema_listing(ListingSource::All, &["\u{1b}]0;PWNED-TITLE\u{7}Building".to_owned()], Rendering::Plain);
+
+        assert_eq!(listing, "Smart Data Models \u{b7} 1 schema\n  \\u{1b}]0;PWNED-TITLE\\u{7}Building");
     }
 
     #[test]

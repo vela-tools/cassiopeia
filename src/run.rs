@@ -58,7 +58,10 @@ use cassiopeia_directories::locations::{config_file, feedback_state_file};
 use cassiopeia_feedback_notice::preference::Preference;
 use cassiopeia_ngsi_v2_scaffold::type_notes::TypeNotes;
 use cassiopeia_reporter::reporter::Reporter;
-use cassiopeia_terminal_style::rendering::{Stream, detect_rendering};
+use cassiopeia_terminal_style::{
+    control_character::escape_control_characters,
+    rendering::{Stream, detect_rendering},
+};
 use clap::Parser;
 use rayon::ThreadPoolBuilder;
 use std::{borrow::Cow, fs::metadata, path::Path, process::ExitCode};
@@ -246,6 +249,7 @@ fn dispatch_cursor(command: &CursorSubcommand, cursors: &Path) -> Result<()> {
 /// Dispatches an `ngsi-v2` subcommand, the `cursor` ones over the cursors folder `cursors`, and
 /// `scaffold` with the Smart Data Models catalog kept in `schemas`. `types` writes its table to
 /// stdout, so a pipe sees it, and `scaffold` its notes, one per line, and reports the list it wrote.
+/// A note names a type as the broker served it, so it is printed with its control characters escaped.
 fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path, schemas: &Path) -> Result<()> {
     match command {
         NgsiV2Subcommand::Types(args) => {
@@ -255,7 +259,7 @@ fn dispatch_ngsi_v2(command: &NgsiV2Subcommand, cursors: &Path, schemas: &Path) 
         NgsiV2Subcommand::Scaffold(args) => {
             let outcome = scaffold_mappings(args, schemas, shutdown::watch_stop_signals)?;
             for line in outcome.notes.iter().flat_map(TypeNotes::lines) {
-                println!("{line}");
+                println!("{}", escape_control_characters(&line.to_string()));
             }
             report_outcome(&Outcome::MappingsScaffolded { list: outcome.list });
             Ok(())
