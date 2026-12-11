@@ -1,10 +1,10 @@
-use strum::{Display, EnumCount, EnumIter};
+use strum::{Display, EnumCount, EnumIter, EnumMessage};
 
 /// What loading a mapping document finds that does not stop the run.
 ///
 /// Each code names the mapping format it belongs to, since what a key means, and whether it means
 /// anything, is fixed by that format.
-#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, EnumMessage, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum MappingCode {
     /// An attribute, a sub-attribute, a member under `mappings`, a `languageMap` entry, an instance
     /// or a target of a v4 mapping declares a key it does not read, so the key has no effect.

@@ -1,11 +1,11 @@
-use strum::{Display, EnumCount, EnumIter};
+use strum::{Display, EnumCount, EnumIter, EnumMessage};
 
 /// Why an entity a source record describes, or the record as a whole, could not be expanded into
 /// fragments.
 ///
 /// Each entity of a record stands on its own, so a code that keeps one entity from being written
 /// costs no other entity of the record.
-#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, EnumMessage, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ExpanderCode {
     /// An entity's identity resolved to nothing for a record, so the record names no entity of that
