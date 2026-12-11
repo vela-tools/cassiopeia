@@ -231,6 +231,7 @@ Every configuration setting also has an environment variable. Build its name fro
 | `CASSIOPEIA_SCHEMAS__FOLDER` | Where the catalog is read and written |
 | `CASSIOPEIA_MAPPINGS__FOLDER` | Where named mappings are resolved |
 | `CASSIOPEIA_CURSORS__FOLDER` | Where cursor stores are kept |
+| `CASSIOPEIA_LOGGER__FILE__DIRECTORY` | Where log files are written |
 | `CASSIOPEIA_PIPELINE__BATCH_SIZE` | Records per batch |
 
 To store the catalog at another path, point the variable at a mounted directory and mount the volume there:

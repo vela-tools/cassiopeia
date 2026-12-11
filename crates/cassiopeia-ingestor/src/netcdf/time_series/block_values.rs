@@ -168,6 +168,7 @@ fn if_whole<T>(
 mod tests {
     use crate::netcdf::{
         nonexistent_dates::NonexistentDateLog,
+        skipped_variables::SkippedVariableLog,
         time_series::{
             block_values::{BlockValues, StationValues},
             fixture::{Order, opened, orthogonal},
@@ -183,7 +184,7 @@ mod tests {
     #[test]
     fn a_block_borrows_the_station_values_and_reads_its_own_observations() {
         let (_dir, file) = opened(&orthogonal(&Order::StationTime), NcWriteFormat::Classic);
-        let series = TimeSeries::resolve(&file, file.root_group().unwrap()).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let mut nonexistent = NonexistentDateLog::default();
         let station = StationValues::read(&file, &series, &mut nonexistent).unwrap();
         assert!(station.latitude.is_some() && station.time.is_none());

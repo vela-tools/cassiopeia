@@ -24,7 +24,7 @@ mod worker_threads;
 
 use crate::failure_code::failure_code;
 use cassiopeia_contact::contact_points::{ISSUES, mailbox_address};
-use cassiopeia_reporter::error_report::report_error;
+use cassiopeia_reporter::{error_report::report_error, global::close_log_file};
 use human_panic::{Metadata, setup_panic};
 use mimalloc::MiMalloc;
 use std::process::ExitCode;
@@ -44,11 +44,13 @@ fn main() -> ExitCode {
             ))
     );
 
-    match run::run() {
+    let code = match run::run() {
         Ok(code) => code,
         Err(error) => {
             report_error(failure_code(&error), &error);
             ExitCode::FAILURE
         }
-    }
+    };
+    close_log_file();
+    code
 }

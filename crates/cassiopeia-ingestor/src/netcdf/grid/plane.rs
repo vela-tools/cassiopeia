@@ -166,6 +166,7 @@ mod tests {
             fixture::{coordinate, variable, write},
             grid::{plane::ingest_grid_group, variables::grid_groups},
             nonexistent_dates::NonexistentDateLog,
+            skipped_variables::SkippedVariableLog,
         },
         record_batches::RecordBatches,
     };
@@ -199,7 +200,7 @@ mod tests {
         let path = dir.path().join("grid.nc");
         write(&builder, &path, NcWriteFormat::Classic);
         let file = NcFile::open(&path).unwrap();
-        let groups = grid_groups(file.root_group().unwrap()).unwrap();
+        let groups = grid_groups(file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
 
         let (sender, receiver) = sync_channel(8);
         let sender = ChannelSender::bounded(sender);

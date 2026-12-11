@@ -1,0 +1,26 @@
+netcdf grid-subgroup {
+dimensions:
+	lat = 1 ;
+	lon = 1 ;
+variables:
+	double lat(lat) ;
+		lat:units = "degrees_north" ;
+	double lon(lon) ;
+		lon:units = "degrees_east" ;
+	float t2m(lat, lon) ;
+data:
+
+ lat = 48 ;
+
+ lon = 16 ;
+
+ t2m = 280 ;
+
+group: forecast {
+  variables:
+  	float t2m(lat, lon) ;
+  data:
+
+   t2m = 281 ;
+  } // group forecast
+}

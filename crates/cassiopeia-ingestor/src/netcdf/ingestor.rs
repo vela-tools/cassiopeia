@@ -5,6 +5,8 @@ use crate::{
         error::NetCdfIngestError,
         feature_type::FeatureType,
         grid::{plane::ingest_grid_group, plane_walk_cache::PlaneWalkCache, variables::grid_groups},
+        group_name::GroupName,
+        ingest_losses::NetCdfLosses,
         nonexistent_dates::NonexistentDateLog,
         time_series::{blocks::BLOCK_OBSERVATIONS, observations::ingest_time_series},
     },
@@ -31,7 +33,10 @@ use std::{path::PathBuf, sync::Arc};
 ///
 /// A time coordinate's dates in a model calendar keep their labels, and those the Gregorian calendar
 /// does not have, such as `360_day` February 30, are recorded among the
-/// [`nonexistent dates`](NetCdfIngestor::nonexistent_dates) as the file is read.
+/// [`nonexistent dates`](NetCdfIngestor::nonexistent_dates) as the file is read. What the records
+/// leave out, a variable they cannot carry, the subgroups of a `NetCDF-4` file, which are not read, and
+/// the elements of a contiguous ragged array that belong to no station, is recorded among the
+/// [`losses`](NetCdfIngestor::losses).
 ///
 /// Memory holds a bounded part of the file at a time: a grid is read one latitude-longitude plane at a
 /// time, through a chunk cache that holds one row of a `NetCDF-4` grid's chunks (see
@@ -47,6 +52,8 @@ pub struct NetCdfIngestor {
     batch_size: usize,
     /// The nonexistent dates found so far, shared with whoever reports them once the ingest has run.
     nonexistent: Arc<Mutex<NonexistentDateLog>>,
+    /// What the records left out so far, shared with whoever reports it once the ingest has run.
+    losses: Arc<Mutex<NetCdfLosses>>,
 }
 
 impl NetCdfIngestor {
@@ -68,6 +75,7 @@ impl NetCdfIngestor {
             source,
             batch_size,
             nonexistent: Arc::default(),
+            losses: Arc::default(),
         })
     }
 
@@ -85,17 +93,32 @@ impl NetCdfIngestor {
     pub fn nonexistent_dates(&self) -> Arc<Mutex<NonexistentDateLog>> {
         Arc::clone(&self.nonexistent)
     }
+
+    /// What the records left out, filled in as the file is read: complete once [`Ingestor::ingest`]
+    /// has returned, and kept when it fails, so a file none of whose variables can be read still says
+    /// why.
+    #[must_use]
+    pub fn losses(&self) -> Arc<Mutex<NetCdfLosses>> {
+        Arc::clone(&self.losses)
+    }
 }
 
 impl Ingestor for NetCdfIngestor {
     fn ingest(mut self: Box<Self>, sender: ChannelSender<Signal<Vec<Record>, IngestorError>>) -> Result<(), IngestorError> {
         let file = self.file.take().ok_or(IngestorError::CannotBeStreamedTwice)?;
         let mut batches = RecordBatches::new(&sender, self.batch_size);
-        // The log is read only after the ingest has returned, so it stays locked while the file is read.
+        // The logs are read only after the ingest has returned, so they stay locked while the file is
+        // read.
         let mut nonexistent = self.nonexistent.lock();
-        match FeatureType::of(file.global_attributes().map_err(NetCdfIngestError::from)?)? {
+        let mut losses = self.losses.lock();
+        let feature_type = FeatureType::of(file.global_attributes().map_err(NetCdfIngestError::from)?)?;
+        let root = file.root_group().map_err(NetCdfIngestError::from)?;
+        // Both readers read the root group alone, so a subgroup's variables are lost whatever the
+        // file's feature type.
+        losses.unread_subgroups = root.groups.iter().map(|group| GroupName::from(group.name.as_str())).collect();
+        match feature_type {
             FeatureType::Grid => {
-                let groups = grid_groups(file.root_group().map_err(NetCdfIngestError::from)?)?;
+                let groups = grid_groups(root, &mut losses.skipped_variables)?;
                 // The groups go on describing the variables through the first opening, and the data is
                 // read through a second one of the same file, whose chunk cache holds a row of chunks.
                 let widened = PlaneWalkCache::of(&file, &self.path, &groups)?
@@ -108,7 +131,7 @@ impl Ingestor for NetCdfIngestor {
                     .iter()
                     .try_for_each(|group| ingest_grid_group(reader, group, &mut nonexistent, &mut batches))?;
             }
-            FeatureType::TimeSeries => ingest_time_series(&file, BLOCK_OBSERVATIONS, &mut nonexistent, &mut batches)?,
+            FeatureType::TimeSeries => ingest_time_series(&file, BLOCK_OBSERVATIONS, &mut nonexistent, &mut losses, &mut batches)?,
         }
         batches.finish()
     }
@@ -121,10 +144,14 @@ mod tests {
         ingestor::Ingestor,
         netcdf::{
             calendar::Calendar,
+            dimension_name::DimensionName,
             error::NetCdfIngestError,
-            fixture::{coordinate, filled_variable, ingest, ingest_batches, ingest_logged, payload, variable, write},
+            fixture::{coordinate, failed_ingest_losses, filled_variable, ingest, ingest_batches, ingest_logged, ingest_losses, payload, variable, write},
+            group_name::GroupName,
             ingestor::NetCdfIngestor,
             nonexistent_dates::NonexistentDates,
+            skipped_variables::{SkipReason, SkippedVariable},
+            time_series::fixture::{LATITUDE, LONGITUDE, TIME, feature},
             variable_name::VariableName,
         },
     };
@@ -543,6 +570,7 @@ mod tests {
             source: Input::Local(PathBuf::from("grid.nc")),
             batch_size: 8,
             nonexistent: Arc::default(),
+            losses: Arc::default(),
         };
         let (sender, _receiver) = sync_channel(4);
         let result = Box::new(ingestor).ingest(ChannelSender::bounded(sender));
@@ -621,6 +649,113 @@ mod tests {
         let log = nonexistent.lock();
         assert_eq!(log.variables().len(), 1);
         assert_eq!(log.variables()[0].count, NonZeroU64::MIN);
+    }
+
+    /// The skipped variable `variable`, whose dimension `dimension` has no coordinate variable.
+    fn uncoordinated(variable: &str, dimension: &str) -> SkippedVariable {
+        SkippedVariable {
+            variable: VariableName::from(variable),
+            reason: SkipReason::MissingCoordinate(DimensionName::from(dimension)),
+        }
+    }
+
+    /// A regular `t2m` beside a curvilinear `sst` located by the auxiliary coordinates `nav_lat` and
+    /// `nav_lon`, whose index dimensions `nj` and `ni` have no coordinate variable.
+    fn regular_beside_curvilinear() -> NcFileBuilder {
+        let mut builder = NcFileBuilder::new();
+        let cell = single_cell(&mut builder);
+        variable(&mut builder, "t2m", &cell, &[280.0], &[]);
+        let rows = builder.add_dimension("nj", 2).unwrap();
+        let columns = builder.add_dimension("ni", 2).unwrap();
+        variable(
+            &mut builder,
+            "nav_lat",
+            &[rows, columns],
+            &[40.0, 40.0, 41.0, 41.0],
+            &[("standard_name", "latitude"), ("units", "degrees_north")],
+        );
+        variable(
+            &mut builder,
+            "nav_lon",
+            &[rows, columns],
+            &[10.0, 11.0, 10.0, 11.0],
+            &[("standard_name", "longitude"), ("units", "degrees_east")],
+        );
+        variable(
+            &mut builder,
+            "sst",
+            &[rows, columns],
+            &[15.0, 16.0, 17.0, 18.0],
+            &[("coordinates", "nav_lat nav_lon")],
+        );
+        builder
+    }
+
+    #[test]
+    fn a_curvilinear_variable_and_its_auxiliary_coordinates_are_logged_as_skipped_in_file_order_beside_the_regular_grid_read() {
+        let dir = TempDir::new().unwrap();
+        let (records, losses) = ingest_losses(&written(&dir, &regular_beside_curvilinear(), NcWriteFormat::Classic));
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            Value::Object(records[0].data().clone()),
+            json!({"latitude": 46.0, "longitude": 14.0, "t2m": 280.0})
+        );
+        assert_eq!(
+            losses.skipped_variables.variables(),
+            [uncoordinated("nav_lat", "nj"), uncoordinated("nav_lon", "nj"), uncoordinated("sst", "nj")]
+        );
+        assert_eq!(losses.unread_subgroups, []);
+    }
+
+    #[test]
+    fn a_file_none_of_whose_variables_can_be_read_fails_and_still_logs_why_each_was_skipped() {
+        let mut builder = NcFileBuilder::new();
+        let rows = builder.add_dimension("nj", 1).unwrap();
+        let columns = builder.add_dimension("ni", 1).unwrap();
+        variable(&mut builder, "sst", &[rows, columns], &[15.0], &[]);
+        let dir = TempDir::new().unwrap();
+
+        let (error, losses) = failed_ingest_losses(&written(&dir, &builder, NcWriteFormat::Classic));
+
+        assert!(matches!(error, IngestorError::NetCdf(NetCdfIngestError::NoRecordVariables)), "{error:?}");
+        assert_eq!(losses.skipped_variables.variables(), [uncoordinated("sst", "nj")]);
+    }
+
+    #[test]
+    fn a_netcdf4_grid_with_subgroups_reads_its_root_group_and_logs_each_subgroup_as_the_file_lists_it() {
+        let mut builder = NcFileBuilder::new();
+        let cell = single_cell(&mut builder);
+        variable(&mut builder, "t2m", &cell, &[280.0], &[]);
+        for group in ["forecast", "analysis"] {
+            let nested = builder.add_variable_path::<f64>(format!("{group}/t2m"), &cell).unwrap();
+            builder.write_variable(nested, &[281.0]).unwrap();
+        }
+        let dir = TempDir::new().unwrap();
+
+        let (records, losses) = ingest_losses(&written(&dir, &builder, NcWriteFormat::Nc4));
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].data().get("t2m"), Some(&json!(280.0)));
+        // The written file lists its groups by name, whatever order they were added in.
+        assert_eq!(losses.unread_subgroups, [GroupName::from("analysis"), GroupName::from("forecast")]);
+    }
+
+    #[test]
+    fn a_netcdf4_station_file_with_a_subgroup_reads_its_root_group_and_logs_the_subgroup() {
+        let mut builder = feature("timeSeries");
+        variable(&mut builder, "lat", &[], &[46.0], LATITUDE);
+        variable(&mut builder, "lon", &[], &[14.0], LONGITUDE);
+        let time = coordinate(&mut builder, "time", &[0.0, 1.0], TIME);
+        variable(&mut builder, "temp", &[time], &[10.0, 11.0], &[("coordinates", "time lat lon")]);
+        let flags = builder.add_variable_path::<f64>("quality/temp_flag", &[time]).unwrap();
+        builder.write_variable(flags, &[1.0, 1.0]).unwrap();
+        let dir = TempDir::new().unwrap();
+
+        let (records, losses) = ingest_losses(&written(&dir, &builder, NcWriteFormat::Nc4));
+
+        assert_eq!(records.len(), 2);
+        assert_eq!(losses.unread_subgroups, [GroupName::from("quality")]);
     }
 
     #[test]

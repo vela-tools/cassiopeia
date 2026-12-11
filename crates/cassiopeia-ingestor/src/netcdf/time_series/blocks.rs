@@ -200,7 +200,7 @@ impl Iterator for ObservationBlocks<'_, '_> {
         let layout = self.layout;
         match layout.arrangement() {
             Arrangement::Multidimensional => self.multidimensional().map(Ok),
-            Arrangement::Contiguous { runs } => self.contiguous(runs).map(Ok),
+            Arrangement::Contiguous { runs, .. } => self.contiguous(runs).map(Ok),
             Arrangement::Indexed { index } => self.indexed(index),
         }
     }
@@ -243,6 +243,7 @@ fn indexed_block(file: &NcFile, layout: &ObservationLayout<'_>, index: &NcVariab
 mod tests {
     use crate::netcdf::{
         fixture::{annotate, variable, write},
+        skipped_variables::SkippedVariableLog,
         time_series::{
             blocks::{ElementPass, ObservationBlock, Window},
             fixture::{LATITUDE, LONGITUDE, TIME, feature},
@@ -273,7 +274,7 @@ mod tests {
     fn blocks(path: &PathBuf, length: usize) -> Vec<ObservationBlock> {
         let file = NcFile::open(path).unwrap();
         let root = file.root_group().unwrap();
-        let coordinates = TimeSeriesCoordinates::find(root).unwrap();
+        let coordinates = TimeSeriesCoordinates::find(root, &mut SkippedVariableLog::default()).unwrap();
         let layout = ObservationLayout::detect(&file, root, &coordinates).unwrap();
         layout.blocks(&file, NonZeroUsize::new(length).unwrap()).collect::<Result<_, _>>().unwrap()
     }
@@ -392,7 +393,7 @@ mod tests {
         });
         let file = NcFile::open(&path).unwrap();
         let root = file.root_group().unwrap();
-        let coordinates = TimeSeriesCoordinates::find(root).unwrap();
+        let coordinates = TimeSeriesCoordinates::find(root, &mut SkippedVariableLog::default()).unwrap();
         let layout = ObservationLayout::detect(&file, root, &coordinates).unwrap();
         assert!(matches!(layout.arrangement(), Arrangement::Indexed { .. }));
         let error = layout.blocks(&file, NonZeroUsize::MIN).nth(1).unwrap().unwrap_err();

@@ -1,7 +1,7 @@
 use crate::{
     error::IngestorError,
     ingestor::Ingestor,
-    netcdf::{ingestor::NetCdfIngestor, nonexistent_dates::NonexistentDateLog},
+    netcdf::{ingest_losses::NetCdfLosses, ingestor::NetCdfIngestor, nonexistent_dates::NonexistentDateLog},
 };
 use cassiopeia_common::{channel::ChannelSender, format::DataFormat, signal::Signal};
 use cassiopeia_data_profiler::profile::Profile;
@@ -15,6 +15,7 @@ use netcdf_writer::{DimensionId, NcAttrValue, NcFileBuilder, NcWriteFormat, NcWr
 use parking_lot::Mutex;
 use std::{
     fs,
+    mem,
     path::Path,
     sync::{Arc, mpsc::sync_channel},
     thread,
@@ -88,6 +89,25 @@ pub(crate) fn ingest_logged(path: &Path) -> (Vec<Record>, Arc<Mutex<NonexistentD
     let ingestor = NetCdfIngestor::from_payload(payload(path), 4096).unwrap();
     let nonexistent = ingestor.nonexistent_dates();
     (run(ingestor).unwrap().into_iter().flatten().collect(), nonexistent)
+}
+
+/// Ingests the file at `path`, returning every record in order and what the records left out.
+pub(crate) fn ingest_losses(path: &Path) -> (Vec<Record>, NetCdfLosses) {
+    let ingestor = NetCdfIngestor::from_payload(payload(path), 4096).unwrap();
+    let losses = ingestor.losses();
+    let records = run(ingestor).unwrap().into_iter().flatten().collect();
+    let lost = mem::take(&mut *losses.lock());
+    (records, lost)
+}
+
+/// Ingests the file at `path`, which must fail, returning the failure and what the records left out
+/// before it.
+pub(crate) fn failed_ingest_losses(path: &Path) -> (IngestorError, NetCdfLosses) {
+    let ingestor = NetCdfIngestor::from_payload(payload(path), 4096).unwrap();
+    let losses = ingestor.losses();
+    let error = run(ingestor).unwrap_err();
+    let lost = mem::take(&mut *losses.lock());
+    (error, lost)
 }
 
 /// Runs `ingestor` to completion, returning each batch it sent.

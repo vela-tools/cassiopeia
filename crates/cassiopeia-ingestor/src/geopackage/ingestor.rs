@@ -6,13 +6,14 @@ use crate::{
 #[cfg(feature = "geopackage")]
 use crate::{
     geopackage::{
+        crs_source::TableCrs,
         record::feature_to_record,
         table::{RecordTable, record_tables},
         write_ahead_log::canonical_path_without_write_ahead_log,
     },
     record_batches::RecordBatches,
 };
-use cassiopeia_common::{channel::ChannelSender, input::Input, signal::Signal};
+use cassiopeia_common::{channel::ChannelSender, collection::CollectionName, input::Input, signal::Signal};
 #[cfg(feature = "geopackage")]
 use cassiopeia_ir::payload::CollectedPayload;
 use cassiopeia_ir::{payload::ProfiledPayload, record::Record};
@@ -33,7 +34,9 @@ use std::sync::Arc;
 /// primary key nor a `rowid` to identify its rows by, is skipped and recorded among the
 /// [`unreadable tables`](GeoPackageIngestor::unreadable_tables), and the other tables are still read,
 /// as a `NetCDF` variable that cannot be read is skipped. The run fails only when no table it reads
-/// can be read, or when a row fails.
+/// can be read, or when a row fails. A table read whose coordinate reference system is `undefined` is
+/// read as EPSG:4326 and recorded among the
+/// [`tables of an undefined CRS`](GeoPackageIngestor::undefined_crs_tables).
 #[cfg(feature = "geopackage")]
 pub struct GeoPackageIngestor {
     geopackage: Option<GeoPackage>,
@@ -43,6 +46,9 @@ pub struct GeoPackageIngestor {
     selection: Arc<GeoPackageTableSelection>,
     /// The tables skipped so far, shared with whoever reports them once the ingest has run.
     unreadable: Arc<Mutex<Vec<UnreadableTable>>>,
+    /// The tables of an `undefined` CRS read so far, shared with whoever reports them once the ingest
+    /// has run.
+    undefined_crs: Arc<Mutex<Vec<CollectionName>>>,
 }
 
 #[cfg(feature = "geopackage")]
@@ -79,6 +85,7 @@ impl GeoPackageIngestor {
             batch_size,
             selection,
             unreadable: Arc::default(),
+            undefined_crs: Arc::default(),
         })
     }
 
@@ -96,6 +103,14 @@ impl GeoPackageIngestor {
     pub fn unreadable_tables(&self) -> Arc<Mutex<Vec<UnreadableTable>>> {
         Arc::clone(&self.unreadable)
     }
+
+    /// The tables read whose coordinate reference system is `undefined`, so their coordinates were
+    /// taken as EPSG:4326, in table order, filled in as the file is read: complete once
+    /// [`Ingestor::ingest`] has returned.
+    #[must_use]
+    pub fn undefined_crs_tables(&self) -> Arc<Mutex<Vec<CollectionName>>> {
+        Arc::clone(&self.undefined_crs)
+    }
 }
 
 #[cfg(feature = "geopackage")]
@@ -107,7 +122,7 @@ impl Ingestor for GeoPackageIngestor {
         let mut batches = RecordBatches::new(&sender, self.batch_size);
         let mut read = 0_usize;
         for table in &tables {
-            match ingest_table(&geopackage, table, &mut batches) {
+            match ingest_table(&geopackage, table, &self.undefined_crs, &mut batches) {
                 Ok(()) => read += 1,
                 Err(TableFailure::Unreadable(reason)) => self.unreadable.lock().push(UnreadableTable {
                     // The record outlives the list of tables it names one of.
@@ -153,10 +168,16 @@ impl TableFailure {
     }
 }
 
-/// Reads one table's rows into the batches shared by every table of the file.
+/// Reads one table's rows into the batches shared by every table of the file, recording the table in
+/// `undefined_crs` once it is read when its CRS is `undefined`.
 #[cfg(feature = "geopackage")]
-fn ingest_table(geopackage: &GeoPackage, table: &RecordTable, batches: &mut RecordBatches<'_>) -> Result<(), TableFailure> {
-    let table = table.open(geopackage).map_err(TableFailure::Unreadable)?;
+fn ingest_table(
+    geopackage: &GeoPackage,
+    listed: &RecordTable,
+    undefined_crs: &Mutex<Vec<CollectionName>>,
+    batches: &mut RecordBatches<'_>,
+) -> Result<(), TableFailure> {
+    let table = listed.open(geopackage).map_err(TableFailure::Unreadable)?;
     // Preparing the select checks it against the table: the reader identifies each row by the table's
     // integer primary key, or else by its `rowid`, and a view has neither, so it fails here.
     let mut cursor = table.layer.cursor().map_err(TableFailure::unreadable)?;
@@ -167,6 +188,11 @@ fn ingest_table(geopackage: &GeoPackage, table: &RecordTable, batches: &mut Reco
             .map_err(TableFailure::Run)?;
     }
 
+    // A table skipped before its first row emitted no coordinates, so only a table read is recorded.
+    if matches!(table.crs, TableCrs::Undefined) {
+        // The report outlives the list of tables it names one of.
+        undefined_crs.lock().push(listed.name().clone());
+    }
     Ok(())
 }
 
@@ -197,6 +223,12 @@ impl GeoPackageIngestor {
     /// The tables the ingest skipped, which no value of this type has.
     #[must_use]
     pub const fn unreadable_tables(&self) -> Arc<Mutex<Vec<UnreadableTable>>> {
+        match *self {}
+    }
+
+    /// The tables of an `undefined` CRS the ingest read, which no value of this type has.
+    #[must_use]
+    pub const fn undefined_crs_tables(&self) -> Arc<Mutex<Vec<CollectionName>>> {
         match *self {}
     }
 }
@@ -271,6 +303,7 @@ mod tests {
     use std::{
         collections::HashMap,
         fs,
+        mem,
         path::{Path, PathBuf},
         sync::{Arc, mpsc::sync_channel},
         thread,
@@ -322,6 +355,24 @@ mod tests {
         // The ingestor shares the list, and the test keeps a copy of it to compare.
         let skipped = unreadable.lock().clone();
         (outcome, skipped)
+    }
+
+    /// Reads every table of the file, with the tables of an `undefined` CRS the ingest read.
+    fn read_undefined_crs(path: &Path) -> (Vec<Record>, Vec<CollectionName>) {
+        let ingestor = GeoPackageIngestor::from_payload(payload(path), 2, Arc::new(GeoPackageTableSelection::Every)).unwrap();
+        let undefined = ingestor.undefined_crs_tables();
+        let (tx, rx) = sync_channel(8);
+        let handle = thread::spawn(move || Box::new(ingestor).ingest(ChannelSender::bounded(tx)));
+        let records: Vec<Record> = rx
+            .iter()
+            .flat_map(|signal| match signal {
+                Signal::Data(records) => records,
+                Signal::Start | Signal::Stop | Signal::Meta(_) | Signal::Error(_) => panic!("expected a data signal"),
+            })
+            .collect();
+        handle.join().unwrap().unwrap();
+        let tables = mem::take(&mut *undefined.lock());
+        (records, tables)
     }
 
     /// The name of each skipped table, in order.
@@ -535,14 +586,33 @@ mod tests {
     }
 
     #[test]
-    fn an_undefined_crs_passes_coordinates_through_unchanged() {
+    fn an_undefined_crs_passes_coordinates_through_unchanged_and_records_the_table() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("undefined.gpkg");
         let gpkg = GeoPackage::create(&path).unwrap();
         write_point_layer(&gpkg, "stations", UNDEFINED_GEOGRAPHIC, &[(14.5, 46.05, "Alpha")]);
         gpkg.close().unwrap();
 
-        assert_eq!(coordinates(&ingest(&path).unwrap()[0]), (14.5, 46.05));
+        let (records, undefined) = read_undefined_crs(&path);
+
+        assert_eq!(coordinates(&records[0]), (14.5, 46.05));
+        assert_eq!(undefined, [CollectionName::from("stations")]);
+    }
+
+    #[test]
+    fn only_the_tables_of_an_undefined_crs_are_recorded_in_table_order() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("mixed.gpkg");
+        let gpkg = GeoPackage::create(&path).unwrap();
+        write_point_layer(&gpkg, "wells", UNDEFINED_GEOGRAPHIC, &[(14.5, 46.05, "W1")]);
+        write_point_layer(&gpkg, "stations", 4326, &[(14.5, 46.05, "Alpha")]);
+        write_point_layer(&gpkg, "gauges", -1, &[(15.0, 46.1, "G1")]);
+        gpkg.close().unwrap();
+
+        let (records, undefined) = read_undefined_crs(&path);
+
+        assert_eq!(records.len(), 3);
+        assert_eq!(undefined, [CollectionName::from("gauges"), CollectionName::from("wells")]);
     }
 
     #[test]
@@ -752,6 +822,7 @@ mod tests {
             batch_size: 2,
             selection: Arc::new(GeoPackageTableSelection::Every),
             unreadable: Arc::default(),
+            undefined_crs: Arc::default(),
         };
         let (tx, _rx) = sync_channel(2);
         let result = Box::new(ingestor).ingest(ChannelSender::bounded(tx));

@@ -174,6 +174,7 @@ mod tests {
     use crate::netcdf::{
         calendar::Calendar,
         fixture::{coordinate, variable},
+        skipped_variables::SkippedVariableLog,
         time_series::{
             blocks::Window,
             fixture::{Order, feature, opened, orthogonal, stations},
@@ -189,7 +190,7 @@ mod tests {
     #[test]
     fn a_station_variable_and_a_text_variable_are_read_whole_and_a_numeric_observation_variable_by_block() {
         let (_dir, file) = opened(&orthogonal(&Order::StationTime), NcWriteFormat::Classic);
-        let series = TimeSeries::resolve(&file, file.root_group().unwrap()).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let reading = |name: &str| Reading::of(&series.layout, file.variable(name).unwrap());
 
         assert_eq!(reading("lat"), Reading::Whole);
@@ -201,7 +202,7 @@ mod tests {
     #[test]
     fn values_read_within_a_window_hold_the_observations_inside_it_only() {
         let (_dir, file) = opened(&orthogonal(&Order::TimeStation), NcWriteFormat::Classic);
-        let series = TimeSeries::resolve(&file, file.root_group().unwrap()).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let window = Window {
             stations: 1..2,
             elements: 1..3,
@@ -228,7 +229,7 @@ mod tests {
         );
         variable(&mut builder, "temp", &[station, time], &[1.0; 6], &[("coordinates", "lat lon")]);
         let (_dir, file) = opened(&builder, NcWriteFormat::Classic);
-        let series = TimeSeries::resolve(&file, file.root_group().unwrap()).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let window = Window {
             stations: 0..1,
             elements: 2..3,

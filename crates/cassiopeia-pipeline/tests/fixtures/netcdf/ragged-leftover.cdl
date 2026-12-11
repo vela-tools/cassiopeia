@@ -1,0 +1,38 @@
+netcdf ragged-leftover {
+dimensions:
+	station = 2 ;
+	obs = 5 ;
+	name_strlen = 3 ;
+variables:
+	double lat(station) ;
+		lat:standard_name = "latitude" ;
+		lat:units = "degrees_north" ;
+	double lon(station) ;
+		lon:standard_name = "longitude" ;
+		lon:units = "degrees_east" ;
+	char station_name(station, name_strlen) ;
+		station_name:cf_role = "timeseries_id" ;
+	int row_size(station) ;
+		row_size:sample_dimension = "obs" ;
+	double time(obs) ;
+		time:standard_name = "time" ;
+		time:units = "hours since 2026-01-01" ;
+	float temp(obs) ;
+		temp:coordinates = "time lat lon station_name" ;
+
+// global attributes:
+		:featureType = "timeSeries" ;
+data:
+
+ lat = 46, 47 ;
+
+ lon = 14, 15 ;
+
+ station_name = "LJU", "MBX" ;
+
+ row_size = 2, 2 ;
+
+ time = 0, 1, 0, 1, 2 ;
+
+ temp = 10, 11, 20, 21, 22 ;
+}

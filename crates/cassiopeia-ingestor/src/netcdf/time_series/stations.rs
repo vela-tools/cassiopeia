@@ -3,7 +3,9 @@ use crate::netcdf::{
     coordinate_facets::CoordinateKey,
     coordinate_role::CoordinateRole,
     error::NetCdfIngestError,
+    skipped_variables::{SkipReason, SkippedVariable, SkippedVariableLog},
     value_kind::ValueKind,
+    variable_name::VariableName,
 };
 use netcdf_reader::{NcGroup, NcVariable};
 use std::collections::HashSet;
@@ -19,8 +21,8 @@ const TIMESERIES_ID: &str = "timeseries_id";
 /// first latitude, longitude and time found locate each observation, and the first vertical
 /// coordinate that maps onto a canonical level becomes the level; every other one is emitted under
 /// its own name, so a station's name, identifier and any further listed coordinate reach the record.
-/// A coordinate holding a `NetCDF-4` user-defined type has no record representation and is skipped
-/// with a warning.
+/// A coordinate holding a `NetCDF-4` user-defined type has no record representation, so it is skipped
+/// and recorded among the skipped variables.
 #[derive(Debug, Clone)]
 pub struct TimeSeriesCoordinates<'f> {
     /// The station latitude.
@@ -34,13 +36,14 @@ pub struct TimeSeriesCoordinates<'f> {
 }
 
 impl<'f> TimeSeriesCoordinates<'f> {
-    /// Finds the coordinates of the root group's time series.
+    /// Finds the coordinates of the root group's time series, recording in `skipped` the ones holding
+    /// a user-defined type.
     ///
     /// # Errors
     ///
     /// Returns [`NetCdfIngestError::MissingTimeSeriesCoordinate`] when no latitude, longitude or time
     /// coordinate is found.
-    pub fn find(root: &'f NcGroup) -> Result<TimeSeriesCoordinates<'f>, NetCdfIngestError> {
+    pub fn find(root: &'f NcGroup, skipped: &mut SkippedVariableLog) -> Result<TimeSeriesCoordinates<'f>, NetCdfIngestError> {
         let listed: HashSet<&str> = root
             .variables
             .iter()
@@ -53,7 +56,10 @@ impl<'f> TimeSeriesCoordinates<'f> {
             .filter(|variable| {
                 let readable = ValueKind::of(variable.dtype()) != ValueKind::UserDefined;
                 if !readable {
-                    tracing::warn!(variable = variable.name(), "NetCDF timeSeries coordinate skipped: it holds a user-defined type");
+                    skipped.record(SkippedVariable {
+                        variable: VariableName::from(variable.name()),
+                        reason: SkipReason::UserDefined,
+                    });
                 }
                 readable
             });

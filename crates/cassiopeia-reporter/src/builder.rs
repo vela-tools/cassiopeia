@@ -19,7 +19,8 @@ use tracing_subscriber::{layer::SubscriberExt, reload::Layer, util::SubscriberIn
 /// Which backend the reporter drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReporterMode {
-    /// Interactive mode: draws indicatif progress bars and suppresses tracing stdout.
+    /// Interactive mode: draws indicatif progress bars and suppresses the tracing console output,
+    /// keeping the log file.
     Terminal,
     /// Server mode: delegates to the tracing framework and enables its outputs.
     Tracing,
@@ -80,12 +81,12 @@ impl ReporterBuilder {
     /// Returns a [`ReporterError`] if a progress-style template is invalid, the tracing layer cannot
     /// be built, or the global reporter is already installed.
     pub fn init(mut self) -> Result<()> {
-        // In Terminal mode, tracing console and file output are forced off to avoid interfering with
-        // the progress bars the terminal backend draws.
+        // In Terminal mode, tracing console output is forced off, as its lines would break up the
+        // progress bars the terminal backend draws. The log file stays as configured: it draws nothing
+        // on the terminal.
         if self.mode == ReporterMode::Terminal {
             style::validate()?;
             self.logger.console.enabled = false;
-            self.logger.file.enabled = false;
         }
 
         let (root_layer, guard) = build_root_layer(&self.logger)?;

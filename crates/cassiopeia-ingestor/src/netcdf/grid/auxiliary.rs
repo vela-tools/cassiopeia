@@ -5,7 +5,9 @@ use crate::{
         coordinate_facets::CoordinateKey,
         coordinate_role::CoordinateRole,
         grid::variables::FacetAxis,
+        skipped_variables::{SkipReason, SkippedVariable, SkippedVariableLog},
         value_kind::{ValueKind, value_dimensions},
+        variable_name::VariableName,
     },
 };
 use netcdf_reader::{NcDimension, NcGroup, NcVariable};
@@ -47,17 +49,26 @@ impl AuxiliaryAxis<'_> {
 /// neither becomes an auxiliary axis. Each auxiliary coordinate takes the key its role gives it when
 /// that key is still free, so a scalar `time` becomes the record's `time` and a scalar `height` its
 /// level; a second time or vertical coordinate, whose key a dimension already took, falls back to its
-/// own name, and a coordinate whose own name is taken too is skipped with a warning.
+/// own name. A coordinate whose own name is taken too, one holding a user-defined type, and a name the
+/// file holds no variable of are recorded in `skipped`.
 #[must_use]
-pub fn auxiliary_axes<'f>(root: &'f NcGroup, variable: &NcVariable, dimensions: &[NcDimension], facets: &[FacetAxis<'_>]) -> Vec<AuxiliaryAxis<'f>> {
+pub fn auxiliary_axes<'f>(
+    root: &'f NcGroup,
+    variable: &NcVariable,
+    dimensions: &[NcDimension],
+    facets: &[FacetAxis<'_>],
+    skipped: &mut SkippedVariableLog,
+) -> Vec<AuxiliaryAxis<'f>> {
     let mut auxiliaries: Vec<AuxiliaryAxis<'f>> = Vec::new();
+    let mut skip = |name: &str, reason: SkipReason| {
+        skipped.record(SkippedVariable {
+            variable: VariableName::from(name),
+            reason,
+        });
+    };
     for name in CfAttribute::Coordinates.names(variable.attributes()) {
         let Some(coordinate) = root.variable(name) else {
-            tracing::warn!(
-                variable = variable.name(),
-                coordinate = name,
-                "NetCDF coordinate skipped: no variable of that name exists"
-            );
+            skip(name, SkipReason::Absent);
             continue;
         };
         let listed = auxiliaries.iter().any(|auxiliary| auxiliary.coordinate.name() == coordinate.name());
@@ -65,7 +76,7 @@ pub fn auxiliary_axes<'f>(root: &'f NcGroup, variable: &NcVariable, dimensions: 
             continue;
         }
         if ValueKind::of(coordinate.dtype()) == ValueKind::UserDefined {
-            tracing::warn!(coordinate = coordinate.name(), "NetCDF coordinate skipped: it holds a user-defined type");
+            skip(coordinate.name(), SkipReason::UserDefined);
             continue;
         }
         let Some(positions) = facet_positions(coordinate, dimensions, facets) else {
@@ -76,7 +87,7 @@ pub fn auxiliary_axes<'f>(root: &'f NcGroup, variable: &NcVariable, dimensions: 
             CoordinateKey::of(root, coordinate, CoordinateRole::Other),
         ];
         let Some(key) = candidates.into_iter().find(|key| !is_taken(key, coordinate, facets, &auxiliaries)) else {
-            tracing::warn!(coordinate = coordinate.name(), "NetCDF coordinate skipped: its record key is already taken");
+            skip(coordinate.name(), SkipReason::KeyTaken);
             continue;
         };
         auxiliaries.push(AuxiliaryAxis {
@@ -117,7 +128,11 @@ fn is_taken(candidate: &CoordinateKey, coordinate: &NcVariable, facets: &[FacetA
 
 #[cfg(test)]
 mod tests {
-    use crate::netcdf::fixture::{coordinate, ingest, variable, write};
+    use crate::netcdf::{
+        fixture::{coordinate, ingest, ingest_losses, variable, write},
+        skipped_variables::{SkipReason, SkippedVariable},
+        variable_name::VariableName,
+    };
     use cassiopeia_ir::record::Record;
     use netcdf_writer::{DimensionId, NcFileBuilder, NcWriteFormat};
     use pretty_assertions::assert_eq;
@@ -228,6 +243,51 @@ mod tests {
         assert_eq!(
             Value::Object(temperature.data().clone()),
             json!({"latitude": 46.0, "longitude": 14.0, "t": 280.0, "orography": 300.0})
+        );
+    }
+
+    #[test]
+    fn a_coordinate_the_file_lacks_is_logged_once_however_many_variables_name_it() {
+        let mut builder = NcFileBuilder::new();
+        let cell = single_cell(&mut builder);
+        variable(&mut builder, "t", &cell, &[280.0], &[("coordinates", "absent")]);
+        variable(&mut builder, "u", &cell, &[3.5], &[("coordinates", "absent")]);
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("grid.nc");
+        write(&builder, &path, NcWriteFormat::Classic);
+
+        let (records, losses) = ingest_losses(&path);
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            losses.skipped_variables.variables(),
+            [SkippedVariable {
+                variable: VariableName::from("absent"),
+                reason: SkipReason::Absent,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_coordinate_whose_own_name_is_a_record_key_already_taken_is_logged_as_skipped() {
+        let mut builder = NcFileBuilder::new();
+        let cell = single_cell(&mut builder);
+        // A scalar of no recognised role is keyed by its own name, which the cell's latitude holds.
+        variable(&mut builder, "latitude", &[], &[0.0], &[]);
+        variable(&mut builder, "t", &cell, &[280.0], &[("coordinates", "latitude")]);
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("grid.nc");
+        write(&builder, &path, NcWriteFormat::Classic);
+
+        let (records, losses) = ingest_losses(&path);
+
+        assert_eq!(field(&records[0], "latitude"), Some(&json!(46.0)));
+        assert_eq!(
+            losses.skipped_variables.variables(),
+            [SkippedVariable {
+                variable: VariableName::from("latitude"),
+                reason: SkipReason::KeyTaken,
+            }]
         );
     }
 }

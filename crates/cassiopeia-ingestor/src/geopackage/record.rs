@@ -61,5 +61,5 @@ fn feature_geometry(feature: &Feature, table: &OpenTable<'_, '_>) -> Result<Opti
         table: table.layer.table_name().to_string(),
         fid: feature.fid(),
     })?;
-    Ok(wgs84_geometry_value(geometry, table.crs.as_ref())?)
+    Ok(wgs84_geometry_value(geometry, table.crs.reprojection())?)
 }

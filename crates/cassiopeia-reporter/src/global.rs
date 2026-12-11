@@ -73,14 +73,33 @@ pub fn set_worker_guard(guard: Option<WorkerGuard>) -> Result<()> {
     }
 }
 
+/// Writes the lines still waiting for the log file and closes it.
+///
+/// The file sink hands each line to a worker thread, and a process that ends without this call can
+/// stop that thread before it writes the last lines. Call it once, as the process ends: nothing is
+/// written to the file after it. Without a log file it does nothing.
+pub fn close_log_file() {
+    if let Some(guard) = GLOBAL_GUARD.get() {
+        // Dropping the guard waits for the worker to write every line it was handed.
+        drop(guard.lock().take());
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::global::{reporter, try_reporter};
+    use crate::global::{close_log_file, reporter, try_reporter};
 
     #[test]
     fn the_global_reporter_is_always_available() {
         // Falls back to the no-op reporter when nothing is installed; never panics.
         reporter().info("ok");
+    }
+
+    #[test]
+    fn closing_the_log_file_before_a_reporter_is_installed_does_nothing() {
+        close_log_file();
+
+        assert!(try_reporter().is_none());
     }
 
     #[test]

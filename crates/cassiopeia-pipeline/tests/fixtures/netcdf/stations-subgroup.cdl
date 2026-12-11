@@ -1,0 +1,36 @@
+netcdf stations-subgroup {
+dimensions:
+	time = 2 ;
+variables:
+	double lat ;
+		lat:standard_name = "latitude" ;
+		lat:units = "degrees_north" ;
+	double lon ;
+		lon:standard_name = "longitude" ;
+		lon:units = "degrees_east" ;
+	double time(time) ;
+		time:standard_name = "time" ;
+		time:units = "hours since 2026-01-01" ;
+	float temp(time) ;
+		temp:coordinates = "time lat lon" ;
+
+// global attributes:
+		:featureType = "timeSeries" ;
+data:
+
+ lat = 46 ;
+
+ lon = 14 ;
+
+ time = 0, 1 ;
+
+ temp = 10, 11 ;
+
+group: quality {
+  variables:
+  	byte temp_flag(time) ;
+  data:
+
+   temp_flag = 1, 1 ;
+  } // group quality
+}

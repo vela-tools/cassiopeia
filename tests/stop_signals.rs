@@ -61,8 +61,8 @@ struct Run {
 
 impl Run {
     /// Starts `cassiopeia map --manifest run.json5` in `folder`, with an empty configuration file and
-    /// every folder the run keeps files in under `folder`, the temporary folder `tmp` among them, so
-    /// nothing outside it shapes the run.
+    /// every folder the run keeps files in under `folder`, the temporary folder `tmp` and the log
+    /// folder `logs` among them, so nothing outside it shapes the run.
     fn start(folder: &Path) -> Run {
         let config = folder.join("config.toml");
         fs::write(&config, "").unwrap();
@@ -75,6 +75,7 @@ impl Run {
             .env("CASSIOPEIA_SCHEMAS__FOLDER", folder.join("schemas"))
             .env("CASSIOPEIA_MAPPINGS__FOLDER", folder.join("mappings"))
             .env("CASSIOPEIA_CURSORS__FOLDER", folder.join("cursors"))
+            .env("CASSIOPEIA_LOGGER__FILE__DIRECTORY", folder.join("logs"))
             .env("TMPDIR", folder.join("tmp"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
