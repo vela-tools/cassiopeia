@@ -1,6 +1,7 @@
 use strum::{Display, EnumCount, EnumIter};
 
-/// Why collecting a source from a server went other than asked, while the run carried on.
+/// Why collecting a source from a server went other than asked: a failure of the input, or what
+/// the run carried on past.
 #[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 pub enum CollectCode {
@@ -29,6 +30,9 @@ pub enum CollectCode {
     /// the cursor's position, started again at its initial point, or from nothing without one, and
     /// replaces the position.
     CursorSelectionChanged,
+    /// A server answered with a body larger than the most an input may read, so the read stopped at
+    /// the maximum and the input failed.
+    BodyTooLarge,
 }
 
 #[cfg(test)]
@@ -46,5 +50,6 @@ mod tests {
         assert_eq!(CollectCode::EntitiesUndated.to_string(), "entities-undated");
         assert_eq!(CollectCode::ServicePathsUnreported.to_string(), "service-paths-unreported");
         assert_eq!(CollectCode::CursorSelectionChanged.to_string(), "cursor-selection-changed");
+        assert_eq!(CollectCode::BodyTooLarge.to_string(), "body-too-large");
     }
 }

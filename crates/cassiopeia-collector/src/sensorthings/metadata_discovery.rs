@@ -59,7 +59,7 @@ pub fn discover_metadata<E: From<CollectorError>>(
 #[cfg(test)]
 mod tests {
     use crate::{downloader::Downloader, error::CollectorError, sensorthings::metadata_discovery::discover_metadata};
-    use cassiopeia_common::{request_header::RequestHeaders, user_agent::UserAgent};
+    use cassiopeia_common::{max_body_size::MaxBodySize, request_header::RequestHeaders, user_agent::UserAgent};
     use cassiopeia_sensorthings::{service::SensorThingsService, service_root::ServiceRoot, stream_kind::StreamKind};
     use mockito::ServerGuard;
     use pretty_assertions::assert_eq;
@@ -89,7 +89,12 @@ mod tests {
     }
 
     fn downloader() -> Downloader {
-        Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING)
+        Downloader::new(
+            UserAgent::from("cassiopeia/test".to_owned()),
+            RequestHeaders::default(),
+            MaxBodySize::default(),
+            &RUNNING,
+        )
     }
 
     /// A page body holding Datastreams `ids` and, when given, the next link `next`.

@@ -1,6 +1,7 @@
 use crate::{build_info::default_user_agent, cli::sensorthings::ReadingsArgs, error::Result};
 use cassiopeia_cli::sensorthings_readings::{ReadingsListing, list_readings};
 use cassiopeia_collector::downloader::Downloader;
+use cassiopeia_common::max_body_size::MaxBodySize;
 use cassiopeia_sensorthings::{
     service::SensorThingsService,
     settings::{multi_datastreams::MultiDatastreams, sensorthings_settings::SensorThingsSettings},
@@ -10,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 /// Runs `sensorthings readings`: lists the readings the server `args` names offers, reading only the
 /// Datastreams and the `MultiDatastreams` `args` selects, every `MultiDatastream` when it selects
 /// none, with the run's `User-Agent` and the `--input-header` values on every request, and every
-/// other setting at a run's default. The read ends before its next request once `shutdown` is raised.
+/// other setting at a run's default, the default maximum of a response body among them. The read ends before its next request once `shutdown` is raised.
 pub fn list_server_readings(args: &ReadingsArgs, shutdown: &'static AtomicBool) -> Result<ReadingsListing> {
     // The service owns its root and its filters, while the parsed command line keeps its own.
     let multi_datastreams = args.multi_datastreams.clone().map_or(MultiDatastreams::Every, MultiDatastreams::Filtered);
@@ -19,7 +20,7 @@ pub fn list_server_readings(args: &ReadingsArgs, shutdown: &'static AtomicBool) 
         .multi_datastreams(multi_datastreams)
         .build();
     let service = SensorThingsService::new(args.root.clone(), settings);
-    let downloader = Downloader::new(default_user_agent(), args.headers.request_headers(), shutdown);
+    let downloader = Downloader::new(default_user_agent(), args.headers.request_headers(), MaxBodySize::default(), shutdown);
     Ok(list_readings(&service, downloader, shutdown)?)
 }
 

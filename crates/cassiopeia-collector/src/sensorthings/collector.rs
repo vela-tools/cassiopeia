@@ -220,17 +220,19 @@ mod tests {
         collection_end::CollectionEnd,
         error::CollectorError,
         limit_reached::LimitReached,
+        oversize::Oversize,
         sensorthings::{
             collection_findings::SensorThingsFindings,
             features_of_interest_unserved::{FeaturesOfInterestUnserved, UnservedObservation},
             multi_datastreams_unread::MultiDatastreamsUnread,
-            test_collection::{checking_collector, collect, collector, cycle_start, root, source},
+            test_collection::{checking_collector, collect, collector, cycle_start, limited_collector, root, source},
         },
         test_collection::{RUNNING, collect_to_end, snapshot_lines},
     };
     use cassiopeia_common::{
         format::DataFormat,
         input::Input,
+        max_body_size::MaxBodySize,
         request_header::{RequestHeader, RequestHeaders},
     };
     use cassiopeia_ir::payload::FilePayload;
@@ -248,6 +250,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::{
         num::NonZeroU64,
+        str::FromStr,
         sync::atomic::{AtomicBool, Ordering},
         time::{Duration, Instant},
     };
@@ -434,6 +437,30 @@ mod tests {
         first.assert();
         second.assert();
         assert_eq!(datastream_ids(&snapshot_lines(payloads)), [json!(1), json!(2)]);
+    }
+
+    #[test]
+    fn a_page_larger_than_the_maximum_fails_the_read_naming_that_pages_url() {
+        let mut server = mockito::Server::new();
+        let second = format!("{}/v1.1/Datastreams?$skip=1", server.url());
+        let first = serve(&mut server, LATEST, page(&[1], Some(&second)));
+        let large = serve(&mut server, "/v1.1/Datastreams?$skip=1", format!("{:<1025}", page(&[2], None)));
+        let maximum = MaxBodySize::from_str("1KiB").unwrap();
+
+        let (result, payloads, _scratch) = collect(limited_collector(&server, "{}", RequestHeaders::default(), maximum, &RUNNING));
+
+        let error = result.unwrap_err();
+        first.assert();
+        large.assert();
+        assert!(
+            matches!(&error, CollectorError::BodyTooLarge { url, oversize: Oversize::Declared(1025), .. } if url.to_string() == second),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("'{second}' is larger than the 1KiB an input may read: it declares a Content-Length of 1025 bytes")
+        );
+        assert_eq!(payloads.len(), 0);
     }
 
     #[test]

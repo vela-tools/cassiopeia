@@ -4,6 +4,7 @@ use crate::{
     error::Result,
 };
 use cassiopeia_collector::downloader::Downloader;
+use cassiopeia_common::max_body_size::MaxBodySize;
 use cassiopeia_ngsi_v2::{
     api_root::ApiRoot,
     broker::NgsiV2Broker,
@@ -22,8 +23,8 @@ pub struct CommandBroker {
 
 /// The broker at `root` as a command reads it: in the tenant and the service paths `args` names,
 /// every other setting at a run's default, through a downloader that sends the run's `User-Agent`
-/// and the `--input-header` values with every request and stops waiting to retry once `shutdown`
-/// is set.
+/// and the `--input-header` values with every request, reads no response body past the default
+/// maximum, and stops waiting to retry once `shutdown` is set.
 ///
 /// # Errors
 ///
@@ -45,7 +46,7 @@ pub fn command_broker(root: ApiRoot, args: &BrokerReadArgs, shutdown: &'static A
     let settings = NgsiV2Settings::builder().tenant(args.tenant.clone()).service_paths(service_paths).build();
     Ok(CommandBroker {
         broker: NgsiV2Broker::new(root, settings),
-        downloader: Downloader::new(default_user_agent(), headers, shutdown),
+        downloader: Downloader::new(default_user_agent(), headers, MaxBodySize::default(), shutdown),
     })
 }
 

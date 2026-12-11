@@ -62,7 +62,8 @@ pub(crate) fn ensure_kept_to_own_entities(guard: ForwardingGuard, broker: &NgsiV
 
 /// `failure` of the registrations check made before a read's first page, as the read reports it: a
 /// request that failed, once its attempts were spent, or a body that is no list of registrations
-/// means the broker's registrations cannot be listed. Any other failure is reported unchanged.
+/// means the broker's registrations cannot be listed. Any other failure is reported unchanged, a body
+/// larger than an input may read among them, since its own failure says what to change.
 fn unlisted(broker: &NgsiV2Broker, failure: CollectorError) -> CollectorError {
     match failure {
         reason @ (CollectorError::Http { .. } | CollectorError::HttpStatus { .. } | CollectorError::RegistrationsUnreadable { .. }) => {
@@ -72,6 +73,7 @@ fn unlisted(broker: &NgsiV2Broker, failure: CollectorError) -> CollectorError {
             }
         }
         other @ (CollectorError::ClientInit { .. }
+        | CollectorError::BodyTooLarge { .. }
         | CollectorError::Io { .. }
         | CollectorError::SnapshotHeaderTooLong { .. }
         | CollectorError::ChannelClosed

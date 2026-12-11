@@ -55,7 +55,7 @@ impl PacedRequests {
 #[cfg(test)]
 mod tests {
     use crate::{downloader::Downloader, paced_requests::PacedRequests, stop_check::StopCheck, test_collection::RUNNING};
-    use cassiopeia_common::{masked_url::MaskedUrl, request_header::RequestHeaders, user_agent::UserAgent};
+    use cassiopeia_common::{masked_url::MaskedUrl, max_body_size::MaxBodySize, request_header::RequestHeaders, user_agent::UserAgent};
     use cassiopeia_paged_read::request_delay::RequestDelay;
     use std::{
         sync::{Arc, OnceLock},
@@ -92,7 +92,12 @@ mod tests {
             })
             .expect(1)
             .create();
-        let downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING);
+        let downloader = Downloader::new(
+            UserAgent::from("cassiopeia/test".to_owned()),
+            RequestHeaders::default(),
+            MaxBodySize::default(),
+            &RUNNING,
+        );
         let root = Url::parse(&server.url()).unwrap();
         let (first_request, second_request) = (root.join("/first").unwrap(), root.join("/second").unwrap());
         let delay = RequestDelay::try_from(Duration::from_millis(50)).unwrap();

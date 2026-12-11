@@ -45,19 +45,27 @@ impl CapturedBody {
     #[must_use]
     pub fn capped(bytes: Vec<u8>, cap: usize) -> CapturedBody {
         let total = bytes.len();
-        if total <= cap {
-            return CapturedBody {
-                bytes,
-                capture: BodyCapture::Complete,
-            };
-        }
+        CapturedBody::counted(bytes, total, cap)
+    }
 
-        let mut bytes = bytes;
-        bytes.truncate(char_boundary(&bytes, cap));
-        CapturedBody {
-            bytes,
-            capture: BodyCapture::Truncated { total },
+    /// Captures `head`, the first bytes of a body of `total` bytes, cutting the capture at `cap`
+    /// bytes as [`CapturedBody::capped`] does.
+    ///
+    /// A body read off the wire need not be kept whole to be echoed: its first bytes are kept while
+    /// the rest is only counted, so a refusal of any length is captured in bounded memory and still
+    /// reports its true size.
+    #[must_use]
+    pub fn counted(head: Vec<u8>, total: usize, cap: usize) -> CapturedBody {
+        let mut bytes = head;
+        if bytes.len() > cap {
+            bytes.truncate(char_boundary(&bytes, cap));
         }
+        let capture = if bytes.len() == total {
+            BodyCapture::Complete
+        } else {
+            BodyCapture::Truncated { total }
+        };
+        CapturedBody { bytes, capture }
     }
 
     /// Records that the body could not be read, naming the transport failure that stopped it.
@@ -151,6 +159,30 @@ mod tests {
 
         assert_eq!(body.capture(), &BodyCapture::Truncated { total: 100 });
         assert_eq!(body.bytes().len(), 10);
+    }
+
+    #[test]
+    fn the_head_of_a_longer_body_reports_the_length_counted() {
+        let body = CapturedBody::counted(vec![b'x'; 8], 5000, 16);
+
+        assert_eq!(body.capture(), &BodyCapture::Truncated { total: 5000 });
+        assert_eq!(body.bytes().len(), 8);
+    }
+
+    #[test]
+    fn a_head_longer_than_the_cap_is_cut_and_reports_the_length_counted() {
+        let body = CapturedBody::counted(vec![b'x'; 100], 5000, 10);
+
+        assert_eq!(body.capture(), &BodyCapture::Truncated { total: 5000 });
+        assert_eq!(body.bytes().len(), 10);
+    }
+
+    #[test]
+    fn a_head_that_is_the_whole_body_is_complete() {
+        let body = CapturedBody::counted(b"short".to_vec(), 5, 16);
+
+        assert_eq!(body.capture(), &BodyCapture::Complete);
+        assert_eq!(body.text(), "short");
     }
 
     #[test]

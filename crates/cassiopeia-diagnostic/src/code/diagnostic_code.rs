@@ -137,6 +137,7 @@ mod tests {
             DiagnosticCode::Collect(CollectCode::FeaturesOfInterestUnserved).to_string(),
             "collect-features-of-interest-unserved"
         );
+        assert_eq!(DiagnosticCode::Collect(CollectCode::BodyTooLarge).to_string(), "collect-body-too-large");
     }
 
     #[test]

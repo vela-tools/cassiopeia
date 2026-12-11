@@ -1,15 +1,22 @@
 use crate::{
     environment::templated,
     error::ManifestError,
-    input::{ngsi_v2_broker::ngsi_v2_broker, remote_read::RemoteRead, sensorthings_service::sensorthings_service},
+    input::{max_body_size::max_body_size, ngsi_v2_broker::ngsi_v2_broker, remote_read::RemoteRead, sensorthings_service::sensorthings_service},
     mapping_binding::{CollectionMapping, MappingBinding},
 };
-use cassiopeia_common::{context::mode::AtContextMode, format::DataFormat, input::Input, request_header::RequestHeaders, schema_source::SchemaSource};
+use cassiopeia_common::{
+    context::mode::AtContextMode,
+    format::DataFormat,
+    input::Input,
+    max_body_size::MaxBodySize,
+    request_header::RequestHeaders,
+    schema_source::SchemaSource,
+};
 use cassiopeia_csv_dialect::statement::DialectStatement;
 use cassiopeia_cursor_store::cursor_name::CursorName;
 use cassiopeia_ngsi_v2::{broker::NgsiV2Broker, settings::ngsi_v2_settings::NgsiV2Settings};
 use cassiopeia_sensorthings::{service::SensorThingsService, settings::sensorthings_settings::SensorThingsSettings};
-use getset::Getters;
+use getset::{CopyGetters, Getters};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -17,6 +24,7 @@ use std::{
 };
 use typed_builder::TypedBuilder;
 
+mod max_body_size;
 mod ngsi_v2_broker;
 pub mod remote_read;
 mod sensorthings_service;
@@ -27,7 +35,7 @@ mod sensorthings_service;
 /// [`Inputs`](crate::inputs::Inputs) uses, because serde's `flatten` is incompatible with
 /// `deny_unknown_fields`: the raw struct keeps the strict field check while the validated struct
 /// holds the resolved [`MappingBinding`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Getters, TypedBuilder)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Getters, CopyGetters, TypedBuilder)]
 #[serde(try_from = "ManifestInputRaw", into = "ManifestInputRaw")]
 pub struct ManifestInput {
     /// The file or URL the records are read from. A URL may read environment variables, and shows
@@ -82,6 +90,13 @@ pub struct ManifestInput {
     #[builder(default, setter(skip))]
     #[getset(get = "pub")]
     headers: RequestHeaders,
+
+    /// The most bytes one response body read for this source may hold, when the input states it;
+    /// `None` reads under the default. Only a remote source may state one, and only a manifest
+    /// states it, so the builder leaves it unstated.
+    #[builder(default, setter(skip))]
+    #[getset(get_copy = "pub")]
+    max_body_size: Option<MaxBodySize>,
 }
 
 impl ManifestInput {
@@ -201,6 +216,9 @@ struct ManifestInputRaw {
     ngsi_v2: Option<NgsiV2Settings>,
     #[serde(default, skip_serializing_if = "RequestHeaders::is_empty", deserialize_with = "templated::input_headers")]
     headers: RequestHeaders,
+    /// Read as any JSON value, so a value that is no size is refused naming the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_body_size: Option<serde_json::Value>,
 }
 
 impl TryFrom<ManifestInputRaw> for ManifestInput {
@@ -215,6 +233,7 @@ impl TryFrom<ManifestInputRaw> for ManifestInput {
         let ngsi_v2 = ngsi_v2_broker(&raw.source, raw.format, raw.ngsi_v2, &raw.headers)?;
         // Each builder gives a server only for its own format, so at most one of them gives one.
         let remote = sensorthings.map(RemoteRead::SensorThings).or(ngsi_v2.map(RemoteRead::NgsiV2));
+        let max_body_size = max_body_size(&raw.source, raw.max_body_size)?;
 
         ManifestInput {
             source: raw.source,
@@ -226,6 +245,7 @@ impl TryFrom<ManifestInputRaw> for ManifestInput {
             vars: raw.vars,
             remote,
             headers: RequestHeaders::default(),
+            max_body_size,
         }
         .with_headers(raw.headers)
     }
@@ -255,6 +275,7 @@ impl From<ManifestInput> for ManifestInputRaw {
             sensorthings,
             ngsi_v2,
             headers: input.headers,
+            max_body_size: input.max_body_size.map(|size| size.to_string().into()),
         }
     }
 }
@@ -776,6 +797,7 @@ mod tests {
             sensorthings: None,
             ngsi_v2: None,
             headers,
+            max_body_size: None,
         }
     }
 
@@ -1021,6 +1043,7 @@ mod tests {
             sensorthings: None,
             ngsi_v2: None,
             headers: RequestHeaders::default(),
+            max_body_size: None,
         };
 
         for (source, reason) in [
@@ -1056,6 +1079,7 @@ mod tests {
             sensorthings: None,
             ngsi_v2: None,
             headers: RequestHeaders::default(),
+            max_body_size: None,
         };
 
         let error = ManifestInput::try_from(raw).unwrap_err();
@@ -1156,6 +1180,7 @@ mod tests {
             sensorthings: None,
             ngsi_v2: None,
             headers: RequestHeaders::default(),
+            max_body_size: None,
         };
         assert!(matches!(ManifestInput::try_from(raw), Err(ManifestError::ConflictingMappingBinding)));
     }

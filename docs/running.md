@@ -255,6 +255,15 @@ The run's warning count adds one for each renamed column of an `ingest-columns-r
 
 With `--verbose`, each of these also lists its causes, including Tera's own message when Tera reported one. For a template rejected at load time, that message gives the column where Tera stopped. The [templates reference](templates.md#when-a-template-fails) lists what fails at load time and how to guard a template against a missing field.
 
+### Response bodies too large
+
+Every response read for a remote source has a maximum size for its body, `4GiB` unless the input's `maxBodySize` sets another, as [Response size](manifest.md#response-size) describes. A body larger than the maximum fails its input with `collect-body-too-large`:
+
+- A server answered with a `Content-Length` above the maximum, so no byte of the body was read, or with a body that declared no length and went on past the maximum, so the read stopped at its first byte past it and closed the connection.
+- It applies to the file a source names, to every page of a SensorThings or NGSI-v2 read, and to every other request of such a read, each response on its own. A remote `schema` is read under the default whatever the input sets.
+
+The error names the URL that answered, masked as every error masks it, the maximum and what showed the body to be larger, and its second line says that `maxBodySize` raises the maximum. The body is not asked for again and nothing of it is written. The other inputs of the cycle are still read, the cycle fails with the error of the first failed input the manifest lists, and `--on-failure` decides what the run does next, as for any other failure. A scheduled run asks the source again in its next cycle. A refusal, such as a `404`, whose body passes the maximum fails with its status instead.
+
 ### Cursor problems
 
 An incremental read of either kind keeps its position in a cursor: a SensorThings read its positions per data stream (see [Reading new readings](source-formats.md#reading-new-readings)), and an NGSI-v2 read the position of its broker's selected entities (see [Reading what changed](source-formats.md#reading-what-changed)). A cursor that cannot be used fails with `run-cursor-unusable`:

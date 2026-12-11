@@ -1,16 +1,18 @@
 use crate::{
+    body_read::{AnsweredBody, read_body},
     downloaded_file::DownloadedFile,
     error::{CollectorError, ERROR_BODY_CAP},
     fetched_body::FetchedBody,
+    oversize::RaiseMaximum,
 };
 use cassiopeia_common::{
-    captured_body::CapturedBody,
     http_retry::{
         backoff::{BackoffSleep, DEFAULT_MAX_ATTEMPTS, retry_delay, sleep_or_shutdown},
         retry_after::RetryAfter,
         transient_status::is_transient,
     },
     masked_url::MaskedUrl,
+    max_body_size::MaxBodySize,
     request_header::RequestHeaders,
     user_agent::UserAgent,
 };
@@ -20,8 +22,8 @@ use reqwest::{blocking::Client, header::CONTENT_TYPE};
 use std::{fs::File, io::Write, path::Path, sync::atomic::AtomicBool};
 use tracing::debug;
 
-/// Fetches remote sources over HTTP, announcing every request with one fixed `User-Agent` and
-/// attaching the same user-supplied headers to each.
+/// Fetches remote sources over HTTP, announcing every request with one fixed `User-Agent`,
+/// attaching the same user-supplied headers to each, and reading no response body past one maximum.
 ///
 /// The HTTP client is built on the first download rather than at construction: a blocking reqwest
 /// client eagerly spawns its own runtime thread, and a run whose sources are all local files never
@@ -31,13 +33,15 @@ pub struct Downloader {
     user_agent: UserAgent,
     /// The headers attached to every request, typically carrying the source's API key.
     headers: RequestHeaders,
+    /// The most bytes one response body may hold.
+    maximum: MaxBodySize,
     /// The process-wide shutdown flag, which ends a wait between attempts.
     shutdown: &'static AtomicBool,
     /// The blocking HTTP client, built on the first download and reused by every later one.
     client: Option<Client>,
 }
 
-/// One answer a server gave to a download request, read in full.
+/// One answer a server gave to a download request, its body read up to the maximum.
 struct Answer {
     /// The status the server answered with.
     status: StatusCode,
@@ -48,17 +52,19 @@ struct Answer {
     /// The least wait the server asked for before the next request.
     retry_after: Option<RetryAfter>,
     /// The body: the resource on a success, the server's explanation otherwise.
-    body: CapturedBody,
+    body: AnsweredBody,
 }
 
 impl Downloader {
     /// Creates a downloader that identifies itself as `user_agent`, attaches `headers` to every
-    /// request, stops waiting to retry once `shutdown` is set, and has not yet touched the network.
+    /// request, reads no response body past `maximum`, stops waiting to retry once `shutdown` is set,
+    /// and has not yet touched the network.
     #[must_use]
-    pub const fn new(user_agent: UserAgent, headers: RequestHeaders, shutdown: &'static AtomicBool) -> Downloader {
+    pub const fn new(user_agent: UserAgent, headers: RequestHeaders, maximum: MaxBodySize, shutdown: &'static AtomicBool) -> Downloader {
         Downloader {
             user_agent,
             headers,
+            maximum,
             shutdown,
             client: None,
         }
@@ -106,6 +112,11 @@ impl Downloader {
     /// the fetch as interrupted, since a stop is no failure of the source. Any other non-success
     /// status fails at once, since sending the same request again cannot change it.
     ///
+    /// No body is read past this downloader's maximum, as [`read_body`] reads it. A success whose
+    /// body is larger fails at once and is not asked for again, since asking again meets the same
+    /// body. A refusal whose body is larger fails with its status, and a `429` or `5xx` among them
+    /// is asked again as any is. Each attempt counts its body from zero.
+    ///
     /// Every URL a failure names is masked as `url` is, and a transport failure is stripped of the
     /// URL reqwest would quote, which is the request URL secrets and all.
     ///
@@ -113,14 +124,16 @@ impl Downloader {
     ///
     /// Returns [`CollectorError::ClientInit`] when the HTTP client cannot be built,
     /// [`CollectorError::Http`] when the request does not complete on any attempt,
-    /// [`CollectorError::HttpStatus`] when the server answers with a non-success status, and
+    /// [`CollectorError::HttpStatus`] when the server answers with a non-success status,
+    /// [`CollectorError::BodyTooLarge`] when a success's body is larger than the maximum, and
     /// [`CollectorError::Interrupted`] when the run is stopped during a wait to ask again.
     pub fn fetch(&mut self, url: &MaskedUrl, headers: &RequestHeaders) -> Result<FetchedBody, CollectorError> {
         let shutdown = self.shutdown;
+        let maximum = self.maximum;
         let client = self.client()?;
         let mut attempt: u32 = 1;
         let answer = loop {
-            let asked = Self::ask(client, url, headers);
+            let asked = Self::ask(client, url, headers, maximum);
             let retry_after = match &asked {
                 Ok(answer) if is_transient(answer.status) => {
                     debug!("{url} answered {} (attempt {attempt} of {DEFAULT_MAX_ATTEMPTS})", answer.status);
@@ -151,27 +164,35 @@ impl Downloader {
             url: Box::new(url.clone()),
         })?;
 
-        // A 4xx/5xx answers with an error page, not the resource; treating that body as the resource
-        // would silently hand on garbage in its place, so a non-success status is a failure.
-        if !answer.status.is_success() {
-            return Err(CollectorError::HttpStatus {
+        match answer.body {
+            AnsweredBody::Served(body) => Ok(FetchedBody::new(body, answer.served_from, answer.content_type)),
+            AnsweredBody::TooLarge(oversize) => Err(CollectorError::BodyTooLarge {
+                // The error owns the URL, while the caller keeps the one it asked for.
+                url: Box::new(url.clone()),
+                maximum,
+                oversize,
+                advice: RaiseMaximum,
+            }),
+            // A 4xx/5xx answers with an error page, not the resource; treating that body as the
+            // resource would silently hand on garbage in its place, so a non-success status is a
+            // failure.
+            AnsweredBody::Refused(body) => Err(CollectorError::HttpStatus {
                 // The error owns the URL, while the caller keeps the one it asked for.
                 url: Box::new(url.clone()),
                 status: answer.status,
-                body: Box::new(answer.body.echo(ERROR_BODY_CAP)),
-            });
+                body: Box::new(body.echo(ERROR_BODY_CAP)),
+            }),
         }
-        Ok(FetchedBody::new(answer.body, answer.served_from, answer.content_type))
     }
 
     /// Sends one request for `url` with `client`, carrying `headers` beside the client's own, and reads
-    /// the whole answer, whatever its status.
+    /// the answer, whatever its status, with its body read up to `maximum`.
     ///
     /// The status is checked by the caller rather than through `error_for_status`, which consumes the
     /// response and throws the body away, and that body is the server's only explanation of a refusal.
     /// A transport failure is stripped of the URL reqwest would quote, so it can be logged and
     /// reported as it is.
-    fn ask(client: &Client, url: &MaskedUrl, headers: &RequestHeaders) -> Result<Answer, reqwest::Error> {
+    fn ask(client: &Client, url: &MaskedUrl, headers: &RequestHeaders, maximum: MaxBodySize) -> Result<Answer, reqwest::Error> {
         let response = client
             .get(url.url().as_str())
             .headers(headers.sensitive().collect())
@@ -188,22 +209,12 @@ impl Downloader {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<MediaTypeBuf>().ok());
         let retry_after = RetryAfter::from_headers(response.headers());
-        let body = match response.bytes() {
-            Ok(bytes) => CapturedBody::capped(bytes.to_vec(), ERROR_BODY_CAP.max(bytes.len())),
-            Err(source) => {
-                let source = source.without_url();
-                if status.is_success() {
-                    return Err(source);
-                }
-                CapturedBody::unreadable(&source)
-            }
-        };
         Ok(Answer {
             status,
             served_from,
             content_type,
             retry_after,
-            body,
+            body: read_body(response, maximum)?,
         })
     }
 
@@ -218,10 +229,16 @@ impl Downloader {
             // DATA frames over a connection's lifetime, a fixed limit nothing above h2 can raise, and
             // closes the connection with `too_many_data_frames` past it (hyperium/h2#961). The same
             // servers send an uncompressed body in full frames, so the download asks for that instead.
+            // No other compressed encoding is asked for either, whatever feature unification turns
+            // on, so a body is counted against the maximum, and stored, as the server sent it, and no
+            // small body inflates into a large one.
             None => Client::builder()
                 .user_agent(self.user_agent.as_str())
                 .default_headers(self.headers.sensitive().collect())
                 .no_gzip()
+                .no_brotli()
+                .no_deflate()
+                .no_zstd()
                 .build()
                 .map_err(|source| CollectorError::ClientInit { source })?,
         };
@@ -232,23 +249,22 @@ impl Downloader {
 
 #[cfg(test)]
 mod tests {
-    use crate::{downloader::Downloader, error::CollectorError, test_collection::rendered};
+    use crate::{
+        downloader::Downloader,
+        error::CollectorError,
+        test_collection::{reading, rendered},
+    };
     use cassiopeia_common::{
-        environment::{
-            secret::{Secret, Secrets},
-            variable_name::VariableName,
-        },
         masked_url::MaskedUrl,
+        max_body_size::MaxBodySize,
         request_header::{RequestHeader, RequestHeaders},
         user_agent::UserAgent,
     };
     use pretty_assertions::assert_eq;
-    use secrecy::SecretString;
     use std::{
         fs::read_to_string,
         io::{Read as _, Write as _},
         net::TcpListener,
-        str::FromStr,
         sync::{
             atomic::AtomicBool,
             mpsc::{Receiver, channel},
@@ -325,13 +341,6 @@ mod tests {
         )
     }
 
-    /// Wraps `url`, which carries `value`, as a URL that read `value` from the variable `name`.
-    fn reading(url: &str, name: &str, value: &str) -> MaskedUrl {
-        let mut secrets = Secrets::new();
-        secrets.insert(Secret::new(VariableName::from_str(name).expect("a valid name"), &SecretString::from(value)));
-        MaskedUrl::with_secrets(Url::parse(url).expect("a valid URL"), secrets)
-    }
-
     /// A shutdown flag never set, so every wait between attempts runs to its end.
     static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -339,11 +348,21 @@ mod tests {
     static STOPPING: AtomicBool = AtomicBool::new(true);
 
     fn downloader() -> Downloader {
-        Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &RUNNING)
+        Downloader::new(
+            UserAgent::from("cassiopeia/test".to_owned()),
+            RequestHeaders::default(),
+            MaxBodySize::default(),
+            &RUNNING,
+        )
     }
 
     fn downloader_with_headers(headers: Vec<RequestHeader>) -> Downloader {
-        Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::new(headers), &RUNNING)
+        Downloader::new(
+            UserAgent::from("cassiopeia/test".to_owned()),
+            RequestHeaders::new(headers),
+            MaxBodySize::default(),
+            &RUNNING,
+        )
     }
 
     /// The URL of the one resource a mock server serves in these tests.
@@ -523,14 +542,17 @@ mod tests {
     }
 
     #[test]
-    fn a_download_does_not_ask_for_a_gzip_encoded_body() {
+    fn a_download_asks_for_no_compressed_encoding() {
         let (url, requests) = serve_once("200 OK", "{}");
         let directory = TempDir::new().expect("a temporary directory");
 
         downloader().download_to_file(&url, &directory.path().join("Sensor.json")).expect("a download");
 
         let request = requests.recv().expect("the served request").to_ascii_lowercase();
-        assert!(!request.contains("gzip"), "request was: {request}");
+        assert!(!request.contains("accept-encoding"), "request was: {request}");
+        for encoding in ["gzip", "br", "deflate", "zstd"] {
+            assert!(!request.contains(encoding), "{encoding} in request: {request}");
+        }
     }
 
     #[test]
@@ -713,7 +735,12 @@ mod tests {
     #[test]
     fn a_requested_shutdown_after_a_transport_failure_ends_the_fetch_as_interrupted() {
         let (url, answered) = serve_in_turn(vec![UNANSWERED, WHOLE]);
-        let mut downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &STOPPING);
+        let mut downloader = Downloader::new(
+            UserAgent::from("cassiopeia/test".to_owned()),
+            RequestHeaders::default(),
+            MaxBodySize::default(),
+            &STOPPING,
+        );
 
         let error = downloader.fetch(&url, &RequestHeaders::default()).expect_err("an interruption");
 
@@ -726,7 +753,12 @@ mod tests {
         let mut server = mockito::Server::new();
         let failing = server.mock("GET", "/feed.csv").with_status(503).expect(1).create();
         let directory = TempDir::new().expect("a temporary directory");
-        let mut downloader = Downloader::new(UserAgent::from("cassiopeia/test".to_owned()), RequestHeaders::default(), &STOPPING);
+        let mut downloader = Downloader::new(
+            UserAgent::from("cassiopeia/test".to_owned()),
+            RequestHeaders::default(),
+            MaxBodySize::default(),
+            &STOPPING,
+        );
 
         let error = downloader
             .download_to_file(&feed(&server), &directory.path().join("feed.csv"))

@@ -3,7 +3,13 @@ use crate::{
     input_config::InputConfig,
 };
 use cassiopeia_collector::{downloader::Downloader, error::CollectorError};
-use cassiopeia_common::{masked_url::MaskedUrl, request_header::RequestHeaders, schema_source::SchemaSource, user_agent::UserAgent};
+use cassiopeia_common::{
+    masked_url::MaskedUrl,
+    max_body_size::MaxBodySize,
+    request_header::RequestHeaders,
+    schema_source::SchemaSource,
+    user_agent::UserAgent,
+};
 use cassiopeia_expander::router::MappingRouter;
 use cassiopeia_manifest::mapping_binding::MappingBinding;
 use cassiopeia_ngsi_ld::entity::entity_types::EntityTypes;
@@ -37,8 +43,8 @@ pub(crate) struct ResolvedSchemas {
 /// A local source is absolutized against the file that declared it (the input's mapping directory,
 /// or the process working directory for the global one) without checking that it exists, so a typo
 /// aborts later through the validator's normal missing-schema error rather than here. A remote source
-/// is downloaded into a run-scoped temporary directory, under the run's default `User-Agent`, and
-/// thereafter treated as that local file.
+/// is downloaded into a run-scoped temporary directory, under the run's default `User-Agent` and the
+/// default maximum of a response body, and thereafter treated as that local file.
 ///
 /// # Errors
 ///
@@ -119,8 +125,10 @@ impl<'a> SchemaDownloader<'a> {
         SchemaDownloader {
             reporter,
             cache: None,
-            // An input's headers carry that source's credentials, so a schema server never receives them.
-            downloader: Downloader::new(user_agent, RequestHeaders::default(), shutdown),
+            // An input's headers carry that source's credentials, so a schema server never receives
+            // them, and an input's `maxBodySize` bounds what its source serves, so a schema is read
+            // under the default.
+            downloader: Downloader::new(user_agent, RequestHeaders::default(), MaxBodySize::default(), shutdown),
             fetched: HashMap::new(),
         }
     }
@@ -223,14 +231,17 @@ mod tests {
             })
             .schema(schema.map(|value| SchemaSource::from_str(value).unwrap()))
             .build();
-        let config = build_input_config(&input, &Map::new()).unwrap();
+        (build_input_config(&input, &Map::new()).unwrap(), router(mapping_path, data_model))
+    }
 
+    /// A single-mapping router whose mapping sits at `mapping_path` and produces `data_model`.
+    fn router(mapping_path: &str, data_model: &str) -> MappingRouter {
         let document = format!(
             r#"{{ version: "v4", dataModel: "{data_model}", identity: {{ entityName: "E-{{{{ id }}}}" }}, attributes: {{ v: {{ source: "{{{{ v }}}}" }} }} }}"#
         );
         let mut runner = TemplateRunner::new();
         let mapping = compile(&document, Path::new(mapping_path), &mut runner).unwrap().0;
-        (config, MappingRouter::Single(Arc::new(mapping)))
+        MappingRouter::Single(Arc::new(mapping))
     }
 
     /// The run's build-time identifier, which every schema fetch announces itself with.
@@ -243,7 +254,7 @@ mod tests {
     }
 
     /// Serves exactly one HTTP response with the given status line and body, then closes.
-    fn serve_once(status_line: &'static str, body: &'static str) -> u16 {
+    fn serve_once(status_line: &'static str, body: String) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {
@@ -296,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_remote_schema_is_downloaded_to_a_temp_file() {
-        let port = serve_once("200 OK", r#"{"type":"object","required":["mass"]}"#);
+        let port = serve_once("200 OK", r#"{"type":"object","required":["mass"]}"#.to_owned());
         let (config, router) = lane("/maps/planet.json5", "ExoPlanet", Some(&format!("http://127.0.0.1:{port}/x.json")));
         let loaded = vec![(&config, router)];
         let reporter = NoopReporter::new();
@@ -308,8 +319,27 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_schema_is_read_under_the_default_maximum_whatever_the_maximum_of_its_input() {
+        let schema = format!(r#"{{"type":"object","description":"{}"}}"#, "x".repeat(1966));
+        let port = serve_once("200 OK", schema.clone());
+        let input: ManifestInput = serde_json::from_str(&format!(
+            r#"{{"source": "https://data.example/planets.csv", "mapping": "/maps/planet.json5", "schema": "http://127.0.0.1:{port}/x.json", "maxBodySize": "1KiB"}}"#
+        ))
+        .unwrap();
+        let config = build_input_config(&input, &Map::new()).unwrap();
+        let loaded = vec![(&config, router("/maps/planet.json5", "ExoPlanet"))];
+        let reporter = NoopReporter::new();
+
+        let resolved = resolve_custom_schemas(&loaded, None, &reporter, &user_agent(), &RUNNING).unwrap();
+
+        assert_eq!(schema.len(), 2000);
+        assert_eq!(config.max_body_size.bytes(), 1024);
+        assert_eq!(fs::read_to_string(&resolved.by_type[&EntityTypes::from(exoplanet())]).unwrap(), schema);
+    }
+
+    #[test]
     fn a_failed_remote_fetch_is_fatal() {
-        let port = serve_once("404 Not Found", "");
+        let port = serve_once("404 Not Found", String::new());
         let (config, router) = lane("/maps/planet.json5", "ExoPlanet", Some(&format!("http://127.0.0.1:{port}/missing.json")));
         let loaded = vec![(&config, router)];
         let reporter = NoopReporter::new();
