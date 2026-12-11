@@ -1,8 +1,8 @@
-use strum::{Display, EnumCount, EnumIter};
+use strum::{Display, EnumCount, EnumIter, EnumMessage};
 
 /// Why collecting a source from a server went other than asked: a failure of the input, or what
 /// the run carried on past.
-#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, EnumMessage, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 pub enum CollectCode {
     /// A collection limit stopped a read before it collected all it was asked for, so the cycle went

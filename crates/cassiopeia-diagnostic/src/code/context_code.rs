@@ -1,11 +1,11 @@
-use strum::{Display, EnumCount, EnumIter};
+use strum::{Display, EnumCount, EnumIter, EnumMessage};
 
 /// Why the `@context` a run attaches to its entities could not be resolved or delivered as asked.
 ///
 /// A local `@context` file that cannot be attached aborts the run before anything is written, since
 /// entities written without the context the run named would expand to different attribute IRIs.
 /// Every other reason degrades rather than fails.
-#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, EnumMessage, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ContextCode {
     /// A mapping's data model is not a valid Smart Data Models identifier, so no context URL can be

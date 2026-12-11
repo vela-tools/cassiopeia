@@ -1,10 +1,10 @@
-use strum::{Display, EnumCount, EnumIter};
+use strum::{Display, EnumCount, EnumIter, EnumMessage};
 
 /// Why a run, or one of its scheduled cycles, did not complete as asked.
 ///
 /// These name failures of the composition itself rather than of one pipeline stage: a mapping that
 /// will not load, a store that will not answer, a worker that panicked.
-#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, EnumMessage, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 pub enum RunCode {
     /// The run failed for a reason no more specific code names.

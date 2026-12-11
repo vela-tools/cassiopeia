@@ -162,10 +162,15 @@ fn dispatch(command: &Commands, config: &Config, cli_config: &CliConfig<'_>, rep
         }
         Commands::Feedback(command) => dispatch_feedback(&command.command).map(|()| ExitCode::SUCCESS),
         Commands::Markdown => {
-            let path = markdown::generate_markdown::<Cli>("cli.md")?;
-            report_outcome(&Outcome::MarkdownWritten {
-                size: written_size(&path),
-                path,
+            let commands = markdown::write_command_reference::<Cli>(Path::new("cli.md"))?;
+            report_outcome(&Outcome::CommandReferenceWritten {
+                size: written_size(&commands),
+                path: commands,
+            });
+            let codes = markdown::write_diagnostic_codes_reference(Path::new("diagnostic-codes.md"))?;
+            report_outcome(&Outcome::DiagnosticCodesReferenceWritten {
+                size: written_size(&codes),
+                path: codes,
             });
             Ok(ExitCode::SUCCESS)
         }

@@ -14,7 +14,7 @@ use crate::code::{
     transform_code::TransformCode,
 };
 use derive_more::{Display, From};
-use strum::{EnumCount, IntoEnumIterator};
+use strum::{EnumCount, EnumDiscriminants, EnumIter, EnumMessage, IntoEnumIterator};
 
 /// The stable, machine-readable name of why something failed.
 ///
@@ -22,7 +22,16 @@ use strum::{EnumCount, IntoEnumIterator};
 /// (`broker-entity-rejected`, `schema-nonconformant`), so the run summary's reason table, a log line,
 /// and a support conversation all name a failure the same way. The sum is closed: a new reason is a
 /// new variant of exactly one subsystem enum, never a free-form string.
-#[derive(Clone, Copy, Debug, Display, Eq, From, Hash, Ord, PartialEq, PartialOrd)]
+///
+/// Each variant's doc comment, and each reason's, is published: the diagnostic codes reference is
+/// rendered from them, so they are written for the person who reads the code in a report.
+#[derive(Clone, Copy, Debug, Display, EnumDiscriminants, Eq, From, Hash, Ord, PartialEq, PartialOrd)]
+#[strum_discriminants(
+    name(Subsystem),
+    derive(strum::Display, EnumIter, EnumMessage),
+    strum(serialize_all = "kebab-case"),
+    doc = "The subsystem a [`DiagnosticCode`] belongs to, which renders as the first part of its token: `broker` in `broker-entity-rejected`."
+)]
 pub enum DiagnosticCode {
     /// A delivery to a Context Broker.
     #[display("broker-{_0}")]
@@ -98,6 +107,28 @@ impl DiagnosticCode {
             .chain(SchemaCode::iter().map(DiagnosticCode::Schema))
             .chain(TransformCode::iter().map(DiagnosticCode::Transform))
     }
+
+    /// What this code means: the doc comment of its reason, one line of source text per line.
+    ///
+    /// `None` only for a reason written without one, which a test of this module rules out.
+    #[must_use]
+    pub fn documentation(self) -> Option<&'static str> {
+        match self {
+            DiagnosticCode::Broker(code) => code.get_documentation(),
+            DiagnosticCode::Catalog(code) => code.get_documentation(),
+            DiagnosticCode::Collect(code) => code.get_documentation(),
+            DiagnosticCode::Context(code) => code.get_documentation(),
+            DiagnosticCode::Expander(code) => code.get_documentation(),
+            DiagnosticCode::Extractor(code) => code.get_documentation(),
+            DiagnosticCode::Geometry(code) => code.get_documentation(),
+            DiagnosticCode::Ingest(code) => code.get_documentation(),
+            DiagnosticCode::Mapping(code) => code.get_documentation(),
+            DiagnosticCode::Resolver(code) => code.get_documentation(),
+            DiagnosticCode::Run(code) => code.get_documentation(),
+            DiagnosticCode::Schema(code) => code.get_documentation(),
+            DiagnosticCode::Transform(code) => code.get_documentation(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -105,11 +136,50 @@ mod tests {
     use crate::code::{
         broker_code::BrokerCode,
         collect_code::CollectCode,
-        diagnostic_code::{DIAGNOSTIC_CODE_COUNT, DiagnosticCode},
+        diagnostic_code::{DIAGNOSTIC_CODE_COUNT, DiagnosticCode, Subsystem},
         schema_code::SchemaCode,
     };
     use pretty_assertions::assert_eq;
     use std::collections::HashSet;
+    use strum::{EnumMessage, IntoEnumIterator};
+
+    #[test]
+    fn every_code_has_documentation() {
+        for code in DiagnosticCode::all() {
+            assert!(code.documentation().is_some_and(|text| !text.trim().is_empty()), "{code} has no doc comment");
+        }
+    }
+
+    #[test]
+    fn every_subsystem_has_documentation() {
+        for subsystem in Subsystem::iter() {
+            assert!(
+                subsystem.get_documentation().is_some_and(|text| !text.trim().is_empty()),
+                "{subsystem} has no doc comment"
+            );
+        }
+    }
+
+    #[test]
+    fn the_documentation_of_a_code_is_the_doc_comment_of_its_reason() {
+        assert_eq!(
+            DiagnosticCode::Schema(SchemaCode::Nonconformant).documentation(),
+            Some("The entity did not conform to the schema its type is checked against.")
+        );
+    }
+
+    #[test]
+    fn the_documentation_of_a_subsystem_is_the_doc_comment_of_its_variant() {
+        assert_eq!(Subsystem::Broker.get_documentation(), Some("A delivery to a Context Broker."));
+    }
+
+    #[test]
+    fn every_code_token_starts_with_its_subsystem() {
+        for code in DiagnosticCode::all() {
+            let prefix = format!("{}-", Subsystem::from(code));
+            assert!(code.to_string().starts_with(&prefix), "{code} does not start with {prefix}");
+        }
+    }
 
     #[test]
     fn every_code_renders_a_distinct_kebab_case_token() {

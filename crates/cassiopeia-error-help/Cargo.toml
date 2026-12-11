@@ -1,6 +1,6 @@
 [package]
 name = "cassiopeia-error-help"
-description = "The line under a fatal error that tells a person where to ask for help, and whether it is printed"
+description = "The lines under a fatal error that say what its code means and where to ask for help, and whether they are printed"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,8 @@ repository.workspace = true
 cassiopeia-console-audience.workspace = true
 cassiopeia-contact.workspace = true
 cassiopeia-diagnostic.workspace = true
-derive_more = { version = "2.1.1", features = ["display"] }
+derive_more = { version = "2.1.1", features = ["constructor", "display"] }
+iri-rs = { version = "4.1.1", features = ["static"] }
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

@@ -5,6 +5,7 @@ pub mod convert;
 mod cursor_reset;
 pub mod cursors_table;
 pub mod dereference;
+pub mod diagnostic_codes_markdown;
 pub mod error;
 pub mod error_help;
 pub mod explorer;

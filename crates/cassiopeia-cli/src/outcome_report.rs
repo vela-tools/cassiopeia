@@ -21,7 +21,9 @@ pub enum Outcome {
     /// A pipeline manifest file was written.
     ManifestWritten { path: PathBuf, size: u64 },
     /// The command-line reference Markdown was written.
-    MarkdownWritten { path: PathBuf, size: u64 },
+    CommandReferenceWritten { path: PathBuf, size: u64 },
+    /// The diagnostic codes reference Markdown was written.
+    DiagnosticCodesReferenceWritten { path: PathBuf, size: u64 },
     /// A JSON5 mapping was converted to plain JSON.
     MappingConverted { path: PathBuf, size: u64 },
     /// A JSON5 mapping was formatted in place.
@@ -45,7 +47,8 @@ impl Outcome {
         match self {
             Outcome::ConfigurationWritten { path, size } => (path, Some(*size), "written", "default configuration"),
             Outcome::ManifestWritten { path, size } => (path, Some(*size), "written", "pipeline manifest"),
-            Outcome::MarkdownWritten { path, size } => (path, Some(*size), "written", "command reference"),
+            Outcome::CommandReferenceWritten { path, size } => (path, Some(*size), "written", "command reference"),
+            Outcome::DiagnosticCodesReferenceWritten { path, size } => (path, Some(*size), "written", "diagnostic codes reference"),
             Outcome::MappingConverted { path, size } => (path, Some(*size), "converted", "JSON mapping"),
             Outcome::MappingFormatted { path } => (path, None, "formatted", "JSON5 mapping"),
             Outcome::SchemaDereferenced { schema } => (schema, None, "dereferenced", "JSON Schema"),
@@ -73,7 +76,8 @@ impl Outcome {
             }
             | Outcome::ConfigurationWritten { .. }
             | Outcome::ManifestWritten { .. }
-            | Outcome::MarkdownWritten { .. }
+            | Outcome::CommandReferenceWritten { .. }
+            | Outcome::DiagnosticCodesReferenceWritten { .. }
             | Outcome::MappingConverted { .. }
             | Outcome::MappingFormatted { .. }
             | Outcome::SchemaDereferenced { .. }
@@ -213,7 +217,7 @@ mod tests {
 
     #[test]
     fn written_markdown_names_the_command_reference() {
-        let outcome = Outcome::MarkdownWritten {
+        let outcome = Outcome::CommandReferenceWritten {
             path: PathBuf::from("cli.md"),
             size: 512,
         };
@@ -221,6 +225,19 @@ mod tests {
         assert_eq!(
             render_outcome(&outcome, Rendering::Plain),
             "cli.md \u{b7} 512 B\nwritten \u{b7} command reference"
+        );
+    }
+
+    #[test]
+    fn written_markdown_names_the_diagnostic_codes_reference() {
+        let outcome = Outcome::DiagnosticCodesReferenceWritten {
+            path: PathBuf::from("diagnostic-codes.md"),
+            size: 2048,
+        };
+
+        assert_eq!(
+            render_outcome(&outcome, Rendering::Plain),
+            "diagnostic-codes.md \u{b7} 2.0 KiB\nwritten \u{b7} diagnostic codes reference"
         );
     }
 

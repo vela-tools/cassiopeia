@@ -148,23 +148,24 @@ Reasons
   schema-nonconformant       18  /temperature: required property missing
 ~~~
 
-Each row is one reason code, how many occurrences it accounted for, and one example of it. The codes are stable, so they can be grepped for and quoted in a bug report. The rows are ordered worst first: errors before warnings, and within each, the loudest reason first.
+Each row is one reason code, how many occurrences it accounted for, and one example of it. The codes are stable, so they can be grepped for and quoted in a bug report, and [Diagnostic codes](diagnostic-codes.md) explains each one. The rows are ordered worst first: errors before warnings, and within each, the loudest reason first.
 
 The block is drawn only when the run actually counted something to explain. A clean run ends at the counters.
 
 ### Get help with a failure
 
-When a run ends on a fatal error and standard error is a terminal outside continuous integration, Cassiopeia prints one more line under the error that says where to ask about it. The line names the error's reason code, so it can be quoted as it is:
+When a run ends on a fatal error and standard error is a terminal outside continuous integration, Cassiopeia prints two more lines under the error. The first links to the entry of the error's reason code in [Diagnostic codes](diagnostic-codes.md), and the second says where to ask about it:
 
 ~~~text
+What run-mapping-unusable means: https://vela-tools.github.io/cassiopeia/docs/reference/diagnostic-codes#run-mapping-unusable
 Stuck on run-mapping-unusable? Ask at https://github.com/vela-tools/cassiopeia/discussions and paste this error, or write privately to <mailbox>
 ~~~
 
-A failure at a server the run talks to, such as a broker that rejected entities or a schema catalog that could not be downloaded, gets a line that asks which server and version it was instead. The line for a given failure is always the same, so running the same failing command again prints the same words.
+A failure at a server the run talks to, such as a broker that rejected entities or a schema catalog that could not be downloaded, gets a second line that asks which server and version it was instead. The lines for a given failure are always the same, so running the same failing command again prints the same words.
 
-The line is part of the error, not a [feedback notice](feedback-notices.md): `cassiopeia feedback off` and `CASSIOPEIA_FEEDBACK_NOTICES` do not hide it, and nothing is counted or stored for it. Redirected or captured output and runs in continuous integration never get it, so logs and scripts carry the error alone. A panic gets no such line, because the crash report it prints already says where to send it.
+The lines are part of the error, not a [feedback notice](feedback-notices.md): `cassiopeia feedback off` and `CASSIOPEIA_FEEDBACK_NOTICES` do not hide them, and nothing is counted or stored for them. Redirected or captured output and runs in continuous integration never get them, so logs and scripts carry the error alone. A panic gets no such lines, because the crash report it prints already says where to send it.
 
-An error shows each value read from the environment as its placeholder, as [Environment variables](manifest.md#environment-variables) describes, but it can still name files, URLs and values from your data. Anything you cannot post in public goes to the private address the line names.
+An error shows each value read from the environment as its placeholder, as [Environment variables](manifest.md#environment-variables) describes, but it can still name files, URLs and values from your data. Anything you cannot post in public goes to the private address the second line names.
 
 ### Mapping problems
 

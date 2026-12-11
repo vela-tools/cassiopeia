@@ -136,7 +136,7 @@ pub enum Commands {
     #[command(arg_required_else_help = true)]
     Feedback(FeedbackCommand),
 
-    /// Generate command-line reference documentation.
+    /// Generate the command-line and diagnostic codes reference pages in the current folder.
     #[command(hide = true)]
     Markdown,
 }

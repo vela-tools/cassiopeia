@@ -933,6 +933,7 @@ dependencies = [
  "cassiopeia-contact",
  "cassiopeia-diagnostic",
  "derive_more",
+ "iri-rs",
  "pretty_assertions",
 ]
 

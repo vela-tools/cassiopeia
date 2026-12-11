@@ -1,10 +1,10 @@
-use strum::{Display, EnumCount, EnumIter};
+use strum::{Display, EnumCount, EnumIter, EnumMessage};
 
 /// Why a `GeoProperty`'s geometry was refused rather than emitted.
 ///
 /// One code per refusal in the geometry layer, so a run summary can say which rule the source data
 /// broke without repeating the full sentence for every affected record.
-#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Display, EnumCount, EnumIter, EnumMessage, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[strum(serialize_all = "kebab-case")]
 pub enum GeometryCode {
     /// The source carried a `GeometryCollection`, which ETSI GS CIM 009 v1.9.1 clause 4.7 does not
