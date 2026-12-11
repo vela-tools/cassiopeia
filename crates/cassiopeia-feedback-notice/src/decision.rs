@@ -1,13 +1,14 @@
 //! Whether a feedback notice appears now, and which one.
 
 use crate::{
-    environment::{CiPresence, EnvironmentOptOut, NoticeEnvironment, StderrKind, TermKind},
+    environment::{EnvironmentOptOut, NoticeEnvironment},
     notice::Notice,
     preference::Preference,
     schedule::{FIRST_NOTICE_AFTER_RUNS, MINIMUM_INTERVAL},
     state::NoticeState,
     suppression::Suppression,
 };
+use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
 use chrono::{DateTime, Utc};
 
 /// Whether a feedback notice appears now.
@@ -77,12 +78,13 @@ mod tests {
     use crate::{
         catalogue::CATALOGUE,
         decision::{Decision, decide, environment_suppression},
-        environment::{CiPresence, EnvironmentOptOut, NoticeEnvironment, StderrKind, TermKind},
+        environment::{EnvironmentOptOut, NoticeEnvironment},
         preference::Preference,
         state::NoticeState,
         suppression::Suppression,
         trailer::Trailer,
     };
+    use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
     use chrono::{DateTime, Utc};
     use pretty_assertions::assert_eq;
 

@@ -111,9 +111,10 @@ mod tests {
         error::CliError,
         feedback::{PriorState, StateReading, feedback_status, set_feedback_preference},
     };
+    use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
     use cassiopeia_feedback_notice::{
         decision::Decision,
-        environment::{CiPresence, EnvironmentOptOut, NoticeEnvironment, StderrKind, TermKind},
+        environment::{EnvironmentOptOut, NoticeEnvironment},
         error::StateFileError,
         locked_state_file::LockedStateFile,
         preference::Preference,

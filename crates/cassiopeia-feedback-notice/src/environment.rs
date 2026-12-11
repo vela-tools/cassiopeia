@@ -1,9 +1,13 @@
 //! The facts about the running process that decide whether a feedback notice may appear.
 //!
-//! The command line reads the process environment and standard error; this module only turns what
-//! it read into domain values, so every mapping is testable without touching the real environment.
+//! Who reads the console (standard error, continuous integration, the terminal type) is
+//! `cassiopeia-console-audience`'s; this module adds the notices' own opt-out and gathers the four
+//! facts the decision reads. The command line reads the opt-out variable; this module only turns
+//! what it read into a domain value, so the mapping is testable without touching the real
+//! environment.
 
 use crate::preference::Preference;
+use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
 use getset::CopyGetters;
 use std::{ffi::OsStr, str::FromStr};
 
@@ -13,12 +17,6 @@ use std::{ffi::OsStr, str::FromStr};
 /// `DO_NOT_TRACK` is deliberately not read. It is a telemetry switch, and honouring it would imply
 /// that Cassiopeia tracks by default, which it does not.
 pub const OPT_OUT_VARIABLE: &str = "CASSIOPEIA_FEEDBACK_NOTICES";
-
-/// The environment variable continuous integration services set.
-pub const CI_VARIABLE: &str = "CI";
-
-/// The environment variable that names the terminal type.
-pub const TERM_VARIABLE: &str = "TERM";
 
 /// The facts about the running process that decide whether a feedback notice may appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, CopyGetters)]
@@ -39,55 +37,6 @@ impl NoticeEnvironment {
     #[must_use]
     pub const fn new(stderr: StderrKind, ci: CiPresence, term: TermKind, opt_out: EnvironmentOptOut) -> NoticeEnvironment {
         NoticeEnvironment { stderr, ci, term, opt_out }
-    }
-}
-
-/// Whether standard error is attached to a terminal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StderrKind {
-    /// A person is watching standard error.
-    Terminal,
-    /// Standard error goes to a file, a pipe, or a log collector.
-    Redirected,
-}
-
-/// Whether the process runs under continuous integration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CiPresence {
-    /// The `CI` variable is set to a value.
-    Present,
-    /// The `CI` variable is unset or empty.
-    Absent,
-}
-
-impl CiPresence {
-    /// Reads the value of the `CI` variable: any non-empty value means continuous integration.
-    #[must_use]
-    pub fn from_variable(value: Option<&OsStr>) -> CiPresence {
-        match value {
-            Some(value) if !value.is_empty() => CiPresence::Present,
-            Some(_) | None => CiPresence::Absent,
-        }
-    }
-}
-
-/// Whether the terminal can show more than bare text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TermKind {
-    /// `TERM` is `dumb`: an editor buffer or a minimal console.
-    Dumb,
-    /// Any other terminal type, or none named.
-    Capable,
-}
-
-impl TermKind {
-    /// Reads the value of the `TERM` variable.
-    #[must_use]
-    pub fn from_variable(value: Option<&OsStr>) -> TermKind {
-        match value {
-            Some(value) if value == "dumb" => TermKind::Dumb,
-            Some(_) | None => TermKind::Capable,
-        }
     }
 }
 
@@ -113,7 +62,7 @@ impl EnvironmentOptOut {
 
 #[cfg(test)]
 mod tests {
-    use crate::environment::{CiPresence, EnvironmentOptOut, TermKind};
+    use crate::environment::EnvironmentOptOut;
     use pretty_assertions::assert_eq;
     use std::ffi::OsStr;
 
@@ -132,28 +81,5 @@ mod tests {
     #[test]
     fn an_unrecognised_opt_out_value_leaves_notices_on() {
         assert_eq!(EnvironmentOptOut::from_variable(Some(OsStr::new("1"))), EnvironmentOptOut::NotRequested);
-    }
-
-    #[test]
-    fn any_non_empty_ci_value_means_continuous_integration() {
-        assert_eq!(CiPresence::from_variable(Some(OsStr::new("true"))), CiPresence::Present);
-        assert_eq!(CiPresence::from_variable(Some(OsStr::new("1"))), CiPresence::Present);
-    }
-
-    #[test]
-    fn an_unset_or_empty_ci_variable_means_no_continuous_integration() {
-        assert_eq!(CiPresence::from_variable(None), CiPresence::Absent);
-        assert_eq!(CiPresence::from_variable(Some(OsStr::new(""))), CiPresence::Absent);
-    }
-
-    #[test]
-    fn a_dumb_terminal_is_recognised() {
-        assert_eq!(TermKind::from_variable(Some(OsStr::new("dumb"))), TermKind::Dumb);
-    }
-
-    #[test]
-    fn any_other_terminal_or_none_is_capable() {
-        assert_eq!(TermKind::from_variable(Some(OsStr::new("xterm-256color"))), TermKind::Capable);
-        assert_eq!(TermKind::from_variable(None), TermKind::Capable);
     }
 }
