@@ -2,6 +2,7 @@ use crate::{
     error::IngestorError,
     netcdf::{
         error::NetCdfIngestError,
+        ingest_losses::NetCdfLosses,
         nonexistent_dates::NonexistentDateLog,
         time_series::{
             block_values::{BlockValues, StationValues},
@@ -22,7 +23,9 @@ use std::num::NonZeroUsize;
 /// array's count or index, or a bounds or grid mapping variable, and that varies along the element
 /// dimension. An observation whose time is masked is padding (the incomplete layout fills unused
 /// slots) and is skipped, as is one where every numeric value is masked. The dates of its time
-/// coordinates that the Gregorian calendar does not have are recorded in `nonexistent`.
+/// coordinates that the Gregorian calendar does not have are recorded in `nonexistent`, and the
+/// variables the records cannot carry and the elements of a contiguous ragged array that belong to no
+/// station in `losses`.
 ///
 /// The observations are read in blocks of at most `block_length`: the numeric variables that vary by
 /// observation are read for one block at a time, so memory holds a block of their values whatever the
@@ -37,10 +40,12 @@ pub fn ingest_time_series(
     file: &NcFile,
     block_length: NonZeroUsize,
     nonexistent: &mut NonexistentDateLog,
+    losses: &mut NetCdfLosses,
     batches: &mut RecordBatches<'_>,
 ) -> Result<(), IngestorError> {
     let root = file.root_group().map_err(NetCdfIngestError::from)?;
-    let series = TimeSeries::resolve(file, root)?;
+    let series = TimeSeries::resolve(file, root, &mut losses.skipped_variables)?;
+    losses.unassigned_elements = series.layout.unassigned_elements();
     let station = StationValues::read(file, &series, nonexistent)?;
     for block in series.layout.blocks(file, block_length) {
         let block = block?;
@@ -65,8 +70,10 @@ mod tests {
             calendar::Calendar,
             coordinate_role::CoordinateRole,
             error::NetCdfIngestError,
-            fixture::{annotate, coordinate, filled_variable, ingest, ingest_logged, variable, write},
+            fixture::{annotate, coordinate, filled_variable, ingest, ingest_logged, ingest_losses, variable, write},
+            ingest_losses::{NetCdfLosses, UnassignedElements},
             nonexistent_dates::{NonexistentDateLog, NonexistentDates},
+            skipped_variables::{SkipReason, SkippedVariable},
             time_series::{
                 fixture::{LATITUDE, LONGITUDE, Order, TIME, feature, opened, orthogonal, stations},
                 observations::ingest_time_series,
@@ -195,7 +202,14 @@ mod tests {
         let sender = ChannelSender::bounded(sender);
         let mut nonexistent = NonexistentDateLog::default();
         let mut batches = RecordBatches::new(&sender, 4);
-        ingest_time_series(&file, NonZeroUsize::new(length).unwrap(), &mut nonexistent, &mut batches).unwrap();
+        ingest_time_series(
+            &file,
+            NonZeroUsize::new(length).unwrap(),
+            &mut nonexistent,
+            &mut NetCdfLosses::default(),
+            &mut batches,
+        )
+        .unwrap();
         batches.finish().unwrap();
         drop(sender);
         let records = receiver
@@ -534,10 +548,61 @@ mod tests {
     }
 
     #[test]
-    fn elements_past_the_last_station_count_belong_to_no_station() {
-        let records = ingested(&contiguous(&[2, 2], 5)).unwrap();
+    fn elements_past_the_last_station_count_belong_to_no_station_and_are_counted_as_lost() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("stations.nc");
+        write(&contiguous(&[2, 2], 5), &path, NcWriteFormat::Classic);
+
+        let (records, losses) = ingest_losses(&path);
+
         assert_eq!(records.len(), 4);
         assert_eq!(records[3].data().get("temp"), Some(&json!(21.0)));
+        assert_eq!(
+            losses.unassigned_elements,
+            Some(UnassignedElements {
+                counts: VariableName::from("row_size"),
+                count: NonZeroU64::MIN,
+            })
+        );
+    }
+
+    #[test]
+    fn counts_that_cover_every_element_leave_none_unassigned() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("stations.nc");
+        write(&contiguous(&[2, 3], 5), &path, NcWriteFormat::Classic);
+
+        let (records, losses) = ingest_losses(&path);
+
+        assert_eq!(records.len(), 5);
+        assert_eq!(losses, NetCdfLosses::default());
+    }
+
+    #[test]
+    fn a_variable_over_a_dimension_outside_the_stations_and_observations_is_skipped_and_logged_with_its_reason() {
+        let mut builder = feature("timeSeries");
+        let station = builder.add_dimension("station", 2).unwrap();
+        stations(&mut builder, station);
+        let time = coordinate(&mut builder, "time", &[0.0, 1.0, 2.0], TIME);
+        let coordinates = [("coordinates", "lat lon station_name")];
+        variable(&mut builder, "temp", &[station, time], &[10.0, 11.0, 12.0, 20.0, 21.0, 22.0], &coordinates);
+        let band = builder.add_dimension("band", 2).unwrap();
+        variable(&mut builder, "radiance", &[station, time, band], &[0.0; 12], &coordinates);
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("stations.nc");
+        write(&builder, &path, NcWriteFormat::Classic);
+
+        let (records, losses) = ingest_losses(&path);
+
+        assert_eq!(records.len(), 6);
+        assert!(records.iter().all(|record| !record.data().contains_key("radiance")));
+        assert_eq!(
+            losses.skipped_variables.variables(),
+            [SkippedVariable {
+                variable: VariableName::from("radiance"),
+                reason: SkipReason::OutsideStations,
+            }]
+        );
     }
 
     #[test]

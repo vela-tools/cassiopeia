@@ -3,15 +3,20 @@ use crate::netcdf::{
     decode::Decode,
     dimension_length::{dimension_length, too_long},
     error::NetCdfIngestError,
+    ingest_losses::UnassignedElements,
     time_series::{
         blocks::{ObservationBlocks, Window},
         stations::TimeSeriesCoordinates,
     },
     value_kind::value_dimensions,
+    variable_name::VariableName,
 };
 use netcdf_reader::{NcDimension, NcFile, NcGroup, NcSliceInfo, NcSliceInfoElem, NcVariable};
 use num_traits::ToPrimitive;
-use std::{num::NonZeroUsize, ops::Range};
+use std::{
+    num::{NonZeroU64, NonZeroUsize},
+    ops::Range,
+};
 
 /// One observation of a time series: the station it belongs to and its place along the element
 /// dimension.
@@ -34,6 +39,8 @@ pub enum Arrangement<'f> {
     Contiguous {
         /// Each station's run of elements, in station order.
         runs: Vec<Range<usize>>,
+        /// The variable holding each station's count of elements.
+        counts: &'f NcVariable,
     },
     /// The indexed ragged layout: each element names its station in the index variable, and an element
     /// whose index is masked belongs to no station.
@@ -118,6 +125,25 @@ impl<'f> ObservationLayout<'f> {
     #[must_use]
     pub const fn arrangement(&self) -> &Arrangement<'f> {
         &self.arrangement
+    }
+
+    /// The elements of a contiguous ragged array past the last station's run, which belong to no
+    /// station, or `None` when every element belongs to one.
+    ///
+    /// Only the contiguous layout can leave elements over: the multidimensional layouts give every
+    /// station every element, and the indexed layout names each element's station, a masked index
+    /// marking an element that is padding rather than an observation.
+    #[must_use]
+    pub fn unassigned_elements(&self) -> Option<UnassignedElements> {
+        let Arrangement::Contiguous { runs, counts } = &self.arrangement else {
+            return None;
+        };
+        let assigned = runs.last().map_or(0, |run| run.end);
+        let count = u64::try_from(self.elements.saturating_sub(assigned)).ok().and_then(NonZeroU64::new)?;
+        Some(UnassignedElements {
+            counts: VariableName::from(counts.name()),
+            count,
+        })
     }
 
     /// The file's observations, in file order, a block of at most `length` at a time.
@@ -222,7 +248,7 @@ impl<'f> ObservationLayout<'f> {
 
 /// The contiguous ragged layout (CF 1.11 §9.3.3): station `i`'s observations are the `counts[i]`
 /// elements following those of the stations before it. Elements past the last station's run belong to
-/// no station, so they are skipped with a warning.
+/// no station, so they are skipped, and [`ObservationLayout::unassigned_elements`] counts them.
 fn contiguous<'f>(file: &NcFile, root: &'f NcGroup, counts: &'f NcVariable, sample_dimension: &str) -> Result<ObservationLayout<'f>, NetCdfIngestError> {
     let invalid = || NetCdfIngestError::InvalidRaggedArray {
         variable: counts.name().to_owned(),
@@ -247,19 +273,12 @@ fn contiguous<'f>(file: &NcFile, root: &'f NcGroup, counts: &'f NcVariable, samp
         runs.push(start..end);
         start = end;
     }
-    if start < elements {
-        tracing::warn!(
-            variable = counts.name(),
-            skipped = elements - start,
-            "NetCDF contiguous ragged array: elements past the last station's count belong to no station and are skipped"
-        );
-    }
     Ok(ObservationLayout {
         instance: Some(instance),
         element,
         stations: dimension_length(instance)?,
         elements,
-        arrangement: Arrangement::Contiguous { runs },
+        arrangement: Arrangement::Contiguous { runs, counts },
     })
 }
 

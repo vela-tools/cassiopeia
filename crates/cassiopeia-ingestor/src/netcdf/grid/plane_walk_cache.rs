@@ -155,6 +155,7 @@ mod tests {
             fixture::{coordinate, variable, write},
             grid::{plane::ingest_grid_group, plane_walk_cache::PlaneWalkCache, variables::grid_groups},
             nonexistent_dates::NonexistentDateLog,
+            skipped_variables::SkippedVariableLog,
         },
         record_batches::RecordBatches,
     };
@@ -168,7 +169,7 @@ mod tests {
     /// The chunks decompressed while every plane of the grid at `path` is read through `file`.
     fn decompressed(path: &Path, file: &NcFile) -> u64 {
         let opened = NcFile::open(path).unwrap();
-        let groups = grid_groups(opened.root_group().unwrap()).unwrap();
+        let groups = grid_groups(opened.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let (sender, receiver) = sync_channel(16);
         let drain = thread::spawn(move || receiver.iter().count());
         let sender = ChannelSender::bounded(sender);
@@ -200,7 +201,7 @@ mod tests {
         write(&builder, &path, NcWriteFormat::Nc4);
 
         let file = NcFile::open(&path).unwrap();
-        let groups = grid_groups(file.root_group().unwrap()).unwrap();
+        let groups = grid_groups(file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let cache = PlaneWalkCache::of(&file, &path, &groups).unwrap();
         assert_eq!(
             cache,

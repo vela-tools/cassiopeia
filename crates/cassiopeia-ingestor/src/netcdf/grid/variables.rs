@@ -3,14 +3,16 @@ use crate::{
     netcdf::{
         coordinate_facets::CoordinateKey,
         coordinate_role::CoordinateRole,
+        dimension_name::DimensionName,
         error::NetCdfIngestError,
         grid::auxiliary::{AuxiliaryAxis, auxiliary_axes},
         record_keys::{RecordKey, ensure_distinct},
         referenced_variables::referenced_variables,
+        skipped_variables::{SkipReason, SkippedVariable, SkippedVariableLog},
         value_kind::ValueKind,
+        variable_name::VariableName,
     },
 };
-use derive_more::Display;
 use indexmap::IndexMap;
 use netcdf_reader::{NcDimension, NcGroup, NcVariable};
 
@@ -89,47 +91,21 @@ impl GridGroup<'_> {
     }
 }
 
-/// Why a candidate data variable cannot be placed on a latitude-longitude grid.
-#[derive(Debug, Display)]
-enum SkipReason<'f> {
-    /// It holds characters, strings or a user-defined type.
-    #[display("it holds characters, strings or a user-defined type rather than numbers")]
-    NotNumeric,
-    /// One of its dimensions has no coordinate variable.
-    #[display("its dimension '{_0}' has no coordinate variable")]
-    MissingCoordinate(&'f str),
-    /// One of its dimensions' coordinate variables holds a user-defined type.
-    #[display("the coordinate variable of its dimension '{_0}' holds a user-defined type")]
-    UnreadableCoordinate(&'f str),
-    /// Its horizontal axes are projected or rotated.
-    #[display("its horizontal axes are projected, so its cells have no latitude and longitude")]
-    Projected,
-    /// It does not have exactly one latitude and one longitude dimension, as on a curvilinear grid.
-    #[display("it does not have exactly one latitude and one longitude dimension")]
-    NotOnLatitudeLongitude,
-    /// More than one of its dimensions is a time, or more than one a vertical, coordinate.
-    #[display("more than one of its dimensions is a time coordinate, or more than one a vertical coordinate")]
-    AmbiguousRoles,
-}
-
 /// Selects the root group's gridded data variables and groups them by their ordered dimension names
 /// and the auxiliary coordinates they name.
 ///
 /// A data variable has at least two dimensions and is neither a coordinate variable nor named by
 /// another variable's `bounds`, `climatology` or `grid_mapping`. It qualifies when it is numeric and
 /// every dimension has a coordinate variable, exactly one latitude and one longitude, and at most one
-/// time and one vertical; a variable that does not is skipped with a warning naming the reason. The
-/// scalar and auxiliary coordinates its `coordinates` attribute names become facets of its records too.
-/// Subgroups are not read.
+/// time and one vertical; a variable that does not is recorded in `skipped` with the reason. The
+/// scalar and auxiliary coordinates its `coordinates` attribute names become facets of its records too,
+/// and one that cannot is recorded in `skipped` as well. Subgroups are not read.
 ///
 /// # Errors
 ///
 /// Returns [`NetCdfIngestError::NoRecordVariables`] when no variable qualifies, and
 /// [`NetCdfIngestError::ColumnCollision`] when a group's records would carry one key twice.
-pub fn grid_groups(root: &NcGroup) -> Result<Vec<GridGroup<'_>>, NetCdfIngestError> {
-    if !root.groups.is_empty() {
-        tracing::warn!(subgroups = root.groups.len(), "NetCDF subgroups are not read; only the root group is ingested");
-    }
+pub fn grid_groups<'f>(root: &'f NcGroup, skipped: &mut SkippedVariableLog) -> Result<Vec<GridGroup<'f>>, NetCdfIngestError> {
     let referenced = referenced_variables(root);
 
     let mut groups: IndexMap<GroupKey<'_>, GridGroup<'_>> = IndexMap::new();
@@ -138,7 +114,7 @@ pub fn grid_groups(root: &NcGroup) -> Result<Vec<GridGroup<'_>>, NetCdfIngestErr
         .iter()
         .filter(|variable| variable.ndim() >= 2 && !variable.is_coordinate_variable() && !referenced.contains(variable.name()));
     for variable in candidates {
-        match grid_layout(root, variable) {
+        match grid_layout(root, variable, skipped) {
             Ok(layout) => {
                 let key = GroupKey {
                     dimensions: variable.dimensions().iter().map(|dimension| dimension.name.as_str()).collect(),
@@ -150,7 +126,10 @@ pub fn grid_groups(root: &NcGroup) -> Result<Vec<GridGroup<'_>>, NetCdfIngestErr
                     .variables
                     .push(variable);
             }
-            Err(reason) => tracing::warn!(variable = variable.name(), %reason, "NetCDF variable skipped"),
+            Err(reason) => skipped.record(SkippedVariable {
+                variable: VariableName::from(variable.name()),
+                reason,
+            }),
         }
     }
 
@@ -162,8 +141,9 @@ pub fn grid_groups(root: &NcGroup) -> Result<Vec<GridGroup<'_>>, NetCdfIngestErr
     Ok(groups)
 }
 
-/// Resolves how a candidate data variable's dimensions locate its cells.
-fn grid_layout<'f>(root: &'f NcGroup, variable: &'f NcVariable) -> Result<GridLayout<'f>, SkipReason<'f>> {
+/// Resolves how a candidate data variable's dimensions locate its cells, recording in `skipped` the
+/// auxiliary coordinates it names that its records cannot carry.
+fn grid_layout<'f>(root: &'f NcGroup, variable: &'f NcVariable, skipped: &mut SkippedVariableLog) -> Result<GridLayout<'f>, SkipReason> {
     if ValueKind::of(variable.dtype()) != ValueKind::Numeric {
         return Err(SkipReason::NotNumeric);
     }
@@ -174,9 +154,11 @@ fn grid_layout<'f>(root: &'f NcGroup, variable: &'f NcVariable) -> Result<GridLa
     let mut roles = Vec::new();
     for (position, dimension) in variable.dimensions().iter().enumerate() {
         let name = dimension.name.as_str();
-        let coordinate = root.coordinate_variable(name).ok_or(SkipReason::MissingCoordinate(name))?;
+        let coordinate = root
+            .coordinate_variable(name)
+            .ok_or_else(|| SkipReason::MissingCoordinate(DimensionName::from(name)))?;
         if ValueKind::of(coordinate.dtype()) == ValueKind::UserDefined {
-            return Err(SkipReason::UnreadableCoordinate(name));
+            return Err(SkipReason::UnreadableCoordinate(DimensionName::from(name)));
         }
         let role = CoordinateRole::of(coordinate.attributes());
         let horizontal = HorizontalAxis { position, coordinate };
@@ -210,7 +192,7 @@ fn grid_layout<'f>(root: &'f NcGroup, variable: &'f NcVariable) -> Result<GridLa
     if count(CoordinateRole::Time) > 1 || count(CoordinateRole::Vertical) > 1 {
         return Err(SkipReason::AmbiguousRoles);
     }
-    let auxiliaries = auxiliary_axes(root, variable, variable.dimensions(), &facets);
+    let auxiliaries = auxiliary_axes(root, variable, variable.dimensions(), &facets, skipped);
     Ok(GridLayout {
         dimensions: variable.dimensions(),
         latitude,

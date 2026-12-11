@@ -1,6 +1,9 @@
-use crate::geopackage::{crs_source::read_source_crs, error::GeoPackageIngestError, table_selection::GeoPackageTableSelection};
+use crate::geopackage::{
+    crs_source::{TableCrs, read_source_crs},
+    error::GeoPackageIngestError,
+    table_selection::GeoPackageTableSelection,
+};
 use cassiopeia_common::collection::CollectionName;
-use cassiopeia_crs::source::SourceCrs;
 use geopackage::{ContentsDataType, ConversionOptions, GeoPackage, Layer};
 
 /// The data type `gpkg_contents` lists a record table under.
@@ -48,7 +51,7 @@ impl RecordTable {
         &self.name
     }
 
-    /// Opens the table for reading, with the CRS its geometries are reprojected from.
+    /// Opens the table for reading, with how its geometries reach EPSG:4326.
     ///
     /// Values are read leniently: `DATETIME` text in the common ISO 8601 variants real writers produce
     /// is accepted alongside the strict `GeoPackage` 1.4 form, as is a value SQLite stored under a
@@ -83,9 +86,8 @@ impl RecordTable {
 pub struct OpenTable<'t, 'g> {
     /// The table.
     pub layer: Layer<'g>,
-    /// The CRS the table's geometries are reprojected from onto EPSG:4326, or `None` when they need no
-    /// reprojection.
-    pub crs: Option<SourceCrs>,
+    /// How the table's geometries reach EPSG:4326.
+    pub crs: TableCrs,
     /// The collection the table's records carry.
     pub collection: Option<&'t CollectionName>,
 }
@@ -128,6 +130,7 @@ pub fn record_tables(gpkg: &GeoPackage, selection: &GeoPackageTableSelection) ->
 #[cfg(test)]
 mod tests {
     use crate::geopackage::{
+        crs_source::TableCrs,
         error::GeoPackageIngestError,
         table::{RecordTable, TableKind, record_tables},
         table_selection::GeoPackageTableSelection,
@@ -231,7 +234,7 @@ mod tests {
 
         assert_eq!(stations.layer.table_name(), "stations");
         assert!(stations.layer.geometry_column().is_some());
-        assert!(stations.crs.is_none(), "an EPSG:4326 table needs no reprojection");
+        assert!(matches!(stations.crs, TableCrs::Unchanged), "an EPSG:4326 table needs no reprojection");
         assert_eq!(stations.collection, Some(&CollectionName::from("stations")));
     }
 

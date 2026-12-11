@@ -1914,7 +1914,7 @@ A numeric (`N`) or float (`F`) field stores its number as text, and Cassiopeia r
 
 ### Geometry and coordinate reference systems
 
-Shapefile geometries are emitted as GeoJSON for use as NGSI-LD `GeoProperty` values. When a `.prj` companion is present, Cassiopeia parses its coordinate reference system and reprojects the geometry to EPSG:4326, using WGS84 longitude and latitude. A coordinate the reprojection does not move, as under a WGS84 or an ETRS89 `.prj`, is emitted exactly as the shapefile stores it. Without a `.prj` file, it assumes the coordinates are already EPSG:4326 and emits them unchanged.
+Shapefile geometries are emitted as GeoJSON for use as NGSI-LD `GeoProperty` values. When a `.prj` companion is present, Cassiopeia parses its coordinate reference system and reprojects the geometry to EPSG:4326, using WGS84 longitude and latitude. A coordinate the reprojection does not move, as under a WGS84 or an ETRS89 `.prj`, is emitted exactly as the shapefile stores it. Without a `.prj` file, it assumes the coordinates are already EPSG:4326 and emits them unchanged, with an `ingest-crs-assumed` warning. The run reports one such warning per source: it names the file, or the first layer of a bundle that has no `.prj`, and counts the layers.
 
 The `.dbf` companion is required because it carries the feature attributes. A bare `.shp` without its required companion files is not a complete input.
 
@@ -1953,7 +1953,7 @@ Rows of an attributes table have no `geometry` member. A feature whose geometry 
 
 ### Geometry and coordinate reference systems
 
-GeoPackage geometries are emitted as GeoJSON for use as NGSI-LD `GeoProperty` values. Each feature table names its coordinate reference system through the `srs_id` of its geometry column, which `gpkg_spatial_ref_sys` defines. Cassiopeia reads that definition, preferring the WKT2 form of the `gpkg_crs_wkt` extension when the file has one, and reprojects the geometry to EPSG:4326, using WGS84 longitude and latitude. An EPSG:4326 table is emitted unchanged, and so is any coordinate the reprojection does not move, such as one in an ETRS89 table, which EPSG transformation 1149 carries to WGS84 with no shift. A table whose definition is `undefined`, as it is for the reserved `srs_id` values `0` and `-1`, is assumed to be EPSG:4326 already: Cassiopeia emits its coordinates unchanged and logs a warning. A table whose geometry column names an `srs_id` that `gpkg_spatial_ref_sys` does not define, or whose definition Cassiopeia cannot parse, cannot be read and is skipped.
+GeoPackage geometries are emitted as GeoJSON for use as NGSI-LD `GeoProperty` values. Each feature table names its coordinate reference system through the `srs_id` of its geometry column, which `gpkg_spatial_ref_sys` defines. Cassiopeia reads that definition, preferring the WKT2 form of the `gpkg_crs_wkt` extension when the file has one, and reprojects the geometry to EPSG:4326, using WGS84 longitude and latitude. An EPSG:4326 table is emitted unchanged, and so is any coordinate the reprojection does not move, such as one in an ETRS89 table, which EPSG transformation 1149 carries to WGS84 with no shift. A table whose definition is `undefined`, as it is for the reserved `srs_id` values `0` and `-1`, is assumed to be EPSG:4326 already: Cassiopeia emits its coordinates unchanged, with an `ingest-crs-assumed` warning. The run reports one such warning per file, naming the first such table and counting them. A table whose geometry column names an `srs_id` that `gpkg_spatial_ref_sys` does not define, or whose definition Cassiopeia cannot parse, cannot be read and is skipped.
 
 Geometries keep their X and Y coordinates only; Z and M values are dropped. Curved geometry types, such as `CIRCULARSTRING` and `COMPOUNDCURVE`, have no GeoJSON form, and a row holding one fails the run.
 
@@ -2137,7 +2137,7 @@ Cassiopeia recognizes a coordinate by its CF attributes, never by its name. It c
 
 A variable called `lat` without these attributes is therefore not a latitude. A `forecast_reference_time` with epoch units has a standard name of its own, so it is emitted as a timestamp under `forecast_reference_time` rather than competing with the valid `time`.
 
-A data variable is a numeric variable with at least two dimensions that is neither a coordinate variable nor named by another variable's `bounds`, `climatology`, or `grid_mapping` attribute. It is skipped, with a warning that names it and the reason, when it holds characters or strings, when a dimension has no coordinate variable, when its horizontal axes are projected or curvilinear, or when more than one dimension has the time role or the vertical role. The run fails when no data variable remains. It also fails when two values would land under one record key, such as a data variable named `time` on a grid that also has a time coordinate, rather than letting one overwrite the other.
+A data variable is a numeric variable with at least two dimensions that is neither a coordinate variable nor named by another variable's `bounds`, `climatology`, or `grid_mapping` attribute. It is skipped when it holds characters or strings, when a dimension has no coordinate variable, when its horizontal axes are projected or curvilinear, or when more than one dimension has the time role or the vertical role. A coordinate that a data variable's `coordinates` attribute names is skipped when the file holds no variable of that name, when it holds a user-defined type, or when the record key it would be emitted under is already taken. The run reports the skipped variables in one `ingest-variables-skipped` warning per file, which names the first with its reason and counts every one. The run fails when no data variable remains. It also fails when two values would land under one record key, such as a data variable named `time` on a grid that also has a time coordinate, rather than letting one overwrite the other.
 
 ### Levels
 
@@ -2195,7 +2195,7 @@ The coordinates come from the variables the data variables list in their `coordi
 }
 ~~~
 
-An observation whose time is masked is padding and is skipped. A masked data value is omitted from its record, and an observation masked in every data variable produces no record. A count or index that points outside its dimension fails the run. When the counts of a contiguous ragged array cover fewer elements than its sample dimension, the elements left over belong to no station and are skipped with a warning.
+An observation whose time is masked is padding and is skipped. A masked data value is omitted from its record, and an observation masked in every data variable produces no record. A count or index that points outside its dimension fails the run. When the counts of a contiguous ragged array cover fewer elements than its sample dimension, the elements left over belong to no station and are skipped, with an `ingest-elements-unassigned` warning that names the count variable and counts the elements. A coordinate or data variable over a dimension other than the station and observation dimensions, or holding a user-defined type, is skipped and reported in an `ingest-variables-skipped` warning, as on a grid.
 
 ### Reading large files
 
@@ -2205,7 +2205,7 @@ A station file is read in blocks of at most 65,536 observations. The numeric var
 
 ### Limitations
 
-- Only the root group is read. A NetCDF-4 file with subgroups logs a warning and ignores them.
+- Only the root group is read. A NetCDF-4 file with subgroups, a grid or a station file, ignores them with an `ingest-subgroups-unread` warning that names the first subgroup and counts them.
 - Projected and curvilinear grids are skipped, because their cells have no latitude and longitude coordinate variables to read. That includes a Lambert grid whose two-dimensional latitude and longitude are auxiliary coordinates, as the HRRR and MEPS forecasts are. Feature types other than `timeSeries`, such as `point`, `trajectory`, `profile`, `timeSeriesProfile`, and `trajectoryProfile`, are rejected.
 - A text variable that varies by observation, such as the per-observation `station_name` ERDDAP writes, is read whole, because the NetCDF reader reads text only whole. A very long station archive with one needs memory for all of that variable's strings.
 - NetCDF-4 variables compressed with deflate, shuffle, Fletcher-32, SZIP, N-bit, scale-offset, or LZ4 are read. A variable compressed with another HDF5 filter, such as zstd or Blosc, or stored as an HDF5 virtual dataset fails to read.

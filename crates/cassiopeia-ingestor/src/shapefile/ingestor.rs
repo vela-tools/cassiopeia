@@ -9,15 +9,17 @@ use crate::{
         layer::{Layer, ShapefileSource},
         record::shape_and_record_to_record,
         stored_fields::{StoredFields, open_stored_fields},
+        unprojected_layer::UnprojectedLayer,
     },
 };
-use cassiopeia_common::{channel::ChannelSender, signal::Signal};
+use cassiopeia_common::{channel::ChannelSender, input::Input, signal::Signal};
 use cassiopeia_ir::{
     payload::{CollectedPayload, ProfiledPayload},
     record::Record,
 };
+use parking_lot::Mutex;
 use shapefile::{Error as ShapefileError, Reader, Shape};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 /// Ingestor for ESRI Shapefiles, in either carrier: a bare local `.shp` (its `.dbf`/`.shx`/`.prj`/
 /// `.cpg` companions resolved from the same directory) or a `.zip` bundle of the companion set.
@@ -26,10 +28,19 @@ use std::path::Path;
 /// `geometry` `GeoJSON` value reprojected onto EPSG:4326. A bundle holding several `.shp` layers routes
 /// each layer to its own collection, keyed by the layer basename, exactly like KML folders or workbook
 /// sheets; a lone layer carries no collection.
+///
+/// A layer without a `.prj` is read as EPSG:4326 and recorded among the
+/// [`unprojected layers`](ShapefileIngestor::unprojected_layers).
 #[derive(Debug)]
 pub struct ShapefileIngestor {
-    source: Option<ShapefileSource>,
+    /// The carrier to read, until the ingest takes it.
+    carrier: Option<ShapefileSource>,
+    /// The input the file was collected from.
+    source: Input,
     batch_size: usize,
+    /// The layers without a `.prj` found so far, shared with whoever reports them once the ingest has
+    /// run.
+    unprojected: Arc<Mutex<Vec<UnprojectedLayer>>>,
 }
 
 impl ShapefileIngestor {
@@ -43,38 +54,62 @@ impl ShapefileIngestor {
     /// Returns [`IngestorError`] when the payload is an in-memory byte buffer rather than a file, or the
     /// file cannot be opened or classified.
     pub fn from_payload(payload: ProfiledPayload, batch_size: usize) -> Result<ShapefileIngestor, IngestorError> {
-        let path = match payload.into_payload() {
-            CollectedPayload::File(file) => file.into_path(),
+        let (path, source) = match payload.into_payload() {
+            CollectedPayload::File(file) => file.into_path_and_source(),
             CollectedPayload::Bytes(_) => return Err(ShapefileIngestError::RequiresFile.into()),
         };
 
-        let source = ShapefileSource::from_path(path)?;
+        let carrier = ShapefileSource::from_path(path)?;
         Ok(ShapefileIngestor {
-            source: Some(source),
+            carrier: Some(carrier),
+            source,
             batch_size,
+            unprojected: Arc::default(),
         })
+    }
+
+    /// The input the file was collected from: the file itself, or the URL a downloaded file was
+    /// fetched from, which stays the same from one run to the next where the downloaded copy's path
+    /// does not.
+    #[must_use]
+    pub const fn source(&self) -> &Input {
+        &self.source
+    }
+
+    /// The layers without a `.prj`, whose coordinates were taken as EPSG:4326, in reading order,
+    /// filled in as the source is read: complete once [`Ingestor::ingest`] has returned.
+    #[must_use]
+    pub fn unprojected_layers(&self) -> Arc<Mutex<Vec<UnprojectedLayer>>> {
+        Arc::clone(&self.unprojected)
     }
 }
 
 impl Ingestor for ShapefileIngestor {
     fn ingest(mut self: Box<Self>, sender: ChannelSender<Signal<Vec<Record>, IngestorError>>) -> Result<(), IngestorError> {
-        let source = self.source.take().ok_or(IngestorError::CannotBeStreamedTwice)?;
+        let carrier = self.carrier.take().ok_or(IngestorError::CannotBeStreamedTwice)?;
         // The extraction directory (for a zip bundle) is bound for the whole read: its `Drop` deletes
         // the extracted members, so it must outlive every layer's reader.
-        let discovered = source.discover()?;
+        let discovered = carrier.discover()?;
         let _extraction = discovered.extraction;
 
         let mut batches = RecordBatches::new(&sender, self.batch_size);
         for layer in discovered.layers {
-            ingest_layer(&layer, &mut batches)?;
+            ingest_layer(&layer, &self.unprojected, &mut batches)?;
         }
         batches.finish()
     }
 }
 
-/// Reads one layer's features into the batches shared by every layer of the bundle.
-fn ingest_layer(layer: &Layer, batches: &mut RecordBatches<'_>) -> Result<(), IngestorError> {
+/// Reads one layer's features into the batches shared by every layer of the bundle, recording the
+/// layer in `unprojected` when it has no `.prj`.
+fn ingest_layer(layer: &Layer, unprojected: &Mutex<Vec<UnprojectedLayer>>, batches: &mut RecordBatches<'_>) -> Result<(), IngestorError> {
     let crs = read_source_crs(&layer.shp_path)?;
+    if crs.is_none() {
+        unprojected.lock().push(UnprojectedLayer {
+            // The report outlives the layer, whose collection its records carry too.
+            collection: layer.collection.clone(),
+        });
+    }
 
     let mut reader = match Reader::from_path(&layer.shp_path) {
         Ok(reader) => reader,
@@ -118,9 +153,9 @@ mod tests {
     use crate::{
         error::IngestorError,
         ingestor::Ingestor,
-        shapefile::{error::ShapefileIngestError, ingestor::ShapefileIngestor},
+        shapefile::{error::ShapefileIngestError, ingestor::ShapefileIngestor, unprojected_layer::UnprojectedLayer},
     };
-    use cassiopeia_common::{channel::ChannelSender, collection::CollectionName, format::DataFormat, signal::Signal};
+    use cassiopeia_common::{channel::ChannelSender, collection::CollectionName, format::DataFormat, input::Input, signal::Signal};
     use cassiopeia_data_profiler::profile::Profile;
     use cassiopeia_encoding_detection::encoding_hint::EncodingHint;
     use cassiopeia_ir::{
@@ -136,8 +171,9 @@ mod tests {
         collections::HashMap,
         fs,
         io::{Cursor, Read, Write},
+        mem,
         path::{Path, PathBuf},
-        sync::mpsc::sync_channel,
+        sync::{Arc, mpsc::sync_channel},
         thread,
     };
     use temp_dir::TempDir;
@@ -334,7 +370,19 @@ mod tests {
     }
 
     fn ingest(payload: ProfiledPayload) -> Result<Vec<Record>, IngestorError> {
-        let ingestor = ShapefileIngestor::from_payload(payload, 4)?;
+        run(ShapefileIngestor::from_payload(payload, 4)?)
+    }
+
+    /// Ingests `payload`, returning its records and the layers without a `.prj` the ingest recorded.
+    fn ingest_unprojected(payload: ProfiledPayload) -> (Vec<Record>, Vec<UnprojectedLayer>) {
+        let ingestor = ShapefileIngestor::from_payload(payload, 4).unwrap();
+        let unprojected = ingestor.unprojected_layers();
+        let records = run(ingestor).unwrap();
+        let layers = mem::take(&mut *unprojected.lock());
+        (records, layers)
+    }
+
+    fn run(ingestor: ShapefileIngestor) -> Result<Vec<Record>, IngestorError> {
         let (tx, rx) = sync_channel(8);
         let handle = thread::spawn(move || Box::new(ingestor).ingest(ChannelSender::bounded(tx)));
         let records: Vec<Record> = rx
@@ -460,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_prj_passes_coordinates_through_unchanged() {
+    fn an_absent_prj_passes_coordinates_through_unchanged_and_records_the_lone_layer_as_unprojected() {
         let dir = TempDir::new().unwrap();
         write_point_layer(
             dir.path(),
@@ -473,11 +521,48 @@ mod tests {
                 value: 1.5,
             }],
         );
-        let records = ingest(bare_payload(&dir.path().join("stations.shp"))).unwrap();
+        let (records, unprojected) = ingest_unprojected(bare_payload(&dir.path().join("stations.shp")));
 
         let (lon, lat) = coordinates(&records[0]);
         assert!((lon - 14.5).abs() < 1e-9, "lon was {lon}");
         assert!((lat - 46.05).abs() < 1e-9, "lat was {lat}");
+        assert_eq!(unprojected, [UnprojectedLayer { collection: None }]);
+    }
+
+    #[test]
+    fn a_layer_with_a_prj_is_not_recorded_as_unprojected() {
+        let dir = TempDir::new().unwrap();
+        sample(dir.path(), "stations", Some(WGS84_WKT));
+
+        let (records, unprojected) = ingest_unprojected(bare_payload(&dir.path().join("stations.shp")));
+
+        assert_eq!(records.len(), 3);
+        assert_eq!(unprojected, []);
+    }
+
+    #[test]
+    fn each_layer_of_a_bundle_without_a_prj_is_recorded_by_its_collection_in_reading_order() {
+        let dir = TempDir::new().unwrap();
+        let layer_dir = TempDir::new().unwrap();
+        sample(layer_dir.path(), "roads", None);
+        sample(layer_dir.path(), "poi", Some(WGS84_WKT));
+        sample(layer_dir.path(), "areas", None);
+        let payload = zip_payload(layer_dir.path(), &dir.path().join("bundle.zip"));
+
+        let (records, unprojected) = ingest_unprojected(payload);
+
+        assert_eq!(records.len(), 9);
+        assert_eq!(
+            unprojected,
+            [
+                UnprojectedLayer {
+                    collection: Some(CollectionName::from("areas"))
+                },
+                UnprojectedLayer {
+                    collection: Some(CollectionName::from("roads"))
+                },
+            ]
+        );
     }
 
     #[test]
@@ -599,7 +684,12 @@ mod tests {
 
     #[test]
     fn a_consumed_ingestor_cannot_be_streamed_again() {
-        let ingestor = ShapefileIngestor { source: None, batch_size: 4 };
+        let ingestor = ShapefileIngestor {
+            carrier: None,
+            source: Input::Local(PathBuf::from("stations.shp")),
+            batch_size: 4,
+            unprojected: Arc::default(),
+        };
         let (tx, _rx) = sync_channel(4);
         let result = Box::new(ingestor).ingest(ChannelSender::bounded(tx));
         assert!(matches!(result, Err(IngestorError::CannotBeStreamedTwice)));

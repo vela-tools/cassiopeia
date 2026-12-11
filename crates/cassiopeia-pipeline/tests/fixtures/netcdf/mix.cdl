@@ -1,0 +1,28 @@
+netcdf mix {
+dimensions:
+    nj = 2 ;
+    ni = 2 ;
+    lat = 1 ;
+    lon = 1 ;
+variables:
+    double lat(lat) ;
+        lat:units = "degrees_north" ;
+    double lon(lon) ;
+        lon:units = "degrees_east" ;
+    float t2m(lat, lon) ;
+    double nav_lat(nj, ni) ;
+        nav_lat:standard_name = "latitude" ;
+        nav_lat:units = "degrees_north" ;
+    double nav_lon(nj, ni) ;
+        nav_lon:standard_name = "longitude" ;
+        nav_lon:units = "degrees_east" ;
+    float sst(nj, ni) ;
+        sst:coordinates = "nav_lat nav_lon" ;
+data:
+    lat = 48 ;
+    lon = 16 ;
+    t2m = 280 ;
+    nav_lat = 40, 40, 41, 41 ;
+    nav_lon = 10, 11, 10, 11 ;
+    sst = 15, 16, 17, 18 ;
+}

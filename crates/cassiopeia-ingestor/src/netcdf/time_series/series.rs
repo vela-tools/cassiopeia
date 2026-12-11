@@ -10,8 +10,10 @@ use crate::{
         error::NetCdfIngestError,
         record_keys::{RecordKey, ensure_distinct},
         referenced_variables::referenced_variables,
+        skipped_variables::{SkipReason, SkippedVariable, SkippedVariableLog},
         time_series::{layout::ObservationLayout, stations::TimeSeriesCoordinates},
         value_kind::{ValueKind, value_dimensions},
+        variable_name::VariableName,
     },
 };
 use netcdf_reader::{NcFile, NcGroup, NcVariable};
@@ -37,7 +39,8 @@ pub struct TimeSeries<'f> {
 }
 
 impl<'f> TimeSeries<'f> {
-    /// Finds the coordinates, the layout and the data variables of the root group's time series.
+    /// Finds the coordinates, the layout and the data variables of the root group's time series,
+    /// recording in `skipped` the coordinates and data variables its records cannot carry.
     ///
     /// # Errors
     ///
@@ -45,10 +48,10 @@ impl<'f> TimeSeries<'f> {
     /// layout cannot place the station position or the time, no data variable is found, two of the
     /// records' keys coincide, or a ragged array's counts cannot be read or point outside their
     /// dimension.
-    pub fn resolve(file: &NcFile, root: &'f NcGroup) -> Result<TimeSeries<'f>, NetCdfIngestError> {
-        let coordinates = TimeSeriesCoordinates::find(root)?;
+    pub fn resolve(file: &NcFile, root: &'f NcGroup, skipped: &mut SkippedVariableLog) -> Result<TimeSeries<'f>, NetCdfIngestError> {
+        let coordinates = TimeSeriesCoordinates::find(root, skipped)?;
         let layout = ObservationLayout::detect(file, root, &coordinates)?;
-        let DataVariables { columns, texts } = DataVariables::select(root, &coordinates, &layout);
+        let DataVariables { columns, texts } = DataVariables::select(root, &coordinates, &layout, skipped);
         if columns.is_empty() {
             return Err(NetCdfIngestError::NoRecordVariables);
         }
@@ -62,7 +65,11 @@ impl<'f> TimeSeries<'f> {
         let texts = texts
             .into_iter()
             .map(|variable| (variable, CoordinateKey::Named(ParameterName::from(variable.name()))));
-        let facets = facets.into_iter().filter(|(variable, _)| placed(&layout, variable)).chain(texts).collect();
+        let facets = facets
+            .into_iter()
+            .filter(|(variable, _)| placed(&layout, variable, skipped))
+            .chain(texts)
+            .collect();
         let columns = columns.into_iter().map(|variable| (variable, ParameterName::from(variable.name()))).collect();
         let series = TimeSeries {
             layout,
@@ -102,9 +109,14 @@ struct DataVariables<'f> {
 
 impl<'f> DataVariables<'f> {
     /// The variables that are not coordinates or auxiliary variables and vary along the element
-    /// dimension. One the layout cannot place, or holding a user-defined type, is skipped with a
-    /// warning.
-    fn select(root: &'f NcGroup, coordinates: &TimeSeriesCoordinates<'f>, layout: &ObservationLayout<'f>) -> DataVariables<'f> {
+    /// dimension. One the layout cannot place, or holding a user-defined type, is skipped and recorded
+    /// in `skipped`.
+    fn select(
+        root: &'f NcGroup,
+        coordinates: &TimeSeriesCoordinates<'f>,
+        layout: &ObservationLayout<'f>,
+        skipped: &mut SkippedVariableLog,
+    ) -> DataVariables<'f> {
         let referenced = referenced_variables(root);
         let candidates = root.variables.iter().filter(|variable| {
             !variable.is_coordinate_variable()
@@ -120,32 +132,34 @@ impl<'f> DataVariables<'f> {
         };
         for variable in candidates {
             if !layout.places(value_dimensions(variable)) {
-                tracing::warn!(
-                    variable = variable.name(),
-                    "NetCDF timeSeries variable skipped: it has a dimension outside the station and observation dimensions"
-                );
+                skip(skipped, variable, SkipReason::OutsideStations);
                 continue;
             }
             match ValueKind::of(variable.dtype()) {
                 ValueKind::Numeric => selected.columns.push(variable),
                 ValueKind::Text => selected.texts.push(variable),
-                ValueKind::UserDefined => tracing::warn!(variable = variable.name(), "NetCDF timeSeries variable skipped: it holds a user-defined type"),
+                ValueKind::UserDefined => skip(skipped, variable, SkipReason::UserDefined),
             }
         }
         selected
     }
 }
 
-/// Whether the layout places a coordinate, warning when it does not and the coordinate is skipped.
-fn placed(layout: &ObservationLayout<'_>, variable: &NcVariable) -> bool {
+/// Whether the layout places a coordinate, recording it in `skipped` when it does not.
+fn placed(layout: &ObservationLayout<'_>, variable: &NcVariable, skipped: &mut SkippedVariableLog) -> bool {
     let placed = layout.places(value_dimensions(variable));
     if !placed {
-        tracing::warn!(
-            variable = variable.name(),
-            "NetCDF timeSeries coordinate skipped: it has a dimension outside the station and observation dimensions"
-        );
+        skip(skipped, variable, SkipReason::OutsideStations);
     }
     placed
+}
+
+/// Records in `skipped` that the records do not carry `variable`, and why.
+fn skip(skipped: &mut SkippedVariableLog, variable: &NcVariable, reason: SkipReason) {
+    skipped.record(SkippedVariable {
+        variable: VariableName::from(variable.name()),
+        reason,
+    });
 }
 
 #[cfg(test)]
@@ -153,6 +167,7 @@ mod tests {
     use crate::netcdf::{
         error::NetCdfIngestError,
         fixture::{coordinate, variable},
+        skipped_variables::SkippedVariableLog,
         time_series::{
             fixture::{LATITUDE, LONGITUDE, Order, TIME, feature, opened, orthogonal},
             series::TimeSeries,
@@ -164,7 +179,7 @@ mod tests {
     #[test]
     fn a_time_series_names_its_coordinates_facets_and_columns() {
         let (_dir, file) = opened(&orthogonal(&Order::StationTime), NcWriteFormat::Classic);
-        let series = TimeSeries::resolve(&file, file.root_group().unwrap()).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
 
         assert_eq!((series.latitude.name(), series.longitude.name(), series.time.name()), ("lat", "lon", "time"));
         let facets: Vec<&str> = series.facets.iter().map(|(variable, _)| variable.name()).collect();
@@ -183,7 +198,7 @@ mod tests {
         variable(&mut builder, "temp", &[time], &[1.0, 2.0], &[("coordinates", "lat lon")]);
         let (_dir, file) = opened(&builder, NcWriteFormat::Classic);
 
-        let error = TimeSeries::resolve(&file, file.root_group().unwrap()).unwrap_err();
+        let error = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap_err();
         assert!(matches!(error, NetCdfIngestError::UnrecognizedTimeSeriesLayout), "{error:?}");
     }
 }

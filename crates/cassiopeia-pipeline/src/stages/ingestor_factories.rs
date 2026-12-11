@@ -6,7 +6,12 @@ use crate::{
         nonexistent_dates_report::report_nonexistent_dates,
         renamed_columns_report::report_renamed_columns,
         renamed_readings_report::report_renamed_readings,
+        skipped_variables_report::report_skipped_variables,
         snapshot_read_rule::check_snapshot_read,
+        unassigned_elements_report::report_unassigned_elements,
+        undefined_crs_tables_report::report_undefined_crs_tables,
+        unprojected_layers_report::report_unprojected_layers,
+        unread_subgroups_report::report_unread_subgroups,
         unreadable_features_of_interest_report::report_unreadable_features_of_interest,
         unreadable_historical_locations_report::report_unreadable_historical_locations,
         unreadable_locations_report::report_unreadable_locations,
@@ -25,7 +30,7 @@ use cassiopeia_ingestor::{
     ingestor::Ingestor,
     json::{ingestor::JsonIngestor, record_selection::JsonRecordSelection},
     kml::ingestor::KmlIngestor,
-    netcdf::ingestor::NetCdfIngestor,
+    netcdf::{ingest_losses::NetCdfLosses, ingestor::NetCdfIngestor},
     ngsi_v2::{ingest_losses::NgsiV2Losses, ingestor::NgsiV2Ingestor},
     sensorthings::{ingest_losses::SensorThingsLosses, ingestor::SensorThingsIngestor},
     shapefile::ingestor::ShapefileIngestor,
@@ -79,8 +84,9 @@ impl PreparedIngestor {
 /// `mapping_binding` is the lane's binding, which decides how a JSON source is split into records and
 /// which tables of a `GeoPackage` are read; `temporal` is the run's temporal output, which decides
 /// which SensorThings snapshots are read. A format whose ingestor gathers what it meets while it
-/// reads, such as a CSV file's misshapen rows, a `NetCDF` file's nonexistent dates or an NGSI-v2
-/// snapshot's misshapen entities, reports that once the ingestor has run.
+/// reads, such as a CSV file's misshapen rows, a `NetCDF` file's nonexistent dates and skipped
+/// variables, a shapefile's layers without a `.prj` or an NGSI-v2 snapshot's misshapen entities,
+/// reports that once the ingestor has run.
 pub(crate) fn ingestor_factories(mapping_binding: &MappingBinding, temporal: Option<TemporalRepresentation>) -> [(DataFormat, IngestorFactory); 12] {
     let json_selection = Arc::new(json_record_selection(mapping_binding));
     let geopackage_selection = Arc::new(geopackage_table_selection(mapping_binding));
@@ -128,42 +134,12 @@ pub(crate) fn ingestor_factories(mapping_binding: &MappingBinding, temporal: Opt
             DataFormat::Grib,
             Box::new(|payload, batch, _| Ok(PreparedIngestor::quiet(Box::new(GribIngestor::from_payload(payload, batch)?)))),
         ),
-        (
-            DataFormat::Shapefile,
-            Box::new(|payload, batch, _| Ok(PreparedIngestor::quiet(Box::new(ShapefileIngestor::from_payload(payload, batch)?)))),
-        ),
+        (DataFormat::Shapefile, Box::new(|payload, batch, _| prepare_shapefile(payload, batch))),
         (
             DataFormat::GeoPackage,
-            Box::new(move |payload, batch, _| {
-                let ingestor = GeoPackageIngestor::from_payload(payload, batch, Arc::clone(&geopackage_selection))?;
-                let unreadable = ingestor.unreadable_tables();
-                // The ingestor is given up when it runs, while the report names its source after.
-                let source = ingestor.source().clone();
-                Ok(PreparedIngestor {
-                    ingestor: Box::new(ingestor),
-                    warnings: 0,
-                    after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
-                        report_unreadable_tables(sink, &source, &unreadable.lock())
-                    })),
-                })
-            }),
+            Box::new(move |payload, batch, _| prepare_geopackage(payload, batch, Arc::clone(&geopackage_selection))),
         ),
-        (
-            DataFormat::NetCdf,
-            Box::new(|payload, batch, _| {
-                let ingestor = NetCdfIngestor::from_payload(payload, batch)?;
-                let nonexistent = ingestor.nonexistent_dates();
-                // The ingestor is given up when it runs, while the report names its source after.
-                let source = ingestor.source().clone();
-                Ok(PreparedIngestor {
-                    ingestor: Box::new(ingestor),
-                    warnings: 0,
-                    after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
-                        report_nonexistent_dates(sink, &source, nonexistent.lock().variables())
-                    })),
-                })
-            }),
-        ),
+        (DataFormat::NetCdf, Box::new(|payload, batch, _| prepare_netcdf(payload, batch))),
         (
             DataFormat::Xml,
             Box::new(|payload, batch, _| Ok(PreparedIngestor::quiet(Box::new(XmlIngestor::from_payload(payload, batch)?)))),
@@ -174,6 +150,57 @@ pub(crate) fn ingestor_factories(mapping_binding: &MappingBinding, temporal: Opt
         ),
         (DataFormat::NgsiV2, Box::new(|payload, batch, _| prepare_ngsi_v2(payload, batch))),
     ]
+}
+
+/// Builds the ingestor of a shapefile source, which reports its layers without a `.prj` once it has
+/// read them all.
+fn prepare_shapefile(payload: ProfiledPayload, batch: usize) -> Result<PreparedIngestor, PipelineError> {
+    let ingestor = ShapefileIngestor::from_payload(payload, batch)?;
+    let unprojected = ingestor.unprojected_layers();
+    // The ingestor is given up when it runs, while the report names its source after.
+    let source = ingestor.source().clone();
+    Ok(PreparedIngestor {
+        ingestor: Box::new(ingestor),
+        warnings: 0,
+        after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
+            report_unprojected_layers(sink, &source, &unprojected.lock())
+        })),
+    })
+}
+
+/// Builds the ingestor of a `GeoPackage` that reads the tables `selection` picks, which reports the
+/// tables it skipped and those whose coordinate reference system is `undefined` once it has read them
+/// all.
+fn prepare_geopackage(payload: ProfiledPayload, batch: usize, selection: Arc<GeoPackageTableSelection>) -> Result<PreparedIngestor, PipelineError> {
+    let ingestor = GeoPackageIngestor::from_payload(payload, batch, selection)?;
+    let unreadable = ingestor.unreadable_tables();
+    let undefined_crs = ingestor.undefined_crs_tables();
+    // The ingestor is given up when it runs, while the reports name its source after.
+    let source = ingestor.source().clone();
+    Ok(PreparedIngestor {
+        ingestor: Box::new(ingestor),
+        warnings: 0,
+        after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
+            report_unreadable_tables(sink, &source, &unreadable.lock()).saturating_add(report_undefined_crs_tables(sink, &source, &undefined_crs.lock()))
+        })),
+    })
+}
+
+/// Builds the ingestor of a `NetCDF` file, which reports what its records left out and the dates the
+/// Gregorian calendar does not have once it has read the file, or failed to.
+fn prepare_netcdf(payload: ProfiledPayload, batch: usize) -> Result<PreparedIngestor, PipelineError> {
+    let ingestor = NetCdfIngestor::from_payload(payload, batch)?;
+    let nonexistent = ingestor.nonexistent_dates();
+    let losses = ingestor.losses();
+    // The ingestor is given up when it runs, while the reports name its source after.
+    let source = ingestor.source().clone();
+    Ok(PreparedIngestor {
+        ingestor: Box::new(ingestor),
+        warnings: 0,
+        after_ingest: Some(Box::new(move |sink: &dyn DiagnosticSink| {
+            report_netcdf_losses(sink, &source, &losses.lock()).saturating_add(report_nonexistent_dates(sink, &source, nonexistent.lock().variables()))
+        })),
+    })
 }
 
 /// Builds the ingestor of a SensorThings snapshot, refusing one whose records the run's `temporal`
@@ -220,6 +247,18 @@ fn report_sensorthings_losses(sink: &dyn DiagnosticSink, source: &Input, losses:
         report_unreadable_phenomenon_times(sink, source, losses.unreadable_phenomenon_times()),
         report_unreadable_multi_results(sink, source, losses.unreadable_multi_results()),
         report_unreadable_historical_locations(sink, source, losses.unreadable_historical_locations()),
+    ]
+    .into_iter()
+    .fold(0, u64::saturating_add)
+}
+
+/// Reports what reading a `NetCDF` file left out of its records, one warning per kind of loss, and
+/// returns how many losses that was.
+fn report_netcdf_losses(sink: &dyn DiagnosticSink, source: &Input, losses: &NetCdfLosses) -> u64 {
+    [
+        report_unread_subgroups(sink, source, &losses.unread_subgroups),
+        report_skipped_variables(sink, source, &losses.skipped_variables),
+        report_unassigned_elements(sink, source, losses.unassigned_elements.as_ref()),
     ]
     .into_iter()
     .fold(0, u64::saturating_add)

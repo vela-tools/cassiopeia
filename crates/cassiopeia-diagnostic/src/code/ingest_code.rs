@@ -16,6 +16,19 @@ pub enum IngestCode {
     /// A time variable in a model calendar held dates the Gregorian calendar does not have, such as
     /// `360_day` February 30, which name no instant, so the records keep them as they are labelled.
     DatesNonexistent,
+    /// Variables of a `NetCDF` file, data variables or coordinates, could not be placed on its grid or
+    /// at its stations' observations, or hold values no record carries, so the records do not carry
+    /// them.
+    VariablesSkipped,
+    /// A `NetCDF-4` file holds subgroups, which are not read, so only its root group gave records.
+    SubgroupsUnread,
+    /// Elements of a `NetCDF` contiguous ragged array follow the last station's run, so they belong to
+    /// no station and gave no records.
+    ElementsUnassigned,
+    /// Coordinates of a source name no coordinate reference system, a shapefile layer having no `.prj`
+    /// or a `GeoPackage` table an `undefined` one, so they were taken as EPSG:4326 and emitted
+    /// unchanged.
+    CrsAssumed,
     /// Readings of one SensorThings Thing observe the same property, so each but the first, Datastreams
     /// before `MultiDatastream` elements and each by ascending id, is read by a generated reading key
     /// instead of the property's name.
@@ -64,6 +77,10 @@ mod tests {
         assert_eq!(IngestCode::RowsMisshapen.to_string(), "rows-misshapen");
         assert_eq!(IngestCode::TableUnreadable.to_string(), "table-unreadable");
         assert_eq!(IngestCode::DatesNonexistent.to_string(), "dates-nonexistent");
+        assert_eq!(IngestCode::VariablesSkipped.to_string(), "variables-skipped");
+        assert_eq!(IngestCode::SubgroupsUnread.to_string(), "subgroups-unread");
+        assert_eq!(IngestCode::ElementsUnassigned.to_string(), "elements-unassigned");
+        assert_eq!(IngestCode::CrsAssumed.to_string(), "crs-assumed");
         assert_eq!(IngestCode::ReadingsRenamed.to_string(), "readings-renamed");
         assert_eq!(IngestCode::LocationsUnreadable.to_string(), "locations-unreadable");
         assert_eq!(IngestCode::FeaturesOfInterestUnreadable.to_string(), "features-of-interest-unreadable");
