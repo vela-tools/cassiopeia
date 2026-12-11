@@ -97,6 +97,7 @@ mod tests {
         error::{Result as ValidatorResult, ValidatorError},
         required_members::RequiredMembers,
         schema_check::SchemaCheck,
+        schema_file::SchemaFileError,
         schema_location::SchemaLocation,
         schema_validator::SchemaValidator,
         schema_validator_config::SchemaValidatorConfig,
@@ -144,9 +145,9 @@ mod tests {
 
     /// An infrastructure failure verdict, standing in for a broken or unusable schema.
     fn infra_error() -> ValidatorError {
-        ValidatorError::SchemaFileIsNull {
+        ValidatorError::SchemaFile(SchemaFileError::Null {
             path: "/schemas/Sensor.json".into(),
-        }
+        })
     }
 
     /// Every verdict a mode can face, paired with the decision each mode must render: relaxed,

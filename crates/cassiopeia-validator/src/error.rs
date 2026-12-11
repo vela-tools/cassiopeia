@@ -1,35 +1,16 @@
-use crate::{schema_location::SchemaLocation, schema_violations::SchemaViolations};
-use cassiopeia_common::error::io::IoError;
+use crate::{schema_file::SchemaFileError, schema_location::SchemaLocation, schema_violations::SchemaViolations};
 use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, error::NgsiLdError, ngsi_ld_uri::NgsiLdUri};
 use jsonschema::ValidationError;
 use serde_json::Error as JsonError;
-use simd_json::Error as SimdJsonError;
 use std::{path::PathBuf, result, sync::Arc};
 use thiserror::Error;
 
 /// Failures raised while validating an entity against its JSON Schema.
 #[derive(Debug, Error)]
 pub enum ValidatorError {
-    /// A schema file could not be read from disk.
+    /// A schema file could not be loaded.
     #[error(transparent)]
-    Io(#[from] IoError),
-
-    /// The schema file was empty or contained JSON `null`.
-    #[error("Schema file is null or empty: {}", path.display())]
-    SchemaFileIsNull {
-        /// The offending schema file.
-        path: PathBuf,
-    },
-
-    /// The schema file could not be parsed as JSON.
-    #[error("Failed to parse the schema file at '{}'", path.display())]
-    ParseSchemaFile {
-        /// The parse failure reported by the JSON reader.
-        #[source]
-        source: SimdJsonError,
-        /// The schema file that could not be parsed.
-        path: PathBuf,
-    },
+    SchemaFile(#[from] SchemaFileError),
 
     /// The JSON schema could not be compiled into a validator.
     #[error("The schema for entity type '{entity_type}' could not be compiled")]
@@ -103,7 +84,7 @@ pub type Result<T> = result::Result<T, ValidatorError>;
 
 #[cfg(test)]
 mod tests {
-    use crate::{error::ValidatorError, schema_location::SchemaLocation, schema_violations::SchemaViolations};
+    use crate::{error::ValidatorError, schema_file::SchemaFileError, schema_location::SchemaLocation, schema_violations::SchemaViolations};
     use cassiopeia_common::error::io::{IoAction, IoError};
     use cassiopeia_ngsi_ld::{entity::name::NameBuf, qualified_data_model::QualifiedDataModel};
     use jsonschema::Validator;
@@ -111,13 +92,13 @@ mod tests {
     use std::{io::Error as StdIoError, path::PathBuf, str::FromStr, sync::Arc};
 
     #[test]
-    fn an_io_failure_is_wrapped_transparently() {
+    fn a_schema_file_failure_is_wrapped_transparently() {
         let io = IoError::FileOperation {
             source: StdIoError::other("boom"),
             path: PathBuf::from("/schemas/Sensor.json"),
             action: IoAction::Read,
         };
-        let error = ValidatorError::from(io);
+        let error = ValidatorError::from(SchemaFileError::from(io));
 
         assert!(error.to_string().contains("Sensor.json"));
     }

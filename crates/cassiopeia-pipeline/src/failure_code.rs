@@ -160,9 +160,7 @@ const fn local_context_code(error: &LocalContextError) -> ContextCode {
 const fn validator_code(error: &ValidatorError) -> SchemaCode {
     match error {
         ValidatorError::ValidationFailed { .. } => SchemaCode::Nonconformant,
-        ValidatorError::Io(_)
-        | ValidatorError::SchemaFileIsNull { .. }
-        | ValidatorError::ParseSchemaFile { .. }
+        ValidatorError::SchemaFile(_)
         | ValidatorError::CompileValidator { .. }
         | ValidatorError::SerializeEntity { .. }
         | ValidatorError::SerializeEvaluation { .. }

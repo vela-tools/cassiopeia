@@ -10,6 +10,7 @@
 pub mod carried_members;
 mod entity_check;
 pub mod error;
+pub mod reference_path;
 pub mod report;
 pub mod required_members;
 pub mod retriever;

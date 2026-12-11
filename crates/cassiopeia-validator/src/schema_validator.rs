@@ -237,6 +237,7 @@ mod tests {
         error::ValidatorError,
         required_members::RequiredMembers,
         schema_check::SchemaCheck,
+        schema_file::SchemaFileError,
         schema_validator::SchemaValidator,
         schema_validator_config::SchemaValidatorConfig,
         schema_verdict::{DiagnosticsLevel, SchemaVerdict, ValidationDiagnostics, ValidationOutcome},
@@ -259,7 +260,7 @@ mod tests {
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
-    use std::{collections::HashMap, fs, path::PathBuf, str::FromStr, sync::Arc};
+    use std::{collections::HashMap, error::Error as StdError, fs, iter, path::PathBuf, str::FromStr, sync::Arc};
     use tempfile::TempDir;
     use vec1::Vec1;
 
@@ -582,7 +583,7 @@ mod tests {
 
         let result = validator.check(&entity("Sensor", "urn:ngsi-ld:Sensor:1"), DiagnosticsLevel::None, RequiredMembers::Decided);
 
-        assert!(matches!(result, Err(ValidatorError::SchemaFileIsNull { .. })));
+        assert!(matches!(result, Err(ValidatorError::SchemaFile(SchemaFileError::Null { .. }))));
     }
 
     #[test]
@@ -672,6 +673,59 @@ mod tests {
             .unwrap();
 
         assert_eq!(outcome.verdict(), SchemaVerdict::Nonconformant);
+    }
+
+    /// The messages of `error` and of every error beneath it, joined.
+    fn chain(error: &(dyn StdError + 'static)) -> String {
+        iter::successors(Some(error), |&error| error.source())
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(": ")
+    }
+
+    /// Checks an `ExoPlanet` entity against a custom schema whose `label` property is `reference`.
+    fn check_with_label_reference(reference: &str) -> Result<ValidationOutcome, ValidatorError> {
+        let schema_dir = TempDir::new().unwrap();
+        let schemas_folder = TempDir::new().unwrap();
+        let schema = json!({"type": "object", "properties": {"label": {"$ref": reference}}});
+        fs::write(schema_dir.path().join("exoplanet.schema.json"), schema.to_string()).unwrap();
+        let custom = HashMap::from([(
+            EntityTypes::from(NameBuf::new("ExoPlanet").unwrap()),
+            schema_dir.path().join("exoplanet.schema.json"),
+        )]);
+        let validator = validator_with_custom_schemas(schemas_folder.path().to_path_buf(), custom);
+
+        validator.check(
+            &entity("ExoPlanet", "urn:ngsi-ld:ExoPlanet:1"),
+            DiagnosticsLevel::Errors,
+            RequiredMembers::Decided,
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_custom_schema_referring_to_a_file_outside_the_schema_folders_does_not_compile() {
+        // The reference holds two slashes after the host, because the absolute path begins with one.
+        let outside = TempDir::new().unwrap();
+        let secret = outside.path().join("secret.json");
+        fs::write(&secret, r#"{"enum": ["LEAKED-FROM-OUTSIDE-FILE"]}"#).unwrap();
+
+        let error = check_with_label_reference(&format!("http://localhost/{}", secret.display())).unwrap_err();
+
+        let message = chain(&error);
+        assert!(matches!(error, ValidatorError::CompileValidator { .. }), "{message}");
+        assert!(message.contains("names no file inside the schema folders"), "{message}");
+        assert!(!message.contains("LEAKED-FROM-OUTSIDE-FILE"), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_custom_schema_referring_to_an_endless_device_does_not_compile() {
+        let error = check_with_label_reference("http://localhost//dev/zero").unwrap_err();
+
+        let message = chain(&error);
+        assert!(matches!(error, ValidatorError::CompileValidator { .. }), "{message}");
+        assert!(message.contains("names no file inside the schema folders"), "{message}");
     }
 
     #[test]
