@@ -256,8 +256,8 @@ mod tests {
         ingest(&written(&dir, builder, NcWriteFormat::Classic)).unwrap_err()
     }
 
-    fn data(records: &[Record]) -> Vec<Map<String, Value>> {
-        records.iter().map(|record| record.data().clone()).collect()
+    fn data(records: Vec<Record>) -> Vec<Map<String, Value>> {
+        records.into_iter().map(Record::into_data).collect()
     }
 
     #[test]
@@ -269,12 +269,16 @@ mod tests {
         let keys: Vec<&str> = records[0].data().keys().map(String::as_str).collect();
         assert_eq!(keys, vec!["latitude", "longitude", "time", "t", "r"]);
         assert_eq!(
-            Value::Object(records[0].data().clone()),
+            records[0].data(),
             json!({"latitude": 46.0, "longitude": 14.0, "time": "2026-01-01T06:00:00+00:00", "t": 280.0, "r": 50.0})
+                .as_object()
+                .unwrap()
         );
         assert_eq!(
-            Value::Object(records[5].data().clone()),
+            records[5].data(),
             json!({"latitude": 46.5, "longitude": 15.0, "time": "2026-01-01T06:00:00+00:00", "t": 285.0, "r": 55.0})
+                .as_object()
+                .unwrap()
         );
     }
 
@@ -532,7 +536,7 @@ mod tests {
         let classic = ingested_as(&classic, NcWriteFormat::Classic);
         let netcdf4 = ingested_as(&deflated, NcWriteFormat::Nc4);
         assert_eq!(classic.len(), 6);
-        assert_eq!(data(&netcdf4), data(&classic));
+        assert_eq!(data(netcdf4), data(classic));
     }
 
     #[test]
@@ -714,8 +718,8 @@ mod tests {
 
         assert_eq!(records.len(), 1);
         assert_eq!(
-            Value::Object(records[0].data().clone()),
-            json!({"latitude": 46.0, "longitude": 14.0, "t2m": 280.0})
+            records[0].data(),
+            json!({"latitude": 46.0, "longitude": 14.0, "t2m": 280.0}).as_object().unwrap()
         );
         assert_eq!(
             losses.skipped_variables.variables(),

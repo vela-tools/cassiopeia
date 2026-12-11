@@ -102,8 +102,8 @@ mod tests {
         ingest(&path)
     }
 
-    fn data(records: &[Record]) -> Vec<Map<String, Value>> {
-        records.iter().map(|record| record.data().clone()).collect()
+    fn data(records: Vec<Record>) -> Vec<Map<String, Value>> {
+        records.into_iter().map(Record::into_data).collect()
     }
 
     /// The station name, time and temperature of each record.
@@ -365,8 +365,10 @@ mod tests {
         let records = ingested(&single()).unwrap();
         assert_eq!(records.len(), 3);
         assert_eq!(
-            Value::Object(records[1].data().clone()),
+            records[1].data(),
             json!({"latitude": 46.05, "longitude": 14.5, "time": "2026-01-01T01:00:00+00:00", "station_id": "LJU", "temp": 11.0})
+                .as_object()
+                .unwrap()
         );
         assert!(records.iter().all(|record| record.data().get("station_id") == Some(&json!("LJU"))));
     }
@@ -376,12 +378,16 @@ mod tests {
         let records = ingested(&orthogonal(&Order::StationTime)).unwrap();
         assert_eq!(records.len(), 6);
         assert_eq!(
-            Value::Object(records[0].data().clone()),
+            records[0].data(),
             json!({"latitude": 46.0, "longitude": 14.0, "time": "2026-01-01T00:00:00+00:00", "station_name": "LJU", "temp": 10.0})
+                .as_object()
+                .unwrap()
         );
         assert_eq!(
-            Value::Object(records[5].data().clone()),
+            records[5].data(),
             json!({"latitude": 47.0, "longitude": 15.0, "time": "2026-01-01T02:00:00+00:00", "station_name": "MBX", "temp": 22.0})
+                .as_object()
+                .unwrap()
         );
     }
 
@@ -389,7 +395,7 @@ mod tests {
     fn an_orthogonal_time_by_station_layout_gives_the_same_records() {
         let station_time = ingested(&orthogonal(&Order::StationTime)).unwrap();
         let time_station = ingested(&orthogonal(&Order::TimeStation)).unwrap();
-        assert_eq!(data(&time_station), data(&station_time));
+        assert_eq!(data(time_station), data(station_time));
     }
 
     #[test]
@@ -476,8 +482,10 @@ mod tests {
         let records = ingested(&builder).unwrap();
         assert_eq!(records.len(), 3);
         assert_eq!(
-            Value::Object(records[2].data().clone()),
+            records[2].data(),
             json!({"latitude": 0.0, "longitude": -140.0, "time": "2026-01-01T02:00:00+00:00", "level_type": "height_above_ground", "level": 4, "AIRT": 24.7})
+                .as_object()
+                .unwrap()
         );
     }
 
@@ -504,7 +512,7 @@ mod tests {
 
         let records = ingested(&builder).unwrap();
         assert_eq!(
-            Value::Object(records[2].data().clone()),
+            records[2].data(),
             json!({
                 "latitude": 0.0,
                 "longitude": -140.0,
@@ -514,6 +522,8 @@ mod tests {
                 "TEMP": 24.7,
                 "TEMP_QC": 4.0
             })
+            .as_object()
+            .unwrap()
         );
     }
 

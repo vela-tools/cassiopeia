@@ -16,6 +16,7 @@ use num_traits::ToPrimitive;
 use std::{
     num::{NonZeroU64, NonZeroUsize},
     ops::Range,
+    range,
 };
 
 /// One observation of a time series: the station it belongs to and its place along the element
@@ -37,6 +38,32 @@ pub enum ObservationAxis {
     Element,
     /// A further dimension of length one, indexed at zero for every observation.
     Single,
+}
+
+/// Which observations a variable has a value of its own for, told by whether it ranges over the
+/// instance dimension, the element dimension, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    /// Neither: one value every observation shares, such as the scalar position of the single layout.
+    Constant,
+    /// The instance dimension alone: one value per station.
+    Station,
+    /// The element dimension alone: one value per element, which in a multidimensional layout every
+    /// station shares, such as the `time(time)` of the orthogonal layout.
+    Element,
+    /// Both: one value per observation.
+    Observation,
+}
+
+/// Whether a layout places a variable, so every observation has one value in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Each of the variable's dimensions is the instance dimension, the element dimension, or of
+    /// length one.
+    Placed,
+    /// The variable ranges over a further dimension with more than one index, so an observation has
+    /// several values in it.
+    Outside,
 }
 
 /// How a layout assigns its elements to stations.
@@ -167,38 +194,40 @@ impl<'f> ObservationLayout<'f> {
     #[must_use]
     pub const fn whole(&self) -> Window {
         Window {
-            stations: 0..self.stations,
-            elements: 0..self.elements,
+            stations: range::Range { start: 0, end: self.stations },
+            elements: range::Range { start: 0, end: self.elements },
         }
     }
 
-    /// Whether `dimensions` are all the instance dimension, the element dimension or of length one, so
-    /// every observation has one value in a variable over them.
+    /// Whether the layout places a variable over `dimensions`.
     #[must_use]
-    pub fn places(&self, dimensions: &[NcDimension]) -> bool {
-        dimensions.iter().all(|dimension| self.axis(dimension).is_some())
+    pub fn placement(&self, dimensions: &[NcDimension]) -> Placement {
+        if dimensions.iter().all(|dimension| self.axis(dimension).is_some()) {
+            Placement::Placed
+        } else {
+            Placement::Outside
+        }
     }
 
-    /// Whether `dimensions` include the element dimension, as an observation variable's do.
+    /// Which observations a variable over `dimensions` has a value of its own for.
     #[must_use]
-    pub fn varies_by_observation(&self, dimensions: &[NcDimension]) -> bool {
-        dimensions.iter().any(|dimension| self.is_element(dimension))
-    }
-
-    /// Whether `dimensions` include the instance dimension, so a variable over them holds a value of its
-    /// own for each station.
-    #[must_use]
-    pub fn varies_by_station(&self, dimensions: &[NcDimension]) -> bool {
-        dimensions.iter().any(|dimension| self.is_instance(dimension))
+    pub fn extent(&self, dimensions: &[NcDimension]) -> Extent {
+        let over = |axis: ObservationAxis| dimensions.iter().any(|dimension| self.axis(dimension) == Some(axis));
+        match (over(ObservationAxis::Instance), over(ObservationAxis::Element)) {
+            (false, false) => Extent::Constant,
+            (true, false) => Extent::Station,
+            (false, true) => Extent::Element,
+            (true, true) => Extent::Observation,
+        }
     }
 
     /// What `dimension` indexes, or `None` for a dimension the layout cannot place: one that is neither
     /// the instance nor the element dimension and has more than one index.
     #[must_use]
     pub fn axis(&self, dimension: &NcDimension) -> Option<ObservationAxis> {
-        if self.is_instance(dimension) {
+        if self.instance.is_some_and(|instance| instance.name == dimension.name) {
             Some(ObservationAxis::Instance)
-        } else if self.is_element(dimension) {
+        } else if self.element.name == dimension.name {
             Some(ObservationAxis::Element)
         } else if dimension.size == 1 {
             Some(ObservationAxis::Single)
@@ -213,15 +242,15 @@ impl<'f> ObservationLayout<'f> {
     #[must_use]
     pub fn flat_index(&self, dimensions: &[NcDimension], observation: Observation, window: &Window) -> Option<usize> {
         dimensions.iter().try_fold(0_usize, |flat, dimension| {
-            let (index, extent) = match self.axis(dimension)? {
-                ObservationAxis::Instance => (observation.station.checked_sub(window.stations.start)?, window.stations.len()),
-                ObservationAxis::Element => (observation.element.checked_sub(window.elements.start)?, window.elements.len()),
+            let (index, length) = match self.axis(dimension)? {
+                ObservationAxis::Instance => (observation.station.checked_sub(window.stations.start)?, window.stations.iter().len()),
+                ObservationAxis::Element => (observation.element.checked_sub(window.elements.start)?, window.elements.iter().len()),
                 ObservationAxis::Single => (0, 1),
             };
-            if index >= extent {
+            if index >= length {
                 return None;
             }
-            flat.checked_mul(extent)?.checked_add(index)
+            flat.checked_mul(length)?.checked_add(index)
         })
     }
 
@@ -238,9 +267,9 @@ impl<'f> ObservationLayout<'f> {
             .iter()
             .map(|dimension| {
                 let range = match self.axis(dimension) {
-                    Some(ObservationAxis::Instance) => window.stations.clone(),
-                    Some(ObservationAxis::Element) => window.elements.clone(),
-                    Some(ObservationAxis::Single) => 0..1,
+                    Some(ObservationAxis::Instance) => window.stations,
+                    Some(ObservationAxis::Element) => window.elements,
+                    Some(ObservationAxis::Single) => range::Range { start: 0, end: 1 },
                     None => return Err(NetCdfIngestError::UnrecognizedTimeSeriesLayout),
                 };
                 let bound = |index: usize| u64::try_from(index).map_err(|_| too_long(dimension));
@@ -252,14 +281,6 @@ impl<'f> ObservationLayout<'f> {
             })
             .collect::<Result<_, _>>()?;
         Ok(NcSliceInfo { selections })
-    }
-
-    fn is_instance(&self, dimension: &NcDimension) -> bool {
-        self.instance.is_some_and(|instance| instance.name == dimension.name)
-    }
-
-    fn is_element(&self, dimension: &NcDimension) -> bool {
-        self.element.name == dimension.name
     }
 }
 
@@ -328,13 +349,18 @@ fn indexed<'f>(root: &'f NcGroup, index: &'f NcVariable, instance_dimension: &st
 /// and in a ragged one whose count or index variable lacks its `sample_dimension` or
 /// `instance_dimension` attribute. Read as orthogonal, the ragged file would repeat every observation
 /// at every station, so the orthogonal layout of more than one station is accepted only when some
-/// variable ranges over both the station and the time dimension, as its data variables do.
+/// variable of `root` ranges over both the station and the time dimension, as its data variables do.
 fn multidimensional<'f>(root: &'f NcGroup, coordinates: &TimeSeriesCoordinates<'f>) -> Result<ObservationLayout<'f>, NetCdfIngestError> {
     let time = value_dimensions(coordinates.time);
     let (instance, element) = match (value_dimensions(coordinates.latitude), time) {
         ([], [element]) => (None, element),
         ([instance], [element]) if instance.name != element.name => {
-            if instance.size > 1 && !spans_both(root, instance, element) {
+            let over = |dimensions: &[NcDimension], wanted: &NcDimension| dimensions.iter().any(|dimension| dimension.name == wanted.name);
+            let spans_both = root.variables.iter().any(|variable| {
+                let dimensions = value_dimensions(variable);
+                over(dimensions, instance) && over(dimensions, element)
+            });
+            if instance.size > 1 && !spans_both {
                 return Err(NetCdfIngestError::UnrecognizedTimeSeriesLayout);
             }
             (Some(instance), element)
@@ -352,15 +378,6 @@ fn multidimensional<'f>(root: &'f NcGroup, coordinates: &TimeSeriesCoordinates<'
     })
 }
 
-/// Whether some variable of `root` ranges over both `instance` and `element`.
-fn spans_both(root: &NcGroup, instance: &NcDimension, element: &NcDimension) -> bool {
-    root.variables.iter().any(|variable| {
-        let dimensions = value_dimensions(variable);
-        let has = |wanted: &NcDimension| dimensions.iter().any(|dimension| dimension.name == wanted.name);
-        has(instance) && has(element)
-    })
-}
-
 /// A count or index read as a float, when it is a non-negative whole number.
 #[must_use]
 pub fn whole(value: f64) -> Option<usize> {
@@ -371,7 +388,7 @@ pub fn whole(value: f64) -> Option<usize> {
 mod tests {
     use crate::netcdf::time_series::{
         blocks::Window,
-        layout::{Arrangement, Observation, ObservationLayout, whole},
+        layout::{Arrangement, Extent, Observation, ObservationLayout, Placement, whole},
     };
     use netcdf_reader::{NcDimension, NcSliceInfoElem};
     use pretty_assertions::assert_eq;
@@ -411,17 +428,17 @@ mod tests {
 
     #[test]
     fn a_value_is_found_within_the_window_it_was_read_over_in_either_dimension_order() {
-        let (station, time, height) = (dimension("station", 4), dimension("time", 10), dimension("height", 1));
+        let (station, time) = (dimension("station", 4), dimension("time", 10));
         let layout = orthogonal(&station, &time);
         let window = Window {
-            stations: 1..3,
-            elements: 4..7,
+            stations: (1..3).into(),
+            elements: (4..7).into(),
         };
         let observation = Observation { station: 2, element: 5 };
 
-        let station_major = [station.clone(), time.clone(), height];
+        let station_major = [dimension("station", 4), dimension("time", 10), dimension("height", 1)];
         assert_eq!(layout.flat_index(&station_major, observation, &window), Some(3 + 1));
-        let time_major = [time.clone(), station.clone()];
+        let time_major = [dimension("time", 10), dimension("station", 4)];
         assert_eq!(layout.flat_index(&time_major, observation, &window), Some(2 + 1));
         assert_eq!(layout.flat_index(&station_major, observation, &layout.whole()), Some(2 * 10 + 5));
     }
@@ -431,25 +448,47 @@ mod tests {
         let (station, time) = (dimension("station", 4), dimension("time", 10));
         let layout = orthogonal(&station, &time);
         let window = Window {
-            stations: 1..3,
-            elements: 4..7,
+            stations: (1..3).into(),
+            elements: (4..7).into(),
         };
-        let dimensions = [station.clone(), time.clone()];
+        let dimensions = [dimension("station", 4), dimension("time", 10)];
         assert_eq!(layout.flat_index(&dimensions, Observation { station: 0, element: 5 }, &window), None);
         assert_eq!(layout.flat_index(&dimensions, Observation { station: 1, element: 7 }, &window), None);
     }
 
     #[test]
     fn a_window_selects_its_stations_and_elements_and_the_one_index_of_a_dimension_of_length_one() {
-        let (station, time, height) = (dimension("station", 4), dimension("time", 10), dimension("height", 1));
+        let (station, time) = (dimension("station", 4), dimension("time", 10));
         let layout = orthogonal(&station, &time);
         let window = Window {
-            stations: 1..3,
-            elements: 4..7,
+            stations: (1..3).into(),
+            elements: (4..7).into(),
         };
-        let selection = layout.selection(&[time.clone(), height, station.clone()], &window).unwrap();
+        let dimensions = [dimension("time", 10), dimension("height", 1), dimension("station", 4)];
+        let selection = layout.selection(&dimensions, &window).unwrap();
         let slice = |start, end| NcSliceInfoElem::Slice { start, end, step: 1 };
         assert_eq!(selection.selections, vec![slice(4, 7), slice(0, 1), slice(1, 3)]);
         assert!(layout.selection(&[dimension("band", 2)], &window).is_err());
+    }
+
+    #[test]
+    fn a_variable_is_placed_when_each_dimension_is_the_station_the_element_or_of_length_one() {
+        let (station, time) = (dimension("station", 4), dimension("time", 10));
+        let layout = orthogonal(&station, &time);
+        let placement = |dimensions: &[NcDimension]| layout.placement(dimensions);
+        assert_eq!(placement(&[dimension("time", 10), dimension("height", 1)]), Placement::Placed);
+        assert_eq!(placement(&[]), Placement::Placed);
+        assert_eq!(placement(&[dimension("station", 4), dimension("band", 2)]), Placement::Outside);
+    }
+
+    #[test]
+    fn a_variable_has_a_value_per_station_per_element_or_per_observation_as_its_dimensions_say() {
+        let (station, time) = (dimension("station", 4), dimension("time", 10));
+        let layout = orthogonal(&station, &time);
+        let extent = |dimensions: &[NcDimension]| layout.extent(dimensions);
+        assert_eq!(extent(&[dimension("height", 1)]), Extent::Constant);
+        assert_eq!(extent(&[dimension("station", 4)]), Extent::Station);
+        assert_eq!(extent(&[dimension("time", 10)]), Extent::Element);
+        assert_eq!(extent(&[dimension("time", 10), dimension("station", 4)]), Extent::Observation);
     }
 }
