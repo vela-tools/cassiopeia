@@ -10,7 +10,6 @@ use crate::{
             read_values::{ReadFacet, ReadValues, Reading},
             series::TimeSeries,
         },
-        value_kind::value_dimensions,
     },
 };
 use cassiopeia_ir::record::Record;
@@ -18,8 +17,9 @@ use netcdf_reader::{NcFile, NcVariable};
 use std::borrow::Cow;
 
 /// The variables of a time series read whole, once for the whole file: those that do not vary by
-/// observation, such as a station's position and name, and the text variables. Each is `None` when it
-/// is read block by block instead.
+/// observation, such as a station's position and name, the text variables, and those over the element
+/// dimension alone that several stations share, such as the time of the orthogonal layout. Each is
+/// `None` when it is read block by block instead.
 #[derive(Debug)]
 pub struct StationValues<'k> {
     latitude: Option<ReadValues<'k>>,
@@ -71,9 +71,9 @@ pub struct BlockValues<'s, 'k> {
 }
 
 impl<'s, 'k> BlockValues<'s, 'k> {
-    /// Reads the variables of `series` that vary by observation within `block`'s window, and borrows the
-    /// rest from `station`. The dates the Gregorian calendar does not have among the values no earlier
-    /// block read are recorded in `nonexistent`.
+    /// Reads the variables of `series` that are read block by block within `block`'s window, and borrows
+    /// the rest from `station`. The dates the Gregorian calendar does not have among the values read are
+    /// recorded in `nonexistent`: the blocks read each such value once.
     ///
     /// # Errors
     ///
@@ -93,9 +93,7 @@ impl<'s, 'k> BlockValues<'s, 'k> {
                     return Ok(Cow::Borrowed(read));
                 }
                 let (read, dates) = ReadFacet::within(file, variable, key, layout, window)?;
-                if let Some(dates) = dates
-                    && block.reads_anew(layout, value_dimensions(variable))
-                {
+                if let Some(dates) = dates {
                     nonexistent.record_part(dates);
                 }
                 Ok(Cow::Owned(read))
@@ -182,16 +180,17 @@ mod tests {
     use std::{borrow::Cow, num::NonZeroUsize};
 
     #[test]
-    fn a_block_borrows_the_station_values_and_reads_its_own_observations() {
+    fn a_block_borrows_the_values_read_whole_and_reads_its_own_observations() {
         let (_dir, file) = opened(&orthogonal(&Order::StationTime), NcWriteFormat::Classic);
         let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
         let mut nonexistent = NonexistentDateLog::default();
         let station = StationValues::read(&file, &series, &mut nonexistent).unwrap();
-        assert!(station.latitude.is_some() && station.time.is_none());
+        assert!(station.latitude.is_some() && station.time.is_some());
 
         let block = series.layout.blocks(&file, NonZeroUsize::new(2).unwrap()).nth(2).unwrap().unwrap();
         let values = BlockValues::read(&file, &series, &station, &block, &mut nonexistent).unwrap();
-        assert!(matches!(values.latitude, Cow::Borrowed(_)) && matches!(values.time, Cow::Owned(_)));
+        assert!(matches!(values.latitude, Cow::Borrowed(_)) && matches!(values.time, Cow::Borrowed(_)));
+        assert_eq!(values.columns.len(), 1);
 
         let record = values.record(&series.layout, Observation { station: 1, element: 1 }).unwrap();
         assert_eq!(

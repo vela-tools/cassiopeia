@@ -4,7 +4,7 @@ use crate::netcdf::{
     time_series::layout::{Arrangement, Observation, ObservationLayout, whole},
 };
 use derive_more::Debug;
-use netcdf_reader::{NcDimension, NcFile, NcVariable};
+use netcdf_reader::{NcFile, NcVariable};
 use std::{num::NonZeroUsize, ops::Range};
 
 /// The most observations one block holds: 65 536, so a block's values of one numeric variable take
@@ -21,26 +21,11 @@ pub struct Window {
     pub elements: Range<usize>,
 }
 
-/// Whether a block's elements were already read for the stations of an earlier block.
-///
-/// The stations of a multidimensional layout share its elements, and its blocks cover one station, or
-/// one run of stations, after the other. A variable over the element dimension alone, such as the
-/// `time(time)` of the orthogonal layout, is therefore read again for every later station.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ElementPass {
-    /// The block holds the first station, or the layout is ragged, whose elements are each read once.
-    First,
-    /// The block's elements were read for an earlier station.
-    Repeat,
-}
-
 /// A stretch of a time series' observations, read together.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationBlock {
     /// The stations and elements the block's observations lie within.
     window: Window,
-    /// Whether its elements were read before.
-    pass: ElementPass,
     /// Its observations, in file order.
     observations: Vec<Observation>,
 }
@@ -57,17 +42,6 @@ impl ObservationBlock {
     #[must_use]
     pub fn observations(&self) -> &[Observation] {
         &self.observations
-    }
-
-    /// Whether the block reads values of a variable over `dimensions` that no earlier block read: always
-    /// in its first pass over its elements, and in a later one only for a variable that also varies by
-    /// station.
-    #[must_use]
-    pub fn reads_anew(&self, layout: &ObservationLayout<'_>, dimensions: &[NcDimension]) -> bool {
-        match self.pass {
-            ElementPass::First => true,
-            ElementPass::Repeat => layout.varies_by_station(dimensions),
-        }
     }
 }
 
@@ -140,12 +114,7 @@ impl<'b, 'f> ObservationBlocks<'b, 'f> {
             .clone()
             .flat_map(|station| window.elements.clone().map(move |element| Observation { station, element }))
             .collect();
-        let pass = if window.stations.start == 0 {
-            ElementPass::First
-        } else {
-            ElementPass::Repeat
-        };
-        Some(ObservationBlock { window, pass, observations })
+        Some(ObservationBlock { window, observations })
     }
 
     /// The next block of the contiguous ragged layout, whose stations' `runs` follow one another.
@@ -175,7 +144,6 @@ impl<'b, 'f> ObservationBlocks<'b, 'f> {
                 stations: first..last + 1,
                 elements,
             },
-            pass: ElementPass::First,
             observations,
         })
     }
@@ -234,7 +202,6 @@ fn indexed_block(file: &NcFile, layout: &ObservationLayout<'_>, index: &NcVariab
     };
     Ok(ObservationBlock {
         window: Window { stations, elements },
-        pass: ElementPass::First,
         observations,
     })
 }
@@ -245,7 +212,7 @@ mod tests {
         fixture::{annotate, variable, write},
         skipped_variables::SkippedVariableLog,
         time_series::{
-            blocks::{ElementPass, ObservationBlock, Window},
+            blocks::{ObservationBlock, Window},
             fixture::{LATITUDE, LONGITUDE, TIME, feature},
             layout::{Arrangement, Observation, ObservationLayout},
             stations::TimeSeriesCoordinates,
@@ -298,24 +265,23 @@ mod tests {
         pairs.iter().map(|&(station, element)| Observation { station, element }).collect()
     }
 
-    fn block(stations: Range<usize>, elements: Range<usize>, pass: ElementPass, pairs: &[(usize, usize)]) -> ObservationBlock {
+    fn block(stations: Range<usize>, elements: Range<usize>, pairs: &[(usize, usize)]) -> ObservationBlock {
         ObservationBlock {
             window: Window { stations, elements },
-            pass,
             observations: observations(pairs),
         }
     }
 
     #[test]
-    fn a_station_with_more_elements_than_a_block_holds_is_read_in_runs_and_later_stations_repeat_them() {
+    fn a_station_with_more_elements_than_a_block_holds_is_read_in_runs() {
         let dir = TempDir::new().unwrap();
         assert_eq!(
             blocks(&orthogonal(&dir), 2),
             vec![
-                block(0..1, 0..2, ElementPass::First, &[(0, 0), (0, 1)]),
-                block(0..1, 2..3, ElementPass::First, &[(0, 2)]),
-                block(1..2, 0..2, ElementPass::Repeat, &[(1, 0), (1, 1)]),
-                block(1..2, 2..3, ElementPass::Repeat, &[(1, 2)]),
+                block(0..1, 0..2, &[(0, 0), (0, 1)]),
+                block(0..1, 2..3, &[(0, 2)]),
+                block(1..2, 0..2, &[(1, 0), (1, 1)]),
+                block(1..2, 2..3, &[(1, 2)]),
             ]
         );
     }
@@ -324,16 +290,10 @@ mod tests {
     fn stations_with_fewer_elements_than_a_block_holds_are_read_several_to_a_block() {
         let dir = TempDir::new().unwrap();
         let path = orthogonal(&dir);
-        assert_eq!(
-            blocks(&path, 6),
-            vec![block(0..2, 0..3, ElementPass::First, &[(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)])]
-        );
+        assert_eq!(blocks(&path, 6), vec![block(0..2, 0..3, &[(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)])]);
         assert_eq!(
             blocks(&path, 4),
-            vec![
-                block(0..1, 0..3, ElementPass::First, &[(0, 0), (0, 1), (0, 2)]),
-                block(1..2, 0..3, ElementPass::Repeat, &[(1, 0), (1, 1), (1, 2)]),
-            ]
+            vec![block(0..1, 0..3, &[(0, 0), (0, 1), (0, 2)]), block(1..2, 0..3, &[(1, 0), (1, 1), (1, 2)]),]
         );
     }
 
@@ -351,10 +311,7 @@ mod tests {
         });
         assert_eq!(
             blocks(&path, 3),
-            vec![
-                block(0..3, 0..3, ElementPass::First, &[(0, 0), (0, 1), (2, 2)]),
-                block(2..3, 3..5, ElementPass::First, &[(2, 3), (2, 4)]),
-            ]
+            vec![block(0..3, 0..3, &[(0, 0), (0, 1), (2, 2)]), block(2..3, 3..5, &[(2, 3), (2, 4)]),]
         );
     }
 
@@ -372,11 +329,7 @@ mod tests {
         });
         assert_eq!(
             blocks(&path, 2),
-            vec![
-                block(2..3, 0..2, ElementPass::First, &[(2, 0)]),
-                block(0..2, 2..4, ElementPass::First, &[(0, 2), (1, 3)]),
-                block(1..2, 4..5, ElementPass::First, &[(1, 4)]),
-            ]
+            vec![block(2..3, 0..2, &[(2, 0)]), block(0..2, 2..4, &[(0, 2), (1, 3)]), block(1..2, 4..5, &[(1, 4)]),]
         );
     }
 

@@ -30,7 +30,10 @@ use std::num::NonZeroUsize;
 /// The observations are read in blocks of at most `block_length`: the numeric variables that vary by
 /// observation are read for one block at a time, so memory holds a block of their values whatever the
 /// length of the file. The variables that do not vary by observation, at most one value per station,
-/// and the text variables, which the reader reads only whole, are read once.
+/// and the text variables, which the reader reads only whole, are read once, and so is a numeric
+/// variable over the element dimension alone that several stations share, such as the time of the
+/// orthogonal layout, one value per element, so its values are decoded once rather than once for every
+/// station.
 ///
 /// # Errors
 ///
