@@ -18,8 +18,8 @@ const SHP_FILE_CODE: [u8; 4] = [0x00, 0x00, 0x27, 0x0A];
 /// the name, is authoritative).
 #[derive(Debug)]
 pub enum ShapefileSource {
-    /// A bare local `.shp` main file; the `shapefile` reader resolves its `.dbf`/`.shx`/`.prj`/`.cpg`
-    /// companions from the same directory.
+    /// A bare local `.shp` main file; its `.dbf`/`.shx`/`.prj`/`.cpg` companions are read from the
+    /// same directory.
     Bare(PathBuf),
     /// A `.zip` bundle whose `.shp` layers and their companions are extracted before reading.
     Zip(PathBuf),

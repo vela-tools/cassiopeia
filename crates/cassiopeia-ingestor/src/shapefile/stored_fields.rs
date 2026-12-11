@@ -1,13 +1,10 @@
-use crate::shapefile::error::ShapefileIngestError;
-use dbase::{FieldError, FieldIterator, ReadableRecord, Reader, ReaderBuilder, UnicodeLossy};
+use dbase::{FieldError, FieldIterator, ReadableRecord};
 use derive_more::IntoIterator;
 use serde::de::SeqAccess;
 use serde_bytes::ByteBuf;
 use std::{
-    fs::File,
-    io::{BufReader, Read, Seek},
+    io::{Read, Seek},
     iter,
-    path::Path,
 };
 
 /// One `.dbf` record's fields as the file stores them: each field's bytes, padding included, in the
@@ -16,7 +13,9 @@ use std::{
 /// `dbase` parses a numeric (`N`) field into an `f64` and a float (`F`) field into an `f32` as it
 /// reads a record, and keeps neither field's text, so a whole number past 2^53 has lost digits and a
 /// stored `1` is no longer told apart from `1.0`. Read a second time as stored bytes, the record
-/// keeps that text, which [`StoredField::text`] gives back.
+/// keeps that text, which [`StoredField::text`] gives back. The
+/// [`AttributeTable`](crate::shapefile::attribute_table::AttributeTable) reads both from the same
+/// record.
 #[derive(Debug, IntoIterator)]
 pub struct StoredFields(Vec<StoredField>);
 
@@ -49,22 +48,6 @@ impl ReadableRecord for StoredFields {
             .collect::<Result<_, _>>()
             .map(StoredFields)
     }
-}
-
-/// Opens the `.dbf` beside `shp_path` to read its records as [`StoredFields`].
-///
-/// The reader decodes the field names alone, which [`StoredFields`] does not keep, so it decodes
-/// them as lossy UTF-8 whatever code page the table declares: a code page `dbase` does not know would
-/// otherwise refuse a table the attribute reader reads under the layer's `.cpg`.
-///
-/// # Errors
-///
-/// Returns [`ShapefileIngestError::Io`] when the `.dbf` cannot be opened, or
-/// [`ShapefileIngestError::StoredFields`] when its header cannot be read.
-pub fn open_stored_fields(shp_path: &Path) -> Result<Reader<BufReader<File>>, ShapefileIngestError> {
-    let dbf_path = shp_path.with_extension("dbf");
-    let file = File::open(&dbf_path).map_err(|source| ShapefileIngestError::Io { source, path: dbf_path })?;
-    Ok(ReaderBuilder::new().with_encoding(UnicodeLossy).build(BufReader::new(file))?)
 }
 
 #[cfg(test)]

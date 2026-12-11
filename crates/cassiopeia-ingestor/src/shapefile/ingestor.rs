@@ -3,12 +3,11 @@ use crate::{
     ingestor::Ingestor,
     record_batches::RecordBatches,
     shapefile::{
+        attribute_table::{AttributeTable, FeatureAttributes},
         crs_source::read_source_crs,
-        decoded_fields::DecodedFields,
         error::ShapefileIngestError,
         layer::{Layer, ShapefileSource},
         record::shape_and_record_to_record,
-        stored_fields::{StoredFields, open_stored_fields},
         unprojected_layer::UnprojectedLayer,
     },
 };
@@ -18,8 +17,8 @@ use cassiopeia_ir::{
     record::Record,
 };
 use parking_lot::Mutex;
-use shapefile::{Error as ShapefileError, Reader, Shape};
-use std::{path::Path, sync::Arc};
+use shapefile::{Shape, ShapeReader};
+use std::sync::Arc;
 
 /// Ingestor for ESRI Shapefiles, in either carrier: a bare local `.shp` (its `.dbf`/`.shx`/`.prj`/
 /// `.cpg` companions resolved from the same directory) or a `.zip` bundle of the companion set.
@@ -102,6 +101,10 @@ impl Ingestor for ShapefileIngestor {
 
 /// Reads one layer's features into the batches shared by every layer of the bundle, recording the
 /// layer in `unprojected` when it has no `.prj`.
+///
+/// Shape `n` of the `.shp` takes its attributes from record `n` of the `.dbf`. A feature whose record
+/// is marked deleted is left out, and a `.dbf` with fewer records than the `.shp` has shapes ends the
+/// layer at its last record.
 fn ingest_layer(layer: &Layer, unprojected: &Mutex<Vec<UnprojectedLayer>>, batches: &mut RecordBatches<'_>) -> Result<(), IngestorError> {
     let crs = read_source_crs(&layer.shp_path)?;
     if crs.is_none() {
@@ -111,41 +114,23 @@ fn ingest_layer(layer: &Layer, unprojected: &Mutex<Vec<UnprojectedLayer>>, batch
         });
     }
 
-    let mut reader = match Reader::from_path(&layer.shp_path) {
-        Ok(reader) => reader,
-        // A `.shp` with no companion `.dbf` cannot carry attribute records; surface it as a typed
-        // error rather than the opaque reader failure.
-        Err(ShapefileError::MissingDbf) => {
-            return Err(ShapefileIngestError::MissingDbf {
-                layer: layer_label(&layer.shp_path),
+    let mut shapes = ShapeReader::from_path(&layer.shp_path).map_err(ShapefileIngestError::Read)?;
+    let mut table = AttributeTable::open(&layer.shp_path)?;
+    for (index, shape) in shapes.iter_shapes_as::<Shape>().enumerate() {
+        let shape = shape.map_err(ShapefileIngestError::Read)?;
+        let Some(attributes) = table.attributes(index) else {
+            break;
+        };
+        match attributes? {
+            FeatureAttributes::Live { decoded, stored } => {
+                let record = shape_and_record_to_record(shape, decoded, stored, crs.as_ref(), layer.collection.clone())?;
+                batches.push(record)?;
             }
-            .into());
+            FeatureAttributes::Deleted => {}
         }
-        Err(other) => return Err(ShapefileIngestError::Read(other).into()),
-    };
-
-    let mut stored_reader = open_stored_fields(&layer.shp_path)?;
-    // Both readers walk the same `.dbf` record by record, skipping the same deleted records, so the
-    // stored fields of each feature are those of its decoded record and the zip drops no feature.
-    let features = reader
-        .iter_shapes_and_records_as::<Shape, DecodedFields>()
-        .zip(stored_reader.iter_records_as::<StoredFields>());
-    for (feature, stored) in features {
-        let (shape, decoded) = feature.map_err(ShapefileIngestError::Read)?;
-        let stored = stored.map_err(ShapefileIngestError::StoredFields)?;
-        let record = shape_and_record_to_record(shape, decoded, stored, crs.as_ref(), layer.collection.clone())?;
-        batches.push(record)?;
     }
 
     Ok(())
-}
-
-/// A human-readable label for a layer, used in error messages: its `.shp` basename without extension.
-fn layer_label(shp_path: &Path) -> String {
-    shp_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .map_or_else(|| shp_path.display().to_string(), ToString::to_string)
 }
 
 #[cfg(test)]
@@ -153,7 +138,7 @@ mod tests {
     use crate::{
         error::IngestorError,
         ingestor::Ingestor,
-        shapefile::{error::ShapefileIngestError, ingestor::ShapefileIngestor, unprojected_layer::UnprojectedLayer},
+        shapefile::{error::ShapefileIngestError, ingestor::ShapefileIngestor, test_dbf::mark_record_deleted, unprojected_layer::UnprojectedLayer},
     };
     use cassiopeia_common::{channel::ChannelSender, collection::CollectionName, format::DataFormat, input::Input, signal::Signal};
     use cassiopeia_data_profiler::profile::Profile;
@@ -670,6 +655,74 @@ mod tests {
 
         let error = ingest(bare_payload(&dir.path().join("stations.shp"))).unwrap_err();
         assert!(matches!(error, IngestorError::Shapefile(ShapefileIngestError::MissingDbf { .. })));
+    }
+
+    /// Each record's name, `value` attribute, and point, in reading order.
+    fn named_points(records: &[Record]) -> Vec<(String, f64, (f64, f64))> {
+        records
+            .iter()
+            .map(|record| {
+                let properties = properties(record);
+                (
+                    property(properties, "name").and_then(Value::as_str).unwrap().to_owned(),
+                    property(properties, "value").and_then(Value::as_f64).unwrap(),
+                    coordinates(record),
+                )
+            })
+            .collect()
+    }
+
+    /// Ingests the sample `stations` layer after marking the `.dbf` records at `deleted` deleted.
+    fn stations_without(deleted: &[usize]) -> Vec<Record> {
+        let dir = TempDir::new().unwrap();
+        sample(dir.path(), "stations", Some(WGS84_WKT));
+        for index in deleted {
+            mark_record_deleted(&dir.path().join("stations.dbf"), *index);
+        }
+        ingest(bare_payload(&dir.path().join("stations.shp"))).unwrap()
+    }
+
+    #[test]
+    fn a_feature_whose_record_is_deleted_is_left_out_and_every_later_feature_keeps_its_own_attributes() {
+        assert_eq!(
+            named_points(&stations_without(&[1])),
+            [("Alpha".to_owned(), 1.5, (14.5, 46.05)), ("Gamma".to_owned(), 3.5, (15.5, 46.15))]
+        );
+    }
+
+    #[test]
+    fn a_deleted_first_record_leaves_out_the_first_feature_alone() {
+        assert_eq!(
+            named_points(&stations_without(&[0])),
+            [("Beta".to_owned(), 2.5, (15.0, 46.10)), ("Gamma".to_owned(), 3.5, (15.5, 46.15))]
+        );
+    }
+
+    #[test]
+    fn a_deleted_last_record_leaves_out_the_last_feature_alone() {
+        assert_eq!(
+            named_points(&stations_without(&[2])),
+            [("Alpha".to_owned(), 1.5, (14.5, 46.05)), ("Beta".to_owned(), 2.5, (15.0, 46.10))]
+        );
+    }
+
+    #[test]
+    fn a_layer_whose_every_record_is_deleted_yields_no_record() {
+        assert!(stations_without(&[0, 1, 2]).is_empty());
+    }
+
+    #[test]
+    fn a_deleted_record_in_a_bundle_leaves_out_its_feature_alone() {
+        let dir = TempDir::new().unwrap();
+        let layer_dir = TempDir::new().unwrap();
+        sample(layer_dir.path(), "stations", Some(WGS84_WKT));
+        mark_record_deleted(&layer_dir.path().join("stations.dbf"), 1);
+        let records = ingest(zip_payload(layer_dir.path(), &dir.path().join("bundle.zip"))).unwrap();
+
+        assert_eq!(
+            named_points(&records),
+            [("Alpha".to_owned(), 1.5, (14.5, 46.05)), ("Gamma".to_owned(), 3.5, (15.5, 46.15))]
+        );
     }
 
     #[test]
