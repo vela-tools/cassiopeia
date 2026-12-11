@@ -29,7 +29,10 @@ impl RetryAfter {
         let value = value.trim();
         // `delay-seconds = 1*DIGIT`, so a sign or a fraction makes the value no delay at all.
         if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return value.parse().ok().map(|seconds| RetryAfter(Duration::from_secs(seconds)));
+            // A run of digits fails to parse only past the integer range, a wait no shorter than the
+            // longest one it holds.
+            let seconds = value.parse().unwrap_or(u64::MAX);
+            return Some(RetryAfter(Duration::from_secs(seconds)));
         }
         let date = httpdate::parse_http_date(value).ok()?;
         Some(RetryAfter(date.duration_since(now).unwrap_or(Duration::ZERO)))
@@ -57,6 +60,14 @@ mod tests {
     #[test]
     fn a_number_of_seconds_is_the_wait() {
         assert_eq!(RetryAfter::parse("120", now()), Some(RetryAfter::new(Duration::from_secs(120))));
+    }
+
+    #[test]
+    fn a_number_of_seconds_past_the_integer_range_asks_for_the_longest_wait() {
+        assert_eq!(
+            RetryAfter::parse("18446744073709551616", now()),
+            Some(RetryAfter::new(Duration::from_secs(u64::MAX)))
+        );
     }
 
     #[test]

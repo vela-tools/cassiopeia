@@ -1,5 +1,11 @@
 use crate::oversize::{Oversize, RaiseMaximum};
-use cassiopeia_common::{captured_body::CapturedBody, masked_url::MaskedUrl, max_body_size::MaxBodySize, request_header::RequestHeaderError};
+use cassiopeia_common::{
+    captured_body::CapturedBody,
+    http_retry::backoff::RetryAfterTooLong,
+    masked_url::MaskedUrl,
+    max_body_size::MaxBodySize,
+    request_header::RequestHeaderError,
+};
 use cassiopeia_json_lines::write_error::WriteError;
 use cassiopeia_ngsi_v2::{
     paging::entity_page::PageDefect,
@@ -83,6 +89,23 @@ pub enum CollectorError {
         /// The failure of the store.
         #[source]
         source: io::Error,
+    },
+
+    /// The server answered a `429` or a `5xx` and asked for a longer wait before the next request
+    /// than Cassiopeia waits out, so its answer is final.
+    #[error("'{url}' answered {status} and asked for too long a wait to be asked again")]
+    RetryAfterTooLong {
+        /// The URL the request targeted, masked. Boxed so a URL does not enlarge every `Result` in the
+        /// collector and every pipeline error that wraps one.
+        url: Box<MaskedUrl>,
+        /// The status the server answered with.
+        status: StatusCode,
+        /// The server's explanation, as far as it was captured. Boxed so a captured body does not
+        /// enlarge every `Result` in the collector and every pipeline error that wraps one.
+        body: Box<CapturedBody>,
+        /// The wait the server asked for.
+        #[source]
+        source: RetryAfterTooLong,
     },
 
     /// An I/O error occurred while accessing a file.

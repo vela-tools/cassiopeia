@@ -88,6 +88,7 @@ const fn broker_side(code: BrokerCode) -> Option<Side> {
         | BrokerCode::BatchUnaccounted
         | BrokerCode::PayloadTooLarge
         | BrokerCode::RetriesExhausted
+        | BrokerCode::RetryAfterTooLong
         | BrokerCode::TransportFailed
         | BrokerCode::EntityDropped
         | BrokerCode::DeliveryFailed => Some(Side::Remote),

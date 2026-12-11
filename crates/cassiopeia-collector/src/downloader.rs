@@ -7,7 +7,7 @@ use crate::{
 };
 use cassiopeia_common::{
     http_retry::{
-        backoff::{BackoffSleep, DEFAULT_MAX_ATTEMPTS, retry_delay, sleep_or_shutdown},
+        backoff::{BackoffSleep, DEFAULT_MAX_ATTEMPTS, backoff_delay, retry_delay, sleep_or_shutdown},
         retry_after::RetryAfter,
         transient_status::is_transient,
     },
@@ -115,11 +115,13 @@ impl Downloader {
     ///
     /// A server that answers `429` or a `5xx` is asked again with backoff, waiting at least the
     /// `Retry-After` it sent, up to [`DEFAULT_MAX_ATTEMPTS`] attempts in all; its last answer is the
-    /// failure once they are spent. A request that fails in transport, such as a connection refused
-    /// or reset, or a success whose body is cut short, is asked again with the same backoff, and its
-    /// last failure is the failure once the attempts are spent. A stop that cuts a wait short ends
-    /// the fetch as interrupted, since a stop is no failure of the source. Any other non-success
-    /// status fails at once, since sending the same request again cannot change it.
+    /// failure once they are spent. One whose `Retry-After` asks for a longer wait than
+    /// [`MAX_RETRY_AFTER`](cassiopeia_common::http_retry::backoff::MAX_RETRY_AFTER) is not asked
+    /// again, and its answer is the failure at once. A request that fails in transport, such as a
+    /// connection refused or reset, or a success whose body is cut short, is asked again with the
+    /// same backoff, and its last failure is the failure once the attempts are spent. A stop that
+    /// cuts a wait short ends the fetch as interrupted, since a stop is no failure of the source. Any
+    /// other non-success status fails at once, since sending the same request again cannot change it.
     ///
     /// No body is read past this downloader's maximum, as `read_body` reads it. A success whose
     /// body is larger fails at once and is not asked for again, since asking again meets the same
@@ -135,8 +137,10 @@ impl Downloader {
     /// Returns [`CollectorError::ClientInit`] when the HTTP client cannot be built,
     /// [`CollectorError::Http`] when the request does not complete on any attempt,
     /// [`CollectorError::HttpStatus`] when the server answers with a non-success status,
-    /// [`CollectorError::BodyTooLarge`] when a success's body is larger than the maximum, and
-    /// [`CollectorError::Interrupted`] when the run is stopped during a wait to ask again.
+    /// [`CollectorError::RetryAfterTooLong`] when it answers `429` or a `5xx` and asks for too long a
+    /// wait to be asked again, [`CollectorError::BodyTooLarge`] when a success's body is larger than
+    /// the maximum, and [`CollectorError::Interrupted`] when the run is stopped during a wait to ask
+    /// again.
     pub fn fetch(&mut self, url: &MaskedUrl, headers: &RequestHeaders) -> Result<FetchedBody, CollectorError> {
         self.fetch_into(url, headers, || Ok(Vec::new()))
     }
@@ -162,22 +166,42 @@ impl Downloader {
         let client = self.client()?;
         let mut attempt: u32 = 1;
         let answer = loop {
+            let spent = attempt >= DEFAULT_MAX_ATTEMPTS;
             let asked = Self::ask(client, url, headers, maximum, &mut open);
-            let retry_after = match &asked {
-                Ok(answer) if is_transient(answer.status) => {
-                    debug!("{url} answered {} (attempt {attempt} of {DEFAULT_MAX_ATTEMPTS})", answer.status);
-                    answer.retry_after
+            let delay = match &asked {
+                // A `429` or `5xx` is no success, so its body is always read as a refusal's.
+                Ok(Answer {
+                    status,
+                    retry_after,
+                    body: AnsweredBody::Refused(body),
+                    ..
+                }) if is_transient(*status) => {
+                    debug!("{url} answered {status} (attempt {attempt} of {DEFAULT_MAX_ATTEMPTS})");
+                    if spent {
+                        break asked;
+                    }
+                    match retry_delay(attempt, *retry_after) {
+                        Ok(delay) => delay,
+                        Err(source) => {
+                            return Err(CollectorError::RetryAfterTooLong {
+                                // The error owns the URL, while the caller keeps the one it asked for.
+                                url: Box::new(url.clone()),
+                                status: *status,
+                                body: Box::new(body.echo(ERROR_BODY_CAP)),
+                                source,
+                            });
+                        }
+                    }
                 }
                 Ok(_) => break asked,
                 Err(source) => {
                     debug!("{url} failed: {source} (attempt {attempt} of {DEFAULT_MAX_ATTEMPTS})");
-                    None
+                    if spent {
+                        break asked;
+                    }
+                    backoff_delay(attempt)
                 }
             };
-            if attempt >= DEFAULT_MAX_ATTEMPTS {
-                break asked;
-            }
-            let delay = retry_delay(attempt, retry_after);
             debug!("Asking {url} again in {delay:?}");
             if sleep_or_shutdown(delay, shutdown) == BackoffSleep::ShutdownRequested {
                 return Err(CollectorError::Interrupted {
@@ -718,6 +742,54 @@ mod tests {
         delivered.assert();
         // The first backoff is 1s, so only the server's own `Retry-After` makes the wait 2s.
         assert!(started.elapsed() >= Duration::from_secs(2), "waited {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_source_asking_for_a_longer_wait_than_cassiopeia_makes_fails_at_once_with_its_answer() {
+        for retry_after in ["18446744073709551615", "61", "Fri, 31 Dec 9999 23:59:59 GMT"] {
+            let mut server = mockito::Server::new();
+            let deferring = server
+                .mock("GET", "/feed.csv")
+                .with_status(503)
+                .with_header("Retry-After", retry_after)
+                .with_body("down for maintenance")
+                .expect(1)
+                .create();
+            let started = Instant::now();
+
+            let error = downloader().fetch(&feed(&server), &RequestHeaders::default()).expect_err("a failure");
+
+            deferring.assert();
+            let CollectorError::RetryAfterTooLong { status, body, .. } = &error else {
+                panic!("expected a refusal to wait, got {}", rendered(&error));
+            };
+            assert_eq!(status.as_u16(), 503);
+            assert_eq!(body.text(), "down for maintenance");
+            // The first backoff is 1s, so a failure sooner proves the run did not wait at all.
+            assert!(started.elapsed() < Duration::from_secs(1), "waited {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn a_source_asking_for_a_longer_wait_on_its_last_attempt_fails_with_its_last_answer() {
+        let mut server = mockito::Server::new();
+        let busy = server.mock("GET", "/feed.csv").with_status(503).expect(2).create();
+        let deferring = server
+            .mock("GET", "/feed.csv")
+            .with_status(503)
+            .with_header("Retry-After", "18446744073709551615")
+            .expect(1)
+            .create();
+
+        let error = downloader().fetch(&feed(&server), &RequestHeaders::default()).expect_err("a failure");
+
+        busy.assert();
+        deferring.assert();
+        assert!(
+            matches!(error, CollectorError::HttpStatus { status, .. } if status.as_u16() == 503),
+            "{}",
+            rendered(&error)
+        );
     }
 
     #[test]

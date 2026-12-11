@@ -260,4 +260,36 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_secs(2), "waited {:?}", started.elapsed());
         assert_eq!(REPORTER.diagnostics().len(), 0);
     }
+
+    #[test]
+    fn a_broker_asking_for_a_longer_wait_than_cassiopeia_makes_is_not_asked_again_and_its_batch_fails() {
+        static REPORTER: TestReporter = TestReporter::new();
+        let mut server = mockito::Server::new();
+        let deferring = server
+            .mock("POST", "/ngsi-ld/v1/entityOperations/upsert")
+            .with_status(503)
+            .with_header("Retry-After", "18446744073709551615")
+            .expect(1)
+            .create();
+        let mut ctx = context(RequestShape::Array);
+        ctx.request.endpoint = Arc::new(MaskedUrl::plain(
+            Url::parse(&format!("{}/ngsi-ld/v1/entityOperations/upsert", server.url())).unwrap(),
+        ));
+        ctx.runtime.reporter = &REPORTER;
+        let started = Instant::now();
+
+        let outcome = post_batch(&ctx, &Bytes::from_static(b"[]"), &[thing("urn:ngsi-ld:Thing:1"), thing("urn:ngsi-ld:Thing:2")]);
+
+        deferring.assert();
+        // Done, not Split: splitting would send the halves before the wait the broker asked for.
+        assert!(matches!(outcome, SendOutcome::Done));
+        assert_eq!(ctx.counters.failed.load(Ordering::Relaxed), 2);
+        assert_eq!(ctx.counters.written.load(Ordering::Relaxed), 0);
+        // The first backoff is 1s, so a settlement sooner proves the writer did not wait at all.
+        assert!(started.elapsed() < Duration::from_secs(1), "waited {:?}", started.elapsed());
+        let reported = REPORTER.diagnostics();
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].code, DiagnosticCode::Broker(BrokerCode::RetryAfterTooLong));
+        assert!(reported[0].headline.contains("503"), "{}", reported[0].headline);
+    }
 }

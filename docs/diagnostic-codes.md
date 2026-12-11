@@ -36,6 +36,10 @@ The broker refused the payload as too large, so the batch was split and retried.
 
 A retryable status kept recurring until the retry budget ran out.
 
+### `broker-retry-after-too-long`
+
+The broker answered a retryable status and asked for a longer wait before the next attempt than Cassiopeia waits out, so the batch was not sent again.
+
 ### `broker-transport-failed`
 
 The request never reached the broker, and retrying did not help.

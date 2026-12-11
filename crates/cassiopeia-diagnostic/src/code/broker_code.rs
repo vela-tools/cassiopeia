@@ -22,6 +22,9 @@ pub enum BrokerCode {
     PayloadTooLarge,
     /// A retryable status kept recurring until the retry budget ran out.
     RetriesExhausted,
+    /// The broker answered a retryable status and asked for a longer wait before the next attempt
+    /// than Cassiopeia waits out, so the batch was not sent again.
+    RetryAfterTooLong,
     /// The request never reached the broker, and retrying did not help.
     TransportFailed,
     /// A batch narrowed to a single entity still failed, so that entity was dropped.

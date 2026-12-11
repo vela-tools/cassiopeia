@@ -68,6 +68,7 @@ const fn collector_code(error: &CollectorError) -> DiagnosticCode {
         | CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
         | CollectorError::BodyUnstored { .. }
+        | CollectorError::RetryAfterTooLong { .. }
         | CollectorError::Io { .. }
         | CollectorError::SnapshotHeaderTooLong { .. }
         | CollectorError::Interrupted { .. }
@@ -123,6 +124,7 @@ fn writer_code(error: &WriterError) -> DiagnosticCode {
     match error {
         WriterError::BrokerRequest { .. } => BrokerCode::TransportFailed.into(),
         WriterError::BrokerRejectedBatch { .. } => BrokerCode::BatchRejected.into(),
+        WriterError::BrokerRetryAfterTooLong { .. } => BrokerCode::RetryAfterTooLong.into(),
         WriterError::BrokerOpaqueStatus { .. } => BrokerCode::BatchRejectedOpaque.into(),
         WriterError::BrokerMultiStatusUnreadable { .. } => BrokerCode::BatchUnreadable.into(),
         WriterError::BrokerBatchUnaccounted { .. } => BrokerCode::BatchUnaccounted.into(),

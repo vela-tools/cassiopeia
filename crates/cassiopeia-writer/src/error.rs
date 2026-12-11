@@ -1,5 +1,5 @@
 use crate::broker::atomic_writer::AtomicSpoolError;
-use cassiopeia_common::{error::io::IoError, masked_url::MaskedUrl};
+use cassiopeia_common::{error::io::IoError, http_retry::backoff::RetryAfterTooLong, masked_url::MaskedUrl};
 use cassiopeia_ngsi_ld::entity::{entity_types::EntityTypes, ngsi_ld_uri::NgsiLdUri};
 use std::result;
 use thiserror::Error;
@@ -45,6 +45,19 @@ pub enum WriterError {
         count: usize,
         /// The broker's own explanation.
         reason: Box<str>,
+    },
+
+    /// The broker answered a batch with a status worth retrying and asked for a longer wait before
+    /// the next attempt than Cassiopeia waits out, so the batch was not sent again.
+    #[error("Broker answered status {status} for a batch of {count} entities and asked for too long a wait to be asked again")]
+    BrokerRetryAfterTooLong {
+        /// The HTTP status code returned.
+        status: u16,
+        /// How many entities were in the batch.
+        count: usize,
+        /// The wait the broker asked for.
+        #[source]
+        source: RetryAfterTooLong,
     },
 
     /// A batch was rejected with a body that is not RFC 7807 problem details, so the response

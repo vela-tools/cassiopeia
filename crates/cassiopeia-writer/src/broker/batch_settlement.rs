@@ -18,7 +18,7 @@ use crate::{
 use cassiopeia_common::{
     captured_body::CapturedBody,
     http_retry::{
-        backoff::{BackoffSleep, backoff_delay, retry_delay, sleep_or_shutdown},
+        backoff::{BackoffSleep, RetryAfterTooLong, backoff_delay, retry_delay, sleep_or_shutdown},
         retry_after::RetryAfter,
     },
 };
@@ -159,7 +159,10 @@ pub fn settle_opaque(ctx: &SenderContext, delivery: &DeliveryContext<'_>, status
 ///
 /// Nothing is reported until the retry budget is spent: a broker under sustained load answers 503 for
 /// every attempt, and reporting each one would flood the diagnostics with repeats of the same failure.
-/// The wait before the next attempt is at least the `Retry-After` the broker sent with its answer.
+/// The wait before the next attempt is at least the `Retry-After` the broker sent with its answer. A
+/// broker that asks for a longer wait than
+/// [`MAX_RETRY_AFTER`](cassiopeia_common::http_retry::backoff::MAX_RETRY_AFTER) is not asked again,
+/// whole or split, so the batch's entities count as failed.
 pub fn on_retryable(
     ctx: &SenderContext,
     delivery: &DeliveryContext<'_>,
@@ -193,7 +196,10 @@ pub fn on_retryable(
         return RetryStep::Settled(SendOutcome::Split);
     }
 
-    let delay = retry_delay(*attempt, retry_after);
+    let delay = match retry_delay(*attempt, retry_after) {
+        Ok(delay) => delay,
+        Err(source) => return RetryStep::Settled(settle_retry_after_too_long(ctx, delivery, status, problem, payload_len, source)),
+    };
     ctx.counters
         .metrics
         .backoff_ns
@@ -202,6 +208,37 @@ pub fn on_retryable(
         return RetryStep::Settled(SendOutcome::Done);
     }
     RetryStep::Again
+}
+
+/// Accounts for a batch whose broker asked for too long a wait to be asked again: it is not sent
+/// again, so its entities count as failed.
+fn settle_retry_after_too_long(
+    ctx: &SenderContext,
+    delivery: &DeliveryContext<'_>,
+    status: StatusCode,
+    problem: Option<&BrokerRejection>,
+    payload_len: usize,
+    source: RetryAfterTooLong,
+) -> SendOutcome {
+    let entity_count = delivery.entities.len();
+    ctx.counters.failed.fetch_add(entity_count, Ordering::Relaxed);
+    fail(
+        ctx,
+        BrokerCode::RetryAfterTooLong,
+        Severity::Error,
+        format!(
+            "Broker answered {} and asked for too long a wait to be asked again; {entity_count} entities were not written",
+            status.as_u16()
+        ),
+        WriterError::BrokerRetryAfterTooLong {
+            status: status.as_u16(),
+            count: entity_count,
+            source,
+        },
+        delivery,
+        problem_context(status, payload_len, problem),
+    );
+    SendOutcome::Done
 }
 
 /// Counts one transport failure and either waits for the next attempt or gives up on this batch size.
