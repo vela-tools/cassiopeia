@@ -8,20 +8,30 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-/// Loads the state kept at `path`, or a fresh state when no file exists yet.
+/// What the state file holds.
+#[derive(Debug)]
+pub enum StoredState {
+    /// A feedback notice state: the one the file holds, or a fresh one when no file exists yet.
+    Readable(NoticeState),
+    /// Text that is no feedback notice state, such as a file edited by hand. No notice appears while
+    /// the file is damaged, and only `cassiopeia feedback on` or `cassiopeia feedback off` replaces
+    /// it, so a damaged file silences notices instead of resetting their schedule.
+    Damaged(serde_json::Error),
+}
+
+/// Loads the state kept at `path`: a fresh state when no file exists yet, and
+/// [`StoredState::Damaged`] when the file holds no feedback notice state.
+///
+/// Reading needs no lock: [`save`] replaces the file whole, so a reader sees the old state or the
+/// new one.
 ///
 /// # Errors
 ///
-/// [`StateFileError::Read`] when the file exists but cannot be read, and [`StateFileError::Parse`]
-/// when it is not a feedback notice state. The file is never touched, so an unreadable state
-/// silences notices rather than resetting their schedule.
-pub fn load(path: &Path) -> Result<NoticeState, StateFileError> {
+/// [`StateFileError::Read`] when the file exists but cannot be read.
+pub fn load(path: &Path) -> Result<StoredState, StateFileError> {
     match read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|source| StateFileError::Parse {
-            source,
-            path: path.to_path_buf(),
-        }),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(NoticeState::default()),
+        Ok(text) => Ok(serde_json::from_str(&text).map_or_else(StoredState::Damaged, StoredState::Readable)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(StoredState::Readable(NoticeState::default())),
         Err(source) => Err(StateFileError::Read {
             source,
             path: path.to_path_buf(),
@@ -32,14 +42,16 @@ pub fn load(path: &Path) -> Result<NoticeState, StateFileError> {
 /// Saves `state` to `path`, creating its folder when needed.
 ///
 /// The state is written to a temporary file in the same folder and renamed over `path`, so a reader
-/// sees the old state or the new one, never a partly written file.
+/// sees the old state or the new one, never a partly written file. Only a
+/// [`LockedStateFile`](crate::locked_state_file::LockedStateFile) saves, so two commands never write
+/// over each other's change.
 ///
 /// # Errors
 ///
 /// [`StateFileError::NoFolder`] when `path` has no parent folder, [`StateFileError::Serialize`] when
 /// the state cannot be turned into JSON, and [`StateFileError::Write`] when the folder, the
 /// temporary file, or the rename fails.
-pub fn save(path: &Path, state: &NoticeState) -> Result<(), StateFileError> {
+pub(crate) fn save(path: &Path, state: &NoticeState) -> Result<(), StateFileError> {
     let write_error = |source| StateFileError::Write {
         source,
         path: path.to_path_buf(),
@@ -60,7 +72,7 @@ mod tests {
         error::StateFileError,
         preference::Preference,
         state::NoticeState,
-        state_file::{load, save},
+        state_file::{StoredState, load, save},
     };
     use pretty_assertions::assert_eq;
     use std::{
@@ -74,14 +86,19 @@ mod tests {
         NoticeState::new(Preference::Disabled, 5, Some(last_shown), 3)
     }
 
+    /// The state `path` holds, failing the test when it is damaged or cannot be read.
+    fn readable(path: &Path) -> NoticeState {
+        let Ok(StoredState::Readable(state)) = load(path) else {
+            panic!("expected a readable state at {}", path.display());
+        };
+        state
+    }
+
     #[test]
     fn a_missing_file_loads_as_a_fresh_state() {
         let folder = tempdir().expect("a temporary folder");
 
-        assert_eq!(
-            load(&folder.path().join("feedback-notices.json")).expect("a missing file is no error"),
-            NoticeState::default()
-        );
+        assert_eq!(readable(&folder.path().join("feedback-notices.json")), NoticeState::default());
     }
 
     #[test]
@@ -91,7 +108,7 @@ mod tests {
 
         save(&path, &sample_state()).expect("the state saves");
 
-        assert_eq!(load(&path).expect("the state loads"), sample_state());
+        assert_eq!(readable(&path), sample_state());
     }
 
     #[test]
@@ -119,13 +136,25 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_file_is_a_parse_error_and_is_left_untouched() {
+    fn a_file_that_is_no_json_loads_as_damaged_and_is_left_untouched() {
         let folder = tempdir().expect("a temporary folder");
         let path = folder.path().join("feedback-notices.json");
-        write(&path, "{ not json").expect("the corrupt file is written");
+        write(&path, "{ not json").expect("the damaged file is written");
 
-        assert!(matches!(load(&path), Err(StateFileError::Parse { .. })));
+        assert!(matches!(load(&path), Ok(StoredState::Damaged(_))));
         assert_eq!(read(&path).expect("the file reads"), b"{ not json");
+    }
+
+    #[test]
+    fn a_file_of_another_shape_loads_as_damaged() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        write(&path, r#"{"preference":"maybe","runs_completed":0,"last_shown":null,"notices_shown":0}"#).expect("the file is written");
+
+        let Ok(StoredState::Damaged(reason)) = load(&path) else {
+            panic!("expected a damaged state");
+        };
+        assert!(reason.to_string().contains("maybe"), "{reason}");
     }
 
     #[test]
@@ -143,7 +172,18 @@ mod tests {
 
         save(&path, &sample_state()).expect("the second state saves");
 
-        assert_eq!(load(&path).expect("the state loads"), sample_state());
+        assert_eq!(readable(&path), sample_state());
+    }
+
+    #[test]
+    fn saving_over_a_damaged_file_replaces_it() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        write(&path, "{ not json").expect("the damaged file is written");
+
+        save(&path, &sample_state()).expect("the state saves");
+
+        assert_eq!(readable(&path), sample_state());
     }
 
     #[test]

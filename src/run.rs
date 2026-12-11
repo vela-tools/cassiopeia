@@ -23,7 +23,7 @@ use crate::{
     pipeline_setup::run_mapping,
     readings_setup::list_server_readings,
     reporter_setup::init_terminal_reporter,
-    shutdown,
+    shutdown::{self, stop_signal},
     worker_threads::worker_thread_count,
 };
 use cassiopeia_cli::{
@@ -70,7 +70,8 @@ const WORKER_STACK_SIZE: usize = 8 * 1024 * 1024;
 /// Parses the command line, loads configuration, initializes reporting, and dispatches the command,
 /// giving the exit status it completes with.
 ///
-/// A command that succeeded and may end with a feedback notice offers one after its own output.
+/// A command that may end with a feedback notice, and that succeeded with no stop signal cutting it
+/// short, offers one after its own output.
 pub fn run() -> Result<ExitCode> {
     let cli = Cli::parse();
     let config = load_config(&cli)?;
@@ -85,7 +86,7 @@ pub fn run() -> Result<ExitCode> {
     };
 
     let code = dispatch(&cli.command, &config, &cli_config, reporter, cli.verbosity())?;
-    if code == ExitCode::SUCCESS && notice_eligibility(&cli.command) == NoticeEligibility::Eligible {
+    if notice_eligibility(&cli.command, code, stop_signal()) == NoticeEligibility::Eligible {
         offer_feedback_notice(&feedback_state_file());
     }
     Ok(code)
@@ -312,17 +313,18 @@ fn dispatch_mapping(command: &MappingSubcommand, verbosity: Verbosity) -> Result
 }
 
 /// Dispatches a `feedback` subcommand over the state file feedback notices keep. `on` and `off`
-/// report the file they changed, and `status` writes its report to stdout, so a pipe sees it.
+/// report the file they changed, and whether it was a damaged one they replaced, and `status`
+/// writes its report to stdout, so a pipe sees it.
 fn dispatch_feedback(command: &FeedbackSubcommand) -> Result<()> {
     let state = feedback_state_file();
     match command {
         FeedbackSubcommand::On => {
-            set_feedback_preference(&state, Preference::Enabled)?;
-            report_outcome(&Outcome::FeedbackNoticesTurnedOn { state });
+            let prior = set_feedback_preference(&state, Preference::Enabled)?;
+            report_outcome(&Outcome::FeedbackNoticesTurnedOn { state, prior });
         }
         FeedbackSubcommand::Off => {
-            set_feedback_preference(&state, Preference::Disabled)?;
-            report_outcome(&Outcome::FeedbackNoticesTurnedOff { state });
+            let prior = set_feedback_preference(&state, Preference::Disabled)?;
+            report_outcome(&Outcome::FeedbackNoticesTurnedOff { state, prior });
         }
         FeedbackSubcommand::Status => {
             let status = current_feedback_status(&state)?;

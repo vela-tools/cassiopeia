@@ -36,6 +36,22 @@ fn first_suppression(state: &NoticeState, environment: NoticeEnvironment, now: D
         Preference::Enabled => None,
         Preference::Disabled => Some(Suppression::OptedOutByState),
     };
+    let runs = (state.runs_completed() < FIRST_NOTICE_AFTER_RUNS).then_some(Suppression::TooFewRuns);
+    let interval = state
+        .last_shown()
+        .filter(|last_shown| now.signed_duration_since(*last_shown) < MINIMUM_INTERVAL)
+        .map(|_| Suppression::TooSoon);
+
+    [preference, environment_suppression(environment), runs, interval].into_iter().flatten().next()
+}
+
+/// The first gate of the process `environment` that holds every notice back, if any, whatever the
+/// state: the environment's opt-out, a redirected standard error, continuous integration, or a dumb
+/// terminal, in that order.
+///
+/// Nobody could see a notice in such an environment, so a run there need not even read the state.
+#[must_use]
+pub fn environment_suppression(environment: NoticeEnvironment) -> Option<Suppression> {
     let opt_out = match environment.opt_out() {
         EnvironmentOptOut::NotRequested => None,
         EnvironmentOptOut::Requested => Some(Suppression::OptedOutByEnvironment),
@@ -52,20 +68,15 @@ fn first_suppression(state: &NoticeState, environment: NoticeEnvironment, now: D
         TermKind::Capable => None,
         TermKind::Dumb => Some(Suppression::DumbTerminal),
     };
-    let runs = (state.runs_completed() < FIRST_NOTICE_AFTER_RUNS).then_some(Suppression::TooFewRuns);
-    let interval = state
-        .last_shown()
-        .filter(|last_shown| now.signed_duration_since(*last_shown) < MINIMUM_INTERVAL)
-        .map(|_| Suppression::TooSoon);
 
-    [preference, opt_out, stderr, ci, term, runs, interval].into_iter().flatten().next()
+    [opt_out, stderr, ci, term].into_iter().flatten().next()
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         catalogue::CATALOGUE,
-        decision::{Decision, decide},
+        decision::{Decision, decide, environment_suppression},
         environment::{CiPresence, EnvironmentOptOut, NoticeEnvironment, StderrKind, TermKind},
         preference::Preference,
         state::NoticeState,
@@ -217,6 +228,44 @@ mod tests {
             decide(&state_with_runs(0), environment, now()),
             Decision::Suppressed(Suppression::NotInteractive)
         );
+    }
+
+    #[test]
+    fn an_environment_where_a_notice_can_be_seen_holds_nothing_back() {
+        assert_eq!(environment_suppression(base_environment()), None);
+    }
+
+    #[test]
+    fn each_environment_gate_holds_every_notice_back() {
+        let cases = [
+            (
+                NoticeEnvironment::new(StderrKind::Terminal, CiPresence::Absent, TermKind::Capable, EnvironmentOptOut::Requested),
+                Suppression::OptedOutByEnvironment,
+            ),
+            (
+                NoticeEnvironment::new(StderrKind::Redirected, CiPresence::Absent, TermKind::Capable, EnvironmentOptOut::NotRequested),
+                Suppression::NotInteractive,
+            ),
+            (
+                NoticeEnvironment::new(StderrKind::Terminal, CiPresence::Present, TermKind::Capable, EnvironmentOptOut::NotRequested),
+                Suppression::Ci,
+            ),
+            (
+                NoticeEnvironment::new(StderrKind::Terminal, CiPresence::Absent, TermKind::Dumb, EnvironmentOptOut::NotRequested),
+                Suppression::DumbTerminal,
+            ),
+        ];
+
+        for (environment, reason) in cases {
+            assert_eq!(environment_suppression(environment), Some(reason), "{environment:?}");
+        }
+    }
+
+    #[test]
+    fn the_environment_opt_out_is_reported_before_every_other_environment_gate() {
+        let environment = NoticeEnvironment::new(StderrKind::Redirected, CiPresence::Present, TermKind::Dumb, EnvironmentOptOut::Requested);
+
+        assert_eq!(environment_suppression(environment), Some(Suppression::OptedOutByEnvironment));
     }
 
     #[test]

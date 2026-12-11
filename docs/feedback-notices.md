@@ -30,15 +30,15 @@ A notice appears only when all of these hold:
 - Standard error is a terminal, so a person can read the notice. Piped, redirected, and captured output never gets one.
 - The `CI` environment variable is unset or empty.
 - `TERM` is not `dumb`.
-- The command succeeded and is a short one a person runs by hand.
+- The command is a short one a person runs by hand, and it succeeded without being stopped.
 - At least 5 such runs have completed.
 - At least 21 days have passed since the last notice.
 
 A daily user therefore sees at most one notice every three weeks, and never during their first few runs.
 
-Some commands never end with a notice: a `map` run with a schedule or a `--manifest`, `explorer`, `wizard`, `bugreport`, and `feedback` itself. A failed command never shows one either.
+Some commands never end with a notice: a `map` run with a schedule or a `--manifest`, `explorer`, `wizard`, `bugreport`, and `feedback` itself. A failed command never shows one either, and neither does a command stopped with Ctrl-C or a stop signal, even though a stopped run exits with success. Neither is counted.
 
-Runs are counted only while a notice could be seen. A run in continuous integration, with standard error redirected, or with notices turned off is not counted, and does not write the state file.
+Runs are counted only while a notice could be seen. A run in continuous integration, with standard error redirected, or with notices turned off is not counted, and does not write the state file. Unless `cassiopeia feedback off` is what turned notices off, such a run does not even read it.
 
 The notices walk through a fixed list of questions, so every question is asked once before any repeats.
 
@@ -62,7 +62,11 @@ The file holds four fields and nothing else:
 - `last_shown`: when the last notice appeared, or `null` if none has.
 - `notices_shown`: how many notices have appeared, which picks the next question.
 
-Cassiopeia writes the file atomically, so a reader never sees a partial file. If the file cannot be read or written, the command still succeeds and no notice appears. A file Cassiopeia cannot read is left as it is, so a damaged file silences notices instead of resetting their schedule. Deleting the file starts the count over.
+Cassiopeia writes the file atomically, so a reader never sees a partial file. If the file cannot be read or written, the command still succeeds and no notice appears. Deleting the file starts the count over.
+
+Beside the state file, Cassiopeia keeps an empty `feedback-notices.lock`. A command holds a lock on it from reading the state to writing it back, so two commands at once never write over each other: a run that ends while `cassiopeia feedback off` is recording the preference waits for it, and cannot turn notices back on. Leave the lock file in place.
+
+A damaged file, one that holds no feedback notice state, such as a file edited by hand, is left as it is by every run, so it silences notices instead of resetting their schedule. `cassiopeia feedback status` says what is wrong with it, and `cassiopeia feedback on` or `cassiopeia feedback off` replaces it with a fresh state that records the choice, counting runs from zero again.
 
 ## Turning notices off
 
@@ -95,3 +99,13 @@ state file /home/user/.local/state/cassiopeia/feedback-notices.json
 ~~~
 
 Asking for the status is not a run: it counts nothing and writes nothing.
+
+For a damaged state file, the status names the problem in place of the counts, and the commands that replace the file:
+
+~~~text
+feedback notices · damaged
+environment notices allowed
+next notice held back until cassiopeia feedback on or off replaces the state file
+state file /home/user/.local/state/cassiopeia/feedback-notices.json
+problem key must be a string at line 1 column 3
+~~~

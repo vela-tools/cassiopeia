@@ -10,8 +10,9 @@
 //!
 //! One concept per module: [`catalogue`] the messages in the order they are shown, [`trailer`] the
 //! lines that name where to reply, [`notice`] the pair chosen for one showing, [`schedule`] how
-//! often notices may appear, [`state`] and [`state_file`] the local bookkeeping, [`environment`]
-//! the facts about the process the decision depends on, and [`decision`] the decision itself.
+//! often notices may appear, [`state`] and [`state_file`] the local bookkeeping,
+//! [`locked_state_file`] the lock every write of it goes through, [`environment`] the facts about
+//! the process the decision depends on, and [`decision`] the decision itself.
 //!
 //! [`NoticeEnvironment`]: environment::NoticeEnvironment
 //! [`decide`]: decision::decide
@@ -21,6 +22,7 @@ pub mod catalogue;
 pub mod decision;
 pub mod environment;
 pub mod error;
+pub mod locked_state_file;
 pub mod message;
 pub mod notice;
 pub mod preference;

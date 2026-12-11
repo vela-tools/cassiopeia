@@ -30,3 +30,26 @@ pub enum Suppression {
     #[strum(to_string = "the last notice was too recent")]
     TooSoon,
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::suppression::Suppression;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn each_reason_reads_as_the_status_prints_it() {
+        let cases = [
+            (Suppression::OptedOutByState, "turned off with cassiopeia feedback off"),
+            (Suppression::OptedOutByEnvironment, "turned off by the environment"),
+            (Suppression::NotInteractive, "standard error is not a terminal"),
+            (Suppression::Ci, "running under continuous integration"),
+            (Suppression::DumbTerminal, "the terminal is dumb"),
+            (Suppression::TooFewRuns, "too few runs"),
+            (Suppression::TooSoon, "the last notice was too recent"),
+        ];
+
+        for (reason, text) in cases {
+            assert_eq!(reason.to_string(), text);
+        }
+    }
+}

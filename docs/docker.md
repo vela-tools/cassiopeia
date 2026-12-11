@@ -100,6 +100,7 @@ Inside a container, Cassiopeia switches from its per-user host directories to th
 | Cursor stores | `/var/lib/cassiopeia/cursors` | Read positions a later run resumes from |
 | Log files | `/var/log/cassiopeia/logs` | Volatile run state |
 | Feedback notice state | `/var/log/cassiopeia/feedback-notices.json` | When the last [feedback notice](feedback-notices.md) appeared, and whether notices are off |
+| Feedback notice lock | `/var/log/cassiopeia/feedback-notices.lock` | Empty; held while a command rewrites the feedback notice state |
 | Scratch folders | `/tmp` | The current cycle's downloads, removed when the cycle ends |
 
 A cycle downloads remote inputs and writes SensorThings snapshots into a scratch folder under `/tmp`, in the container's writable layer, and removes it when the cycle ends, whether it completed, failed, or was stopped. A scheduled container's disk use therefore does not grow from one cycle to the next. `/tmp` needs room for one cycle's downloads at a time; mount a volume there to keep large downloads out of the writable layer. See [Choose the source](running.md#choose-the-source).
