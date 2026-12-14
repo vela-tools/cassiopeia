@@ -7,7 +7,7 @@ Once in a while, after a command finishes, Cassiopeia prints a short note that a
 A notice is three lines on standard error, printed after the command's own output and a blank line:
 
 ~~~text
-Building something with Cassiopeia? Tell us what the data is and where it ends up.
+Running Cassiopeia in production, or planning to? A short note on your setup helps us decide what to harden.
 Find us on GitHub Discussions at https://github.com/vela-tools/cassiopeia/discussions or write to us privately at <mailbox>
 Hide these messages: cassiopeia feedback off
 ~~~
