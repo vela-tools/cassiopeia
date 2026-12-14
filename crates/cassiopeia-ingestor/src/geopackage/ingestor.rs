@@ -7,7 +7,7 @@ use crate::{
 use crate::{
     geopackage::{
         crs_source::TableCrs,
-        record::feature_to_record,
+        record::{feature_geometry, feature_to_record},
         table::{RecordTable, record_tables},
         write_ahead_log::canonical_path_without_write_ahead_log,
     },
@@ -169,7 +169,7 @@ impl TableFailure {
 }
 
 /// Reads one table's rows into the batches shared by every table of the file, recording the table in
-/// `undefined_crs` once it is read when its CRS is `undefined`.
+/// `undefined_crs` once it is read when its CRS is `undefined` and it gave a geometry.
 #[cfg(feature = "geopackage")]
 fn ingest_table(
     geopackage: &GeoPackage,
@@ -181,15 +181,19 @@ fn ingest_table(
     // Preparing the select checks it against the table: the reader identifies each row by the table's
     // integer primary key, or else by its `rowid`, and a view has neither, so it fails here.
     let mut cursor = table.layer.cursor().map_err(TableFailure::unreadable)?;
+    let mut gave_geometry = false;
     for feature in cursor.features().map_err(TableFailure::unreadable)? {
         let feature = feature.map_err(|error| TableFailure::row(error.into()))?;
+        let geometry = feature_geometry(&feature, &table).map_err(TableFailure::row)?;
+        gave_geometry |= geometry.is_some();
         batches
-            .push(feature_to_record(&feature, &table).map_err(TableFailure::row)?)
+            .push(feature_to_record(&feature, geometry, &table).map_err(TableFailure::row)?)
             .map_err(TableFailure::Run)?;
     }
 
-    // A table skipped before its first row emitted no coordinates, so only a table read is recorded.
-    if matches!(table.crs, TableCrs::Undefined) {
+    // A table skipped before its first row emitted no coordinates, and neither did one that gave no
+    // geometry, such as an empty one, so only a table read that gave one is recorded.
+    if matches!(table.crs, TableCrs::Undefined) && gave_geometry {
         // The report outlives the list of tables it names one of.
         undefined_crs.lock().push(listed.name().clone());
     }
@@ -613,6 +617,50 @@ mod tests {
 
         assert_eq!(records.len(), 3);
         assert_eq!(undefined, [CollectionName::from("gauges"), CollectionName::from("wells")]);
+    }
+
+    #[test]
+    fn an_empty_table_of_an_undefined_crs_is_not_recorded() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("mixed.gpkg");
+        let gpkg = GeoPackage::create(&path).unwrap();
+        write_point_layer(&gpkg, "wells", UNDEFINED_GEOGRAPHIC, &[]);
+        write_point_layer(&gpkg, "gauges", -1, &[(15.0, 46.1, "G1")]);
+        gpkg.close().unwrap();
+
+        let (records, undefined) = read_undefined_crs(&path);
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(undefined, [CollectionName::from("gauges")]);
+    }
+
+    #[test]
+    fn a_table_of_an_undefined_crs_whose_every_geometry_is_null_or_empty_is_not_recorded() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("tracks.gpkg");
+        let gpkg = GeoPackage::create(&path).unwrap();
+        gpkg.create_layer(
+            &TableSchemaBuilder::new("tracks")
+                .column(ColumnSpec::new("name", ColumnType::Text(None)))
+                .geometry(GeometrySpec::new(GeometryType::LineString, UNDEFINED_GEOGRAPHIC)),
+        )
+        .unwrap();
+        gpkg.layer("tracks")
+            .unwrap()
+            .write_all(
+                [
+                    NewFeature::<LineString<f64>>::attributes(vec![GpkgValue::Text("unsurveyed".to_string())]),
+                    NewFeature::new(LineString::<f64>::new(Vec::new()), vec![GpkgValue::Text("empty".to_string())]),
+                ],
+                0,
+            )
+            .unwrap();
+        gpkg.close().unwrap();
+
+        let (records, undefined) = read_undefined_crs(&path);
+
+        assert_eq!(records.len(), 2);
+        assert_eq!(undefined, []);
     }
 
     #[test]

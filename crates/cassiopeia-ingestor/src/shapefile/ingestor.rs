@@ -7,7 +7,7 @@ use crate::{
         crs_source::read_source_crs,
         error::ShapefileIngestError,
         layer::{Layer, ShapefileSource},
-        record::shape_and_record_to_record,
+        record::{shape_and_record_to_record, shape_geometry},
         unprojected_layer::UnprojectedLayer,
     },
 };
@@ -100,22 +100,16 @@ impl Ingestor for ShapefileIngestor {
 }
 
 /// Reads one layer's features into the batches shared by every layer of the bundle, recording the
-/// layer in `unprojected` when it has no `.prj`.
+/// layer in `unprojected` when it has no `.prj` and gave a geometry.
 ///
 /// Shape `n` of the `.shp` takes its attributes from record `n` of the `.dbf`. A feature whose record
 /// is marked deleted is left out, and a `.dbf` with fewer records than the `.shp` has shapes ends the
 /// layer at its last record.
 fn ingest_layer(layer: &Layer, unprojected: &Mutex<Vec<UnprojectedLayer>>, batches: &mut RecordBatches<'_>) -> Result<(), IngestorError> {
     let crs = read_source_crs(&layer.shp_path)?;
-    if crs.is_none() {
-        unprojected.lock().push(UnprojectedLayer {
-            // The report outlives the layer, whose collection its records carry too.
-            collection: layer.collection.clone(),
-        });
-    }
-
     let mut shapes = ShapeReader::from_path(&layer.shp_path).map_err(ShapefileIngestError::Read)?;
     let mut table = AttributeTable::open(&layer.shp_path)?;
+    let mut gave_geometry = false;
     for (index, shape) in shapes.iter_shapes_as::<Shape>().enumerate() {
         let shape = shape.map_err(ShapefileIngestError::Read)?;
         let Some(attributes) = table.attributes(index) else {
@@ -123,13 +117,21 @@ fn ingest_layer(layer: &Layer, unprojected: &Mutex<Vec<UnprojectedLayer>>, batch
         };
         match attributes? {
             FeatureAttributes::Live { decoded, stored } => {
-                let record = shape_and_record_to_record(shape, decoded, stored, crs.as_ref(), layer.collection.clone())?;
-                batches.push(record)?;
+                let geometry = shape_geometry(shape, crs.as_ref())?;
+                gave_geometry |= geometry.is_some();
+                batches.push(shape_and_record_to_record(geometry, decoded, stored, layer.collection.clone()))?;
             }
             FeatureAttributes::Deleted => {}
         }
     }
 
+    // A layer that gave no geometry, such as an empty one, took no coordinates as EPSG:4326.
+    if crs.is_none() && gave_geometry {
+        unprojected.lock().push(UnprojectedLayer {
+            // The report outlives the layer, whose collection its records carry too.
+            collection: layer.collection.clone(),
+        });
+    }
     Ok(())
 }
 
@@ -547,6 +549,50 @@ mod tests {
                     collection: Some(CollectionName::from("roads"))
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn an_empty_layer_without_a_prj_is_not_recorded_as_unprojected() {
+        let dir = TempDir::new().unwrap();
+        write_point_layer(dir.path(), "stations", None, &[]);
+
+        let (records, unprojected) = ingest_unprojected(bare_payload(&dir.path().join("stations.shp")));
+
+        assert!(records.is_empty());
+        assert_eq!(unprojected, []);
+    }
+
+    #[test]
+    fn a_layer_without_a_prj_whose_every_record_is_deleted_is_not_recorded_as_unprojected() {
+        let dir = TempDir::new().unwrap();
+        sample(dir.path(), "stations", None);
+        for index in 0..3 {
+            mark_record_deleted(&dir.path().join("stations.dbf"), index);
+        }
+
+        let (records, unprojected) = ingest_unprojected(bare_payload(&dir.path().join("stations.shp")));
+
+        assert!(records.is_empty());
+        assert_eq!(unprojected, []);
+    }
+
+    #[test]
+    fn only_the_layers_of_a_bundle_without_a_prj_that_gave_a_geometry_are_recorded() {
+        let dir = TempDir::new().unwrap();
+        let layer_dir = TempDir::new().unwrap();
+        sample(layer_dir.path(), "areas", None);
+        write_point_layer(layer_dir.path(), "roads", None, &[]);
+        let payload = zip_payload(layer_dir.path(), &dir.path().join("bundle.zip"));
+
+        let (records, unprojected) = ingest_unprojected(payload);
+
+        assert_eq!(records.len(), 3);
+        assert_eq!(
+            unprojected,
+            [UnprojectedLayer {
+                collection: Some(CollectionName::from("areas"))
+            }]
         );
     }
 

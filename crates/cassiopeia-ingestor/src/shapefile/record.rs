@@ -15,26 +15,12 @@ use geo_types::Geometry;
 use serde_json::{Map, Number, Value};
 use shapefile::Shape;
 
-/// Converts one shapefile feature (its geometry [`Shape`] and its `.dbf` attributes, as `dbase`
-/// decodes them and as the file stores them) into a pipeline [`Record`] with the same shape the
-/// `GeoJSON`/KML ingestors produce: a `properties` object, its fields in the order the table declares
-/// them, plus a `geometry` `GeoJSON` value.
-///
-/// The geometry is reprojected onto EPSG:4326 via `crs` when a source CRS is known, so the emitted
-/// `geometry` is a WGS84 lon/lat `GeoJSON` geometry as NGSI-LD `GeoProperty` values require (RFC 7946
-/// clause 4). A [`Shape::NullShape`] contributes no `geometry` key.
-///
-/// # Errors
-///
-/// Returns [`ShapefileIngestError`] when the geometry cannot be converted from its shape kind or cannot
-/// be reprojected to EPSG:4326.
-pub fn shape_and_record_to_record(
-    shape: Shape,
-    decoded: DecodedFields,
-    stored: StoredFields,
-    crs: Option<&SourceCrs>,
-    collection: Option<CollectionName>,
-) -> Result<Record, ShapefileIngestError> {
+/// Converts one shapefile feature (its `geometry`, as [`shape_geometry`] gives it, and its `.dbf`
+/// attributes, as `dbase` decodes them and as the file stores them) into a pipeline [`Record`] with the
+/// same shape the `GeoJSON`/KML ingestors produce: a `properties` object, its fields in the order the
+/// table declares them, plus the `geometry` `GeoJSON` value when the feature has one.
+#[must_use]
+pub fn shape_and_record_to_record(geometry: Option<Value>, decoded: DecodedFields, stored: StoredFields, collection: Option<CollectionName>) -> Record {
     // Both hold the same record's fields in the order the table declares them, one entry per field.
     let properties: Map<String, Value> = decoded
         .into_iter()
@@ -45,17 +31,24 @@ pub fn shape_and_record_to_record(
     let mut data = Map::new();
     data.insert("properties".to_string(), Value::Object(properties));
 
-    if let Some(geometry) = shape_to_geojson(shape, crs)? {
+    if let Some(geometry) = geometry {
         data.insert("geometry".to_string(), geometry);
     }
 
-    Ok(Record::new(collection, data))
+    Record::new(collection, data)
 }
 
-/// Converts a shapefile geometry to a `GeoJSON` value, reprojecting to WGS84 when a source CRS is known.
+/// Converts a shapefile geometry to a `GeoJSON` value.
 ///
-/// Returns `None` for a null geometry, which has no `GeoJSON` equivalent.
-fn shape_to_geojson(shape: Shape, crs: Option<&SourceCrs>) -> Result<Option<Value>, ShapefileIngestError> {
+/// The geometry is reprojected onto EPSG:4326 via `crs` when a source CRS is known, so the emitted
+/// `geometry` is a WGS84 lon/lat `GeoJSON` geometry as NGSI-LD `GeoProperty` values require (RFC 7946
+/// clause 4). Returns `None` for a [`Shape::NullShape`], which has no `GeoJSON` equivalent.
+///
+/// # Errors
+///
+/// Returns [`ShapefileIngestError`] when the geometry cannot be converted from its shape kind or cannot
+/// be reprojected to EPSG:4326.
+pub fn shape_geometry(shape: Shape, crs: Option<&SourceCrs>) -> Result<Option<Value>, ShapefileIngestError> {
     if matches!(shape, Shape::NullShape) {
         return Ok(None);
     }
