@@ -28,7 +28,7 @@ const DATA_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("data");
 
 /// Persistent disk-backed current-state entity store using [redb](https://docs.rs/redb).
 ///
-/// Each mapping's [`LatestSlot`] for a base id lives under the key `{base_id}\x1F{mapping_id_be}`,
+/// Each mapping's `LatestSlot` for a base id lives under the key `{base_id}\x1F{mapping_id_be}`,
 /// encoded with `rmp-serde` behind the position of the first record the mapping resolved to the id.
 /// A batch reads each key once, folds the batch's records into the slot by the current-state rule (a
 /// temporal mapping keeps, attribute by attribute, the record observed last, a static mapping merges
@@ -50,7 +50,7 @@ impl RedbLatestEntityStore {
     ///
     /// # Errors
     ///
-    /// Returns [`EntityStoreError`](crate::entity_store::error::EntityStoreError) when the temporary
+    /// Returns [`EntityStoreError`] when the temporary
     /// directory or the database file cannot be created.
     pub fn new() -> Result<RedbLatestEntityStore> {
         let db = RedbDatabase::open("entities.redb")?;

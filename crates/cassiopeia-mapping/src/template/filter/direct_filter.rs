@@ -126,7 +126,7 @@ impl DirectFilter {
     /// The value this filter gives for `value`, counting in `omitted` each null a reading filter
     /// leaves out of it: text for `ascii_id`, an array of text for `tokens`, text for `uri_segment`
     /// and `percent_decode` and null for null, and what the transformation reads for a reading
-    /// filter (see [`read_as`]), null when it reads nothing.
+    /// filter (see `read_as`), null when it reads nothing.
     ///
     /// # Errors
     /// Returns [`FilterFailure::Refused`] for a value a reading filter cannot read, as its

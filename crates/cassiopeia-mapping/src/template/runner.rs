@@ -50,7 +50,7 @@ impl Default for TemplateRunner {
 
 impl TemplateRunner {
     /// Builds a runner with every Cassiopeia filter registered, and the encoding rule of URI templates
-    /// installed as the escape of every template registered as one (see [`uri_escape`]).
+    /// installed as the escape of every template registered as one (see `uri_escape`).
     #[must_use]
     pub fn new() -> TemplateRunner {
         let mut registrar = Registrar::with_engine_builtins();

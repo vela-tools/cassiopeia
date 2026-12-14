@@ -61,7 +61,7 @@ pub enum AtomicSpoolError {
 
 /// A staging decorator that makes any [`Writer`] all-or-nothing.
 ///
-/// Each entity is serialized losslessly, as a [`SpooledEntity`], and appended to a temporary NDJSON
+/// Each entity is serialized losslessly, as a `SpooledEntity`, and appended to a temporary NDJSON
 /// spool via `serde-jsonlines`; no output reaches the inner writer until the pipeline finishes cleanly. On
 /// [`RunOutcome::Committed`] the spool is replayed into the inner writer and the inner writer is
 /// finalized; on [`RunOutcome::Aborted`] nothing is pushed and the inner writer is finalized so its

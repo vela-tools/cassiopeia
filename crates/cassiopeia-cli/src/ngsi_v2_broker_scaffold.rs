@@ -36,13 +36,13 @@ impl ListedName {
 /// written, the first page of a read of the type alone, of up to `sample` of its entities, all
 /// through `requests`. A type no request can ask for alone is not sampled, and is written from the
 /// listing alone. The samples are folded, then the listing is added, and the whole is written as
-/// [`write_scaffold`] writes what was read: every type the listing names is one a relationship may
+/// `write_scaffold` writes what was read: every type the listing names is one a relationship may
 /// point at. Every request is made before any file is checked, so a failed one writes nothing.
 ///
 /// # Errors
 /// Returns [`CliError::RemoteRead`] for a request that fails as a run's would,
 /// [`CliError::TypeNotListed`] for a type the listing does not name, refused before any sample is
-/// asked for, and every error [`write_scaffold`] returns.
+/// asked for, and every error `write_scaffold` returns.
 pub fn scaffold_broker(mut requests: BrokerRequests<'_>, sample: PageSize, target: ScaffoldTarget<'_>) -> Result<ScaffoldOutcome> {
     let listed: Vec<ListedName> = list_types(&mut requests)?.into_iter().map(ListedName::of).collect();
     if let Some(missing) = target

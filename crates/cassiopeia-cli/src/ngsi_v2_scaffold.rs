@@ -68,12 +68,12 @@ pub struct ScaffoldOutcome {
 /// it names, into its output folder, with the list that routes each type to its mapping.
 ///
 /// The snapshot is read one entity at a time and never held whole, then written as
-/// [`write_scaffold`] writes what was read.
+/// `write_scaffold` writes what was read.
 ///
 /// # Errors
 /// Returns [`CliError::FileOperation`] and [`CliError::Snapshot`] for a snapshot that cannot be read,
 /// [`CliError::TypeNotInSnapshot`] for a type it holds no entity of, and every error
-/// [`write_scaffold`] returns.
+/// `write_scaffold` returns.
 pub fn scaffold_snapshot(request: ScaffoldRequest<'_>) -> Result<ScaffoldOutcome> {
     let observed = observed_snapshot(request.snapshot)?;
     let selected = selected_types(&observed, request.target.types)?;

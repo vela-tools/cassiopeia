@@ -40,7 +40,7 @@ struct EntitySlots {
 
 /// In-memory current-state entity store using [`DashMap`] for lock-free concurrent access.
 ///
-/// Each base [`NgsiLdUri`] maps to one [`LatestSlot`] per mapping: a temporal mapping keeps, attribute by
+/// Each base [`NgsiLdUri`] maps to one `LatestSlot` per mapping: a temporal mapping keeps, attribute by
 /// attribute, the record observed last, a static mapping merges each input's records in the order of
 /// the input and joins the inputs in the order of the manifest at assembly. This
 /// is O(mappings) per id, so a temporal id's many observations never grow the stored footprint. Each
