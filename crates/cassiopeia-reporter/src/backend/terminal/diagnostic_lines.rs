@@ -217,14 +217,15 @@ fn body_value(body: &CapturedBody) -> String {
     match body.capture() {
         BodyCapture::Complete => squashed,
         BodyCapture::Truncated { total } => format!("{squashed} … of {}", human_size(u64::try_from(*total).unwrap_or(u64::MAX))),
+        BodyCapture::Cut => format!("{squashed} …"),
         BodyCapture::Unreadable { reason } => format!("unreadable: {reason}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::backend::terminal::diagnostic_lines::diagnostic_lines;
-    use cassiopeia_common::{collection::CollectionName, masked_url::MaskedUrl};
+    use crate::backend::terminal::diagnostic_lines::{body_value, diagnostic_lines};
+    use cassiopeia_common::{captured_body::CapturedBody, collection::CollectionName, masked_url::MaskedUrl};
     use cassiopeia_csv_column::{column_key::ColumnKey, column_number::ColumnNumber, renamed_column::RenamedColumn};
     use cassiopeia_diagnostic::{
         code::{
@@ -534,5 +535,12 @@ mod tests {
         .build();
 
         assert_eq!(diagnostic_lines(&diagnostic, Verbosity::Concise, Rendering::Plain).len(), 3);
+    }
+
+    #[test]
+    fn a_body_echo_says_how_long_a_cut_body_was_and_only_that_one_whose_length_is_unknown_went_on() {
+        assert_eq!(body_value(&CapturedBody::capped(b"no  such\nfeed".to_vec(), 64)), "no such feed");
+        assert_eq!(body_value(&CapturedBody::counted(b"busy".to_vec(), 5000, 4)), "busy … of 4.8 KiB");
+        assert_eq!(body_value(&CapturedBody::cut(b"busy".to_vec(), 4)), "busy …");
     }
 }

@@ -123,8 +123,9 @@ impl Downloader {
     ///
     /// No body is read past this downloader's maximum, as [`read_body`] reads it. A success whose
     /// body is larger fails at once and is not asked for again, since asking again meets the same
-    /// body. A refusal whose body is larger fails with its status, and a `429` or `5xx` among them
-    /// is asked again as any is. Each attempt counts its body from zero.
+    /// body. A refusal's body is read no further than its first [`ERROR_BODY_CAP`] bytes, whatever
+    /// its length, and fails with its status, a `429` or `5xx` among them asked again as any is.
+    /// Each attempt counts its body from zero.
     ///
     /// Every URL a failure names is masked as `url` is, and a transport failure is stripped of the
     /// URL reqwest would quote, which is the request URL secrets and all.
