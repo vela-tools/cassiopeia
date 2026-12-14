@@ -21,7 +21,7 @@
 <p align="center">
   <a href="https://github.com/vela-tools/cassiopeia/actions/workflows/ci.yaml"><img alt="ci" src="https://github.com/vela-tools/cassiopeia/actions/workflows/ci.yaml/badge.svg?branch=main"></a>
   <a href="LICENSE.md"><img alt="license: EUPL-1.2" src="https://img.shields.io/badge/license-EUPL--1.2-blue"></a>
-  <img alt="rust 1.96.1+" src="https://img.shields.io/badge/rust-1.96.1%2B-orange">
+  <img alt="rust 1.100.0+" src="https://img.shields.io/badge/rust-1.100.0%2B-orange">
 </p>
 
 <p align="center">
