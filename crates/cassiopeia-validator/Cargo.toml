@@ -15,7 +15,7 @@ dashmap = "6.2.1"
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "from"] }
 foldhash = "0.2.0"
 getset = "0.1.8"
-jsonschema = "0.66.0"
+jsonschema = "0.66.1"
 rayon = "1.12.0"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
