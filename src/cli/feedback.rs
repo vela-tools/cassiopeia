@@ -17,7 +17,8 @@ pub enum FeedbackSubcommand {
     /// Stop feedback notices for good.
     Off,
 
-    /// Show whether feedback notices are on, what is counted, and when the next one is due.
+    /// Show whether feedback notices are on, what is counted, and whether the next one is due or what
+    /// holds it back.
     Status,
 }
 
