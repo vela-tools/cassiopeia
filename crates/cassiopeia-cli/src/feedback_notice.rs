@@ -10,7 +10,10 @@ use cassiopeia_feedback_notice::{
 };
 use cassiopeia_terminal_style::rendering::{Rendering, Stream, detect_rendering};
 use chrono::{DateTime, Utc};
-use std::path::Path;
+use std::{
+    io::{Write, stderr},
+    path::Path,
+};
 use tracing::debug;
 
 /// Counts a successful run of a command that may show a feedback notice, and prints the notice to
@@ -19,7 +22,18 @@ use tracing::debug;
 /// Called once, after the command's own output, so standard output is never touched.
 pub fn offer_feedback_notice(state_file: &Path) {
     if let Some(text) = notice_after_run(state_file, notice_environment(), Utc::now(), detect_rendering(Stream::Stderr)) {
-        eprintln!("\n{text}");
+        print_notice(&text, &mut stderr().lock());
+    }
+}
+
+/// Writes the notice `text` to `sink` after a blank line.
+///
+/// A sink that refuses it, such as a terminal closed while the command ran, loses the notice, and the
+/// reason is logged at debug level: the command has succeeded, so a notice must not fail it, as
+/// `eprintln!` would by panicking.
+fn print_notice(text: &str, sink: &mut impl Write) {
+    if let Err(error) = writeln!(sink, "\n{text}") {
+        debug!(%error, "no feedback notice: standard error could not be written");
     }
 }
 
@@ -84,7 +98,7 @@ pub fn notice_after_run(state_file: &Path, environment: NoticeEnvironment, now: 
 
 #[cfg(test)]
 mod tests {
-    use crate::feedback_notice::notice_after_run;
+    use crate::feedback_notice::{notice_after_run, print_notice};
     use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
     use cassiopeia_feedback_notice::{
         catalogue::CATALOGUE,
@@ -158,6 +172,23 @@ mod tests {
         assert_eq!(state.last_shown(), Some(now()));
         assert_eq!(state.notices_shown(), 1);
         assert_eq!(state.runs_completed(), 5);
+    }
+
+    #[test]
+    fn a_notice_is_printed_after_a_blank_line() {
+        let mut printed = Vec::new();
+
+        print_notice("Tell us.\nHide these messages: cassiopeia feedback off", &mut printed);
+
+        assert_eq!(printed, b"\nTell us.\nHide these messages: cassiopeia feedback off\n");
+    }
+
+    #[test]
+    fn a_notice_standard_error_refuses_is_let_go_without_a_panic() {
+        // A slice with no room refuses every byte, as a closed terminal does.
+        let mut refusing: &mut [u8] = &mut [];
+
+        print_notice("Tell us.", &mut refusing);
     }
 
     #[test]
