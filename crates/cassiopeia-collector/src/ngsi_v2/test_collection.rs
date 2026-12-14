@@ -367,7 +367,7 @@ impl MockBroker {
             .with_header("content-type", "application/json")
             .with_body_from_request(move |_| {
                 let turn = turns.load(Ordering::SeqCst) - 1;
-                answers.get(turn).map(|(_, body)| body.clone()).unwrap_or_default().into_bytes()
+                answers.get(turn).map_or_default(|(_, body)| body.clone()).into_bytes()
             })
             .expect(times)
             .create()

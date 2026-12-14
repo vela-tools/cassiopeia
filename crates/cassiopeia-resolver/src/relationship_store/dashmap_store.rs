@@ -123,7 +123,7 @@ impl RelationshipStore for DashMapRelationshipStore {
     }
 
     fn assemble_relationships(&self, parent_id: &NgsiLdUri) -> Result<StoredRelationships> {
-        let entries = self.relationships.remove(parent_id).map(|(_, entries)| entries).unwrap_or_default();
+        let entries = self.relationships.remove(parent_id).map_or_default(|(_, entries)| entries);
         Ok(joined_in_source_order(entries))
     }
 

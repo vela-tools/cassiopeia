@@ -105,8 +105,7 @@ fn context_element(entity: &NgsiEntity) -> ContextElement {
                 let metadatas = attribute
                     .get("metadata")
                     .and_then(Value::as_object)
-                    .map(|metadata| metadata.iter().map(|(name, metadata)| context_attribute(name, metadata, Vec::new())).collect())
-                    .unwrap_or_default();
+                    .map_or_default(|metadata| metadata.iter().map(|(name, metadata)| context_attribute(name, metadata, Vec::new())).collect());
                 context_attribute(&name, &attribute, metadatas)
             })
             .collect(),

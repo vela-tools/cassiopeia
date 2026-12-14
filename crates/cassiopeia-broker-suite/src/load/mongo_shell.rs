@@ -27,7 +27,7 @@ pub(super) fn run_step(loader: &Loader<'_>, step: &MongoStep) -> Result<(), Harn
     };
     let tenant = step.tenant.resolve(loader.tenant, loader.placeholders)?;
     let database = tenant.map_or_else(|| DEFAULT_DATABASE.to_owned(), |tenant| tenant.database());
-    let count = step.count.map(|count| format!("var COUNT = {count}; ")).unwrap_or_default();
+    let count = step.count.map_or_default(|count| format!("var COUNT = {count}; "));
     eval(loader.stack, &database, &format!("{count}{}", loader.placeholders.expand(&script)))?;
     Ok(())
 }

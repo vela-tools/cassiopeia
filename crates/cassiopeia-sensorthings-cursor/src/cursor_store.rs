@@ -220,7 +220,7 @@ mod tests {
 
     /// The message `outcome` failed with.
     fn refusal<T>(outcome: Result<T, CursorStoreError>) -> String {
-        outcome.err().map(|error| error.to_string()).unwrap_or_default()
+        outcome.err().map_or_default(|error| error.to_string())
     }
 
     /// A store `rivm-air` for root A holding positions for the data streams 5 and 9.

@@ -97,8 +97,7 @@ mod tests {
         match geometry {
             NgsiLdGeometry::Polygon { coordinates } => coordinates
                 .first()
-                .map(|ring| ring.iter().map(|position| position.as_slice().to_vec()).collect())
-                .unwrap_or_default(),
+                .map_or_default(|ring| ring.iter().map(|position| position.as_slice().to_vec()).collect()),
             NgsiLdGeometry::Point { .. }
             | NgsiLdGeometry::MultiPoint { .. }
             | NgsiLdGeometry::LineString { .. }

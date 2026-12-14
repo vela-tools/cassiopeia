@@ -286,8 +286,7 @@ impl WizardState {
         let children = old_key
             .as_ref()
             .and_then(|old_key| self.with_current_map_mut(|map| map.shift_remove(old_key)))
-            .map(|removed| removed.children)
-            .unwrap_or_default();
+            .map_or_default(|removed| removed.children);
 
         if let Some(old_key) = &old_key
             && *old_key != new_key

@@ -11,10 +11,7 @@ pub fn render(frame: &mut Frame, state: &mut WizardState, area: Rect, theme: &Th
 
     let form_block = Block::default()
         .borders(Borders::ALL)
-        .title(format!(
-            " Entity ID - {} ",
-            state.target_model.as_ref().map(ToString::to_string).unwrap_or_default()
-        ))
+        .title(format!(" Entity ID - {} ", state.target_model.as_ref().map_or_default(ToString::to_string)))
         .border_style(Style::default().fg(theme.border_secondary))
         .bg(theme.bg_surface);
 

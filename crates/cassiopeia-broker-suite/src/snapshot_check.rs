@@ -81,7 +81,7 @@ impl SnapshotPlace {
             path: path.clone(),
             reason: reason.to_string(),
         })?;
-        let text = snapshot.as_text().map(ToString::to_string).unwrap_or_default();
+        let text = snapshot.as_text().map_or_default(ToString::to_string);
         serde_json::from_str(&text)
             .map(Some)
             .map_err(|source| HarnessError::SnapshotJson { path, source })

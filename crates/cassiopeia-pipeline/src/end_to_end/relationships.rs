@@ -173,8 +173,7 @@ fn a_list_relationship_keeps_one_record_s_repeated_object_and_leaves_out_another
         assert_eq!(entity_ids(&outcome), ["urn:ngsi-ld:Line:L1"], "{store:?}");
         let stops: Vec<&str> = outcome.entities[0]["route"]["objectList"]
             .as_array()
-            .map(|objects| objects.iter().filter_map(|object| object["object"].as_str()).collect())
-            .unwrap_or_default();
+            .map_or_default(|objects| objects.iter().filter_map(|object| object["object"].as_str()).collect());
         assert_eq!(
             stops,
             [

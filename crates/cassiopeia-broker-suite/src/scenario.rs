@@ -84,7 +84,7 @@ pub(crate) struct ScenarioFolder {
 impl ScenarioFolder {
     /// Reads the scenario of `folder`, whose name must start with an id and `-`.
     pub(crate) fn read(folder: &Path) -> Result<ScenarioFolder, FormatError> {
-        let name = folder.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = folder.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
         let id = name.split_once('-').map_or(name.as_str(), |(id, _)| id);
         ScenarioId::from_str(id).map_err(|source| FormatError::FolderName {
             path: folder.to_path_buf(),

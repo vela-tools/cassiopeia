@@ -248,7 +248,7 @@ mod tests {
 
     /// The message `outcome` failed with.
     fn refusal<T>(outcome: Result<T, NgsiV2CursorError>) -> String {
-        outcome.err().map(|error| error.to_string()).unwrap_or_default()
+        outcome.err().map_or_default(|error| error.to_string())
     }
 
     /// A store of `folder` holding the mark `09:58:10.004` and E2 seen at it, for `types: ["Device"]`.

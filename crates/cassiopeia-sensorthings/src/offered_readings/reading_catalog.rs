@@ -87,9 +87,7 @@ impl ReadingCatalog {
 
         let mut counted: HashSet<&str> = HashSet::new();
         for (name, unit) in named {
-            let unit = unit
-                .map(|unit| UnitOfMeasurement::read(|member| unit.get(member).and_then(Value::as_str)))
-                .unwrap_or_default();
+            let unit = unit.map_or_default(|unit| UnitOfMeasurement::read(|member| unit.get(member).and_then(Value::as_str)));
             let streams = self.readings.entry(ObservedPropertyName::from(Box::<str>::from(name))).or_default();
             // A data stream is counted once per name, however many of its elements share it.
             if counted.insert(name) {

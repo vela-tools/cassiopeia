@@ -76,7 +76,7 @@ fn render_header(frame: &mut Frame, state: &WizardState, area: Rect, theme: &The
         WizardStep::IdentityForm => "Entity ID".to_string(),
         WizardStep::AttributeList => {
             if state.current_path.is_empty() {
-                state.target_model.as_ref().map(ToString::to_string).unwrap_or_default()
+                state.target_model.as_ref().map_or_default(ToString::to_string)
             } else {
                 state.current_path.segments().iter().map(ToString::to_string).collect::<Vec<_>>().join(" > ")
             }

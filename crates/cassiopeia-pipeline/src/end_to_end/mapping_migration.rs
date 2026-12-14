@@ -108,7 +108,7 @@ fn assert_migration_writes_the_same(mapping: &str, file: &str, source: &str, ent
             assert_eq!(v4.entities, v5.entities, "{output_extra}");
         }
         if output_extra.is_empty() {
-            normalized = v5.into_iter().next().map(|outcome| outcome.entities).unwrap_or_default();
+            normalized = v5.into_iter().next().map_or_default(|outcome| outcome.entities);
         }
     }
     normalized

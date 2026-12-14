@@ -225,7 +225,7 @@ mod tests {
 
     /// The message `outcome` failed with.
     fn refusal<T>(outcome: Result<T, StoreError>) -> String {
-        outcome.err().map(|error| error.to_string()).unwrap_or_default()
+        outcome.err().map_or_default(|error| error.to_string())
     }
 
     /// The text the store at `path` records under `key`.

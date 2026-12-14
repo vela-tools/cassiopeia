@@ -34,7 +34,7 @@ pub(crate) fn written_files(out: &Path) -> Result<Map<String, Value>, HarnessErr
     paths
         .iter()
         .map(|path| {
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
             entities(path).map(|entities| (name, Value::Array(entities)))
         })
         .collect()

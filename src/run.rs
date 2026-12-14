@@ -186,7 +186,7 @@ fn report_outcome(outcome: &Outcome) {
 /// The byte size of a file that was just written, or zero when it cannot be stat-ed: a fallback for
 /// the effectively-impossible case of a file becoming unreadable between the write and this call.
 fn written_size(path: &Path) -> u64 {
-    metadata(path).map(|meta| meta.len()).unwrap_or_default()
+    metadata(path).map_or_default(|meta| meta.len())
 }
 
 /// Dispatches an `sdm` subcommand. `download` streams progress through the reporter; `list` and
