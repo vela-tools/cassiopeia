@@ -3,8 +3,8 @@
   "@id": "https://github.com/vela-tools/cassiopeia/blob/main/.vex/cassiopeia.openvex.json",
   "author": "Cassiopeia",
   "timestamp": "2026-11-25T11:54:28Z",
-  "last_updated": "2026-12-14T10:34:32Z",
-  "version": 2,
+  "last_updated": "2026-12-14T14:00:13Z",
+  "version": 3,
   "statements": [
     {
       "vulnerability": {
@@ -60,7 +60,7 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
-      "impact_statement": "The image builds Cassiopeia without the geopackage-bundled feature, so libsqlite3-sys 0.38.2 compiles none of the SQLite it bundles, and links SQLite 3.54.1 instead, which the image build compiles from the official source and which carries the fix."
+      "impact_statement": "The image builds Cassiopeia without the geopackage-bundled feature, so libsqlite3-sys 0.38.2 compiles none of the SQLite it bundles, and links SQLite 3.55.0 instead, which the image build compiles from the official source and which carries the fix."
     },
     {
       "vulnerability": {
@@ -90,7 +90,7 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
-      "impact_statement": "The image builds Cassiopeia without the geopackage-bundled feature, so libsqlite3-sys 0.38.2 compiles none of the SQLite it bundles, and links SQLite 3.54.1 instead, which the image build compiles from the official source and which carries the fix."
+      "impact_statement": "The image builds Cassiopeia without the geopackage-bundled feature, so libsqlite3-sys 0.38.2 compiles none of the SQLite it bundles, and links SQLite 3.55.0 instead, which the image build compiles from the official source and which carries the fix."
     },
     {
       "vulnerability": {
@@ -120,7 +120,7 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
-      "impact_statement": "The image builds Cassiopeia without the geopackage-bundled feature, so libsqlite3-sys 0.38.2 compiles none of the SQLite it bundles, and links SQLite 3.54.1 instead, which the image build compiles from the official source and which carries the fix."
+      "impact_statement": "The image builds Cassiopeia without the geopackage-bundled feature, so libsqlite3-sys 0.38.2 compiles none of the SQLite it bundles, and links SQLite 3.55.0 instead, which the image build compiles from the official source and which carries the fix."
     },
     {
       "vulnerability": {

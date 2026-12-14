@@ -64,7 +64,7 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-about@0.9.3,cargo-audit@0.23.0,cargo-auditable@0.7.7
+          tool: cargo-about@0.9.3,cargo-audit@0.23.0,cargo-auditable@0.7.8
           fallback: none
 
       - name: Build
