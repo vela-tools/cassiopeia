@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-ahash = "0.8.16"
+ahash = "0.8.17"
 cassiopeia-batch-sink.workspace = true
 cassiopeia-common.workspace = true
 cassiopeia-ir.workspace = true
@@ -17,9 +17,9 @@ cassiopeia-ngsi-ld.workspace = true
 cassiopeia-unreadable-timestamps.workspace = true
 cassiopeia-unresolved-templates.workspace = true
 cassiopeia-uri-template.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 derive_more = { version = "2.1.1", features = ["deref", "into"] }
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 rayon = "1.12.0"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 thiserror = "2.0.21"

@@ -14,7 +14,7 @@ cassiopeia-mapping-v5.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-ngsi-v2.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 lazy-regex = "3.6.2"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 strum = "0.28.0"

@@ -18,15 +18,15 @@ cassiopeia-unit-notation.workspace = true
 cassiopeia-uri-template.workspace = true
 cassiopeia-value-type-expansion.workspace = true
 cefact-units = "1.0.0"
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 compact_str = "0.10.0"
 derive-where = "1.7.0"
 derive_more = { version = "2.1.1", features = ["deref", "display", "from", "into"] }
 deunicode = "1.6.2"
 geohash = "0.13.2"
 geojson = "1.0.0"
-getset = "0.1.7"
-indexmap = { version = "2.14.2", features = ["serde"] }
+getset = "0.1.8"
+indexmap = { version = "2.15.0", features = ["serde"] }
 iri-rs = "4.1.1"
 jiff = "1.1.1"
 lazy-regex = "3.6.2"
@@ -41,7 +41,7 @@ strum = { version = "0.28.0", features = ["derive"] }
 tera = { version = "2.4.0", features = ["fast", "preserve_order"] }
 tera-contrib = { version = "0.3.0", features = ["base64", "date", "filesize_format", "format", "json", "rand", "regex", "slug", "urlencode"] }
 thiserror = "2.0.21"
-typed-builder = "0.23.2"
+typed-builder = "0.24.0"
 unicode-ident = "1.0.27"
 unicode-normalization = "0.1.26"
 urn-rs = "1.0.0"

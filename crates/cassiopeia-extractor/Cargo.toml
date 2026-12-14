@@ -18,7 +18,7 @@ cassiopeia-unreadable-timestamps.workspace = true
 cassiopeia-unresolved-templates.workspace = true
 compact_str = "0.10.0"
 derive_more = { version = "2.1.1", features = ["deref", "display", "into"] }
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 iri-rs = "4.1.1"
 langtag = "1.1.0"
 rayon = "1.12.0"
