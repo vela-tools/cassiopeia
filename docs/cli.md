@@ -879,7 +879,7 @@ Turn the occasional feedback notice on or off, or show its status
 
 * `on` — Allow the occasional feedback notice again
 * `off` — Stop feedback notices for good
-* `status` — Show whether feedback notices are on, what is counted, and when the next one is due
+* `status` — Show whether feedback notices are on, what is counted, and whether the next one is due or what holds it back
 
 
 
@@ -901,7 +901,7 @@ Stop feedback notices for good
 
 ## `cassiopeia feedback status`
 
-Show whether feedback notices are on, what is counted, and when the next one is due
+Show whether feedback notices are on, what is counted, and whether the next one is due or what holds it back
 
 **Usage:** `cassiopeia feedback status`
 
