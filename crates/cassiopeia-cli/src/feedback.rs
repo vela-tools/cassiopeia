@@ -153,6 +153,11 @@ mod tests {
         state
     }
 
+    /// `text` as Notepad saves a file as UTF-16: little-endian, after a byte order mark.
+    fn utf_16(text: &str) -> Vec<u8> {
+        format!("\u{feff}{text}").encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
     /// The state and the decision a status read, failing the test when the file was damaged.
     fn read_status(reading: &StateReading) -> (NoticeState, Decision) {
         let StateReading::Readable { state, decision } = reading else {
@@ -206,6 +211,38 @@ mod tests {
 
         assert_eq!(prior, PriorState::Damaged);
         assert_eq!(readable(&path), NoticeState::default());
+    }
+
+    #[test]
+    fn turning_notices_on_replaces_a_state_file_saved_as_utf_16() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        write(
+            &path,
+            utf_16(r#"{"preference":"disabled","runs_completed":4,"last_shown":null,"notices_shown":1}"#),
+        )
+        .expect("the file is written");
+
+        let prior = set_feedback_preference(&path, Preference::Enabled).expect("the file is replaced");
+
+        assert_eq!(prior, PriorState::Damaged);
+        assert_eq!(readable(&path), NoticeState::default());
+    }
+
+    #[test]
+    fn turning_notices_off_replaces_a_state_file_saved_as_utf_16() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        write(
+            &path,
+            utf_16(r#"{"preference":"enabled","runs_completed":4,"last_shown":null,"notices_shown":1}"#),
+        )
+        .expect("the file is written");
+
+        let prior = set_feedback_preference(&path, Preference::Disabled).expect("the file is replaced");
+
+        assert_eq!(prior, PriorState::Damaged);
+        assert_eq!(readable(&path), NoticeState::new(Preference::Disabled, 0, None, 0));
     }
 
     #[test]
@@ -280,5 +317,18 @@ mod tests {
 
         assert!(matches!(status.reading(), StateReading::Damaged(_)), "{status:?}");
         assert_eq!(read(&path).expect("the file reads"), b"{ not json");
+    }
+
+    #[test]
+    fn the_status_of_a_state_file_saved_as_utf_16_reports_the_damage_and_leaves_the_file_untouched() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        let saved = utf_16(r#"{"preference":"enabled","runs_completed":4,"last_shown":null,"notices_shown":1}"#);
+        write(&path, &saved).expect("the file is written");
+
+        let status = feedback_status(&path, terminal(EnvironmentOptOut::NotRequested), now()).expect("the file is reported, not failed on");
+
+        assert!(matches!(status.reading(), StateReading::Damaged(_)), "{status:?}");
+        assert_eq!(read(&path).expect("the file reads"), saved);
     }
 }

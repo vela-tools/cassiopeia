@@ -66,7 +66,7 @@ Cassiopeia writes the file atomically, so a reader never sees a partial file. If
 
 Beside the state file, Cassiopeia keeps an empty `feedback-notices.lock`. A command holds a lock on it from reading the state to writing it back, so two commands at once never write over each other: a run that ends while `cassiopeia feedback off` is recording the preference waits for it, and cannot turn notices back on. Leave the lock file in place.
 
-A damaged file, one that holds no feedback notice state, such as a file edited by hand, is left as it is by every run, so it silences notices instead of resetting their schedule. `cassiopeia feedback status` says what is wrong with it, and `cassiopeia feedback on` or `cassiopeia feedback off` replaces it with a fresh state that records the choice, counting runs from zero again.
+A damaged file, one that holds no feedback notice state, such as a file edited by hand or saved in an encoding other than UTF-8, as Notepad's UTF-16, is left as it is by every run, so it silences notices instead of resetting their schedule. `cassiopeia feedback status` says what is wrong with it, and `cassiopeia feedback on` or `cassiopeia feedback off` replaces it with a fresh state that records the choice, counting runs from zero again.
 
 ## Turning notices off
 

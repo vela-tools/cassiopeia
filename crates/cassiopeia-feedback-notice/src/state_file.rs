@@ -2,7 +2,7 @@
 
 use crate::{error::StateFileError, state::NoticeState};
 use std::{
-    fs::{create_dir_all, read_to_string},
+    fs::{create_dir_all, read},
     io::{ErrorKind, Write},
     path::Path,
 };
@@ -13,8 +13,8 @@ use tempfile::NamedTempFile;
 pub enum StoredState {
     /// A feedback notice state: the one the file holds, or a fresh one when no file exists yet.
     Readable(NoticeState),
-    /// Text that is no feedback notice state, such as a file edited by hand. No notice appears while
-    /// the file is damaged, and only `cassiopeia feedback on` or `cassiopeia feedback off` replaces
+    /// Contents that are no feedback notice state, such as a file edited by hand or saved in an
+    /// encoding other than UTF-8, as Notepad's UTF-16. No notice appears while the file is damaged, and only `cassiopeia feedback on` or `cassiopeia feedback off` replaces
     /// it, so a damaged file silences notices instead of resetting their schedule.
     Damaged(serde_json::Error),
 }
@@ -29,8 +29,10 @@ pub enum StoredState {
 ///
 /// [`StateFileError::Read`] when the file exists but cannot be read.
 pub fn load(path: &Path) -> Result<StoredState, StateFileError> {
-    match read_to_string(path) {
-        Ok(text) => Ok(serde_json::from_str(&text).map_or_else(StoredState::Damaged, StoredState::Readable)),
+    // Read as bytes, so contents that are no UTF-8 are a damaged state, as any other that is no JSON,
+    // rather than a file that cannot be read.
+    match read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).map_or_else(StoredState::Damaged, StoredState::Readable)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(StoredState::Readable(NoticeState::default())),
         Err(source) => Err(StateFileError::Read {
             source,
@@ -143,6 +145,29 @@ mod tests {
 
         assert!(matches!(load(&path), Ok(StoredState::Damaged(_))));
         assert_eq!(read(&path).expect("the file reads"), b"{ not json");
+    }
+
+    #[test]
+    fn a_file_saved_as_utf_16_loads_as_damaged_and_is_left_untouched() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        let utf_16: Vec<u8> = "\u{feff}{\"preference\":\"enabled\",\"runs_completed\":0,\"last_shown\":null,\"notices_shown\":0}"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        write(&path, &utf_16).expect("the file is written");
+
+        assert!(matches!(load(&path), Ok(StoredState::Damaged(_))));
+        assert_eq!(read(&path).expect("the file reads"), utf_16);
+    }
+
+    #[test]
+    fn a_file_whose_text_is_no_utf_8_loads_as_damaged() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        write(&path, b"{\"preference\":\"\xffnabled\"}").expect("the file is written");
+
+        assert!(matches!(load(&path), Ok(StoredState::Damaged(_))));
     }
 
     #[test]
