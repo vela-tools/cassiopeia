@@ -67,8 +67,7 @@ fn send_once(loader: &Loader<'_>, step: &RequestStep) -> Result<(), TrialCause> 
     let entities = answer.json()?;
     let ids: BTreeSet<&str> = entities
         .as_array()
-        .map(|entities| entities.iter().filter_map(|entity| entity.get("id").and_then(Value::as_str)).collect())
-        .unwrap_or_default();
+        .map_or_default(|entities| entities.iter().filter_map(|entity| entity.get("id").and_then(Value::as_str)).collect());
     if holds.admits(&ids) {
         return Ok(());
     }

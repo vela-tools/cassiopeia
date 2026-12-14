@@ -58,10 +58,7 @@ impl EntityLabel {
     #[must_use]
     pub fn of_type(entity_type: &NameBuf) -> EntityLabel {
         let mut characters = entity_type.as_str().chars();
-        let lowercased: String = characters
-            .next()
-            .map(|first| first.to_lowercase().chain(characters).collect())
-            .unwrap_or_default();
+        let lowercased: String = characters.next().map_or_default(|first| first.to_lowercase().chain(characters).collect());
         EntityLabel::spelled_from(&lowercased)
     }
 

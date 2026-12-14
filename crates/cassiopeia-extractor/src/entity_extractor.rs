@@ -680,8 +680,7 @@ mod tests {
             .as_ref()
             .and_then(|metadata| metadata.get(&name(attribute)))
             .and_then(MetadataStorage::as_shared)
-            .map(entry_names)
-            .unwrap_or_default()
+            .map_or_default(entry_names)
     }
 
     #[test]

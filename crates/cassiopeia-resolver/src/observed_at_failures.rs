@@ -68,7 +68,7 @@ pub(crate) mod tests {
         failures.record(MappingId::new(1), failure("{{ first }}"));
         failures.record(MappingId::new(1), failure("{{ second }}"));
 
-        let kept = failures.take(MappingId::new(1)).map(|error| reason(&error)).unwrap_or_default();
+        let kept = failures.take(MappingId::new(1)).map_or_default(|error| reason(&error));
         assert!(kept.contains("{{ first }}"), "{kept}");
         assert!(failures.take(MappingId::new(1)).is_none());
     }
@@ -79,7 +79,7 @@ pub(crate) mod tests {
         failures.record(MappingId::new(1), failure("{{ a }}"));
         failures.record(MappingId::new(2), failure("{{ b }}"));
 
-        let kept = failures.take(MappingId::new(2)).map(|error| reason(&error)).unwrap_or_default();
+        let kept = failures.take(MappingId::new(2)).map_or_default(|error| reason(&error));
         assert!(kept.contains("{{ b }}"), "{kept}");
         assert!(failures.take(MappingId::new(3)).is_none());
     }

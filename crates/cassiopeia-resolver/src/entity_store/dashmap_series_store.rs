@@ -142,7 +142,7 @@ impl EntityStore for DashMapSeriesEntityStore {
         // straight after, so every stored record is moved into its emit-unit. Copying them here
         // instead would deep-clone the entire dataset a second time, on top of the copy the store
         // already holds.
-        let mut observations = self.data.remove(base_id).map(|(_id, entry)| entry.observations).unwrap_or_default();
+        let mut observations = self.data.remove(base_id).map_or_default(|(_id, entry)| entry.observations);
         // Records of one input mostly reach the store in source order, so one scan usually rules the
         // sort out. The sort is stable, so observations of one record keep the order they arrived in.
         if !observations.is_sorted_by_key(|observation| observation.position) {

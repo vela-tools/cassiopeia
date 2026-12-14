@@ -419,8 +419,8 @@ fn run_declared(store: StoreKind, root: &Path, declared: &[String], setup: &RunS
         temporary: root.join("tmp"),
     };
 
-    let schedule = setup.schedule.map(|schedule| format!(", schedule: {schedule}")).unwrap_or_default();
-    let on_failure = setup.on_failure.map(|policy| format!(", onFailure: {policy}")).unwrap_or_default();
+    let schedule = setup.schedule.map_or_default(|schedule| format!(", schedule: {schedule}"));
+    let on_failure = setup.on_failure.map_or_default(|policy| format!(", onFailure: {policy}"));
     let output_object = match setup.output {
         RunOutput::Files(output_extra) => format!(r#"{{ target: "file", directory: "{}"{output_extra} }}"#, folders.output.display()),
         RunOutput::Declared(object) => object.to_owned(),

@@ -111,7 +111,7 @@ fn as_written() -> Vec<(ReadStream, Held)> {
 
 /// The message `outcome` failed with.
 fn refusal<T>(outcome: Result<T, CursorStoreError>) -> String {
-    outcome.err().map(|error| error.to_string()).unwrap_or_default()
+    outcome.err().map_or_default(|error| error.to_string())
 }
 
 #[test]

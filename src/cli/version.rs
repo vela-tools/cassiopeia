@@ -148,8 +148,7 @@ mod tests {
         block
             .lines()
             .find_map(|line| line.strip_prefix("features "))
-            .map(|flags| flags.split_whitespace().collect())
-            .unwrap_or_default()
+            .map_or_default(|flags| flags.split_whitespace().collect())
     }
 
     #[test]

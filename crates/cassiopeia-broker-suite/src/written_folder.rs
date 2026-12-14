@@ -53,7 +53,7 @@ pub(crate) fn folder_documents(folder: &Path) -> Result<Map<String, Value>, Harn
     paths
         .iter()
         .map(|path| {
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
             let text = read_to_string(path).map_err(io(path))?;
             serde_json5::from_str(&text)
                 .map(|document| (name, document))

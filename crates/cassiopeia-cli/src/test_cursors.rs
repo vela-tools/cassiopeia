@@ -25,7 +25,7 @@ pub(crate) fn cursor(name: &str) -> CursorName {
 
 /// The message `outcome` failed with.
 pub(crate) fn refusal<T>(outcome: Result<T, CliError>) -> String {
-    outcome.err().map(|error| error.to_string()).unwrap_or_default()
+    outcome.err().map_or_default(|error| error.to_string())
 }
 
 /// Opens the store `name` of `folder` for `root`, creating it when there is none.

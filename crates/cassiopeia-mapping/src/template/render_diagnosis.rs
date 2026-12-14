@@ -61,8 +61,7 @@ pub(crate) fn diagnose(tera: &Tera, template: &RegisteredTemplate, input: Templa
 /// The top-level variables `template` reads from the record, the record variable aside.
 fn read_variables<'a>(tera: &'a Tera, template: &RegisteredTemplate) -> Vec<&'a str> {
     tera.get_template_variables(template.name.as_str())
-        .map(|variables| variables.into_iter().filter(|&variable| variable != RECORD_VARIABLE).collect())
-        .unwrap_or_default()
+        .map_or_default(|variables| variables.into_iter().filter(|&variable| variable != RECORD_VARIABLE).collect())
 }
 
 #[cfg(test)]

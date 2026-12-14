@@ -245,8 +245,7 @@ fn required_fields(schema: &Value) -> Vec<&str> {
     schema
         .get("required")
         .and_then(|value| value.as_array())
-        .map(|array| array.iter().filter_map(|value| value.as_str()).collect())
-        .unwrap_or_default()
+        .map_or_default(|array| array.iter().filter_map(|value| value.as_str()).collect())
 }
 
 #[cfg(test)]

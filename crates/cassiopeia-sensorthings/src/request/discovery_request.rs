@@ -107,9 +107,7 @@ fn stream_discovery_request(root: &ServiceRoot, settings: &SensorThingsSettings,
 /// The request of the collection `collection` under `root` that selects the entities `filter`
 /// matches, every one when it is `None`, and expands `expand`, in id order, `page_size` a page.
 fn discovery_request(root: &ServiceRoot, collection: &str, filter: Option<&EntityFilter>, expand: &str, page_size: PageSize) -> Url {
-    let filter = filter
-        .map(|filter| format!("$filter={}&", query_value(filter.as_str(), QUERY_VALUE)))
-        .unwrap_or_default();
+    let filter = filter.map_or_default(|filter| format!("$filter={}&", query_value(filter.as_str(), QUERY_VALUE)));
     resource_request(root, collection, &format!("{filter}$top={page_size}&$expand={expand}&$orderby={BY_ID}"))
 }
 

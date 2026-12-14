@@ -121,9 +121,7 @@ mod tests {
 
     /// The typing of a template of `entity_type` following `models`.
     fn typing(entity_type: &str, models: &[&str]) -> Arc<Typing> {
-        let models = Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect())
-            .map(DataModels::from)
-            .unwrap_or_default();
+        let models = Vec1::try_from_vec(models.iter().map(|model| QualifiedDataModel::from_str(model).unwrap()).collect()).map_or_default(DataModels::from);
         Arc::new(Typing::new(NameBuf::new(entity_type).unwrap().into(), models))
     }
 
