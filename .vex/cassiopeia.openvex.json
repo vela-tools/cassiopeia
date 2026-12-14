@@ -3,8 +3,8 @@
   "@id": "https://github.com/vela-tools/cassiopeia/blob/main/.vex/cassiopeia.openvex.json",
   "author": "Cassiopeia",
   "timestamp": "2026-11-25T11:54:28Z",
-  "last_updated": "2026-11-25T11:54:28Z",
-  "version": 1,
+  "last_updated": "2026-12-14T10:34:32Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -157,7 +157,7 @@
           "@id": "pkg:oci/cassiopeia?repository_url=ghcr.io/vela-tools/cassiopeia",
           "subcomponents": [
             {
-              "@id": "pkg:cargo/chrono@0.4.45"
+              "@id": "pkg:cargo/chrono@0.4.46"
             }
           ]
         },
@@ -165,14 +165,14 @@
           "@id": "pkg:docker/vela-tools/cassiopeia?repository_url=ghcr.io",
           "subcomponents": [
             {
-              "@id": "pkg:cargo/chrono@0.4.45"
+              "@id": "pkg:cargo/chrono@0.4.46"
             }
           ]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
-      "impact_statement": "chrono 0.4.45 is unmaintained, which the advisory reports in place of a vulnerability. No maintained release exists."
+      "impact_statement": "chrono 0.4.46 is unmaintained, which the advisory reports in place of a vulnerability. No maintained release exists."
     }
   ]
 }

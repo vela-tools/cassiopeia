@@ -69,4 +69,4 @@ The advisory reports that humantime is unmaintained, on the grounds that it wrap
 
 ## RUSTSEC-2026-0543: chrono is unmaintained
 
-The advisory reports that chrono is unmaintained and names no flaw in it. chrono 0.4.45 is in the binary, but no vulnerable code is. The justification is `vulnerable_code_not_present`.
+The advisory reports that chrono is unmaintained and names no flaw in it. chrono 0.4.46 is in the binary, but no vulnerable code is. The justification is `vulnerable_code_not_present`.

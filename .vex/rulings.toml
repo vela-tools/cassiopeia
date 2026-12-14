@@ -13,4 +13,4 @@ crates = ["humantime@2.4.0"]
 
 [RUSTSEC-2026-0543]
 justification = "vulnerable_code_not_present"
-crates = ["chrono@0.4.45"]
+crates = ["chrono@0.4.46"]
