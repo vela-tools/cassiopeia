@@ -18,14 +18,15 @@ use std::borrow::Cow;
 
 /// The variables of a time series read whole, once for the whole file: those that do not vary by
 /// observation, such as a station's position and name, the text variables, and those over the element
-/// dimension alone that several stations share, such as the time of the orthogonal layout. Each is
-/// `None` when it is read block by block instead.
+/// dimension alone that several stations share, such as the time of the orthogonal layout or a data
+/// variable over that time alone. Each is `None` when it is read block by block instead.
 #[derive(Debug)]
 pub struct StationValues<'k> {
     latitude: Option<ReadValues<'k>>,
     longitude: Option<ReadValues<'k>>,
     time: Option<ReadFacet<'k>>,
     facets: Vec<Option<ReadFacet<'k>>>,
+    columns: Vec<Option<ReadValues<'k>>>,
 }
 
 impl<'k> StationValues<'k> {
@@ -37,19 +38,21 @@ impl<'k> StationValues<'k> {
     /// Returns [`NetCdfIngestError`] when a variable cannot be read or decoded.
     pub fn read(file: &NcFile, series: &'k TimeSeries<'_>, nonexistent: &mut NonexistentDateLog) -> Result<StationValues<'k>, NetCdfIngestError> {
         let layout = &series.layout;
-        let location = |variable: &'k NcVariable| if_whole(layout, variable, || ReadValues::whole(file, variable, layout));
+        let numbers = |variable: &'k NcVariable| if_whole(layout, variable, || ReadValues::whole(file, variable, layout));
         let facets = series
             .facets
             .iter()
             .map(|(variable, key)| if_whole(layout, variable, || ReadFacet::whole(file, variable, key, layout, nonexistent)))
             .collect::<Result<_, _>>()?;
+        let columns = series.columns.iter().map(|(variable, _)| numbers(variable)).collect::<Result<_, _>>()?;
         Ok(StationValues {
-            latitude: location(series.latitude)?,
-            longitude: location(series.longitude)?.map(|longitudes| longitudes.map(normalize_longitude)),
+            latitude: numbers(series.latitude)?,
+            longitude: numbers(series.longitude)?.map(|longitudes| longitudes.map(normalize_longitude)),
             time: if_whole(layout, series.time, || {
                 ReadFacet::whole(file, series.time, &series.time_key, layout, nonexistent)
             })?,
             facets,
+            columns,
         })
     }
 }
@@ -67,7 +70,7 @@ pub struct BlockValues<'s, 'k> {
     /// The other coordinates and the text observation variables.
     facets: Vec<Cow<'s, ReadFacet<'k>>>,
     /// The numeric data variables, with the names their columns carry.
-    columns: Vec<(&'k ParameterName, ReadValues<'k>)>,
+    columns: Vec<(&'k ParameterName, Cow<'s, ReadValues<'k>>)>,
 }
 
 impl<'s, 'k> BlockValues<'s, 'k> {
@@ -105,21 +108,22 @@ impl<'s, 'k> BlockValues<'s, 'k> {
             .zip(&series.facets)
             .map(|(whole, (variable, key))| facet(whole.as_ref(), variable, key))
             .collect::<Result<_, _>>()?;
-        let location = |whole: Option<&'s ReadValues<'k>>, variable: &'k NcVariable| match whole {
+        let numbers = |whole: Option<&'s ReadValues<'k>>, variable: &'k NcVariable| match whole {
             Some(read) => Ok(Cow::Borrowed(read)),
             None => ReadValues::within(file, variable, layout, window).map(Cow::Owned),
         };
-        let longitude = match location(station.longitude.as_ref(), series.longitude)? {
+        let longitude = match numbers(station.longitude.as_ref(), series.longitude)? {
             Cow::Borrowed(longitudes) => Cow::Borrowed(longitudes),
             Cow::Owned(longitudes) => Cow::Owned(longitudes.map(normalize_longitude)),
         };
-        let columns = series
+        let columns = station
             .columns
             .iter()
-            .map(|(variable, name)| Ok((name, ReadValues::within(file, variable, layout, window)?)))
+            .zip(&series.columns)
+            .map(|(whole, (variable, name))| Ok((name, numbers(whole.as_ref(), variable)?)))
             .collect::<Result<_, NetCdfIngestError>>()?;
         Ok(BlockValues {
-            latitude: location(station.latitude.as_ref(), series.latitude)?,
+            latitude: numbers(station.latitude.as_ref(), series.latitude)?,
             longitude,
             time,
             facets,
@@ -165,11 +169,12 @@ fn if_whole<T>(
 #[cfg(test)]
 mod tests {
     use crate::netcdf::{
+        fixture::{coordinate, variable},
         nonexistent_dates::NonexistentDateLog,
         skipped_variables::SkippedVariableLog,
         time_series::{
             block_values::{BlockValues, StationValues},
-            fixture::{Order, opened, orthogonal},
+            fixture::{Order, TIME, feature, opened, orthogonal, stations},
             layout::Observation,
             series::TimeSeries,
         },
@@ -198,5 +203,48 @@ mod tests {
             json!({"latitude": 47.0, "longitude": 15.0, "time": "2026-01-01T01:00:00+00:00", "station_name": "MBX", "temp": 21.0})
         );
         assert!(values.record(&series.layout, Observation { station: 0, element: 1 }).is_none());
+    }
+
+    #[test]
+    fn a_column_over_the_time_the_stations_share_is_read_once_and_borrowed_by_every_block() {
+        let mut builder = feature("timeSeries");
+        let station = builder.add_dimension("station", 2).unwrap();
+        stations(&mut builder, station);
+        let time = coordinate(&mut builder, "time", &[0.0, 1.0, 2.0], TIME);
+        variable(
+            &mut builder,
+            "temp",
+            &[station, time],
+            &[10.0, 11.0, 12.0, 20.0, 21.0, 22.0],
+            &[("coordinates", "lat lon station_name")],
+        );
+        variable(&mut builder, "pressure", &[time], &[1000.0, 1001.0, 1002.0], &[]);
+        let (_dir, file) = opened(&builder, NcWriteFormat::Classic);
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
+        let mut nonexistent = NonexistentDateLog::default();
+
+        let station_values = StationValues::read(&file, &series, &mut nonexistent).unwrap();
+        let read_whole: Vec<(&str, bool)> = series
+            .columns
+            .iter()
+            .zip(&station_values.columns)
+            .map(|((_, name), whole)| (name.as_str(), whole.is_some()))
+            .collect();
+        assert_eq!(read_whole, [("temp", false), ("pressure", true)]);
+
+        // Blocks of three observations hold one station each.
+        let blocks: Vec<_> = series.layout.blocks(&file, NonZeroUsize::new(3).unwrap()).map(Result::unwrap).collect();
+        assert_eq!(blocks.len(), 2);
+        for block in &blocks {
+            let values = BlockValues::read(&file, &series, &station_values, block, &mut nonexistent).unwrap();
+            assert!(matches!(values.columns.as_slice(), [(_, Cow::Owned(_)), (_, Cow::Borrowed(_))]));
+        }
+
+        let values = BlockValues::read(&file, &series, &station_values, &blocks[1], &mut nonexistent).unwrap();
+        let record = values.record(&series.layout, Observation { station: 1, element: 2 }).unwrap();
+        assert_eq!(
+            Value::Object(record.into_data()),
+            json!({"latitude": 47.0, "longitude": 15.0, "time": "2026-01-01T02:00:00+00:00", "station_name": "MBX", "temp": 22.0, "pressure": 1002.0})
+        );
     }
 }
