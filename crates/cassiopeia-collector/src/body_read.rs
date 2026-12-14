@@ -1,37 +1,45 @@
 use crate::{error::ERROR_BODY_CAP, oversize::Oversize};
 use cassiopeia_common::{captured_body::CapturedBody, max_body_size::MaxBodySize};
 use reqwest::blocking::Response;
-use std::io::{ErrorKind, Result as IoResult, Write};
+use std::io::{Error as IoError, ErrorKind, Result as IoResult, Write};
 
 /// The body of one answer, read up to the most an input may read.
-pub(crate) enum AnsweredBody {
-    /// A success's body, read whole.
-    Served(CapturedBody),
+pub(crate) enum AnsweredBody<S> {
+    /// A success's body, written whole into the store opened for it.
+    Served(S),
     /// A success's body, larger than the maximum, so it was not read to its end.
     TooLarge(Oversize),
+    /// A success's body whose store could not be opened or failed a write, so the read stopped at
+    /// that failure.
+    Unstored(IoError),
     /// A refusal's body: its first bytes, of as many as were read, which stop at the maximum.
     Refused(CapturedBody),
 }
 
-/// Reads the body of `response` up to `maximum`.
+/// Reads the body of `response` up to `maximum`, writing a success's body into the store `open`
+/// opens for it.
 ///
 /// A success whose `Content-Length` declares more than the maximum is refused before any byte of
-/// its body is read. Any other body is counted as it is read, after the framing of its transfer is
-/// removed and before any content coding is undone, and the read stops at the first write that
-/// takes it past the maximum, so a body that never ends is not waited on. Dropping the response
-/// then closes its connection, so no more of the body is read.
+/// its body is read, and before its store is opened. Any other body is counted as it is read, after
+/// the framing of its transfer is removed and before any content coding is undone, and the read
+/// stops at the first write that takes it past the maximum, so a body that never ends is not waited
+/// on. Dropping the response then closes its connection, so no more of the body is read.
+///
+/// A success's body goes into its store as it arrives, so no more of it passes through memory at
+/// once than one read of the response returns. The store is handed back only once the whole body
+/// is in it; on any other end it is dropped with the read.
 ///
 /// A refusal's body is read up to the maximum too, keeping only its first bytes, since it is read
-/// for the server's explanation and the status is the failure.
+/// for the server's explanation and the status is the failure. No store is opened for it.
 ///
 /// # Errors
 ///
 /// Returns the transport failure that cut a success's body short, stripped of the URL reqwest would
 /// quote. A refusal's body that cannot be read is captured as unreadable instead, since the status
 /// is the failure.
-pub(crate) fn read_body(mut response: Response, maximum: MaxBodySize) -> Result<AnsweredBody, reqwest::Error> {
+pub(crate) fn read_body<S: Write>(mut response: Response, maximum: MaxBodySize, open: impl FnOnce() -> IoResult<S>) -> Result<AnsweredBody<S>, reqwest::Error> {
     if !response.status().is_success() {
-        let mut sink = BoundedSink::keeping(ERROR_BODY_CAP, maximum);
+        let mut sink = BoundedSink::new(KeptHead::new(ERROR_BODY_CAP), maximum);
         return Ok(AnsweredBody::Refused(match response.copy_to(&mut sink) {
             Ok(_) => sink.into_capture(),
             Err(_) if sink.passed() => sink.into_capture(),
@@ -44,35 +52,46 @@ pub(crate) fn read_body(mut response: Response, maximum: MaxBodySize) -> Result<
     {
         return Ok(AnsweredBody::TooLarge(Oversize::Declared(declared)));
     }
-    let mut sink = BoundedSink::keeping(usize::MAX, maximum);
+    let store = match open() {
+        Ok(store) => store,
+        Err(failure) => return Ok(AnsweredBody::Unstored(failure)),
+    };
+    let mut sink = BoundedSink::new(store, maximum);
     match response.copy_to(&mut sink) {
-        Ok(_) => Ok(AnsweredBody::Served(sink.into_capture())),
+        Ok(_) => match sink.store.flush() {
+            Ok(()) => Ok(AnsweredBody::Served(sink.store)),
+            Err(failure) => Ok(AnsweredBody::Unstored(failure)),
+        },
         Err(_) if sink.passed() => Ok(AnsweredBody::TooLarge(Oversize::Counted(maximum.bytes()))),
-        Err(source) => Err(source.without_url()),
+        Err(source) => match sink.store_failure {
+            Some(failure) => Ok(AnsweredBody::Unstored(failure)),
+            None => Err(source.without_url()),
+        },
     }
 }
 
-/// Where a body is written as it is read: it keeps the body's first bytes, counts every byte, and
-/// refuses the write that would take the count past the maximum.
-struct BoundedSink {
-    /// The body's first bytes, never more than `keep`.
-    kept: Vec<u8>,
-    /// How many of the body's first bytes are kept.
-    keep: usize,
+/// Where a body is written as it is read: it counts every byte, refuses the write that would take
+/// the count past the maximum, and hands every other write on to the store under it.
+struct BoundedSink<S> {
+    /// Where the body's bytes go.
+    store: S,
     /// How many bytes the body was written, the refused write's among them.
     count: u64,
     /// The most bytes the body may hold.
     maximum: u64,
+    /// The failure the store answered a write with, kept whole, since reqwest folds the error a
+    /// write returns into a transport failure of its own.
+    store_failure: Option<IoError>,
 }
 
-impl BoundedSink {
-    /// A sink that keeps a body's first `keep` bytes and refuses one past `maximum`.
-    const fn keeping(keep: usize, maximum: MaxBodySize) -> BoundedSink {
+impl<S> BoundedSink<S> {
+    /// A sink that hands a body to `store` and refuses one past `maximum`.
+    const fn new(store: S, maximum: MaxBodySize) -> BoundedSink<S> {
         BoundedSink {
-            kept: Vec::new(),
-            keep,
+            store,
             count: 0,
             maximum: maximum.bytes(),
+            store_failure: None,
         }
     }
 
@@ -80,23 +99,55 @@ impl BoundedSink {
     const fn passed(&self) -> bool {
         self.count > self.maximum
     }
+}
 
+impl BoundedSink<KeptHead> {
     /// The bytes kept, as the capture of a body of as many bytes as were counted.
     fn into_capture(self) -> CapturedBody {
         // A count past what an address can hold is reported as the most it can.
         let total = usize::try_from(self.count).unwrap_or(usize::MAX);
-        CapturedBody::counted(self.kept, total, self.keep)
+        CapturedBody::counted(self.store.head, total, self.store.keep)
     }
 }
 
-impl Write for BoundedSink {
+impl<S: Write> Write for BoundedSink<S> {
     fn write(&mut self, bytes: &[u8]) -> IoResult<usize> {
         self.count = self.count.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         if self.passed() {
             return Err(ErrorKind::FileTooLarge.into());
         }
-        let room = self.keep.saturating_sub(self.kept.len());
-        self.kept.extend(bytes.iter().take(room));
+        if let Err(failure) = self.store.write_all(bytes) {
+            let kind = failure.kind();
+            self.store_failure = Some(failure);
+            return Err(kind.into());
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> IoResult<()> {
+        self.store.flush()
+    }
+}
+
+/// The store of a refusal's body: it keeps the body's first bytes and lets the rest go.
+struct KeptHead {
+    /// The body's first bytes, never more than `keep`.
+    head: Vec<u8>,
+    /// How many of the body's first bytes are kept.
+    keep: usize,
+}
+
+impl KeptHead {
+    /// A store that keeps a body's first `keep` bytes.
+    const fn new(keep: usize) -> KeptHead {
+        KeptHead { head: Vec::new(), keep }
+    }
+}
+
+impl Write for KeptHead {
+    fn write(&mut self, bytes: &[u8]) -> IoResult<usize> {
+        let room = self.keep.saturating_sub(self.head.len());
+        self.head.extend(bytes.iter().take(room));
         Ok(bytes.len())
     }
 
@@ -108,7 +159,7 @@ impl Write for BoundedSink {
 #[cfg(test)]
 mod tests {
     use crate::{
-        body_read::BoundedSink,
+        body_read::{BoundedSink, KeptHead},
         downloader::Downloader,
         error::CollectorError,
         fetched_body::FetchedBody,
@@ -121,7 +172,9 @@ mod tests {
     use std::{
         fs,
         io::{ErrorKind, Write},
+        path::Path,
         str::FromStr,
+        thread,
         time::{Duration, Instant},
     };
     use tempfile::TempDir;
@@ -175,6 +228,34 @@ mod tests {
             body: vec![b'x'; 100],
             wait,
         }
+    }
+
+    /// A `200` whose `Content-Length` declares 1000 bytes, of which it sends 600 before it closes.
+    fn cut_short() -> Reply {
+        Reply::Whole {
+            head: head("200 OK", "Content-Length: 1000\r\n"),
+            body: vec![b'y'; 600],
+        }
+    }
+
+    /// The name of every entry `folder` holds, in order.
+    fn entries(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The size of the largest file `folder` holds, zero when it holds none.
+    fn largest_file(folder: &Path) -> u64 {
+        fs::read_dir(folder)
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.metadata().ok())
+            .map(|metadata| metadata.len())
+            .max()
+            .unwrap_or(0)
     }
 
     /// The failure of a body too large: what showed it so, and the maximum it passed.
@@ -377,6 +458,131 @@ mod tests {
     }
 
     #[test]
+    fn a_download_is_written_to_disk_while_its_body_is_still_arriving() {
+        let server = RecordingServer::start(
+            "/archive.nc",
+            vec![Reply::Paused {
+                head: head("200 OK", "Content-Length: 2048\r\n"),
+                first: vec![b'x'; 1024],
+                rest: vec![b'y'; 1024],
+                pause: Duration::from_secs(3),
+            }],
+        );
+        let directory = TempDir::new().unwrap();
+        let destination = directory.path().join("archive.nc");
+        let url = server.url().clone();
+        let download = thread::spawn(move || downloader("1MiB").download_to_file(&url, &destination));
+
+        // Polled for at most 2s, well inside the server's pause before the rest of the body.
+        let written_in_the_pause = (0..200)
+            .map(|_| {
+                thread::sleep(Duration::from_millis(10));
+                largest_file(directory.path())
+            })
+            .find(|&written| written >= 1024)
+            .unwrap_or(0);
+        let downloaded = download.join().unwrap().unwrap();
+
+        assert_eq!(written_in_the_pause, 1024);
+        assert_eq!(fs::read(downloaded.path()).unwrap(), [vec![b'x'; 1024], vec![b'y'; 1024]].concat());
+    }
+
+    #[test]
+    fn a_download_cut_short_and_asked_for_again_holds_only_the_body_served_whole() {
+        let server = RecordingServer::start("/feed.csv", vec![cut_short(), declared(1000)]);
+        let directory = TempDir::new().unwrap();
+
+        let downloaded = downloader("1KiB").download_to_file(server.url(), &directory.path().join("feed.csv")).unwrap();
+
+        assert_eq!(fs::read(downloaded.path()).unwrap(), vec![b'x'; 1000]);
+        assert_eq!(entries(directory.path()), ["feed.csv"]);
+    }
+
+    #[test]
+    fn a_download_cut_short_on_every_attempt_leaves_its_folder_empty() {
+        let server = RecordingServer::start("/feed.csv", vec![cut_short(), cut_short(), cut_short()]);
+        let directory = TempDir::new().unwrap();
+
+        let error = downloader("1KiB")
+            .download_to_file(server.url(), &directory.path().join("feed.csv"))
+            .unwrap_err();
+
+        assert!(matches!(error, CollectorError::Http { .. }), "{}", rendered(&error));
+        assert_eq!(entries(directory.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_download_that_goes_on_past_the_maximum_leaves_its_folder_empty() {
+        let server = RecordingServer::start("/feed.csv", vec![chunked_body(1025)]);
+        let directory = TempDir::new().unwrap();
+
+        let error = downloader("1KiB")
+            .download_to_file(server.url(), &directory.path().join("feed.csv"))
+            .unwrap_err();
+
+        assert_eq!(oversize(&error).0, Oversize::Counted(1024));
+        assert_eq!(entries(directory.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_download_replaces_a_file_already_at_its_destination() {
+        let server = RecordingServer::start("/feed.csv", vec![declared(3)]);
+        let directory = TempDir::new().unwrap();
+        let destination = directory.path().join("feed.csv");
+        fs::write(&destination, "an earlier download").unwrap();
+
+        downloader("1KiB").download_to_file(server.url(), &destination).unwrap();
+
+        assert_eq!(fs::read(&destination).unwrap(), b"xxx");
+        assert_eq!(entries(directory.path()), ["feed.csv"]);
+    }
+
+    #[test]
+    fn a_failed_download_leaves_a_file_already_at_its_destination_as_it_was() {
+        let server = RecordingServer::start("/feed.csv", vec![chunked_body(1025)]);
+        let directory = TempDir::new().unwrap();
+        let destination = directory.path().join("feed.csv");
+        fs::write(&destination, "an earlier download").unwrap();
+
+        let error = downloader("1KiB").download_to_file(server.url(), &destination).unwrap_err();
+
+        assert_eq!(oversize(&error).0, Oversize::Counted(1024));
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "an earlier download");
+        assert_eq!(entries(directory.path()), ["feed.csv"]);
+    }
+
+    #[test]
+    fn a_download_into_a_folder_that_is_gone_fails_as_unstored_and_is_not_asked_for_again() {
+        let server = RecordingServer::start("/feed.csv", vec![declared(3)]);
+        let directory = TempDir::new().unwrap();
+        let destination = directory.path().join("gone").join("feed.csv");
+
+        let error = downloader("1KiB").download_to_file(server.url(), &destination).unwrap_err();
+
+        let CollectorError::BodyUnstored { url, source } = &error else {
+            panic!("expected a body that could not be stored, not {}", rendered(&error));
+        };
+        assert_eq!(**url, *server.url());
+        assert_eq!(source.kind(), ErrorKind::NotFound);
+        assert_eq!(error.to_string(), format!("'{}' served a body that could not be stored", server.url()));
+        assert_eq!(server.served().len(), 1);
+    }
+
+    #[test]
+    fn a_destination_that_names_no_file_fails_before_a_request_is_sent() {
+        // A server that answers nothing, so a request sent fails in transport rather than on its path.
+        let server = RecordingServer::start("/feed.csv", Vec::new());
+
+        let error = downloader("1KiB").download_to_file(server.url(), Path::new("")).unwrap_err();
+
+        assert!(
+            matches!(&error, CollectorError::Io { source, .. } if source.kind() == ErrorKind::InvalidFilename),
+            "{}",
+            rendered(&error)
+        );
+    }
+
+    #[test]
     fn a_refusal_whose_body_passes_the_maximum_fails_with_its_status() {
         let server = RecordingServer::start(
             "/feed.csv",
@@ -413,21 +619,19 @@ mod tests {
     }
 
     #[test]
-    fn a_body_of_exactly_the_maximum_is_kept_whole() {
-        let mut sink = BoundedSink::keeping(usize::MAX, kibibyte());
+    fn a_body_of_exactly_the_maximum_is_handed_to_its_store_whole() {
+        let mut sink = BoundedSink::new(Vec::new(), kibibyte());
 
         sink.write_all(&[b'a'; 1000]).unwrap();
         sink.write_all(&[b'b'; 24]).unwrap();
 
         assert!(!sink.passed());
-        let capture = sink.into_capture();
-        assert_eq!(capture.capture(), &BodyCapture::Complete);
-        assert_eq!(capture.bytes().len(), 1024);
+        assert_eq!(sink.store, [vec![b'a'; 1000], vec![b'b'; 24]].concat());
     }
 
     #[test]
     fn one_byte_past_the_maximum_is_refused() {
-        let mut sink = BoundedSink::keeping(usize::MAX, kibibyte());
+        let mut sink = BoundedSink::new(Vec::new(), kibibyte());
         sink.write_all(&[b'a'; 1024]).unwrap();
 
         let refused = sink.write(b"b").unwrap_err();
@@ -437,17 +641,30 @@ mod tests {
     }
 
     #[test]
-    fn a_write_that_straddles_the_maximum_is_refused_whole() {
-        let mut sink = BoundedSink::keeping(usize::MAX, kibibyte());
+    fn a_write_that_straddles_the_maximum_is_refused_whole_and_none_of_it_is_stored() {
+        let mut sink = BoundedSink::new(Vec::new(), kibibyte());
         sink.write_all(&[b'a'; 1000]).unwrap();
 
         assert!(sink.write(&[b'b'; 100]).is_err());
         assert!(sink.passed());
+        assert_eq!(sink.store, vec![b'a'; 1000]);
+    }
+
+    #[test]
+    fn a_store_that_fails_a_write_keeps_its_own_failure_apart_from_the_maximum() {
+        let mut room = [0_u8; 4];
+        let mut sink = BoundedSink::new(&mut room[..], kibibyte());
+
+        let refused = sink.write(&[b'x'; 10]).unwrap_err();
+
+        assert!(!sink.passed());
+        assert_eq!(refused.kind(), ErrorKind::WriteZero);
+        assert_eq!(sink.store_failure.map(|failure| failure.kind()), Some(ErrorKind::WriteZero));
     }
 
     #[test]
     fn a_refusal_keeps_its_first_bytes_and_counts_the_rest() {
-        let mut sink = BoundedSink::keeping(16, kibibyte());
+        let mut sink = BoundedSink::new(KeptHead::new(16), kibibyte());
 
         sink.write_all(&[b'x'; 600]).unwrap();
 
@@ -457,8 +674,19 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_shorter_than_what_is_kept_is_captured_complete() {
+        let mut sink = BoundedSink::new(KeptHead::new(16), kibibyte());
+
+        sink.write_all(b"no such feed").unwrap();
+
+        let capture = sink.into_capture();
+        assert_eq!(capture.bytes(), b"no such feed");
+        assert_eq!(capture.capture(), &BodyCapture::Complete);
+    }
+
+    #[test]
     fn a_refusal_past_the_maximum_reports_every_byte_it_was_written() {
-        let mut sink = BoundedSink::keeping(16, kibibyte());
+        let mut sink = BoundedSink::new(KeptHead::new(16), kibibyte());
         sink.write_all(&[b'x'; 1000]).unwrap();
 
         assert!(sink.write(&[b'x'; 100]).is_err());

@@ -38,6 +38,18 @@ pub(crate) enum Reply {
         /// How long the client has to close the connection.
         wait: Duration,
     },
+    /// Sends the head and the first part of the body, waits `pause` with the connection open, then
+    /// sends the rest of the body and closes the connection.
+    Paused {
+        /// The status line and headers, ending in the blank line.
+        head: String,
+        /// The part of the body sent before the pause.
+        first: Vec<u8>,
+        /// The part of the body sent after the pause.
+        rest: Vec<u8>,
+        /// How long the server waits between the two parts.
+        pause: Duration,
+    },
     /// Sends the head, then `chunk` as one HTTP/1.1 chunk after another, until the client closes the
     /// connection.
     Endless {
@@ -156,6 +168,16 @@ fn answer(stream: &mut TcpStream, reply: Reply) -> u64 {
                 return 0;
             }
             u64::try_from(body.len()).unwrap()
+        }
+        Reply::Paused { head, first, rest, pause } => {
+            if stream.write_all(head.as_bytes()).is_err() || stream.write_all(&first).is_err() || stream.flush().is_err() {
+                return 0;
+            }
+            thread::sleep(pause);
+            if stream.write_all(&rest).is_err() {
+                return u64::try_from(first.len()).unwrap();
+            }
+            u64::try_from(first.len() + rest.len()).unwrap()
         }
         Reply::Endless { head, chunk } => {
             if stream.write_all(head.as_bytes()).is_err() {

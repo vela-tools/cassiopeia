@@ -71,6 +71,20 @@ pub enum CollectorError {
         advice: RaiseMaximum,
     },
 
+    /// A success's body could not be stored where it was written as it arrived, such as the
+    /// temporary file of a download, so the read stopped there and nothing of the body is handed on.
+    ///
+    /// The body is not asked for again, since asking again cannot mend the store.
+    #[error("'{url}' served a body that could not be stored")]
+    BodyUnstored {
+        /// The URL the request targeted, masked. Boxed so a URL does not enlarge every `Result` in the
+        /// collector and every pipeline error that wraps one.
+        url: Box<MaskedUrl>,
+        /// The failure of the store.
+        #[source]
+        source: io::Error,
+    },
+
     /// An I/O error occurred while accessing a file.
     #[error("I/O error at '{}'", path.display())]
     Io {

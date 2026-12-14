@@ -67,6 +67,7 @@ const fn collector_code(error: &CollectorError) -> DiagnosticCode {
         CollectorError::ClientInit { .. }
         | CollectorError::Http { .. }
         | CollectorError::HttpStatus { .. }
+        | CollectorError::BodyUnstored { .. }
         | CollectorError::Io { .. }
         | CollectorError::SnapshotHeaderTooLong { .. }
         | CollectorError::Interrupted { .. }

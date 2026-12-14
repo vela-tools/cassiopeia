@@ -32,6 +32,7 @@ impl CollectionEnd {
             | CollectorError::Http { .. }
             | CollectorError::HttpStatus { .. }
             | CollectorError::BodyTooLarge { .. }
+            | CollectorError::BodyUnstored { .. }
             | CollectorError::Io { .. }
             | CollectorError::SnapshotHeaderTooLong { .. }
             | CollectorError::ChannelClosed
