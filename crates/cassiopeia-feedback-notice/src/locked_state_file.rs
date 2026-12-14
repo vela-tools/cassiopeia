@@ -76,7 +76,7 @@ impl<'path> LockedStateFile<'path> {
         load(self.path)
     }
 
-    /// Saves `state` to the held file, replacing it whole, as [`save`] does.
+    /// Saves `state` to the held file, replacing it whole, as `state_file::save` does.
     ///
     /// # Errors
     ///

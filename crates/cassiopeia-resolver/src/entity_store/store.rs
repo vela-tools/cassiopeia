@@ -93,7 +93,7 @@ pub struct AssembledFragment {
     pub conflict: Option<FieldPath>,
     /// The mapping's records the slot released for later ones whose `observedAt` template failed or
     /// whose `observedAt` text reads as no instant (see
-    /// [`DiscardedTimestamps`](crate::entity_store::discarded_timestamps::DiscardedTimestamps)).
+    /// [`DiscardedTimestamps`]).
     /// Always empty for a series observation, which releases nothing.
     pub discarded: DiscardedTimestamps,
     /// The objects the fragment's records gave the relationships they observe, each with the record

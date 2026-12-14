@@ -121,7 +121,7 @@ impl Downloader {
     /// the fetch as interrupted, since a stop is no failure of the source. Any other non-success
     /// status fails at once, since sending the same request again cannot change it.
     ///
-    /// No body is read past this downloader's maximum, as [`read_body`] reads it. A success whose
+    /// No body is read past this downloader's maximum, as `read_body` reads it. A success whose
     /// body is larger fails at once and is not asked for again, since asking again meets the same
     /// body. A refusal's body is read no further than its first [`ERROR_BODY_CAP`] bytes, whatever
     /// its length, and fails with its status, a `429` or `5xx` among them asked again as any is.

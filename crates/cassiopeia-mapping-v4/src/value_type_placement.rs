@@ -19,7 +19,7 @@ const VALUE_TYPE: &str = "valueType";
 /// attribute's `mappings` or `languageMap`, which builds part of a value rather than an attribute.
 /// Whether a declared `valueType` agrees with the attribute's transformation depends on the
 /// `@context` it expands under, so that is checked once the run knows it (see
-/// [`check_value_types`](crate::value_type_agreement::check_value_types)).
+/// [`check_value_types`](cassiopeia_mapping::value_type_agreement::check_value_types)).
 ///
 /// # Errors
 /// Returns [`MappingError::ValueTypeOnRelationship`], [`MappingError::ValueTypeUnderProperties`], or

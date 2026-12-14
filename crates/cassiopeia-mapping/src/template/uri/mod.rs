@@ -5,7 +5,7 @@
 //! [`classify`]), compiled against the template engine (see [`compile`]) and rendered per record
 //! (see [`render`]). Every value inserted into literal text is encoded by the encoding rule of
 //! `cassiopeia-uri-template`, whether Cassiopeia renders the expression itself or the engine does
-//! (see [`uri_escape`]).
+//! (see `uri_escape`).
 
 pub mod classify;
 pub mod compile;

@@ -22,7 +22,7 @@ pub enum StoredState {
 /// Loads the state kept at `path`: a fresh state when no file exists yet, and
 /// [`StoredState::Damaged`] when the file holds no feedback notice state.
 ///
-/// Reading needs no lock: [`save`] replaces the file whole, so a reader sees the old state or the
+/// Reading needs no lock: a save replaces the file whole, so a reader sees the old state or the
 /// new one.
 ///
 /// # Errors

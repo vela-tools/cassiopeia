@@ -19,7 +19,7 @@ impl TemplateName {
 
     /// Derives the registration name for a URI template the engine renders whole, under the suffix
     /// that turns the encoding rule on as its escape (see
-    /// [`uri_escape`](crate::template::uri::uri_escape)).
+    /// `uri_escape`).
     #[must_use]
     pub fn for_uri_source(source: &str) -> TemplateName {
         TemplateName(format!("tpl_{:x}{URI_SUFFIX}", md5::compute(source)))

@@ -47,7 +47,7 @@ impl RedbSeriesEntityStore {
     ///
     /// # Errors
     ///
-    /// Returns [`EntityStoreError`](crate::entity_store::error::EntityStoreError) when the temporary
+    /// Returns [`EntityStoreError`] when the temporary
     /// directory or the database file cannot be created.
     pub fn new() -> Result<RedbSeriesEntityStore> {
         let db = RedbDatabase::open("entities.redb")?;
