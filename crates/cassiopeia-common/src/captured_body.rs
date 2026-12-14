@@ -14,6 +14,9 @@ pub enum BodyCapture {
         /// How many bytes the response carried before the cut.
         total: usize,
     },
+    /// The body went on past the bytes captured and the read stopped there, so how many bytes it
+    /// carried is not known.
+    Cut,
     /// The body could not be read off the wire at all.
     Unreadable {
         /// The rendered transport failure, kept as text because the capture outlives the reader.
@@ -52,20 +55,30 @@ impl CapturedBody {
     /// bytes as [`CapturedBody::capped`] does.
     ///
     /// A body read off the wire need not be kept whole to be echoed: its first bytes are kept while
-    /// the rest is only counted, so a refusal of any length is captured in bounded memory and still
-    /// reports its true size.
+    /// its length is taken from what counted or declared it, so a body of any length is captured in
+    /// bounded memory and still reports its true size.
     #[must_use]
     pub fn counted(head: Vec<u8>, total: usize, cap: usize) -> CapturedBody {
-        let mut bytes = head;
-        if bytes.len() > cap {
-            bytes.truncate(char_boundary(&bytes, cap));
-        }
+        let bytes = within(head, cap);
         let capture = if bytes.len() == total {
             BodyCapture::Complete
         } else {
             BodyCapture::Truncated { total }
         };
         CapturedBody { bytes, capture }
+    }
+
+    /// Captures `head`, the first bytes of a body whose read stopped before the body ended, cutting
+    /// the capture at `cap` bytes as [`CapturedBody::capped`] does.
+    ///
+    /// A body that declared no length and is read no further than its head never says how long it
+    /// is, so the capture says only that it went on.
+    #[must_use]
+    pub fn cut(head: Vec<u8>, cap: usize) -> CapturedBody {
+        CapturedBody {
+            bytes: within(head, cap),
+            capture: BodyCapture::Cut,
+        }
     }
 
     /// Records that the body could not be read, naming the transport failure that stopped it.
@@ -90,13 +103,14 @@ impl CapturedBody {
             return self.clone();
         }
 
-        let total = match &self.capture {
-            BodyCapture::Truncated { total } => *total,
-            BodyCapture::Complete | BodyCapture::Unreadable { .. } => self.bytes.len(),
+        let capture = match &self.capture {
+            BodyCapture::Truncated { total } => BodyCapture::Truncated { total: *total },
+            BodyCapture::Cut => BodyCapture::Cut,
+            BodyCapture::Complete | BodyCapture::Unreadable { .. } => BodyCapture::Truncated { total: self.bytes.len() },
         };
         CapturedBody {
             bytes: self.bytes[..char_boundary(&self.bytes, cap)].to_vec(),
-            capture: BodyCapture::Truncated { total },
+            capture,
         }
     }
 
@@ -123,6 +137,14 @@ impl CapturedBody {
     pub fn text(&self) -> Cow<'_, str> {
         String::from_utf8_lossy(&self.bytes)
     }
+}
+
+/// `bytes`, cut at `cap` on a character boundary when they are longer.
+fn within(mut bytes: Vec<u8>, cap: usize) -> Vec<u8> {
+    if bytes.len() > cap {
+        bytes.truncate(char_boundary(&bytes, cap));
+    }
+    bytes
 }
 
 /// The largest index at or below `cap` that does not split a UTF-8 character.
@@ -211,6 +233,30 @@ mod tests {
 
         assert_eq!(body.bytes().len(), 16);
         assert_eq!(body.capture(), &BodyCapture::Truncated { total: 5000 });
+    }
+
+    #[test]
+    fn a_head_whose_read_stopped_says_only_that_the_body_went_on() {
+        let body = CapturedBody::cut(vec![b'x'; 8], 16);
+
+        assert_eq!(body.capture(), &BodyCapture::Cut);
+        assert_eq!(body.bytes().len(), 8);
+    }
+
+    #[test]
+    fn a_head_whose_read_stopped_is_cut_at_the_cap_on_a_character_boundary() {
+        let body = CapturedBody::cut("ééé".as_bytes().to_vec(), 3);
+
+        assert_eq!(body.capture(), &BodyCapture::Cut);
+        assert_eq!(body.text(), "é");
+    }
+
+    #[test]
+    fn an_echo_of_a_body_whose_read_stopped_still_says_only_that_it_went_on() {
+        let body = CapturedBody::cut(vec![b'y'; 2048], 2048).echo(16);
+
+        assert_eq!(body.bytes().len(), 16);
+        assert_eq!(body.capture(), &BodyCapture::Cut);
     }
 
     #[test]

@@ -12,7 +12,8 @@ pub(crate) enum AnsweredBody<S> {
     /// A success's body whose store could not be opened or failed a write, so the read stopped at
     /// that failure.
     Unstored(IoError),
-    /// A refusal's body: its first bytes, of as many as were read, which stop at the maximum.
+    /// A refusal's body: its first bytes, which stop at [`ERROR_BODY_CAP`] or the maximum, whichever
+    /// is less.
     Refused(CapturedBody),
 }
 
@@ -29,8 +30,11 @@ pub(crate) enum AnsweredBody<S> {
 /// once than one read of the response returns. The store is handed back only once the whole body
 /// is in it; on any other end it is dropped with the read.
 ///
-/// A refusal's body is read up to the maximum too, keeping only its first bytes, since it is read
-/// for the server's explanation and the status is the failure. No store is opened for it.
+/// A refusal's body is read only as far as its first bytes, [`ERROR_BODY_CAP`] of them or the
+/// maximum, whichever is less, since it is read for the server's explanation and the status is the
+/// failure. The read stops at the first write past them, so a refusal of any length is read and
+/// waited on no longer than its first bytes take to arrive. How long it was is the length its
+/// `Content-Length` declares, and is not known when it declares none. No store is opened for it.
 ///
 /// # Errors
 ///
@@ -39,11 +43,14 @@ pub(crate) enum AnsweredBody<S> {
 /// is the failure.
 pub(crate) fn read_body<S: Write>(mut response: Response, maximum: MaxBodySize, open: impl FnOnce() -> IoResult<S>) -> Result<AnsweredBody<S>, reqwest::Error> {
     if !response.status().is_success() {
-        let mut sink = BoundedSink::new(KeptHead::new(ERROR_BODY_CAP), maximum);
-        return Ok(AnsweredBody::Refused(match response.copy_to(&mut sink) {
-            Ok(_) => sink.into_capture(),
-            Err(_) if sink.passed() => sink.into_capture(),
-            Err(source) => CapturedBody::unreadable(&source.without_url()),
+        let declared = response.content_length();
+        // A maximum past what an address can hold is past the cap as well.
+        let keep = usize::try_from(maximum.bytes()).map_or(ERROR_BODY_CAP, |maximum| maximum.min(ERROR_BODY_CAP));
+        let mut head = KeptHead::new(keep);
+        let read = response.copy_to(&mut head);
+        return Ok(AnsweredBody::Refused(match read {
+            Err(source) if !head.cut => CapturedBody::unreadable(&source.without_url()),
+            Ok(_) | Err(_) => head.into_capture(declared),
         }));
     }
 
@@ -101,15 +108,6 @@ impl<S> BoundedSink<S> {
     }
 }
 
-impl BoundedSink<KeptHead> {
-    /// The bytes kept, as the capture of a body of as many bytes as were counted.
-    fn into_capture(self) -> CapturedBody {
-        // A count past what an address can hold is reported as the most it can.
-        let total = usize::try_from(self.count).unwrap_or(usize::MAX);
-        CapturedBody::counted(self.store.head, total, self.store.keep)
-    }
-}
-
 impl<S: Write> Write for BoundedSink<S> {
     fn write(&mut self, bytes: &[u8]) -> IoResult<usize> {
         self.count = self.count.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -129,18 +127,36 @@ impl<S: Write> Write for BoundedSink<S> {
     }
 }
 
-/// The store of a refusal's body: it keeps the body's first bytes and lets the rest go.
+/// Where a refusal's body is written as it is read: it keeps the body's first bytes and refuses the
+/// write that goes past them, so the read stops there.
 struct KeptHead {
     /// The body's first bytes, never more than `keep`.
     head: Vec<u8>,
     /// How many of the body's first bytes are kept.
     keep: usize,
+    /// Whether the body went on past the bytes kept, so its read was stopped.
+    cut: bool,
 }
 
 impl KeptHead {
-    /// A store that keeps a body's first `keep` bytes.
+    /// A sink that keeps a body's first `keep` bytes.
     const fn new(keep: usize) -> KeptHead {
-        KeptHead { head: Vec::new(), keep }
+        KeptHead {
+            head: Vec::new(),
+            keep,
+            cut: false,
+        }
+    }
+
+    /// The bytes kept, as the capture of a body whose `Content-Length` declared `declared`, when it
+    /// declared a length.
+    fn into_capture(self, declared: Option<u64>) -> CapturedBody {
+        match (self.cut, declared) {
+            (false, Some(_) | None) => CapturedBody::capped(self.head, self.keep),
+            // A length past what an address can hold is reported as the most it can.
+            (true, Some(total)) => CapturedBody::counted(self.head, usize::try_from(total).unwrap_or(usize::MAX), self.keep),
+            (true, None) => CapturedBody::cut(self.head, self.keep),
+        }
     }
 }
 
@@ -148,6 +164,10 @@ impl Write for KeptHead {
     fn write(&mut self, bytes: &[u8]) -> IoResult<usize> {
         let room = self.keep.saturating_sub(self.head.len());
         self.head.extend(bytes.iter().take(room));
+        if bytes.len() > room {
+            self.cut = true;
+            return Err(ErrorKind::FileTooLarge.into());
+        }
         Ok(bytes.len())
     }
 
@@ -161,7 +181,7 @@ mod tests {
     use crate::{
         body_read::{BoundedSink, KeptHead},
         downloader::Downloader,
-        error::CollectorError,
+        error::{CollectorError, ERROR_BODY_CAP},
         fetched_body::FetchedBody,
         oversize::Oversize,
         recording_server::{RecordingServer, Reply, chunked, head},
@@ -598,12 +618,56 @@ mod tests {
             panic!("expected a status failure, not {}", rendered(&error));
         };
         assert_eq!(status.as_u16(), 404);
-        assert!(
-            matches!(body.capture(), BodyCapture::Truncated { total } if *total > 1024),
-            "{:?}",
-            body.capture()
-        );
+        assert_eq!(body.capture(), &BodyCapture::Truncated { total: 5000 });
+        assert_eq!(body.bytes().len(), 1024);
         assert_eq!(error.to_string(), format!("'{}' answered 404 Not Found", server.url()));
+    }
+
+    #[test]
+    fn a_refusal_is_read_no_further_than_its_first_bytes_while_the_rest_is_still_coming() {
+        let warm = RecordingServer::start("/warm.csv", vec![declared(3)]);
+        let server = RecordingServer::start(
+            "/feed.csv",
+            vec![Reply::Paused {
+                head: head("404 Not Found", ""),
+                first: vec![b'x'; 4096],
+                rest: vec![b'y'; 16],
+                pause: Duration::from_secs(3),
+            }],
+        );
+        let mut downloader = downloader("4GiB");
+        // The first request also builds the HTTP client, which is no part of the wait under test.
+        downloader.fetch(warm.url(), &RequestHeaders::default()).unwrap();
+        let started = Instant::now();
+
+        let error = downloader.fetch(server.url(), &RequestHeaders::default()).unwrap_err();
+
+        assert!(started.elapsed() < Duration::from_secs(1), "waited {:?}", started.elapsed());
+        let CollectorError::HttpStatus { status, body, .. } = &error else {
+            panic!("expected a status failure, not {}", rendered(&error));
+        };
+        assert_eq!(status.as_u16(), 404);
+        assert_eq!(body.capture(), &BodyCapture::Cut);
+        assert_eq!(body.bytes(), vec![b'x'; ERROR_BODY_CAP]);
+    }
+
+    #[test]
+    fn a_refusal_declared_longer_than_its_first_bytes_keeps_them_and_reports_the_length_it_declared() {
+        let server = RecordingServer::start(
+            "/feed.csv",
+            vec![Reply::Whole {
+                head: head("404 Not Found", "Content-Length: 5000\r\n"),
+                body: vec![b'x'; 5000],
+            }],
+        );
+
+        let error = fetch(&server, "4GiB").unwrap_err();
+
+        let CollectorError::HttpStatus { body, .. } = &error else {
+            panic!("expected a status failure, not {}", rendered(&error));
+        };
+        assert_eq!(body.capture(), &BodyCapture::Truncated { total: 5000 });
+        assert_eq!(body.bytes().len(), ERROR_BODY_CAP);
     }
 
     #[test]
@@ -663,34 +727,45 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_keeps_its_first_bytes_and_counts_the_rest() {
-        let mut sink = BoundedSink::new(KeptHead::new(16), kibibyte());
+    fn a_refusal_head_keeps_its_first_bytes_and_refuses_the_write_past_them() {
+        let mut head = KeptHead::new(16);
 
-        sink.write_all(&[b'x'; 600]).unwrap();
+        let refused = head.write_all(&[b'x'; 600]).unwrap_err();
 
-        let capture = sink.into_capture();
-        assert_eq!(capture.bytes().len(), 16);
-        assert_eq!(capture.capture(), &BodyCapture::Truncated { total: 600 });
+        assert_eq!(refused.kind(), ErrorKind::FileTooLarge);
+        assert!(head.cut);
+        let capture = head.into_capture(None);
+        assert_eq!(capture.bytes(), [b'x'; 16]);
+        assert_eq!(capture.capture(), &BodyCapture::Cut);
+    }
+
+    #[test]
+    fn a_refusal_head_cut_short_reports_the_length_its_content_length_declared() {
+        let mut head = KeptHead::new(16);
+
+        assert!(head.write_all(&[b'x'; 600]).is_err());
+
+        assert_eq!(head.into_capture(Some(600)).capture(), &BodyCapture::Truncated { total: 600 });
     }
 
     #[test]
     fn a_refusal_shorter_than_what_is_kept_is_captured_complete() {
-        let mut sink = BoundedSink::new(KeptHead::new(16), kibibyte());
+        let mut head = KeptHead::new(16);
 
-        sink.write_all(b"no such feed").unwrap();
+        head.write_all(b"no such feed").unwrap();
 
-        let capture = sink.into_capture();
+        let capture = head.into_capture(Some(12));
         assert_eq!(capture.bytes(), b"no such feed");
         assert_eq!(capture.capture(), &BodyCapture::Complete);
     }
 
     #[test]
-    fn a_refusal_past_the_maximum_reports_every_byte_it_was_written() {
-        let mut sink = BoundedSink::new(KeptHead::new(16), kibibyte());
-        sink.write_all(&[b'x'; 1000]).unwrap();
+    fn a_refusal_of_exactly_what_is_kept_is_captured_complete() {
+        let mut head = KeptHead::new(16);
 
-        assert!(sink.write(&[b'x'; 100]).is_err());
+        head.write_all(&[b'x'; 16]).unwrap();
 
-        assert_eq!(sink.into_capture().capture(), &BodyCapture::Truncated { total: 1100 });
+        assert!(!head.cut);
+        assert_eq!(head.into_capture(None).capture(), &BodyCapture::Complete);
     }
 }
