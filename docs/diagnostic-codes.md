@@ -498,6 +498,10 @@ A stage's worker thread panicked.
 
 The validation report could not be serialized or written.
 
+### `run-log-unwritable`
+
+The log file could not be opened, so the command ran without one.
+
 ### `run-misconfigured`
 
 The run's settings contradict each other.

@@ -5,16 +5,17 @@ use crate::{
         terminal::{reporter::TerminalReporter, style},
         tracing::TracingReporter,
     },
-    error::{ReporterError, Result},
+    error::Result,
     global,
-    logging::build_root_layer,
+    log_file_warning::log_file_warning,
+    logging::{LogFile, build_root_layer},
     middleware::dedup::DeduplicatingReporter,
     reporter::Reporter,
 };
 use cassiopeia_common::log::config::LoggerConfig;
 use cassiopeia_diagnostic::verbosity::Verbosity;
 use indicatif::ProgressDrawTarget;
-use tracing_subscriber::{layer::SubscriberExt, reload::Layer, util::SubscriberInitExt};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 /// Which backend the reporter drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,9 +78,12 @@ impl ReporterBuilder {
     /// one line and what fills the run summary's reason table, so a run without it would both flood
     /// the terminal and lose the table.
     ///
+    /// A log file that cannot be opened does not fail the install: the command runs without one, and
+    /// the reporter warns about it once, here.
+    ///
     /// # Errors
-    /// Returns a [`ReporterError`] if a progress-style template is invalid, the tracing layer cannot
-    /// be built, or the global reporter is already installed.
+    /// Returns a [`ReporterError`](crate::error::ReporterError) if a progress-style template is
+    /// invalid or the global reporter is already installed.
     pub fn init(mut self) -> Result<()> {
         // In Terminal mode, tracing console output is forced off, as its lines would break up the
         // progress bars the terminal backend draws. The log file stays as configured: it draws nothing
@@ -89,34 +93,28 @@ impl ReporterBuilder {
             self.logger.console.enabled = false;
         }
 
-        let (root_layer, guard) = build_root_layer(&self.logger)?;
-        let (reload_layer, handle) = Layer::new(root_layer);
+        let (root_layer, log_file) = build_root_layer(&self.logger);
 
-        tracing_subscriber::registry().with(reload_layer).init();
+        tracing_subscriber::registry().with(root_layer).init();
 
         let backend: Box<dyn Reporter> = match self.mode {
             ReporterMode::Terminal => Box::new(TerminalReporter::new(self.verbosity, ProgressDrawTarget::stderr())),
             ReporterMode::Tracing => Box::new(TracingReporter::new()),
         };
 
-        global::init(Box::new(DeduplicatingReporter::new(backend)), handle, guard)?;
+        let guard = match log_file {
+            LogFile::Off => None,
+            LogFile::Open(guard) => Some(guard),
+            LogFile::Unavailable(error) => {
+                // Straight to the backend, past the middleware's tally: the log file is no part of a
+                // run's data, so a run summary does not count it. The subscriber is installed by now,
+                // so the tracing backend's line reaches the console.
+                backend.report(&log_file_warning(&error));
+                None
+            }
+        };
 
-        Ok(())
-    }
-
-    /// Re-installs (reloads) the logging subscriber with new configuration.
-    ///
-    /// # Errors
-    /// Returns a [`ReporterError`] if the new tracing layer cannot be built or installed.
-    pub fn reload(config: &LoggerConfig) -> Result<()> {
-        let (new_layer, new_guard) = build_root_layer(config)?;
-
-        if let Some(handle) = global::reload_handle() {
-            handle.reload(new_layer).map_err(ReporterError::Reload)?;
-            global::set_worker_guard(new_guard)?;
-        }
-
-        Ok(())
+        global::init(Box::new(DeduplicatingReporter::new(backend)), guard)
     }
 }
 
