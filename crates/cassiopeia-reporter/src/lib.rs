@@ -13,6 +13,7 @@ pub mod error;
 pub mod error_report;
 pub mod global;
 pub mod guard;
+mod log_file_warning;
 pub mod logging;
 pub mod masking_writer;
 pub mod middleware;

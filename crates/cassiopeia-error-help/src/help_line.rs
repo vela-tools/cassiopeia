@@ -82,6 +82,7 @@ impl HelpLine {
                 | RunCode::ResolutionFailed
                 | RunCode::OutputFailed
                 | RunCode::ReportUnwritable
+                | RunCode::LogUnwritable
                 | RunCode::Misconfigured
                 | RunCode::CursorUnusable => Some(HelpLine::Input(code)),
                 RunCode::StagePanic => None,

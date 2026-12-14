@@ -23,6 +23,8 @@ pub enum RunCode {
     StagePanic,
     /// The validation report could not be serialized or written.
     ReportUnwritable,
+    /// The log file could not be opened, so the command ran without one.
+    LogUnwritable,
     /// The run's settings contradict each other.
     Misconfigured,
     /// A cursor store could not be opened, read or committed.
@@ -39,5 +41,6 @@ mod tests {
         assert_eq!(RunCode::CycleRetrying.to_string(), "cycle-retrying");
         assert_eq!(RunCode::StagePanic.to_string(), "stage-panic");
         assert_eq!(RunCode::CursorUnusable.to_string(), "cursor-unusable");
+        assert_eq!(RunCode::LogUnwritable.to_string(), "log-unwritable");
     }
 }
