@@ -40,6 +40,13 @@ pub enum StateFileError {
         path: PathBuf,
     },
 
+    /// Another command holds the lock on the state, and the caller would not wait for it.
+    #[error("Another command holds the lock on the feedback notice state at '{}'", path.display())]
+    Held {
+        /// The lock file.
+        path: PathBuf,
+    },
+
     /// The state file, or its folder, could not be written.
     #[error("Failed to write the feedback notice state at '{}'", path.display())]
     Write {
@@ -107,6 +114,19 @@ mod tests {
 
         assert_eq!(error.to_string(), "Failed to lock the feedback notice state with 'state/feedback-notices.lock'");
         assert_eq!(source_message(&error).as_deref(), Some("permission denied"));
+    }
+
+    #[test]
+    fn a_lock_held_elsewhere_names_the_lock_file() {
+        let error = StateFileError::Held {
+            path: PathBuf::from("state/feedback-notices.lock"),
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "Another command holds the lock on the feedback notice state at 'state/feedback-notices.lock'"
+        );
+        assert!(error.source().is_none());
     }
 
     #[test]

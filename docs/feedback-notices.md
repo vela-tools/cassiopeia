@@ -64,7 +64,7 @@ The file holds four fields and nothing else:
 
 Cassiopeia writes the file atomically, so a reader never sees a partial file. If the file cannot be read or written, the command still succeeds and no notice appears. Deleting the file starts the count over.
 
-Beside the state file, Cassiopeia keeps an empty `feedback-notices.lock`. A command holds a lock on it from reading the state to writing it back, so two commands at once never write over each other: a run that ends while `cassiopeia feedback off` is recording the preference waits for it, and cannot turn notices back on. Leave the lock file in place.
+Beside the state file, Cassiopeia keeps an empty `feedback-notices.lock`. A command holds a lock on it from reading the state to writing it back, so two commands at once never write over each other. A run that ends while another command holds the lock, such as `cassiopeia feedback off` recording the preference, does not wait for it: it exits at once, shows no notice, is not counted, and cannot turn notices back on. `cassiopeia feedback on` and `off` wait for the lock. Leave the lock file in place.
 
 A damaged file, one that holds no feedback notice state, such as a file edited by hand or saved in an encoding other than UTF-8, as Notepad's UTF-16, is left as it is by every run, so it silences notices instead of resetting their schedule. `cassiopeia feedback status` says what is wrong with it, and `cassiopeia feedback on` or `cassiopeia feedback off` replaces it with a fresh state that records the choice, counting runs from zero again.
 

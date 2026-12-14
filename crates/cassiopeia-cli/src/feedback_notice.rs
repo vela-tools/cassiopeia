@@ -34,16 +34,19 @@ pub fn offer_feedback_notice(state_file: &Path) {
 /// ordinary run leaves it alone.
 ///
 /// The state file is held from the read to the write, so a `cassiopeia feedback off` at the same
-/// moment is never written over. A state file that cannot be locked, read, or written, or that is
-/// damaged, means no notice, and the reason is logged at debug level: the run itself has succeeded,
-/// and a notice that could not be recorded would repeat on every run. A damaged file is left as it
-/// is, for `cassiopeia feedback on` or `off` to replace.
+/// moment is never written over. The lock is only tried, never waited for: the run's own work is
+/// done, and a wait would keep the command from exiting, past Ctrl+C, only for a notice. While
+/// another command holds the state, the run is not counted and shows no notice. A state file that
+/// cannot be locked, read, or written, or that is damaged, means no notice, and the reason is logged
+/// at debug level: the run itself has succeeded, and a notice that could not be recorded would
+/// repeat on every run. A damaged file is left as it is, for `cassiopeia feedback on` or `off` to
+/// replace.
 #[must_use]
 pub fn notice_after_run(state_file: &Path, environment: NoticeEnvironment, now: DateTime<Utc>, rendering: Rendering) -> Option<String> {
     if environment_suppression(environment).is_some() {
         return None;
     }
-    let held = LockedStateFile::open(state_file)
+    let held = LockedStateFile::try_open(state_file)
         .inspect_err(|error| debug!(%error, "no feedback notice: the state could not be locked"))
         .ok()?;
     let before = match held.load() {
@@ -102,6 +105,7 @@ mod tests {
     use std::{
         fs::{read, read_dir, write},
         path::{Path, PathBuf},
+        sync::mpsc,
         thread,
         time::Duration,
     };
@@ -221,28 +225,31 @@ mod tests {
     }
 
     #[test]
-    fn a_run_waits_for_feedback_off_holding_the_state_and_then_counts_nothing() {
+    fn a_run_while_feedback_off_holds_the_state_goes_on_at_once_without_a_notice_and_counts_nothing() {
         let (_folder, path) = state_file();
         stored(&path, &NoticeState::new(Preference::Enabled, 4, None, 0));
         let turned_off = NoticeState::new(Preference::Disabled, 4, None, 0);
+        let path = path.as_path();
+        let (answered, answer) = mpsc::channel();
 
         let notice = thread::scope(|scope| {
             // `feedback off` holds the state while it records the preference.
-            let off = LockedStateFile::open(&path).expect("feedback off locks the state");
-            let run = scope.spawn(|| notice_after_run(&path, terminal(), now(), Rendering::Plain));
+            let off = LockedStateFile::open(path).expect("feedback off locks the state");
+            scope.spawn(move || {
+                answered
+                    .send(notice_after_run(path, terminal(), now(), Rendering::Plain))
+                    .expect("the test still listens");
+            });
 
-            // Unlocked, the run would read the state in this pause, before `feedback off` saves,
-            // and show the first notice.
-            thread::sleep(Duration::from_millis(200));
-            assert!(!run.is_finished(), "the run went ahead while feedback off held the state");
-
+            // A run that waited for the lock would not answer while `feedback off` holds it.
+            let notice = answer.recv_timeout(Duration::from_secs(5));
             off.save(&turned_off).expect("feedback off saves");
             drop(off);
-            run.join().expect("the thread ends")
+            notice
         });
 
-        assert_eq!(notice, None);
-        assert_eq!(readable(&path), turned_off);
+        assert_eq!(notice, Ok(None));
+        assert_eq!(readable(path), turned_off);
     }
 
     #[cfg(unix)]

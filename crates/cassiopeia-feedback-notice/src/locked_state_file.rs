@@ -6,7 +6,7 @@ use crate::{
     state_file::{StoredState, load, save},
 };
 use std::{
-    fs::{File, OpenOptions, create_dir_all},
+    fs::{File, OpenOptions, TryLockError, create_dir_all},
     path::{Path, PathBuf},
 };
 
@@ -43,21 +43,28 @@ impl<'path> LockedStateFile<'path> {
     /// the folder cannot be created, and [`StateFileError::Lock`] when the lock file cannot be opened
     /// or locked.
     pub fn open(path: &'path Path) -> Result<LockedStateFile<'path>, StateFileError> {
-        let folder = path.parent().ok_or_else(|| StateFileError::NoFolder { path: path.to_path_buf() })?;
-        create_dir_all(folder).map_err(|source| StateFileError::Write {
-            source,
-            path: path.to_path_buf(),
-        })?;
-
-        let lock_file = lock_path(path);
-        let lock = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&lock_file)
-            .and_then(|lock| lock.lock().map(|()| lock))
-            .map_err(|source| StateFileError::Lock { source, path: lock_file })?;
+        let lock = open_lock_file(path)?;
+        lock.lock().map_err(|source| StateFileError::Lock { source, path: lock_path(path) })?;
         Ok(LockedStateFile { path, _lock: lock })
+    }
+
+    /// Takes the lock on the state file at `path` only when no other command holds it, without
+    /// waiting.
+    ///
+    /// The state file's folder and the lock file are created as [`LockedStateFile::open`] creates
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// [`StateFileError::Held`] when another command holds the lock, and otherwise the errors of
+    /// [`LockedStateFile::open`].
+    pub fn try_open(path: &'path Path) -> Result<LockedStateFile<'path>, StateFileError> {
+        let lock = open_lock_file(path)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(LockedStateFile { path, _lock: lock }),
+            Err(TryLockError::WouldBlock) => Err(StateFileError::Held { path: lock_path(path) }),
+            Err(TryLockError::Error(source)) => Err(StateFileError::Lock { source, path: lock_path(path) }),
+        }
     }
 
     /// Loads the state the held file keeps, as [`load`] does.
@@ -78,6 +85,24 @@ impl<'path> LockedStateFile<'path> {
     pub fn save(&self, state: &NoticeState) -> Result<(), StateFileError> {
         save(self.path, state)
     }
+}
+
+/// Opens the lock file beside the state file at `path`, unlocked, creating the folder and the lock
+/// file when they do not exist yet.
+fn open_lock_file(path: &Path) -> Result<File, StateFileError> {
+    let folder = path.parent().ok_or_else(|| StateFileError::NoFolder { path: path.to_path_buf() })?;
+    create_dir_all(folder).map_err(|source| StateFileError::Write {
+        source,
+        path: path.to_path_buf(),
+    })?;
+
+    let lock_file = lock_path(path);
+    OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_file)
+        .map_err(|source| StateFileError::Lock { source, path: lock_file })
 }
 
 /// The lock file kept beside the state file at `path`: its name with the `lock` extension.
@@ -141,6 +166,49 @@ mod tests {
 
         drop(held);
         assert!(lock_is_free(&lock_path(&path)));
+    }
+
+    #[test]
+    fn trying_a_free_lock_creates_the_lock_file_and_holds_it_until_dropped() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("state").join("feedback-notices.json");
+
+        let held = LockedStateFile::try_open(&path).expect("the free lock is taken");
+        assert!(!lock_is_free(&lock_path(&path)));
+        assert!(!path.exists());
+
+        drop(held);
+        assert!(lock_is_free(&lock_path(&path)));
+    }
+
+    #[test]
+    fn trying_a_lock_another_command_holds_is_refused_naming_the_lock_file() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        let _other = LockedStateFile::open(&path).expect("the other command locks the state");
+
+        let Err(StateFileError::Held { path: named }) = LockedStateFile::try_open(&path) else {
+            panic!("expected the lock to be refused as held");
+        };
+        assert_eq!(named, lock_path(&path));
+    }
+
+    #[test]
+    fn trying_a_lock_another_command_released_takes_it() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        drop(LockedStateFile::open(&path).expect("the other command locks the state"));
+
+        assert!(LockedStateFile::try_open(&path).is_ok());
+    }
+
+    #[test]
+    fn trying_a_lock_with_a_folder_in_place_of_the_lock_file_is_a_lock_error() {
+        let folder = tempdir().expect("a temporary folder");
+        let path = folder.path().join("feedback-notices.json");
+        create_dir(lock_path(&path)).expect("the folder is created");
+
+        assert!(matches!(LockedStateFile::try_open(&path), Err(StateFileError::Lock { .. })));
     }
 
     #[test]
