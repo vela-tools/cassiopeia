@@ -1,10 +1,9 @@
 //! Tracing subscriber setup and management.
 
-use crate::{error::LogFileError, masking_writer::Masking};
+use crate::{error::LogFileError, log_retention::RetainedLogFile, masking_writer::Masking};
 use cassiopeia_common::log::{config::LoggerConfig, format::LogFormat, level::LogLevel};
 use cassiopeia_directories::locations::log_dir;
 use std::{
-    fs,
     io,
     path::{Path, PathBuf},
 };
@@ -29,12 +28,6 @@ use tracing_subscriber::{
 /// default to be recognised and resolved to the XDG log location.
 const DEFAULT_LOG_DIRECTORY: &str = "logs";
 
-/// How many daily log files the log folder keeps.
-///
-/// Opening the log file deletes the oldest files past this many, as a command starts and as a long
-/// run passes into a new day, so the folder holds about a week of logs and never grows past it.
-const KEPT_LOG_FILES: usize = 7;
-
 /// Resolves the directory the file sink writes into.
 ///
 /// When the file sink is left at its default sentinel, the XDG-correct log directory is resolved
@@ -49,31 +42,24 @@ fn effective_directory(configured: &Path) -> PathBuf {
 }
 
 /// Opens the daily-rotating log file named after `file_name` in `directory`, creating the folder
-/// when it is missing and deleting the oldest daily files past [`KEPT_LOG_FILES`].
+/// when it is missing, with the oldest daily files deleted as [`RetainedLogFile`] keeps them.
 ///
 /// # Errors
-/// Returns [`LogFileError::FileName`] when the file name is not UTF-8,
-/// [`LogFileError::FolderUncreatable`] when the folder is missing and cannot be created, and
-/// [`LogFileError::FolderUnwritable`] when the log file cannot be created or opened in it.
-fn daily_appender(directory: &Path, file_name: &Path) -> Result<RollingFileAppender, LogFileError> {
+/// Returns [`LogFileError::FileName`] when the file name is not UTF-8, and
+/// [`LogFileError::FolderUnwritable`] when the folder or the log file cannot be created or opened.
+fn daily_log_file(directory: &Path, file_name: &Path) -> Result<RetainedLogFile, LogFileError> {
     let prefix = file_name.to_str().ok_or_else(|| LogFileError::FileName {
         file_name: file_name.to_path_buf(),
     })?;
-    // The appender lists the folder for files to delete before it creates the folder, and prints a
-    // line of its own to stderr when the folder is missing, so the folder is made first.
-    fs::create_dir_all(directory).map_err(|source| LogFileError::FolderUncreatable {
-        folder: directory.to_path_buf(),
-        source,
-    })?;
-    RollingFileAppender::builder()
+    let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix(prefix)
-        .max_log_files(KEPT_LOG_FILES)
         .build(directory)
         .map_err(|source| LogFileError::FolderUnwritable {
             folder: directory.to_path_buf(),
             source,
-        })
+        })?;
+    Ok(RetainedLogFile::new(appender, directory.to_path_buf(), file_name.to_path_buf()))
 }
 
 /// The log file a root layer writes to, as [`build_root_layer`] left it.
@@ -115,9 +101,9 @@ pub fn build_root_layer(config: &LoggerConfig) -> (Box<dyn Layer<Registry> + Sen
     };
 
     let (file_layer, log_file) = if config.file.enabled {
-        match daily_appender(&effective_directory(&config.file.directory), &config.file.file_name) {
-            Ok(file_appender) => {
-                let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
+        match daily_log_file(&effective_directory(&config.file.directory), &config.file.file_name) {
+            Ok(log_file) => {
+                let (non_blocking, guard) = tracing_appender::non_blocking(log_file);
 
                 let layer = fmt::layer().with_writer(Masking::new(non_blocking)).with_ansi(false); // No colors in files
 
@@ -166,7 +152,7 @@ where
 mod tests {
     use crate::{
         error::LogFileError,
-        logging::{KEPT_LOG_FILES, LogFile, build_root_layer, daily_appender, effective_directory},
+        logging::{LogFile, build_root_layer, daily_log_file, effective_directory},
     };
     use cassiopeia_common::log::config::LoggerConfig;
     use pretty_assertions::assert_eq;
@@ -199,7 +185,7 @@ mod tests {
     fn a_writable_folder_receives_the_day_s_log_file() {
         let folder = tempdir().unwrap();
 
-        drop(daily_appender(folder.path(), Path::new("cassiopeia.log")).unwrap());
+        drop(daily_log_file(folder.path(), Path::new("cassiopeia.log")).unwrap());
 
         let names = entry_names(folder.path());
         assert_eq!(names.len(), 1);
@@ -211,7 +197,7 @@ mod tests {
         let parent = tempdir().unwrap();
         let folder = parent.path().join("state").join("logs");
 
-        drop(daily_appender(&folder, Path::new("cassiopeia.log")).unwrap());
+        drop(daily_log_file(&folder, Path::new("cassiopeia.log")).unwrap());
 
         assert_eq!(entry_names(&folder).len(), 1);
     }
@@ -221,27 +207,11 @@ mod tests {
         let file = NamedTempFile::new().unwrap();
         let folder = file.path().join("logs");
 
-        let Err(LogFileError::FolderUncreatable { folder: refused, .. }) = daily_appender(&folder, Path::new("cassiopeia.log")) else {
+        let Err(LogFileError::FolderUnwritable { folder: refused, .. }) = daily_log_file(&folder, Path::new("cassiopeia.log")) else {
             panic!("a folder inside a file cannot be created");
         };
 
         assert_eq!(refused, folder);
-    }
-
-    #[test]
-    fn opening_the_log_file_keeps_only_the_newest_daily_files_and_nothing_else_is_touched() {
-        let folder = tempdir().unwrap();
-        for day in 1..=9 {
-            fs::write(folder.path().join(format!("cassiopeia.log.2026-01-0{day}")), "{}\n").unwrap();
-        }
-        fs::write(folder.path().join("notes.txt"), "kept").unwrap();
-
-        drop(daily_appender(folder.path(), Path::new("cassiopeia.log")).unwrap());
-
-        let names = entry_names(folder.path());
-        let daily = names.iter().filter(|name| name.starts_with("cassiopeia.log.")).count();
-        assert_eq!(daily, KEPT_LOG_FILES, "{names:?}");
-        assert!(names.iter().any(|name| name == "notes.txt"), "{names:?}");
     }
 
     #[cfg(unix)]
@@ -250,7 +220,7 @@ mod tests {
         let folder = tempdir().unwrap();
         let file_name = Path::new(OsStr::from_bytes(b"cassiopeia\xff.log"));
 
-        let Err(LogFileError::FileName { file_name: refused }) = daily_appender(folder.path(), file_name) else {
+        let Err(LogFileError::FileName { file_name: refused }) = daily_log_file(folder.path(), file_name) else {
             panic!("a file name that is not UTF-8 cannot prefix the daily files");
         };
 
@@ -265,7 +235,7 @@ mod tests {
 
         let (_, log_file) = build_root_layer(&logging_into(folder.clone()));
 
-        let LogFile::Unavailable(LogFileError::FolderUncreatable { folder: refused, .. }) = log_file else {
+        let LogFile::Unavailable(LogFileError::FolderUnwritable { folder: refused, .. }) = log_file else {
             panic!("a folder inside a file cannot hold the log file");
         };
         assert_eq!(refused, folder);

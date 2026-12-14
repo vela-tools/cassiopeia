@@ -105,7 +105,7 @@ Inside a container, Cassiopeia switches from its per-user host directories to th
 
 A cycle downloads remote inputs and writes SensorThings snapshots into a scratch folder under `/tmp`, in the container's writable layer, and removes it when the cycle ends, whether it completed, failed, or was stopped. A scheduled container's disk use therefore does not grow from one cycle to the next. `/tmp` needs room for one cycle's downloads at a time; mount a volume there to keep large downloads out of the writable layer. See [Choose the source](running.md#choose-the-source).
 
-The log folder holds one file per day and keeps at most the seven newest, so it stops growing after a week. See [Control how the run behaves](running.md#control-how-the-run-behaves) for what it holds.
+The log folder holds one file per day and keeps the seven newest, so it stops growing after a week. See [Control how the run behaves](running.md#control-how-the-run-behaves) for what it holds.
 
 With `docker run --read-only` or a Kubernetes `readOnlyRootFilesystem`, mount a writable volume on `/var/log/cassiopeia/logs` to keep the log file. Without one, every command still runs, without a log file, and warns that it writes none. Set `CASSIOPEIA_LOGGER__FILE__ENABLED=false` to turn the log file off, and the warning with it.
 

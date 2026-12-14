@@ -12,7 +12,7 @@ use cassiopeia_diagnostic::{
 /// What to change so the command writes its log file, or stops warning that it does not.
 const fn remedy(error: &LogFileError) -> &'static str {
     match error {
-        LogFileError::FolderUncreatable { .. } | LogFileError::FolderUnwritable { .. } => {
+        LogFileError::FolderUnwritable { .. } => {
             "Point `CASSIOPEIA_LOGGER__FILE__DIRECTORY` at a writable folder, or turn the log file off with `CASSIOPEIA_LOGGER__FILE__ENABLED=false`"
         }
         LogFileError::FileName { .. } => {
@@ -46,36 +46,46 @@ mod tests {
         severity::Severity,
     };
     use pretty_assertions::assert_eq;
-    use std::{io, path::PathBuf};
+    use std::path::PathBuf;
+    use tempfile::NamedTempFile;
+    use tracing_appender::rolling::RollingFileAppender;
 
-    fn uncreatable_folder() -> LogFileError {
-        LogFileError::FolderUncreatable {
-            folder: PathBuf::from("/var/log/cassiopeia/logs"),
-            source: io::Error::from(io::ErrorKind::PermissionDenied),
-        }
+    /// The failure of a log folder inside a regular file, which can be neither created nor written.
+    fn unwritable_folder() -> LogFileError {
+        let file = NamedTempFile::new().unwrap();
+        let folder = file.path().join("logs");
+        let Err(source) = RollingFileAppender::builder().build(&folder) else {
+            panic!("a folder inside a file cannot hold a log file");
+        };
+        LogFileError::FolderUnwritable { folder, source }
     }
 
     #[test]
     fn the_warning_names_the_folder_and_says_the_command_carries_on_without_a_log_file() {
-        let warning = log_file_warning(&uncreatable_folder());
+        let error = unwritable_folder();
+        let LogFileError::FolderUnwritable { folder, .. } = &error else {
+            panic!("the failure is of the folder");
+        };
+
+        let warning = log_file_warning(&error);
 
         assert_eq!(warning.severity(), Severity::Warning);
         assert_eq!(warning.code(), DiagnosticCode::Run(RunCode::LogUnwritable));
         assert_eq!(
             warning.headline(),
-            "Log folder `/var/log/cassiopeia/logs` cannot be created, so this command writes no log file"
+            format!("Log folder `{}` cannot be written to, so this command writes no log file", folder.display())
         );
     }
 
     #[test]
     fn the_warning_gives_the_failure_and_then_how_to_fix_or_silence_it() {
-        let warning = log_file_warning(&uncreatable_folder());
+        let warning = log_file_warning(&unwritable_folder());
 
         let causes: Vec<&str> = warning.causes().iter().map(Cause::as_str).collect();
-        assert_eq!(causes.len(), 2, "{causes:?}");
-        assert_eq!(causes[0], io::Error::from(io::ErrorKind::PermissionDenied).to_string());
-        assert!(causes[1].contains("CASSIOPEIA_LOGGER__FILE__DIRECTORY"), "{causes:?}");
-        assert!(causes[1].contains("CASSIOPEIA_LOGGER__FILE__ENABLED=false"), "{causes:?}");
+        assert_eq!(causes.len(), 3, "{causes:?}");
+        assert!(causes[0].starts_with("failed to create log directory"), "{causes:?}");
+        assert!(causes[2].contains("CASSIOPEIA_LOGGER__FILE__DIRECTORY"), "{causes:?}");
+        assert!(causes[2].contains("CASSIOPEIA_LOGGER__FILE__ENABLED=false"), "{causes:?}");
     }
 
     #[test]

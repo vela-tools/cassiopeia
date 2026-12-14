@@ -23,7 +23,7 @@ parking_lot = "0.13.0"
 smart-default = "0.7.1"
 tabular = "0.2.0"
 thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["macros", "formatting", "local-offset"] }
+time = { version = "0.3.55", features = ["macros", "formatting", "local-offset", "parsing"] }
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-dedup = "0.1.0"
