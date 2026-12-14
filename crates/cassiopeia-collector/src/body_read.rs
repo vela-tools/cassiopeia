@@ -671,6 +671,33 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_whose_first_bytes_end_inside_a_character_is_echoed_without_it() {
+        // The last byte kept is the first of a two-byte 'é', so the read stops inside a character.
+        let sent = [vec![b'x'; ERROR_BODY_CAP - 1], "é".repeat(1000).into_bytes()].concat();
+        let server = RecordingServer::start(
+            "/feed.csv",
+            vec![Reply::Whole {
+                head: head("404 Not Found", &format!("Content-Length: {}\r\n", sent.len())),
+                body: sent,
+            }],
+        );
+
+        let error = fetch(&server, "4GiB").unwrap_err();
+
+        let CollectorError::HttpStatus { body, .. } = &error else {
+            panic!("expected a status failure, not {}", rendered(&error));
+        };
+        assert_eq!(
+            body.capture(),
+            &BodyCapture::Truncated {
+                total: ERROR_BODY_CAP - 1 + 2000
+            }
+        );
+        assert_eq!(body.bytes(), vec![b'x'; ERROR_BODY_CAP - 1]);
+        assert!(!body.text().contains('\u{fffd}'));
+    }
+
+    #[test]
     fn a_body_too_large_names_its_url_with_the_secret_masked() {
         let server = RecordingServer::start("/feed.csv", vec![declared(1025)]);
         let url = reading(&format!("{}?apikey=large-key-5c8", server.url()), "SOURCE_KEY", "large-key-5c8");
@@ -736,6 +763,17 @@ mod tests {
         assert!(head.cut);
         let capture = head.into_capture(None);
         assert_eq!(capture.bytes(), [b'x'; 16]);
+        assert_eq!(capture.capture(), &BodyCapture::Cut);
+    }
+
+    #[test]
+    fn a_refusal_head_that_stops_inside_a_character_leaves_that_character_out() {
+        let mut head = KeptHead::new(16);
+
+        assert!(head.write_all(&[vec![b'x'; 15], "éé".as_bytes().to_vec()].concat()).is_err());
+
+        let capture = head.into_capture(None);
+        assert_eq!(capture.bytes(), [b'x'; 15]);
         assert_eq!(capture.capture(), &BodyCapture::Cut);
     }
 
