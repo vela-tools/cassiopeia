@@ -16,8 +16,8 @@ cassiopeia-mapping-v5.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-uri-template.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
-getset = "0.1.7"
-indexmap = { version = "2.14.2", features = ["serde"] }
+getset = "0.1.8"
+indexmap = { version = "2.15.0", features = ["serde"] }
 json5format = "0.2.6"
 langtag = { version = "1.1.0", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -25,7 +25,7 @@ serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_json5 = "0.2.1"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
-typed-builder = "0.23.2"
+typed-builder = "0.24.0"
 vec1 = "1.12.1"
 
 [dev-dependencies]

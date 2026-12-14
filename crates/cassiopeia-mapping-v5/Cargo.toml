@@ -11,7 +11,7 @@ repository.workspace = true
 cassiopeia-geometry.workspace = true
 cassiopeia-mapping.workspace = true
 cassiopeia-ngsi-ld.workspace = true
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 lazy-regex = "3.6.2"
 serde = "1.0.230"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }

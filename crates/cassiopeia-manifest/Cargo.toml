@@ -14,10 +14,10 @@ cassiopeia-cursor-store.workspace = true
 cassiopeia-json-lines.workspace = true
 cassiopeia-ngsi-v2.workspace = true
 cassiopeia-sensorthings.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 cron = { version = "0.17.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["deref", "display"] }
-getset = "0.1.7"
+getset = "0.1.8"
 http = "1.6.0"
 humantime-serde = "1.1.1"
 json5format = "0.2.6"
@@ -27,7 +27,7 @@ serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_json5 = "0.2.1"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.21"
-typed-builder = "0.23.2"
+typed-builder = "0.24.0"
 url = { version = "2.5.9", features = ["serde"] }
 
 [package.metadata.cargo-machete]

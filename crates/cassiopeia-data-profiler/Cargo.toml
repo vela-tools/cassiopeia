@@ -17,7 +17,7 @@ cassiopeia-ngsi-v2.workspace = true
 cassiopeia-sensorthings.workspace = true
 csv = "1.4.0"
 encoding_rs = { version = "0.8.44", features = ["alloc"] }
-getset = "0.1.7"
+getset = "0.1.8"
 lazy-regex = "3.6.2"
 mediatype = { version = "0.23.0", features = ["serde"] }
 memmap2 = "0.9.12"

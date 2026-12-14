@@ -8,18 +8,18 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-ahash = "0.8.16"
+ahash = "0.8.17"
 bytes = "1.12.2"
 cassiopeia-common.workspace = true
 cassiopeia-diagnostic.workspace = true
 cassiopeia-ngsi-ld.workspace = true
 cassiopeia-reporter.workspace = true
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 crossbeam-channel = "0.5.17"
 derive_more = { version = "2.1.1", features = ["display"] }
-getset = "0.1.7"
+getset = "0.1.8"
 http = "1.6.0"
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 memchr = "2.8.4"
 parking_lot = "0.13.0"

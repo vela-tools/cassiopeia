@@ -13,18 +13,18 @@ cassiopeia-data-profiler.workspace = true
 cassiopeia-encoding-detection.workspace = true
 cassiopeia-mapping.workspace = true
 cassiopeia-ngsi-ld.workspace = true
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 derive-where = "1.7.0"
 derive_more = { version = "2.1.1", features = ["deref", "display", "from", "from_str", "into", "try_unwrap"] }
 foldhash = "0.2.0"
-getset = "0.1.7"
-indexmap = { version = "2.14.2", features = ["serde"] }
+getset = "0.1.8"
+indexmap = { version = "2.15.0", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 smallvec = { version = "1.16.6", features = ["const_new", "serde"] }
 smart-default = "0.7.1"
 thiserror = "2.0.21"
-typed-builder = "0.23.2"
+typed-builder = "0.24.0"
 url = "2.5.9"
 vec1 = { version = "1.12.1", features = ["serde", "smallvec-v1"] }
 
