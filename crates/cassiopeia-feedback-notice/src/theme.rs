@@ -14,7 +14,7 @@ pub enum Theme {
     NextFeatures,
     /// Where Cassiopeia was confusing, slow, or in the way.
     RoughEdges,
-    /// Running Cassiopeia inside an organisation.
+    /// Running Cassiopeia inside an organization.
     Production,
     /// The project speaking for itself: how replies are read and what they change.
     ShapingProject,

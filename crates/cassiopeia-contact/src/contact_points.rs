@@ -1,5 +1,6 @@
 //! The public discussions, the issue tracker, and the private mailbox.
 
+use derive_more::Display;
 use iri_rs::{Iri, iri};
 
 /// The public discussions: questions, ideas, and accounts of what people build with Cassiopeia.
@@ -15,10 +16,22 @@ pub const ISSUES: Iri<&'static str> = iri!("https://github.com/vela-tools/cassio
 /// whole program.
 pub static MAILBOX: Iri<&'static str> = iri!("mailto:info@senlab.io");
 
+/// An email address as people write it, without a `mailto:` scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
+pub struct MailboxAddress(&'static str);
+
+impl MailboxAddress {
+    /// The address as text, such as to find it in a rendered line.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
 /// The mailbox as people write it: the [`MAILBOX`] IRI without its `mailto:` scheme.
 #[must_use]
-pub fn mailbox_address() -> &'static str {
-    MAILBOX.path()
+pub fn mailbox_address() -> MailboxAddress {
+    MailboxAddress(MAILBOX.path())
 }
 
 #[cfg(test)]
@@ -34,8 +47,8 @@ mod tests {
 
     #[test]
     fn the_mailbox_address_carries_no_scheme() {
-        assert!(!mailbox_address().contains(':'));
-        assert!(mailbox_address().contains('@'));
+        assert!(!mailbox_address().as_str().contains(':'));
+        assert!(mailbox_address().as_str().contains('@'));
     }
 
     #[test]

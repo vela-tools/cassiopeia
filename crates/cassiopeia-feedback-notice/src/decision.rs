@@ -79,7 +79,9 @@ mod tests {
         catalogue::CATALOGUE,
         decision::{Decision, decide, environment_suppression},
         environment::{EnvironmentOptOut, NoticeEnvironment},
+        notice_count::NoticeCount,
         preference::Preference,
+        run_count::RunCount,
         state::NoticeState,
         suppression::Suppression,
         trailer::Trailer,
@@ -99,23 +101,23 @@ mod tests {
 
     /// Enabled, the first notice's run count reached, never shown.
     fn base_state() -> NoticeState {
-        NoticeState::new(Preference::Enabled, 5, None, 0)
+        NoticeState::new(Preference::Enabled, RunCount::new(5), None, NoticeCount::new(0))
     }
 
     fn state_with_runs(runs_completed: usize) -> NoticeState {
-        NoticeState::new(Preference::Enabled, runs_completed, None, 0)
+        NoticeState::new(Preference::Enabled, RunCount::new(runs_completed), None, NoticeCount::new(0))
     }
 
     fn state_shown_at(last_shown: &str) -> NoticeState {
-        NoticeState::new(Preference::Enabled, 5, Some(instant(last_shown)), 1)
+        NoticeState::new(Preference::Enabled, RunCount::new(5), Some(instant(last_shown)), NoticeCount::new(1))
     }
 
     fn state_with_shown_count(notices_shown: usize) -> NoticeState {
-        NoticeState::new(Preference::Enabled, 5, None, notices_shown)
+        NoticeState::new(Preference::Enabled, RunCount::new(5), None, NoticeCount::new(notices_shown))
     }
 
     fn disabled_state() -> NoticeState {
-        NoticeState::new(Preference::Disabled, 5, None, 0)
+        NoticeState::new(Preference::Disabled, RunCount::new(5), None, NoticeCount::new(0))
     }
 
     /// A terminal on standard error, no continuous integration, a capable terminal, no opt-out.

@@ -216,8 +216,8 @@ struct ManifestInputRaw {
     ngsi_v2: Option<NgsiV2Settings>,
     #[serde(default, skip_serializing_if = "RequestHeaders::is_empty", deserialize_with = "templated::input_headers")]
     headers: RequestHeaders,
-    /// Read as any JSON value, so a value that is no size is refused naming the input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Read as any JSON value, `null` included, so a value that is no size is refused naming the input.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "max_body_size::stated")]
     max_body_size: Option<serde_json::Value>,
 }
 

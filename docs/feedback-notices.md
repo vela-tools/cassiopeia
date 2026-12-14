@@ -81,10 +81,10 @@ Notices stop for good, with no prompt and no second step. `cassiopeia feedback o
 To turn notices off without writing the state file, for a container or a fleet of machines, set the environment variable:
 
 ~~~bash
-CASSIOPEIA_FEEDBACK_NOTICES=disabled
+CASSIOPEIA_FEEDBACK_NOTICES=off
 ~~~
 
-Any other value, or none, leaves notices to the state file. Cassiopeia does not read `DO_NOT_TRACK`: that variable switches off telemetry, and Cassiopeia has none to switch off.
+`disabled` works too, in any case. Any other value, or none, leaves notices to the state file. Cassiopeia does not read `DO_NOT_TRACK`: that variable switches off telemetry, and Cassiopeia has none to switch off.
 
 ## Checking the status
 

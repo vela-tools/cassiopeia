@@ -1,5 +1,6 @@
 //! The line under every feedback message that names where to reply.
 
+use crate::notice_count::NoticeCount;
 use cassiopeia_contact::contact_points::{DISCUSSIONS, mailbox_address};
 use derive_more::Display;
 use strum::VariantArray;
@@ -35,15 +36,16 @@ pub enum Trailer {
 
 /// The trailer the notice after `notices_shown` earlier ones shows.
 #[must_use]
-pub const fn trailer_at(notices_shown: usize) -> Trailer {
+pub const fn trailer_at(notices_shown: NoticeCount) -> Trailer {
     // The modulo keeps the index inside the fixed, non-empty pool, so the lookup cannot fail.
-    Trailer::VARIANTS[notices_shown % Trailer::VARIANTS.len()]
+    Trailer::VARIANTS[notices_shown.get() % Trailer::VARIANTS.len()]
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         catalogue::CATALOGUE,
+        notice_count::NoticeCount,
         trailer::{Trailer, trailer_at},
     };
     use cassiopeia_contact::contact_points::{DISCUSSIONS, mailbox_address};
@@ -80,7 +82,7 @@ mod tests {
         let discussions = DISCUSSIONS.to_string();
         for text in rendered() {
             assert_eq!(text.matches(discussions.as_str()).count(), 1, "{text}");
-            assert_eq!(text.matches(mailbox_address()).count(), 1, "{text}");
+            assert_eq!(text.matches(mailbox_address().as_str()).count(), 1, "{text}");
         }
     }
 
@@ -88,7 +90,7 @@ mod tests {
     fn no_link_in_a_trailer_is_followed_by_punctuation() {
         let discussions = DISCUSSIONS.to_string();
         for text in rendered() {
-            for link in [discussions.as_str(), mailbox_address()] {
+            for link in [discussions.as_str(), mailbox_address().as_str()] {
                 for next in characters_after(&text, link) {
                     assert!(matches!(next, None | Some(' ')), "{text} has {next:?} after {link}");
                 }
@@ -137,8 +139,8 @@ mod tests {
 
     #[test]
     fn the_trailers_are_walked_in_order_and_start_over() {
-        assert_eq!(trailer_at(0), Trailer::FindUs);
-        assert_eq!(trailer_at(5), Trailer::RatherNotPost);
-        assert_eq!(trailer_at(6), Trailer::FindUs);
+        assert_eq!(trailer_at(NoticeCount::new(0)), Trailer::FindUs);
+        assert_eq!(trailer_at(NoticeCount::new(5)), Trailer::RatherNotPost);
+        assert_eq!(trailer_at(NoticeCount::new(6)), Trailer::FindUs);
     }
 }

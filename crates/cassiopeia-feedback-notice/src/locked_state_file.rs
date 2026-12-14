@@ -116,7 +116,9 @@ mod tests {
     use crate::{
         error::StateFileError,
         locked_state_file::{LockedStateFile, lock_path},
+        notice_count::NoticeCount,
         preference::Preference,
+        run_count::RunCount,
         state::NoticeState,
         state_file::StoredState,
     };
@@ -215,7 +217,7 @@ mod tests {
     fn a_held_state_file_saves_and_loads_back() {
         let folder = tempdir().expect("a temporary folder");
         let path = folder.path().join("feedback-notices.json");
-        let state = NoticeState::new(Preference::Disabled, 4, None, 1);
+        let state = NoticeState::new(Preference::Disabled, RunCount::new(4), None, NoticeCount::new(1));
 
         let held = LockedStateFile::open(&path).expect("the state file locks");
         held.save(&state).expect("the state saves");

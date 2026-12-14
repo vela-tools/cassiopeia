@@ -26,8 +26,8 @@ const DAMAGED_NEXT_NOTICE: &str = "held back until cassiopeia feedback on or off
 /// the next-notice line names the commands that replace it, and a last line says what is wrong with
 /// it.
 ///
-/// This is the only place the schedule is made visible. Parameterised over [`Rendering`] so both
-/// the coloured and plain forms are testable without a terminal.
+/// This is the only place the schedule is made visible. Parameterized over [`Rendering`] so both
+/// the colored and plain forms are testable without a terminal.
 #[must_use]
 pub fn render_feedback_status(status: &FeedbackStatus, state_file: &Path, rendering: Rendering) -> String {
     let environment = field("environment", &environment_text(status.environment()), rendering);
@@ -97,7 +97,9 @@ mod tests {
     use cassiopeia_feedback_notice::{
         environment::{EnvironmentOptOut, NoticeEnvironment},
         locked_state_file::LockedStateFile,
+        notice_count::NoticeCount,
         preference::Preference,
+        run_count::RunCount,
         state::NoticeState,
     };
     use cassiopeia_terminal_style::rendering::Rendering;
@@ -148,7 +150,7 @@ mod tests {
         let path = folder.path().join("feedback-notices.json");
         let last_shown = "2026-11-01T09:00:00Z".parse().expect("the test instant must be an RFC 3339 time");
         LockedStateFile::open(&path)
-            .and_then(|held| held.save(&NoticeState::new(Preference::Enabled, 5, Some(last_shown), 2)))
+            .and_then(|held| held.save(&NoticeState::new(Preference::Enabled, RunCount::new(5), Some(last_shown), NoticeCount::new(2))))
             .expect("the state saves");
         let status = feedback_status(&path, terminal(EnvironmentOptOut::NotRequested), now()).expect("the status reads");
         let rendered = render_feedback_status(&status, &path, Rendering::Plain);
@@ -178,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn a_coloured_report_carries_escape_codes_and_a_plain_one_does_not() {
+    fn a_colored_report_carries_escape_codes_and_a_plain_one_does_not() {
         let folder = tempdir().expect("a temporary folder");
         let path = folder.path().join("feedback-notices.json");
         let status = feedback_status(&path, terminal(EnvironmentOptOut::NotRequested), now()).expect("the status reads");
