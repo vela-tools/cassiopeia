@@ -74,6 +74,7 @@ fn unlisted(broker: &NgsiV2Broker, failure: CollectorError) -> CollectorError {
         }
         other @ (CollectorError::ClientInit { .. }
         | CollectorError::BodyTooLarge { .. }
+        | CollectorError::BodyUnstored { .. }
         | CollectorError::Io { .. }
         | CollectorError::SnapshotHeaderTooLong { .. }
         | CollectorError::ChannelClosed

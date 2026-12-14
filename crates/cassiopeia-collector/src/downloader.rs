@@ -19,7 +19,12 @@ use cassiopeia_common::{
 use http::StatusCode;
 use mediatype::MediaTypeBuf;
 use reqwest::{blocking::Client, header::CONTENT_TYPE};
-use std::{fs::File, io::Write, path::Path, sync::atomic::AtomicBool};
+use std::{
+    io::{ErrorKind, Result as IoResult, Write},
+    path::Path,
+    sync::atomic::AtomicBool,
+};
+use tempfile::NamedTempFile;
 use tracing::debug;
 
 /// Fetches remote sources over HTTP, announcing every request with one fixed `User-Agent`,
@@ -41,8 +46,9 @@ pub struct Downloader {
     client: Option<Client>,
 }
 
-/// One answer a server gave to a download request, its body read up to the maximum.
-struct Answer {
+/// One answer a server gave to a download request, its body read up to the maximum, a success's
+/// into a store of type `S`.
+struct Answer<S> {
     /// The status the server answered with.
     status: StatusCode,
     /// The URL the answer was served from after any redirects, masked as the requested one is.
@@ -52,7 +58,7 @@ struct Answer {
     /// The least wait the server asked for before the next request.
     retry_after: Option<RetryAfter>,
     /// The body: the resource on a success, the server's explanation otherwise.
-    body: AnsweredBody,
+    body: AnsweredBody<S>,
 }
 
 impl Downloader {
@@ -73,32 +79,35 @@ impl Downloader {
     /// Downloads a single file from `url` to `dest`, returning that path with the URL it was served
     /// from after any redirects and the media type the server declared for it.
     ///
-    /// The file is fetched as [`Downloader::fetch`] fetches a body, and written only once the server
-    /// has served it.
+    /// The file is fetched as [`Downloader::fetch`] fetches a body, except that its body is written
+    /// as it arrives into a temporary file in the folder of `dest`, so a body of any size up to the
+    /// maximum passes through memory one read at a time. Each attempt that is answered with a success
+    /// writes a temporary file of its own, removed once the attempt fails. The file that holds a body
+    /// served whole is moved to `dest`, replacing any file there, so a download that fails leaves
+    /// `dest` as it was and no file beside it.
     ///
     /// # Errors
     ///
-    /// Returns every error [`Downloader::fetch`] returns, and [`CollectorError::Io`] when the
-    /// response body cannot be written to `dest`.
+    /// Returns every error [`Downloader::fetch`] returns, [`CollectorError::BodyUnstored`] when the
+    /// temporary file cannot be created or written, and [`CollectorError::Io`] when `dest` names no
+    /// file in a folder or the temporary file cannot be moved to it.
     pub fn download_to_file(&mut self, url: &MaskedUrl, dest: &Path) -> Result<DownloadedFile, CollectorError> {
-        let fetched = self.fetch(url, &RequestHeaders::default())?;
-        let mut file = File::create(dest).map_err(|source| CollectorError::Io {
+        let failed_at = |source| CollectorError::Io {
             source,
             path: dest.to_path_buf(),
-        })?;
-        file.write_all(fetched.bytes()).map_err(|source| CollectorError::Io {
-            source,
-            path: dest.to_path_buf(),
-        })?;
-        file.flush().map_err(|source| CollectorError::Io {
-            source,
-            path: dest.to_path_buf(),
-        })?;
-        Ok(fetched.into_download(dest.to_path_buf()))
+        };
+        // Only a root or an empty path has no parent, and neither names a file.
+        let folder = dest.parent().ok_or_else(|| failed_at(ErrorKind::InvalidFilename.into()))?;
+        let fetched = self.fetch_into(url, &RequestHeaders::default(), || NamedTempFile::new_in(folder))?;
+        fetched.persist(dest).map_err(failed_at)
     }
 
     /// Fetches the body `url` serves, with the URL it was served from after any redirects and the
     /// media type the server declared for it.
+    ///
+    /// The body is held in memory whole, for a reader that takes it whole, such as one that parses a
+    /// page of a paged read. [`Downloader::download_to_file`] writes a body to a file as it arrives
+    /// instead.
     ///
     /// The request carries this downloader's own headers and `headers` beside them, which belong to
     /// this one request, such as those that name where in a server a read reads. Every attempt sends
@@ -128,12 +137,31 @@ impl Downloader {
     /// [`CollectorError::BodyTooLarge`] when a success's body is larger than the maximum, and
     /// [`CollectorError::Interrupted`] when the run is stopped during a wait to ask again.
     pub fn fetch(&mut self, url: &MaskedUrl, headers: &RequestHeaders) -> Result<FetchedBody, CollectorError> {
+        self.fetch_into(url, headers, || Ok(Vec::new()))
+    }
+
+    /// Fetches the body `url` serves as [`Downloader::fetch`] does, writing a success's body as it
+    /// arrives into the store `open` opens afresh for each attempt answered with a success.
+    ///
+    /// A store that cannot be opened, or that fails a write, fails the fetch at once, since asking
+    /// again cannot mend it.
+    ///
+    /// # Errors
+    ///
+    /// Returns every error [`Downloader::fetch`] returns, and [`CollectorError::BodyUnstored`] when
+    /// the store cannot be opened or written.
+    fn fetch_into<S: Write>(
+        &mut self,
+        url: &MaskedUrl,
+        headers: &RequestHeaders,
+        mut open: impl FnMut() -> IoResult<S>,
+    ) -> Result<FetchedBody<S>, CollectorError> {
         let shutdown = self.shutdown;
         let maximum = self.maximum;
         let client = self.client()?;
         let mut attempt: u32 = 1;
         let answer = loop {
-            let asked = Self::ask(client, url, headers, maximum);
+            let asked = Self::ask(client, url, headers, maximum, &mut open);
             let retry_after = match &asked {
                 Ok(answer) if is_transient(answer.status) => {
                     debug!("{url} answered {} (attempt {attempt} of {DEFAULT_MAX_ATTEMPTS})", answer.status);
@@ -173,6 +201,11 @@ impl Downloader {
                 oversize,
                 advice: RaiseMaximum,
             }),
+            AnsweredBody::Unstored(source) => Err(CollectorError::BodyUnstored {
+                // The error owns the URL, while the caller keeps the one it asked for.
+                url: Box::new(url.clone()),
+                source,
+            }),
             // A 4xx/5xx answers with an error page, not the resource; treating that body as the
             // resource would silently hand on garbage in its place, so a non-success status is a
             // failure.
@@ -186,13 +219,20 @@ impl Downloader {
     }
 
     /// Sends one request for `url` with `client`, carrying `headers` beside the client's own, and reads
-    /// the answer, whatever its status, with its body read up to `maximum`.
+    /// the answer, whatever its status, with its body read up to `maximum`, a success's into the store
+    /// `open` opens.
     ///
     /// The status is checked by the caller rather than through `error_for_status`, which consumes the
     /// response and throws the body away, and that body is the server's only explanation of a refusal.
     /// A transport failure is stripped of the URL reqwest would quote, so it can be logged and
     /// reported as it is.
-    fn ask(client: &Client, url: &MaskedUrl, headers: &RequestHeaders, maximum: MaxBodySize) -> Result<Answer, reqwest::Error> {
+    fn ask<S: Write>(
+        client: &Client,
+        url: &MaskedUrl,
+        headers: &RequestHeaders,
+        maximum: MaxBodySize,
+        open: impl FnOnce() -> IoResult<S>,
+    ) -> Result<Answer<S>, reqwest::Error> {
         let response = client
             .get(url.url().as_str())
             .headers(headers.sensitive().collect())
@@ -214,7 +254,7 @@ impl Downloader {
             served_from,
             content_type,
             retry_after,
-            body: read_body(response, maximum)?,
+            body: read_body(response, maximum, open)?,
         })
     }
 
