@@ -10,7 +10,8 @@
 //!
 //! One concept per module: [`catalogue`] the messages in the order they are shown, [`trailer`] the
 //! lines that name where to reply, [`notice`] the pair chosen for one showing, [`schedule`] how
-//! often notices may appear, [`state`] and [`state_file`] the local bookkeeping,
+//! often notices may appear, [`run_count`] and [`notice_count`] what it counts, [`state`] and
+//! [`state_file`] the local bookkeeping,
 //! [`locked_state_file`] the lock every write of it goes through, [`environment`] the facts about
 //! the process the decision depends on, and [`decision`] the decision itself.
 //!
@@ -25,7 +26,9 @@ pub mod error;
 pub mod locked_state_file;
 pub mod message;
 pub mod notice;
+pub mod notice_count;
 pub mod preference;
+pub mod run_count;
 pub mod schedule;
 pub mod state;
 pub mod state_file;

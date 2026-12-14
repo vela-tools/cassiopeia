@@ -1,6 +1,6 @@
 //! Every feedback message, in the order notices show them.
 
-use crate::{message::Message, theme::Theme};
+use crate::{message::Message, notice_count::NoticeCount, theme::Theme};
 
 /// Every feedback message, in the order notices show them.
 ///
@@ -31,7 +31,7 @@ pub static CATALOGUE: [Message; 25] = [
     ),
     Message::new(
         Theme::Production,
-        "Is something at your organisation standing in the way of using Cassiopeia? Even a rough idea helps us plan.",
+        "Is something at your organization standing in the way of using Cassiopeia? Even a rough idea helps us plan.",
     ),
     Message::new(Theme::NextFeatures, "What would you like Cassiopeia to do that it does not do today?"),
     Message::new(
@@ -98,9 +98,9 @@ pub static CATALOGUE: [Message; 25] = [
 
 /// The message the notice after `notices_shown` earlier ones shows.
 #[must_use]
-pub fn message_at(notices_shown: usize) -> &'static Message {
+pub fn message_at(notices_shown: NoticeCount) -> &'static Message {
     // The modulo keeps the index inside the fixed, non-empty array, so the lookup cannot fail.
-    &CATALOGUE[notices_shown % CATALOGUE.len()]
+    &CATALOGUE[notices_shown.get() % CATALOGUE.len()]
 }
 
 #[cfg(test)]
@@ -108,6 +108,7 @@ mod tests {
     use crate::{
         catalogue::{CATALOGUE, message_at},
         message::Message,
+        notice_count::NoticeCount,
         theme::Theme,
     };
     use pretty_assertions::assert_eq;
@@ -174,12 +175,12 @@ mod tests {
 
     #[test]
     fn the_first_notice_shows_the_first_message() {
-        assert_eq!(message_at(0), &CATALOGUE[0]);
+        assert_eq!(message_at(NoticeCount::new(0)), &CATALOGUE[0]);
     }
 
     #[test]
     fn the_walk_starts_over_after_the_last_message() {
-        assert_eq!(message_at(25), &CATALOGUE[0]);
-        assert_eq!(message_at(26), &CATALOGUE[1]);
+        assert_eq!(message_at(NoticeCount::new(25)), &CATALOGUE[0]);
+        assert_eq!(message_at(NoticeCount::new(26)), &CATALOGUE[1]);
     }
 }

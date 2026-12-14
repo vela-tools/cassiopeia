@@ -117,7 +117,9 @@ mod tests {
         environment::{EnvironmentOptOut, NoticeEnvironment},
         error::StateFileError,
         locked_state_file::LockedStateFile,
+        notice_count::NoticeCount,
         preference::Preference,
+        run_count::RunCount,
         state::NoticeState,
         state_file::{StoredState, load},
         suppression::Suppression,
@@ -181,12 +183,15 @@ mod tests {
     fn turning_notices_back_on_restores_the_preference_and_keeps_the_counts() {
         let folder = tempdir().expect("a temporary folder");
         let path = folder.path().join("feedback-notices.json");
-        stored(&path, &NoticeState::new(Preference::Enabled, 3, None, 2));
+        stored(&path, &NoticeState::new(Preference::Enabled, RunCount::new(3), None, NoticeCount::new(2)));
 
         set_feedback_preference(&path, Preference::Disabled).expect("notices turn off");
         set_feedback_preference(&path, Preference::Enabled).expect("notices turn on");
 
-        assert_eq!(readable(&path), NoticeState::new(Preference::Enabled, 3, None, 2));
+        assert_eq!(
+            readable(&path),
+            NoticeState::new(Preference::Enabled, RunCount::new(3), None, NoticeCount::new(2))
+        );
     }
 
     #[test]
@@ -198,7 +203,10 @@ mod tests {
         let prior = set_feedback_preference(&path, Preference::Disabled).expect("the damaged file is replaced");
 
         assert_eq!(prior, PriorState::Damaged);
-        assert_eq!(readable(&path), NoticeState::new(Preference::Disabled, 0, None, 0));
+        assert_eq!(
+            readable(&path),
+            NoticeState::new(Preference::Disabled, RunCount::new(0), None, NoticeCount::new(0))
+        );
     }
 
     #[test]
@@ -242,7 +250,10 @@ mod tests {
         let prior = set_feedback_preference(&path, Preference::Disabled).expect("the file is replaced");
 
         assert_eq!(prior, PriorState::Damaged);
-        assert_eq!(readable(&path), NoticeState::new(Preference::Disabled, 0, None, 0));
+        assert_eq!(
+            readable(&path),
+            NoticeState::new(Preference::Disabled, RunCount::new(0), None, NoticeCount::new(0))
+        );
     }
 
     #[test]
@@ -258,7 +269,7 @@ mod tests {
     fn turning_notices_off_waits_for_a_run_holding_the_state_and_keeps_what_the_run_wrote() {
         let folder = tempdir().expect("a temporary folder");
         let path = folder.path().join("feedback-notices.json");
-        stored(&path, &NoticeState::new(Preference::Enabled, 3, None, 0));
+        stored(&path, &NoticeState::new(Preference::Enabled, RunCount::new(3), None, NoticeCount::new(0)));
 
         let prior = thread::scope(|scope| {
             // A run holds the state while it counts itself.
@@ -280,7 +291,10 @@ mod tests {
         });
 
         assert_eq!(prior, PriorState::Readable);
-        assert_eq!(readable(&path), NoticeState::new(Preference::Disabled, 4, None, 0));
+        assert_eq!(
+            readable(&path),
+            NoticeState::new(Preference::Disabled, RunCount::new(4), None, NoticeCount::new(0))
+        );
     }
 
     #[test]

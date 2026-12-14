@@ -72,7 +72,9 @@ pub(crate) fn save(path: &Path, state: &NoticeState) -> Result<(), StateFileErro
 mod tests {
     use crate::{
         error::StateFileError,
+        notice_count::NoticeCount,
         preference::Preference,
+        run_count::RunCount,
         state::NoticeState,
         state_file::{StoredState, load, save},
     };
@@ -85,7 +87,7 @@ mod tests {
 
     fn sample_state() -> NoticeState {
         let last_shown = "2026-11-16T09:00:00Z".parse().expect("the test instant must be an RFC 3339 time");
-        NoticeState::new(Preference::Disabled, 5, Some(last_shown), 3)
+        NoticeState::new(Preference::Disabled, RunCount::new(5), Some(last_shown), NoticeCount::new(3))
     }
 
     /// The state `path` holds, failing the test when it is damaged or cannot be read.

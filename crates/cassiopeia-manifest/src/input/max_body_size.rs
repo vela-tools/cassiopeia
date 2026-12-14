@@ -3,8 +3,22 @@ use cassiopeia_common::{
     input::Input,
     max_body_size::{MaxBodySize, MaxBodySizeError},
 };
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::str::FromStr;
+
+/// Reads a stated `maxBodySize` as the JSON value it is, `null` included.
+///
+/// A plain `Option` would read `null` as no statement, so a manifest that states `null` would load
+/// with the default maximum unannounced; kept as a value, it is refused like any value that is no
+/// size. A field the input leaves out stays `None` through the field's default.
+///
+/// # Errors
+///
+/// Returns the deserializer's error when the value cannot be read.
+pub(super) fn stated<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
 
 /// The maximum an input over `source` states as `maxBodySize`, read from the JSON value the
 /// manifest writes, or `None` when it states none.
@@ -80,7 +94,7 @@ mod tests {
 
     #[test]
     fn a_value_that_is_no_size_is_refused_naming_the_input_and_the_form_a_size_takes() {
-        for stated in [r#""0B""#, "1024", r#""1024""#, r#""1.5GiB""#, r#""10MB""#, "true", r#"["1KiB"]"#] {
+        for stated in [r#""0B""#, "1024", r#""1024""#, r#""1.5GiB""#, r#""10MB""#, "true", r#"["1KiB"]"#, "null"] {
             let error = remote(stated).unwrap_err().to_string();
 
             assert!(

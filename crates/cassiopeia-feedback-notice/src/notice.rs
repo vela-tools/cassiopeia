@@ -3,6 +3,7 @@
 use crate::{
     catalogue::message_at,
     message::Message,
+    notice_count::NoticeCount,
     trailer::{Trailer, trailer_at},
 };
 
@@ -21,7 +22,7 @@ pub struct Notice {
 impl Notice {
     /// The notice shown after `notices_shown` earlier ones.
     #[must_use]
-    pub fn at(notices_shown: usize) -> Notice {
+    pub fn at(notices_shown: NoticeCount) -> Notice {
         Notice {
             message: message_at(notices_shown),
             trailer: trailer_at(notices_shown),
@@ -43,12 +44,12 @@ impl Notice {
 
 #[cfg(test)]
 mod tests {
-    use crate::{catalogue::CATALOGUE, notice::Notice, trailer::Trailer};
+    use crate::{catalogue::CATALOGUE, notice::Notice, notice_count::NoticeCount, trailer::Trailer};
     use pretty_assertions::assert_eq;
 
     #[test]
     fn the_first_notice_pairs_the_first_message_with_the_first_trailer() {
-        let notice = Notice::at(0);
+        let notice = Notice::at(NoticeCount::new(0));
 
         assert_eq!(notice.message(), &CATALOGUE[0]);
         assert_eq!(notice.trailer(), Trailer::FindUs);
@@ -56,7 +57,7 @@ mod tests {
 
     #[test]
     fn the_pairing_shifts_once_the_catalogue_starts_over() {
-        let notice = Notice::at(25);
+        let notice = Notice::at(NoticeCount::new(25));
 
         assert_eq!(notice.message(), &CATALOGUE[0]);
         assert_eq!(notice.trailer(), Trailer::ReplyEitherWay);

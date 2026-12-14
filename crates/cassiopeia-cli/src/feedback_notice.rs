@@ -104,7 +104,9 @@ mod tests {
         catalogue::CATALOGUE,
         environment::{EnvironmentOptOut, NoticeEnvironment},
         locked_state_file::LockedStateFile,
+        notice_count::NoticeCount,
         preference::Preference,
+        run_count::RunCount,
         state::NoticeState,
         state_file::{StoredState, load},
     };
@@ -163,15 +165,15 @@ mod tests {
     #[test]
     fn the_fifth_run_in_a_terminal_shows_the_first_notice_and_records_it() {
         let (_folder, path) = state_file();
-        stored(&path, &NoticeState::new(Preference::Enabled, 4, None, 0));
+        stored(&path, &NoticeState::new(Preference::Enabled, RunCount::new(4), None, NoticeCount::new(0)));
 
         let text = notice_after_run(&path, terminal(), now(), Rendering::Plain).expect("a notice is due");
 
         assert!(text.starts_with(&CATALOGUE[0].to_string()));
         let state = readable(&path);
         assert_eq!(state.last_shown(), Some(now()));
-        assert_eq!(state.notices_shown(), 1);
-        assert_eq!(state.runs_completed(), 5);
+        assert_eq!(state.notices_shown(), NoticeCount::new(1));
+        assert_eq!(state.runs_completed(), RunCount::new(5));
     }
 
     #[test]
@@ -196,7 +198,7 @@ mod tests {
         let (_folder, path) = state_file();
 
         assert_eq!(notice_after_run(&path, terminal(), now(), Rendering::Plain), None);
-        assert_eq!(readable(&path).runs_completed(), 1);
+        assert_eq!(readable(&path).runs_completed(), RunCount::new(1));
     }
 
     #[test]
@@ -210,7 +212,7 @@ mod tests {
     #[test]
     fn a_redirected_run_never_records_a_notice_as_shown() {
         let (_folder, path) = state_file();
-        let ready = NoticeState::new(Preference::Enabled, 5, None, 0);
+        let ready = NoticeState::new(Preference::Enabled, RunCount::new(5), None, NoticeCount::new(0));
         stored(&path, &ready);
 
         assert_eq!(notice_after_run(&path, redirected(), now(), Rendering::Plain), None);
@@ -220,7 +222,7 @@ mod tests {
     #[test]
     fn notices_turned_off_by_the_state_leave_the_file_unchanged() {
         let (_folder, path) = state_file();
-        let disabled = NoticeState::new(Preference::Disabled, 2, None, 0);
+        let disabled = NoticeState::new(Preference::Disabled, RunCount::new(2), None, NoticeCount::new(0));
         stored(&path, &disabled);
 
         assert_eq!(notice_after_run(&path, terminal(), now(), Rendering::Plain), None);
@@ -239,7 +241,7 @@ mod tests {
     fn a_notice_too_soon_after_the_last_shows_nothing_and_keeps_the_state() {
         let (_folder, path) = state_file();
         let last_shown = "2026-11-30T09:00:00Z".parse().expect("the test instant must be an RFC 3339 time");
-        let recent = NoticeState::new(Preference::Enabled, 5, Some(last_shown), 1);
+        let recent = NoticeState::new(Preference::Enabled, RunCount::new(5), Some(last_shown), NoticeCount::new(1));
         stored(&path, &recent);
 
         assert_eq!(notice_after_run(&path, terminal(), now(), Rendering::Plain), None);
@@ -258,8 +260,8 @@ mod tests {
     #[test]
     fn a_run_while_feedback_off_holds_the_state_goes_on_at_once_without_a_notice_and_counts_nothing() {
         let (_folder, path) = state_file();
-        stored(&path, &NoticeState::new(Preference::Enabled, 4, None, 0));
-        let turned_off = NoticeState::new(Preference::Disabled, 4, None, 0);
+        stored(&path, &NoticeState::new(Preference::Enabled, RunCount::new(4), None, NoticeCount::new(0)));
+        let turned_off = NoticeState::new(Preference::Disabled, RunCount::new(4), None, NoticeCount::new(0));
         let path = path.as_path();
         let (answered, answer) = mpsc::channel();
 

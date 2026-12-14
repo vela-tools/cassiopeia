@@ -6,15 +6,15 @@
 //! what it read into a domain value, so the mapping is testable without touching the real
 //! environment.
 
-use crate::preference::Preference;
 use cassiopeia_console_audience::{ci_presence::CiPresence, stderr_kind::StderrKind, term_kind::TermKind};
 use getset::CopyGetters;
 use std::{ffi::OsStr, str::FromStr};
+use strum::EnumString;
 
 /// The environment variable that turns notices off without touching the state file, for containers
-/// and fleets: `disabled` turns them off.
+/// and fleets: `off` or `disabled` turns them off.
 ///
-/// `DO_NOT_TRACK` is deliberately not read. It is a telemetry switch, and honouring it would imply
+/// `DO_NOT_TRACK` is deliberately not read. It is a telemetry switch, and honoring it would imply
 /// that Cassiopeia tracks by default, which it does not.
 pub const OPT_OUT_VARIABLE: &str = "CASSIOPEIA_FEEDBACK_NOTICES";
 
@@ -41,21 +41,27 @@ impl NoticeEnvironment {
 }
 
 /// Whether the environment turns notices off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// The variable takes the words of `cassiopeia feedback off` and `on`, and those of the preference
+/// they record, in any case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[strum(ascii_case_insensitive)]
 pub enum EnvironmentOptOut {
-    /// [`OPT_OUT_VARIABLE`] is `disabled`.
+    /// [`OPT_OUT_VARIABLE`] is `off` or `disabled`.
+    #[strum(serialize = "off", serialize = "disabled")]
     Requested,
-    /// [`OPT_OUT_VARIABLE`] is unset, `enabled`, or anything else.
+    /// [`OPT_OUT_VARIABLE`] is unset, `on`, `enabled`, or anything else.
+    #[strum(serialize = "on", serialize = "enabled")]
     NotRequested,
 }
 
 impl EnvironmentOptOut {
-    /// Reads the value of [`OPT_OUT_VARIABLE`]: only `disabled` turns notices off.
+    /// Reads the value of [`OPT_OUT_VARIABLE`]: only `off` and `disabled` turn notices off.
     #[must_use]
     pub fn from_variable(value: Option<&OsStr>) -> EnvironmentOptOut {
-        match value.and_then(OsStr::to_str).map(Preference::from_str) {
-            Some(Ok(Preference::Disabled)) => EnvironmentOptOut::Requested,
-            Some(Ok(Preference::Enabled) | Err(_)) | None => EnvironmentOptOut::NotRequested,
+        match value.and_then(OsStr::to_str).map(EnvironmentOptOut::from_str) {
+            Some(Ok(opt_out)) => opt_out,
+            Some(Err(_)) | None => EnvironmentOptOut::NotRequested,
         }
     }
 }
@@ -67,19 +73,26 @@ mod tests {
     use std::ffi::OsStr;
 
     #[test]
-    fn disabled_in_the_opt_out_variable_turns_notices_off() {
-        assert_eq!(EnvironmentOptOut::from_variable(Some(OsStr::new("disabled"))), EnvironmentOptOut::Requested);
+    fn off_or_disabled_in_the_opt_out_variable_turns_notices_off_in_any_case() {
+        for value in ["off", "disabled", "OFF", "Disabled"] {
+            assert_eq!(
+                EnvironmentOptOut::from_variable(Some(OsStr::new(value))),
+                EnvironmentOptOut::Requested,
+                "{value}"
+            );
+        }
     }
 
     #[test]
-    fn enabled_empty_or_unset_opt_out_variables_leave_notices_on() {
+    fn on_enabled_empty_or_unset_opt_out_variables_leave_notices_on() {
+        assert_eq!(EnvironmentOptOut::from_variable(Some(OsStr::new("on"))), EnvironmentOptOut::NotRequested);
         assert_eq!(EnvironmentOptOut::from_variable(Some(OsStr::new("enabled"))), EnvironmentOptOut::NotRequested);
         assert_eq!(EnvironmentOptOut::from_variable(Some(OsStr::new(""))), EnvironmentOptOut::NotRequested);
         assert_eq!(EnvironmentOptOut::from_variable(None), EnvironmentOptOut::NotRequested);
     }
 
     #[test]
-    fn an_unrecognised_opt_out_value_leaves_notices_on() {
+    fn an_unrecognized_opt_out_value_leaves_notices_on() {
         assert_eq!(EnvironmentOptOut::from_variable(Some(OsStr::new("1"))), EnvironmentOptOut::NotRequested);
     }
 }

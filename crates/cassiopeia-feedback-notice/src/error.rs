@@ -21,7 +21,7 @@ pub enum StateFileError {
     },
 
     /// The state could not be turned into JSON.
-    #[error("Failed to serialise the feedback notice state")]
+    #[error("Failed to serialize the feedback notice state")]
     Serialize(#[source] serde_json::Error),
 
     /// The state file's path names no folder to keep it in.
@@ -88,12 +88,12 @@ mod tests {
     }
 
     #[test]
-    fn a_serialisation_failure_keeps_its_cause() {
+    fn a_serialization_failure_keeps_its_cause() {
         let cause = serde_json::from_str::<u8>("x").expect_err("x is no number");
         let cause_message = cause.to_string();
         let error = StateFileError::Serialize(cause);
 
-        assert_eq!(error.to_string(), "Failed to serialise the feedback notice state");
+        assert_eq!(error.to_string(), "Failed to serialize the feedback notice state");
         assert_eq!(source_message(&error), Some(cause_message));
     }
 

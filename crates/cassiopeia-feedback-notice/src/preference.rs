@@ -6,7 +6,7 @@ use strum::{Display, EnumString};
 /// Whether the user wants feedback notices at all.
 ///
 /// `cassiopeia feedback off` records [`Preference::Disabled`] and `cassiopeia feedback on` records
-/// [`Preference::Enabled`]. The same two words switch notices off through the environment.
+/// [`Preference::Enabled`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Display, EnumString)]
 #[serde(rename_all = "kebab-case")]
 #[strum(serialize_all = "kebab-case")]
@@ -37,7 +37,7 @@ mod tests {
     }
 
     #[test]
-    fn a_preference_is_serialised_as_a_kebab_case_word() -> serde_json::Result<()> {
+    fn a_preference_is_serialized_as_a_kebab_case_word() -> serde_json::Result<()> {
         assert_eq!(serde_json::to_string(&Preference::Disabled)?, "\"disabled\"");
         assert_eq!(serde_json::from_str::<Preference>("\"enabled\"")?, Preference::Enabled);
         Ok(())

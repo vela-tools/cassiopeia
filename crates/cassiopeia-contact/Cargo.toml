@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+derive_more = { version = "2.1.1", features = ["display"] }
 iri-rs = { version = "4.1.1", features = ["static"] }
 
 [dev-dependencies]

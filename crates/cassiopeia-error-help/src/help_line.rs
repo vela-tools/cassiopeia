@@ -3,10 +3,19 @@
 use cassiopeia_contact::contact_points::{DISCUSSIONS, mailbox_address};
 use cassiopeia_diagnostic::code::{
     broker_code::BrokerCode,
+    catalog_code::CatalogCode,
     collect_code::CollectCode,
+    context_code::ContextCode,
     diagnostic_code::DiagnosticCode,
+    expander_code::ExpanderCode,
+    extractor_code::ExtractorCode,
+    geometry_code::GeometryCode,
+    ingest_code::IngestCode,
+    mapping_code::MappingCode,
+    resolver_code::ResolverCode,
     run_code::RunCode,
     schema_code::SchemaCode,
+    transform_code::TransformCode,
 };
 use derive_more::Display;
 
@@ -37,60 +46,223 @@ impl HelpLine {
     /// a second pointer under the error would only repeat it.
     #[must_use]
     pub const fn for_code(code: DiagnosticCode) -> Option<HelpLine> {
-        match code {
-            DiagnosticCode::Broker(broker) => match broker {
-                BrokerCode::EntityRejected
-                | BrokerCode::BatchRejected
-                | BrokerCode::BatchRejectedOpaque
-                | BrokerCode::BatchUnreadable
-                | BrokerCode::BatchUnaccounted
-                | BrokerCode::PayloadTooLarge
-                | BrokerCode::RetriesExhausted
-                | BrokerCode::TransportFailed
-                | BrokerCode::EntityDropped
-                | BrokerCode::DeliveryFailed => Some(HelpLine::Remote(code)),
-                BrokerCode::SerializationFailed | BrokerCode::WorkerPoolGone | BrokerCode::SpoolFailed | BrokerCode::TenantHeaderInvalid => {
-                    Some(HelpLine::Input(code))
-                }
-                BrokerCode::WorkerPanicked => None,
-            },
-            DiagnosticCode::Catalog(_) => Some(HelpLine::Remote(code)),
-            DiagnosticCode::Collect(collect) => match collect {
-                CollectCode::DatastreamsMissing
-                | CollectCode::FeaturesOfInterestUnserved
-                | CollectCode::EntitiesUndated
-                | CollectCode::ServicePathsUnreported => Some(HelpLine::Remote(code)),
-                CollectCode::LimitReached
-                | CollectCode::RangeEmpty
-                | CollectCode::MultiDatastreamsUnread
-                | CollectCode::CursorSelectionChanged
-                | CollectCode::BodyTooLarge => Some(HelpLine::Input(code)),
-            },
-            DiagnosticCode::Context(_)
-            | DiagnosticCode::Expander(_)
-            | DiagnosticCode::Extractor(_)
-            | DiagnosticCode::Geometry(_)
-            | DiagnosticCode::Ingest(_)
-            | DiagnosticCode::Mapping(_)
-            | DiagnosticCode::Resolver(_)
-            | DiagnosticCode::Transform(_) => Some(HelpLine::Input(code)),
-            DiagnosticCode::Run(run) => match run {
-                RunCode::Failed
-                | RunCode::CycleFailed
-                | RunCode::CycleRetrying
-                | RunCode::MappingUnusable
-                | RunCode::ResolutionFailed
-                | RunCode::OutputFailed
-                | RunCode::ReportUnwritable
-                | RunCode::LogUnwritable
-                | RunCode::Misconfigured
-                | RunCode::CursorUnusable => Some(HelpLine::Input(code)),
-                RunCode::StagePanic => None,
-            },
-            DiagnosticCode::Schema(schema) => match schema {
-                SchemaCode::FetchFailed => Some(HelpLine::Remote(code)),
-                SchemaCode::Nonconformant | SchemaCode::Absent | SchemaCode::Unusable => Some(HelpLine::Input(code)),
-            },
+        let side = match code {
+            DiagnosticCode::Broker(broker) => broker_side(broker),
+            DiagnosticCode::Catalog(catalog) => Some(catalog_side(catalog)),
+            DiagnosticCode::Collect(collect) => Some(collect_side(collect)),
+            DiagnosticCode::Context(context) => Some(context_side(context)),
+            DiagnosticCode::Expander(expander) => Some(expander_side(expander)),
+            DiagnosticCode::Extractor(extractor) => Some(extractor_side(extractor)),
+            DiagnosticCode::Geometry(geometry) => Some(geometry_side(geometry)),
+            DiagnosticCode::Ingest(ingest) => Some(ingest_side(ingest)),
+            DiagnosticCode::Mapping(mapping) => Some(mapping_side(mapping)),
+            DiagnosticCode::Resolver(resolver) => Some(resolver_side(resolver)),
+            DiagnosticCode::Run(run) => run_side(run),
+            DiagnosticCode::Schema(schema) => Some(schema_side(schema)),
+            DiagnosticCode::Transform(transform) => Some(transform_side(transform)),
+        };
+        match side {
+            Some(Side::Input) => Some(HelpLine::Input(code)),
+            Some(Side::Remote) => Some(HelpLine::Remote(code)),
+            None => None,
+        }
+    }
+}
+
+/// Whose side a failure is on, which picks the help line under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// What the run was given: a mapping, a schema, a source, a setting.
+    Input,
+    /// A server the run talks to: a Context Broker, a source's server, the schema catalog.
+    Remote,
+}
+
+/// Whose side a broker failure is on, or `None` for a worker panic.
+const fn broker_side(code: BrokerCode) -> Option<Side> {
+    match code {
+        BrokerCode::EntityRejected
+        | BrokerCode::BatchRejected
+        | BrokerCode::BatchRejectedOpaque
+        | BrokerCode::BatchUnreadable
+        | BrokerCode::BatchUnaccounted
+        | BrokerCode::PayloadTooLarge
+        | BrokerCode::RetriesExhausted
+        | BrokerCode::TransportFailed
+        | BrokerCode::EntityDropped
+        | BrokerCode::DeliveryFailed => Some(Side::Remote),
+        BrokerCode::SerializationFailed | BrokerCode::WorkerPoolGone | BrokerCode::SpoolFailed | BrokerCode::TenantHeaderInvalid => Some(Side::Input),
+        BrokerCode::WorkerPanicked => None,
+    }
+}
+
+/// A catalog failure is the catalog server's.
+const fn catalog_side(code: CatalogCode) -> Side {
+    match code {
+        CatalogCode::SchemaDownloadFailed | CatalogCode::SchemaDownloadIncomplete => Side::Remote,
+    }
+}
+
+/// Whose side a collect failure is on.
+const fn collect_side(code: CollectCode) -> Side {
+    match code {
+        CollectCode::DatastreamsMissing | CollectCode::FeaturesOfInterestUnserved | CollectCode::EntitiesUndated | CollectCode::ServicePathsUnreported => {
+            Side::Remote
+        }
+        CollectCode::LimitReached
+        | CollectCode::RangeEmpty
+        | CollectCode::MultiDatastreamsUnread
+        | CollectCode::CursorSelectionChanged
+        | CollectCode::BodyTooLarge => Side::Input,
+    }
+}
+
+/// A context failure is the input's.
+const fn context_side(code: ContextCode) -> Side {
+    match code {
+        ContextCode::ModelIdInvalid
+        | ContextCode::StoreUnavailable
+        | ContextCode::LookupFailed
+        | ContextCode::FileUnreadable
+        | ContextCode::FileUnparsable
+        | ContextCode::ContextUnreadable
+        | ContextCode::LinkHeaderInvalid
+        | ContextCode::LinkDeliveryUnsupported => Side::Input,
+    }
+}
+
+/// An expander failure is the input's.
+const fn expander_side(code: ExpanderCode) -> Side {
+    match code {
+        ExpanderCode::IdAbsent
+        | ExpanderCode::IdUnresolvable
+        | ExpanderCode::ScopeUnresolvable
+        | ExpanderCode::ScopeUnreadable
+        | ExpanderCode::ExpiresAtUnreadable
+        | ExpanderCode::ExpiresAtUnresolvable
+        | ExpanderCode::RelationshipUnresolvable
+        | ExpanderCode::CollectionUnmatched
+        | ExpanderCode::CollectionMissing
+        | ExpanderCode::IdNotAUri
+        | ExpanderCode::UriValueNotText
+        | ExpanderCode::ObjectNotAUri
+        | ExpanderCode::EachUnresolvable => Side::Input,
+    }
+}
+
+/// An extractor failure is the input's.
+const fn extractor_side(code: ExtractorCode) -> Side {
+    match code {
+        ExtractorCode::TemplateUnresolvable
+        | ExtractorCode::RecursionLimitExceeded
+        | ExtractorCode::TimestampUnreadable
+        | ExtractorCode::NullDropped
+        | ExtractorCode::JsonPayloadMisshapen
+        | ExtractorCode::IriUnreadable
+        | ExtractorCode::UrnUnreadable
+        | ExtractorCode::LanguageMapMisshapen
+        | ExtractorCode::JsonTextUnreadable
+        | ExtractorCode::ObjectMisshapen
+        | ExtractorCode::GeometryUnreadable
+        | ExtractorCode::BooleanUnreadable
+        | ExtractorCode::NumberUnreadable
+        | ExtractorCode::ValueOnlyNull
+        | ExtractorCode::DatasetIdNotAUri
+        | ExtractorCode::VocabUnreadable
+        | ExtractorCode::UriValueNotText
+        | ExtractorCode::DatasetIdDuplicate
+        | ExtractorCode::DatasetIdHasComma => Side::Input,
+    }
+}
+
+/// A geometry failure is the input's.
+const fn geometry_side(code: GeometryCode) -> Side {
+    match code {
+        GeometryCode::CollectionInadmissible
+        | GeometryCode::Uncoercible
+        | GeometryCode::AmbiguousMultiGeometry
+        | GeometryCode::StrategyNotApplicable
+        | GeometryCode::Unbuildable
+        | GeometryCode::ShortPosition
+        | GeometryCode::ShortLineString
+        | GeometryCode::ShortRing
+        | GeometryCode::UnclosedRing
+        | GeometryCode::EmptyGeometry
+        | GeometryCode::MixedCollection
+        | GeometryCode::CoordinatesOutOfRange => Side::Input,
+    }
+}
+
+/// An ingest failure is the input's.
+const fn ingest_side(code: IngestCode) -> Side {
+    match code {
+        IngestCode::ColumnsRenamed
+        | IngestCode::RowsMisshapen
+        | IngestCode::TableUnreadable
+        | IngestCode::DatesNonexistent
+        | IngestCode::VariablesSkipped
+        | IngestCode::SubgroupsUnread
+        | IngestCode::ElementsUnassigned
+        | IngestCode::CrsAssumed
+        | IngestCode::ReadingsRenamed
+        | IngestCode::LocationsUnreadable
+        | IngestCode::FeaturesOfInterestUnreadable
+        | IngestCode::PhenomenonTimesUnreadable
+        | IngestCode::MultiResultsUnreadable
+        | IngestCode::HistoricalLocationsUnreadable
+        | IngestCode::EntitiesMisshapen
+        | IngestCode::SourceUnavailable
+        | IngestCode::FormatUndetected
+        | IngestCode::Unroutable
+        | IngestCode::StreamClosed
+        | IngestCode::RecordsUnreadable => Side::Input,
+    }
+}
+
+/// A mapping failure is the input's.
+const fn mapping_side(code: MappingCode) -> Side {
+    match code {
+        MappingCode::V4UnknownKey | MappingCode::V4KeyWithoutEffect | MappingCode::FormatDeprecated => Side::Input,
+    }
+}
+
+/// A resolver failure is the input's.
+const fn resolver_side(code: ResolverCode) -> Side {
+    match code {
+        ResolverCode::RecordsMerged | ResolverCode::TypesJoined => Side::Input,
+    }
+}
+
+/// Whose side a run failure is on, or `None` for a stage panic.
+const fn run_side(code: RunCode) -> Option<Side> {
+    match code {
+        RunCode::Failed
+        | RunCode::CycleFailed
+        | RunCode::CycleRetrying
+        | RunCode::MappingUnusable
+        | RunCode::ResolutionFailed
+        | RunCode::OutputFailed
+        | RunCode::ReportUnwritable
+        | RunCode::LogUnwritable
+        | RunCode::Misconfigured
+        | RunCode::CursorUnusable => Some(Side::Input),
+        RunCode::StagePanic => None,
+    }
+}
+
+/// Whose side a schema failure is on.
+const fn schema_side(code: SchemaCode) -> Side {
+    match code {
+        SchemaCode::FetchFailed => Side::Remote,
+        SchemaCode::Nonconformant | SchemaCode::Absent | SchemaCode::Unusable => Side::Input,
+    }
+}
+
+/// A transform failure is the input's.
+const fn transform_side(code: TransformCode) -> Side {
+    match code {
+        TransformCode::EntityUnbuildable | TransformCode::ObservedAtUnreadable | TransformCode::ExpiresAtUnreadable | TransformCode::UnitCodeUnknown => {
+            Side::Input
         }
     }
 }
@@ -185,7 +357,7 @@ mod tests {
         let discussions = DISCUSSIONS.to_string();
         for (code, text) in rendered() {
             let code = code.to_string();
-            for named in [code.as_str(), discussions.as_str(), mailbox_address()] {
+            for named in [code.as_str(), discussions.as_str(), mailbox_address().as_str()] {
                 assert_eq!(text.matches(named).count(), 1, "{text} names {named}");
             }
         }
@@ -195,7 +367,7 @@ mod tests {
     fn no_link_in_a_line_is_followed_by_punctuation() {
         let discussions = DISCUSSIONS.to_string();
         for (_, text) in rendered() {
-            for link in [discussions.as_str(), mailbox_address()] {
+            for link in [discussions.as_str(), mailbox_address().as_str()] {
                 let next = text.split_once(link).and_then(|(_, after)| after.chars().next());
                 assert!(matches!(next, None | Some(' ')), "{text} has {next:?} after {link}");
             }
