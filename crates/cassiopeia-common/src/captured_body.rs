@@ -41,10 +41,11 @@ pub struct CapturedBody {
 impl CapturedBody {
     /// Captures `bytes`, cutting the capture at `cap` bytes when the body is longer.
     ///
-    /// The cut lands on a UTF-8 character boundary, so echoing the capture cannot manufacture a
-    /// replacement character that reads as corrupt output from the peer. A body that is not UTF-8 at
-    /// all is cut at the cap itself: the walk-back only skips continuation bytes, so it never
-    /// discards more than three bytes.
+    /// A cut never splits a UTF-8 character, so echoing the capture cannot manufacture a replacement
+    /// character that reads as corrupt output from the peer: a character the cut would split is left
+    /// out, which discards at most three bytes. A body that is not UTF-8 before the cut is cut at
+    /// the cap itself, for the lossy rendering to handle, because discarding good bytes would be
+    /// worse.
     #[must_use]
     pub fn capped(bytes: Vec<u8>, cap: usize) -> CapturedBody {
         let total = bytes.len();
@@ -56,10 +57,11 @@ impl CapturedBody {
     ///
     /// A body read off the wire need not be kept whole to be echoed: its first bytes are kept while
     /// its length is taken from what counted or declared it, so a body of any length is captured in
-    /// bounded memory and still reports its true size.
+    /// bounded memory and still reports its true size. A head shorter than the body ends in a cut
+    /// of its own, so a character split there is left out as at the cap.
     #[must_use]
     pub fn counted(head: Vec<u8>, total: usize, cap: usize) -> CapturedBody {
-        let bytes = within(head, cap);
+        let bytes = if head.len() < total { cut_short(head, cap) } else { within(head, cap) };
         let capture = if bytes.len() == total {
             BodyCapture::Complete
         } else {
@@ -72,11 +74,12 @@ impl CapturedBody {
     /// the capture at `cap` bytes as [`CapturedBody::capped`] does.
     ///
     /// A body that declared no length and is read no further than its head never says how long it
-    /// is, so the capture says only that it went on.
+    /// is, so the capture says only that it went on. The head ends in a cut of its own, so a
+    /// character split there is left out as at the cap.
     #[must_use]
     pub fn cut(head: Vec<u8>, cap: usize) -> CapturedBody {
         CapturedBody {
-            bytes: within(head, cap),
+            bytes: cut_short(head, cap),
             capture: BodyCapture::Cut,
         }
     }
@@ -109,7 +112,7 @@ impl CapturedBody {
             BodyCapture::Complete | BodyCapture::Unreadable { .. } => BodyCapture::Truncated { total: self.bytes.len() },
         };
         CapturedBody {
-            bytes: self.bytes[..char_boundary(&self.bytes, cap)].to_vec(),
+            bytes: whole_characters(&self.bytes[..cap]).to_vec(),
             capture,
         }
     }
@@ -139,26 +142,30 @@ impl CapturedBody {
     }
 }
 
-/// `bytes`, cut at `cap` on a character boundary when they are longer.
-fn within(mut bytes: Vec<u8>, cap: usize) -> Vec<u8> {
-    if bytes.len() > cap {
-        bytes.truncate(char_boundary(&bytes, cap));
-    }
+/// `bytes`, cut at `cap` when they are longer, without the character the cut splits.
+fn within(bytes: Vec<u8>, cap: usize) -> Vec<u8> {
+    if bytes.len() > cap { cut_short(bytes, cap) } else { bytes }
+}
+
+/// `bytes`, whose end is a cut, cut again at `cap` when they are longer, without the character
+/// either cut splits.
+fn cut_short(mut bytes: Vec<u8>, cap: usize) -> Vec<u8> {
+    bytes.truncate(cap);
+    let whole = whole_characters(&bytes).len();
+    bytes.truncate(whole);
     bytes
 }
 
-/// The largest index at or below `cap` that does not split a UTF-8 character.
+/// `bytes` without the character a cut at their end split, if it split one.
 ///
-/// Walking back over continuation bytes (`10xxxxxx`) never moves more than three positions, because
-/// no UTF-8 sequence is longer than four bytes.
-fn char_boundary(bytes: &[u8], cap: usize) -> usize {
-    let mut end = cap.min(bytes.len());
-    while end > 0 && end < bytes.len() && bytes[end] & 0b1100_0000 == 0b1000_0000 {
-        end -= 1;
+/// Only an incomplete sequence at the very end is left out, never more than three bytes. Bytes that
+/// are not UTF-8 before it are kept, cut included, for the lossy rendering to handle.
+fn whole_characters(bytes: &[u8]) -> &[u8] {
+    match from_utf8(bytes) {
+        // No error length means the input ended inside a character.
+        Err(error) if error.error_len().is_none() => &bytes[..error.valid_up_to()],
+        Ok(_) | Err(_) => bytes,
     }
-    // A cut that still does not decode (a truncated body that was never valid UTF-8) keeps the cap:
-    // the lossy rendering handles it, and discarding good bytes would be worse.
-    if from_utf8(&bytes[..end]).is_ok() { end } else { cap.min(bytes.len()) }
 }
 
 #[cfg(test)]
@@ -257,6 +264,52 @@ mod tests {
 
         assert_eq!(body.bytes().len(), 16);
         assert_eq!(body.capture(), &BodyCapture::Cut);
+    }
+
+    #[test]
+    fn a_head_whose_read_stopped_inside_a_character_at_the_cap_leaves_that_character_out() {
+        // The read kept exactly the cap, and the cap fell after the first byte of a two-byte 'é'.
+        let body = CapturedBody::cut([vec![b'x'; 2047], vec![0xC3]].concat(), 2048);
+
+        assert_eq!(body.capture(), &BodyCapture::Cut);
+        assert_eq!(body.bytes(), vec![b'x'; 2047]);
+        assert!(!body.text().contains('\u{fffd}'));
+    }
+
+    #[test]
+    fn a_head_shorter_than_the_body_counted_leaves_out_the_character_its_end_splits() {
+        // The first two of the three bytes of a '€'.
+        let body = CapturedBody::counted([vec![b'x'; 2046], vec![0xE2, 0x82]].concat(), 5000, 2048);
+
+        assert_eq!(body.capture(), &BodyCapture::Truncated { total: 5000 });
+        assert_eq!(body.bytes(), vec![b'x'; 2046]);
+    }
+
+    #[test]
+    fn a_whole_body_that_ends_inside_a_character_is_kept_as_it_was_sent() {
+        assert_eq!(CapturedBody::counted(vec![b'x', 0xC3], 2, 16).bytes(), [b'x', 0xC3]);
+        assert_eq!(CapturedBody::capped(vec![b'x', 0xC3], 16).bytes(), [b'x', 0xC3]);
+    }
+
+    #[test]
+    fn a_head_that_is_not_utf_8_before_its_end_keeps_every_byte() {
+        assert_eq!(CapturedBody::cut(vec![0xFF, b'x', 0xC3], 16).bytes(), [0xFF, b'x', 0xC3]);
+    }
+
+    #[test]
+    fn a_cut_before_a_stray_continuation_byte_keeps_the_whole_character_ahead_of_it() {
+        let body = CapturedBody::capped(vec![b'a', 0xC3, 0xA9, 0x80, b'b'], 3);
+
+        assert_eq!(body.text(), "aé");
+        assert_eq!(body.capture(), &BodyCapture::Truncated { total: 5 });
+    }
+
+    #[test]
+    fn an_echo_never_splits_a_character() {
+        let body = CapturedBody::capped("€€".as_bytes().to_vec(), 64).echo(4);
+
+        assert_eq!(body.text(), "€");
+        assert_eq!(body.capture(), &BodyCapture::Truncated { total: 6 });
     }
 
     #[test]
