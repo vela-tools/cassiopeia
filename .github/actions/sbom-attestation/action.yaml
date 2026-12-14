@@ -24,7 +24,7 @@ runs:
         digest: ${{ inputs.digest }}
 
     - id: syft
-      uses: anchore/sbom-action/download-syft@v0.24.3
+      uses: anchore/sbom-action/download-syft@v0.24.4
       with:
         syft-version: v1.57.2
 

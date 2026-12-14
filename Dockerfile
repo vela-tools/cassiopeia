@@ -10,8 +10,8 @@ RUN apt-get update \
 RUN set -eu; \
     arch="$(uname -m)"; \
     case "$arch" in \
-        x86_64) about=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4; audit=b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59; auditable=7676443367c5e33d9fb22acef63cccb5e9202de12dae1b0579995eb3e2bc7a18; chef=aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d ;; \
-        aarch64) about=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e; audit=00eff3158429b9629abe8748e971f29f99ee53d4cff54a25072cbb15167bdda8; auditable=c324af56990601354bbf40080f582ba46f8ec8b807a1388e25bb7e429d285c18; chef=cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d ;; \
+        x86_64) about=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4; audit=b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59; auditable=6de0005fc0d414551da45d679bca258565d521ff8ee51c9da10ceed6b957a033; chef=aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d ;; \
+        aarch64) about=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e; audit=00eff3158429b9629abe8748e971f29f99ee53d4cff54a25072cbb15167bdda8; auditable=3a84e9242f1309e519e7eeb941e08c7857ca62ce663913c222a73481120461a5; chef=cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d ;; \
         *) echo "no pinned cargo tools for $arch" >&2; exit 1 ;; \
     esac; \
     fetch() { \
@@ -22,7 +22,7 @@ RUN set -eu; \
     }; \
     fetch "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-${arch}-unknown-linux-musl.tar.gz" "$about" cargo-about; \
     fetch "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-${arch}-unknown-linux-gnu-v0.23.0.tgz" "$audit" cargo-audit; \
-    fetch "https://github.com/rust-secure-code/cargo-auditable/releases/download/v0.7.7/cargo-auditable-${arch}-unknown-linux-musl.tar.xz" "$auditable" cargo-auditable; \
+    fetch "https://github.com/rust-secure-code/cargo-auditable/releases/download/v0.7.8/cargo-auditable-${arch}-unknown-linux-musl.tar.xz" "$auditable" cargo-auditable; \
     fetch "https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/cargo-chef-${arch}-unknown-linux-musl.tar.xz" "$chef" cargo-chef
 WORKDIR /cassiopeia
 
@@ -33,8 +33,8 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM toolchain AS sqlite
 
-ARG SQLITE_VERSION=3540100
-ARG SQLITE_SHA256=926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e
+ARG SQLITE_VERSION=3550000
+ARG SQLITE_SHA256=1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8
 WORKDIR /sqlite
 RUN curl -fsSLo sqlite.tar.gz "https://sqlite.org/2026/sqlite-autoconf-${SQLITE_VERSION}.tar.gz" \
     && echo "${SQLITE_SHA256}  sqlite.tar.gz" | sha256sum -c - \
@@ -91,7 +91,7 @@ RUN mkdir -p /rootfs/etc/cassiopeia/mappings /rootfs/var/lib/cassiopeia/schemas 
     && dpkg -L libopenjp2-7 | grep -E '\.so|/copyright$' | xargs cp -a --parents -t /rootfs \
     && dpkg-query -s libopenjp2-7 > /rootfs/var/lib/dpkg/status.d/libopenjp2-7
 
-FROM gcr.io/distroless/cc-debian13:latest@sha256:dac90a25ffe03ebaace90cda886b081e61ab6cd77ac47eda51f7bcc15c320765 AS runtime
+FROM gcr.io/distroless/cc-debian13:latest@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a AS runtime
 
 COPY --from=rootfs /rootfs/ /
 COPY --from=builder /usr/local/lib/cassiopeia /usr/local/lib/cassiopeia
