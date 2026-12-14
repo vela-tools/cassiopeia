@@ -72,9 +72,10 @@ fn a_run_writes_its_log_file_into_the_configured_log_folder() {
     assert!(!stderr.contains(NO_LOG_FILE), "{stderr}");
     assert!(!stderr.contains("log directory"), "the appender printed a line of its own: {stderr}");
     let names = file_names(&logs);
-    assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("cassiopeia.log."), "{names:?}");
-    let log = fs::read_to_string(logs.join(&names[0])).unwrap();
+    // A run that crosses midnight, UTC, goes on in the next day's file, so the folder holds two.
+    assert!(matches!(names.len(), 1 | 2), "{names:?}");
+    assert!(names.iter().all(|name| name.starts_with("cassiopeia.log.")), "{names:?}");
+    let log: String = names.iter().map(|name| fs::read_to_string(logs.join(name)).unwrap()).collect();
     assert!(!log.is_empty(), "the run wrote nothing to its log file");
 }
 
