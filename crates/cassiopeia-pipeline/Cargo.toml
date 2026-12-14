@@ -65,7 +65,7 @@ cassiopeia-time-zone.workspace = true
 cassiopeia-uri-template.workspace = true
 insta = { version = "1.49.0", features = ["glob", "json"] }
 jsonptr = { version = "0.8.2", default-features = false }
-jsonschema = "0.66.0"
+jsonschema = "0.66.1"
 mockito = { version = "1.7.2", default-features = false }
 pretty_assertions = "1.4.1"
 serde = { version = "1.0.230", features = ["derive"] }
