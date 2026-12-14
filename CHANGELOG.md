@@ -1,5 +1,413 @@
 # Changelog
 
+## [1.4.0](https://github.com/vela-tools/cassiopeia/compare/v1.3.1...v1.4.0) - 2026-12-14
+
+### Highlights
+
+**NGSI-v2 context brokers are read directly.** This is the headline of 1.4.0. A lot of FIWARE data still lives in Orion Context Brokers that speak NGSI-v2, and until now getting it into NGSI-LD with Cassiopeia meant saving the broker's answers to files first, which loses the tenant, the service path and the difference between the broker's own attributes and a user's. Cassiopeia now talks to the broker itself. Point an input at the API root of any Orion Context Broker from 1.13.0 on with `format: "ngsi-v2"`, pick the tenant and service paths, narrow the selection by type, `idPattern` or `q`, and the entities are mapped into NGSI-LD like any other source. A read can take the current state of every selected entity, or, with a cursor, only what changed since the last cycle, so a scheduled run keeps an NGSI-LD broker in step with an NGSI-v2 one. Reads page by seeking, so entities created or deleted mid-read don't cause others to be skipped. A mirror never removes anything, so an entity deleted at the source stays in the destination. For a quick look, `cassiopeia map -t ngsi-v2 -i <API root> -m <mapping> -o out` maps a broker straight from the command line. Examples 52 to 56 in the [examples repository](https://github.com/vela-tools/cassiopeia-examples) show it end to end, including a mirror of the City of Porto's public broker into an NGSI-LD broker. See [NGSI-v2](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/source-formats.md#ngsi-v2).
+
+**`cassiopeia ngsi-v2 types` and `cassiopeia ngsi-v2 scaffold`.** Together they take you from a broker you have never seen to a first working run. `types` lists the entity types a broker holds and how many entities each has. `scaffold` writes a first mapping for each type and leaves a note wherever a person has to finish the job. `ngsi-v2 cursor list`, `show` and `reset` look after the cursors of incremental reads. See [`cassiopeia ngsi-v2 types`](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/cli.md#cassiopeia-ngsi-v2-types), [`cassiopeia ngsi-v2 scaffold`](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/cli.md#cassiopeia-ngsi-v2-scaffold) and [`cassiopeia ngsi-v2 cursor`](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/cli.md#cassiopeia-ngsi-v2-cursor).
+
+**Mapping format v5 is the new mapping format, and format v4 is deprecated.**
+
+- In [mapping format v5](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/mapping.md), each entity a record produces is written out in the shape the entity will have. A v5 mapping can link the entities of one record by their ids, produce one entity per list item, and, with `each`, one attribute instance per list item (see [One instance per item](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/mapping.md#one-instance-per-item)). Format v4 mappings still load, and one run can mix both formats. The mapping wizard now writes v5.
+- `cassiopeia mapping migrate` converts v4 mappings to v5, either one file or every mapping a manifest references, and reports anything it couldn't convert exactly. With `--check` it writes nothing and only exits with the verdict. See [Migrate a mapping to format v5](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/mapping-migration.md).
+- Format v4 will be removed in Cassiopeia 1.7.0. Until then, every run that loads a v4 mapping warns `mapping-format-deprecated` once per file, with the file name, the removal release and the `mapping migrate` command that converts it. Under the new [mapping format support policy](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/mapping-format-support.md), a format version stays supported for at least two minor releases after its successor ships, its removal is announced at least one release in advance, and it is only removed once no reported gap between the two versions is still open. If v5 can't express something your mapping needs, report it with the [Mapping format v5 gap](https://github.com/vela-tools/cassiopeia/issues/new?template=mapping-format-v5-gap.yaml) form. `mapping migrate` goes away together with v4, so 1.6.x is the last release series that can migrate a mapping. Pin 1.6.x if you need strict semantic versioning.
+
+**Templates gain filters that decode, read and shift values, and that build identifiers, URIs and language maps.**
+
+- **A `percent_decode` template filter.** It decodes percent-encoded text, for sources whose producers encode text before storing it. `{{ name | percent_decode }}` turns `Sensor%20%3CA%3E` into `Sensor <A>`.
+- `date_shift` moves a time forward or back, either by an ISO 8601 duration such as `by='PT1H'` or by a whole number of seconds. It accepts every spelling a `DateTime` `valueType` accepts, including the RFC 9557 text `now()` renders, so `{{ now() | date_shift(by='PT1H') }}` is an hour after the fetch. Format v5 templates use `date_shift`, and `date_subtract_seconds` stays for v4 mappings. `mapping migrate` rewrites `date_subtract_seconds(seconds=N)` as `date_shift(seconds=-N)` and lists the entity as changed, because the two filters read some times differently. `date_shift` refuses a time without an offset, such as `2026-04-03T22:00:20`, which `date_subtract_seconds` treated as UTC. Append a `Z` to get UTC again, as in `{{ (t ~ 'Z') | date_shift(by='PT1H') }}`. `date_shift` also reads a whole-number epoch by its magnitude, where `date_subtract_seconds` took every integer as seconds.
+- `ascii_id` cleans a value into an identifier segment the same way a v4 `identity.entityName` is cleaned, and `tokens` splits a value into identifiers the same way a v4 `ListRelationship` splits its `source`. A v5 mapping therefore names the same entities a v4 mapping named from the same values.
+- The reading filters `as_string`, `as_number`, `as_integer`, `as_boolean`, `as_json`, `as_array`, `as_object`, `as_iri`, `as_urn` and `as_geometry` read a value exactly like the matching transformation, with the same result and the same warning, for example `{{ t | as_number }} °C`.
+- `as_datetime`, `as_date` and `as_time` read a local time in a format and time zone the mapping gives, for example `{{ t | as_datetime(format='%d.%m.%Y, %H:%M', timezone='Europe/Ljubljana') }}`.
+- `uri_segment` encodes a value exactly the way a URI template encodes an inserted value, so a URI built inside one expression names the same entity a URI template would.
+- `language_map` builds the `languageMap` of a `LanguageProperty` from text in a given language, from a list of `{ text, language }` objects, or from an existing language map.
+
+[Cassiopeia filters](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/templates.md#cassiopeia-filters) describes each one.
+
+### Breaking changes
+
+- **1.3.0 split `expander-urn-ungeneratable` into four codes.** The new codes are `expander-id-absent`, `expander-id-unresolvable`, `expander-scope-unresolvable` and `expander-scope-unreadable`. The 1.3.0 release notes left this out, so a filter or alert that still matches the old code needs updating. No diagnostic code has been renamed since then. Separately, a v4 mapping no longer reports `resolver-records-merged` for a field read only by the targets of a `ListRelationship`, because the targets of every record are joined and none is discarded.
+- **A file of entities whose type has a prefix is named with the colon encoded.** File output used to write entities of type `ex:Device` to `ex:Device.json`, which Windows opens as an alternate data stream of a file called `ex`. Any character that isn't valid in a file name on every system is now percent-encoded in type names, so these entities go to `ex%3ADevice.json` everywhere. Scripts and downstream jobs that open such a file by name need the encoded name. Type names without a prefix keep their file names. See [Write to files](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/output.md#write-to-files).
+- **A template writes a float as the template engine does.** Floats that Cassiopeia inserts into a template or identifier itself, splits with the `tokens` filter, or joins from a field read by a v4 list `source` used to be written as `1e+16`. They are now written as `1e16`, the way the template engine writes them, so they match what an engine-rendered template produces. As a result, a v4 identifier that contains such a float now names a different entity. `3.0` stays `3.0`, and the `string` transformation and `as_string` still write the shortest decimal form, `3` and `10000000000000000`. See [URI templates](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/templates.md#uri-templates).
+- **`manifest generate` records the output flags given without `-w`.** Without `-w`, `manifest generate` used to drop every output flag (`-o`, `-C`, `--framing`, `--writer-representation` and the validation flags). `-w` now defaults to `file`, as it does for `map`, and the generated manifest gets an `output` section with those flags. A manifest generated without `-w` and without `-C` now attaches the default `@context`, like `map` does, where it used to attach none. Pass `-C none` to keep it off. Manifests generated earlier don't change. See [Other commands](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/running.md#other-commands).
+- **A condition reads a member beneath a missing or null one as missing.** The template engine fails a path when any member before the last one is missing. So `{% if attributes.NO2.metadata.TimeInstant %}` used to fail on a record with no `NO2`, or with an `NO2` that has no `metadata`, and the attribute was dropped under `extractor-template-unresolvable`. Now every `{% if %}` and `{% elif %}` condition treats such a member as missing and evaluates to false, in v4 and v5 mappings alike. Templates that used to be dropped this way now render. They take their `{% else %}` branch, or render nothing and leave the attribute out without a warning. Printing a member the record doesn't have still fails the template. See [Read the record](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/templates.md#read-the-record).
+- **A Shapefile's numbers keep the value its `.dbf` stores, and each feature keeps its own attributes** (#110). Numeric fields used to be read as floating point. A stored `1` reached the record as `1.0`, integers beyond 2^53 lost their last digits, and `F` fields were read in single precision, so `46.05690000000` became `46.05690002441406`. Cassiopeia now parses the number from the text stored in the `.dbf`, the same way it reads CSV numbers. A whole number that fits in a 64-bit integer becomes an integer with all its digits, and any other number becomes the double closest to its text. Text and identifiers built from these fields change too. `Stop {{ properties.id }}` now writes `Stop 1` instead of `Stop 1.0`, and a v4 `entityName: "Point-{{ properties.id }}"` names `Point-1` instead of `Point-10`, since the identifier cleaner used to drop the dot. Relationships from other sources that point at these entities, and downstream jobs that store their ids, need the new ids. Records marked deleted in the `.dbf` caused a second bug. Each one shifted every later shape onto the attributes of the next record, and the layer lost the same number of shapes from its end. A feature whose record is deleted is now left out, as GDAL does, and every other feature keeps its own attributes. See [ESRI Shapefile](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/source-formats.md#esri-shapefile).
+- **A remote response body larger than 4 GiB fails its input** (#195). Cassiopeia used to read every response body whole and keep it in memory, however big it was. Each response for a remote `source`, including every request of a SensorThings read, may now be at most 4 GiB. A larger body fails the input with `collect-body-too-large`, and when the `Content-Length` header already announces the size, none of the body is read. Set an input's `maxBodySize`, for example `maxBodySize: "8GiB"`, to raise its limit. A one-shot run of a single `-i` source always uses the default. The file a `source` points to is now written to the temporary folder as it arrives, so a large download needs disk space instead of memory. See [Response size](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/manifest.md#response-size).
+- **Building Cassiopeia from source takes Rust 1.100.0 or newer.** The minimum Rust version goes up from 1.96.1 to 1.100.0, the first release whose compiler accepts the code generated by the `typed-builder` derive. Release binaries and the container image are not affected.
+
+### Security
+
+**Redirects carried credentials to other hosts and to internal addresses: [GHSA-jphx-g68h-4272](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-jphx-g68h-4272). High severity (CVSS 4.0: 8.3). Fixed in this release.**
+
+Cassiopeia followed up to ten redirects to any host when it downloaded a source, read a SensorThings server or wrote to a context broker. On a redirect to another host it removed only the `Authorization`, `Cookie`, `Proxy-Authorization` and `WWW-Authenticate` headers. Every other configured header, such as `X-Api-Key` or `apikey`, went along to the new host, and a `Referer` header carried the previous URL with its query string, including any key in it. A redirect could also point at an internal address, such as a cloud metadata service at `169.254.169.254`. Cassiopeia read the answer as source data and could write it to files or a broker. For broker writes, a `307` or `308` sent the batch and its headers on to the new host, and a `301`, `302` or `303` turned the write into a `GET`. If that `GET` succeeded, as a sign-in page does, the batch counted as written. To exploit this, an attacker needs a source or broker the operator configured to answer with a redirect. That can come from an open redirect on that host, a portal that forwards download links, a misconfigured proxy, or someone tampering with a plain `http://` connection.
+
+Every release up to and including 1.3.1 is affected. The `--input-header` and `--output-header` flags were added in 1.2.0. Before that, the same forwarding applies to broker headers set in a manifest and to the `Referer`. SensorThings reads were added in 1.3.0.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes |
+| Container image | Yes |
+| Build from source | Yes |
+
+**How it is fixed.** A redirect that stays within the source's origin, or goes from `http` to `https` on the same host, still carries the input's headers. A redirect to another server is only followed if the request carries no headers at all. Cassiopeia then follows it without headers, never from `https` to `http`, and only to a public address, checking every address the host resolves to. This keeps hand-offs such as a portal redirecting to an object store working. These requests connect directly instead of through a proxy, so they fail on a network that can only reach the internet through one. Any other redirect fails the input immediately, and the error says where it pointed. To read from there, use that URL as the `source`. Cassiopeia no longer sends a `Referer`. The broker writer doesn't follow redirects at all. A `3xx` answer fails the batch under `broker-batch-redirected`, and you can point the output `url` at the redirect target to write there. See [Redirects](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/manifest.md#redirects) and [Broker delivery behavior](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/output.md#broker-delivery-behavior).
+
+**What remains.** A source that is read without headers can still redirect to any public address. It could serve the same content itself anyway.
+
+**A JSON Schema reference could read files outside the schema folders: [GHSA-4vjx-p233-mf82](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-4vjx-p233-mf82). High severity (CVSS 4.0: 8.3). Fixed in this release.**
+
+During validation against JSON Schemas, a `$ref` whose resolved path began with two slashes, such as `http://localhost//etc/example.json`, named an absolute path outside every schema folder, whatever the host. Cassiopeia read that file with no size limit. A `$id` such as `http://localhost//etc/`, or dot segments such as `..//etc/example.json`, produced the same double slash. The file was loaded as a schema, so values the validator quotes, such as those of an `enum`, showed up in validation reports. A JSON pointer such as `#/db/password` put the string it pointed at into the error that stops a run in `fail` or `fail-when-schema` validation mode, and the error also showed whether a file existed. A reference to a device such as `/dev/zero` was read until memory ran out. To exploit this, an attacker needs control of a schema the run validates against, whether it is given with `--validation-schema` or a manifest `schema`, stored in a schema folder, or part of the Smart Data Models catalog.
+
+Every release up to and including 1.3.1 is affected.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes |
+| Container image | Yes |
+| Build from source | Yes |
+
+**How it is fixed.** A reference can now only name a file by a path of plain names below a schema folder. On Windows, paths that start with a drive letter or a network share are refused as well. A `localhost` reference that would leave the schema folders makes its schema fail to compile. A reference to any other host gets the empty schema, the same as any other reference the folders don't hold. Only regular files are read, and schema files over 32 MiB are refused. The largest Smart Data Models schema is about 6 MB. See [Where schemas come from](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/validation.md#where-schemas-come-from).
+
+**A crafted KMZ archive could abort the process or exhaust its memory: [GHSA-c84j-wh4j-2fv5](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-c84j-wh4j-2fv5). High severity (CVSS 4.0: 8.2). Fixed in this release.**
+
+When reading a KMZ archive, Cassiopeia reserved memory for the size the archive declared for its KML file before reading any of it, with no limit. An archive of a few hundred bytes that declared terabytes aborted the process. An honestly declared size was unpacked in full, and bzip2 or zstd can pack gigabytes of one repeated byte into a few kilobytes, so a small archive could exhaust memory. Format detection also unpacked every `.kml` file in the archive in full. Files in a ZIP archive can share compressed data, so an archive of about 100 KB that listed thousands of them stalled the run. Inputs without a declared format are recognised by their content, so any source a run reads, local or remote, could serve such an archive. The abort or stall stops every input of the run, and a scheduled run hits it again on every cycle.
+
+Every release up to and including 1.3.1 is affected.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes |
+| Container image | Yes |
+| Build from source | Yes |
+
+**How it is fixed.** Cassiopeia now opens KMZ archives itself and streams the root document, the first file whose name ends in `.kml`, without reserving memory for it up front. The root document may unpack to at most 100 times the archive's size, and never less than 1 MiB. One that declares more is refused before any of it is read. If a legitimate archive hits this limit, unzip it and read the KML file as `kml`. Format detection now reads only the first 64 KiB of the root document, so a KMZ archive whose KML root element comes later needs `format: "kmz"` or `--type kmz`. See [KML and KMZ](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/source-formats.md#kml-and-kmz).
+
+**Deeply nested KML, XML or WKT could overflow the stack and abort the process: [GHSA-37h8-c6r6-98pm](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-37h8-c6r6-98pm). High severity (CVSS 4.0: 8.2). Fixed in this release.**
+
+KML and KMZ elements, XML elements, and the brackets of WKT coordinate reference system definitions (read from a Shapefile's `.prj` and a GeoPackage's spatial reference table) were parsed with no limit on nesting depth. Deep enough nesting overflowed the stack of the reading thread and aborted the process. A KMZ archive of about 300 bytes was enough, and so was a 9 KB KML file, a 500-byte zipped Shapefile or a 280 KB XML file. Inputs without a declared format are recognised by their content, so any source a run reads could serve such a file, and an input declared as one of these formats reads whatever its source serves. The abort stops every input of the run.
+
+Every release up to and including 1.3.1 is affected. The GeoPackage path exists from 1.2.0, in builds that read GeoPackage files.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes, through KML, KMZ, XML and Shapefile input (it reads no GeoPackage files) |
+| Container image | Yes |
+| Build from source | Yes, and through GeoPackage input with the default features |
+
+**How it is fixed.** Cassiopeia now refuses such input before parsing it. XML elements may nest 256 deep, counting the root element. KML and KMZ elements may nest 64 deep, counting the `kml` root, which leaves room for about 60 nested folders, and KML is parsed on a thread with enough stack for that depth. WKT brackets may nest 32 deep. A Shapefile whose `.prj` nests deeper can't be read, and a GeoPackage table whose definition nests deeper is skipped. See [KML and KMZ](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/source-formats.md#kml-and-kmz) and [XML](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/source-formats.md#xml).
+
+**A zipped Shapefile could fill the disk as it was unpacked: [GHSA-gmwj-3qm4-5f83](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-gmwj-3qm4-5f83). High severity (CVSS 4.0: 8.2). Fixed in this release.**
+
+Before reading a zipped Shapefile, Cassiopeia extracted every file in it into the system temporary folder, including files the Shapefile doesn't need, with no limit on file size or total size. Files in a ZIP archive can share compressed data, so an archive of a few megabytes could declare hundreds of gigabytes and fill the file system holding the temporary folder. That stops the run and can stop other programs writing to the same file system. A run killed during the read left the extracted files behind. Inputs without a declared format are recognised by their content, so any source a run reads could serve such an archive.
+
+Every release up to and including 1.3.1 is affected.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes |
+| Container image | Yes |
+| Build from source | Yes |
+
+**How it is fixed.** Cassiopeia now extracts only the files a layer is read from (`.shp`, `.shx`, `.dbf`, `.prj` and `.cpg`) and leaves metadata and spatial index files in the archive. Before extracting anything, it refuses an archive whose files would unpack to more than 1,032 times its size. That is the most deflate, the usual ZIP compression, can expand data. See [ESRI Shapefile](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/source-formats.md#esri-shapefile).
+
+**What remains.** A blank but valid `.dbf` compresses about 1,000 to 1, like a sparse table does, so a 2 MB archive can still put about 2 GiB on disk. If zipped Shapefiles come from sources you don't trust, point `TMPDIR` at a file system that has room for that, or one with a quota that protects other programs.
+
+**A crafted GRIB file could exhaust memory: [GHSA-xqvh-c94r-x2c2](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-xqvh-c94r-x2c2). High severity (CVSS 4.0: 8.2). Fixed in this release.**
+
+Cassiopeia allocated memory for a GRIB field according to the number of grid points the field declared, with no limit, before it could tell how much data the field actually encodes. A field packed as one constant value takes a few hundred bytes no matter how large its grid is. A 179-byte file declaring billions of points therefore made Cassiopeia allocate tens of gigabytes, and the process aborted or was killed by the operating system. Inputs without a declared format are recognised by their content, so any source a run reads could serve such a file.
+
+Every release up to and including 1.3.1 is affected. Both GRIB decoders allocate this way, the pure-Rust GRIB2 reader in the release binaries and ecCodes in the container image and in builds from source with the default features.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes |
+| Container image | Yes |
+| Build from source | Yes |
+
+**How it is fixed.** Cassiopeia now reads how many points each field declares before decoding it, and refuses a file whose fields declare more than 4,194,304 points in total. That is enough for four fields of a quarter-degree global grid. To read a larger file, split it by region or by field first. See [GRIB](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/source-formats.md#grib).
+
+**What remains.** Each point becomes a record and still takes about 1.2 KB, so a file of a few hundred bytes that declares points up to the limit can still use about 5 GB. If GRIB files come from sources you don't trust, run Cassiopeia with a memory limit, such as a container's.
+
+**A `Retry-After` header could stall a run indefinitely: [GHSA-3m77-mqf8-w5jc](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-3m77-mqf8-w5jc). High severity (CVSS 4.0: 8.2). Fixed in this release.**
+
+When a source, a SensorThings server or a context broker answered `429` or a `5xx` with a `Retry-After` header, Cassiopeia waited as long as the header asked before retrying, with no upper limit. The request timeout doesn't cover that wait. An answer asking for years, such as `Retry-After: 18446744073709551615`, or naming a date far in the future, left the input waiting until someone stopped the process. The run never ended, and a scheduled run never started its next cycle. To exploit this, an attacker needs to control the answers of a source or broker the run talks to, or to answer in its place on a plain `http://` connection.
+
+Releases 1.2.0 to 1.3.1 are affected. Earlier releases never retry a source, and they retry a broker after 1 s and then 2 s regardless of the header.
+
+**Every way of getting Cassiopeia 1.2.0 to 1.3.1 is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes |
+| Container image | Yes |
+| Build from source | Yes |
+
+**How it is fixed.** A `Retry-After` longer than 60 seconds now ends the retries, since retrying sooner would ignore what the server asked. A source fails right away with that answer. A broker batch isn't resent, whole or split, and its entities are reported as failed under `broker-retry-after-too-long`. A scheduled run tries again in its next cycle, so a source or broker that asks clients to wait out an hourly quota or a maintenance window will fail each cycle until then. A number of seconds too large to count is now treated as the longest possible wait. It used to be ignored. See [Retried requests](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/manifest.md#retried-requests) and [Broker delivery behavior](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/output.md#broker-delivery-behavior).
+
+**What remains.** A server can still hold each request for up to two minutes by asking for 60 seconds before each of its two retries.
+
+**Control characters from brokers and sources reached the terminal: [GHSA-q3m8-9xcx-pxgx](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-q3m8-9xcx-pxgx). Low severity (CVSS 4.0: 2.3). Fixed in this release.**
+
+Some of the text Cassiopeia prints to the terminal comes from outside, and its control characters were printed unescaped. This covers the problem details a broker returns when it rejects a request, the CSV column name in the warning about a renamed duplicate column, and the reading names and units that `cassiopeia sensorthings readings` lists. A broker, a SensorThings server, a proxy in front of either, or a CSV source could put terminal escape sequences into that text, and the terminal acted on them when someone viewed the output. Depending on the terminal, that could clear or rewrite earlier lines and hide warnings, change the window title, write to the clipboard, or show a link that opens a different address. Someone has to view the output in a terminal, and the effect stays inside that terminal.
+
+Every release up to and including 1.3.1 is affected, for output shown in a terminal. The broker path is in every release, the CSV column name path since 1.2.0, and the readings listing since 1.3.0, which introduced it.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes |
+| Container image | Yes |
+| Build from source | Yes |
+
+**How it is fixed.** Control characters in outside text are now escaped, so the terminal displays them instead of acting on them. An escape character shows as `\u{1b}` and a tab as `\t`. This applies to anything a broker or source says in a problem, warning or message, and to the tables, names and notes printed by `sensorthings readings`, `ngsi-v2 types`, `ngsi-v2 scaffold`, `sdm list` and `sdm search`. A line break in a problem's explanation or cause starts a new, indented line beneath it, which a parser's excerpt of a document needs. Anywhere else, such as in a headline or a table cell, it shows as `\n`. See [Global options](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/running.md#global-options).
+
+**Temporary files that hold source data were readable by other local users: [GHSA-3mxj-4x6q-j3vh](https://github.com/vela-tools/cassiopeia/security/advisories/GHSA-3mxj-4x6q-j3vh). Low severity (CVSS 4.0: 2.0). Fixed in this release.**
+
+Cassiopeia kept source data in folders it created in the system temporary folder with default permissions. That includes downloads and SensorThings snapshots, the extracted files of zipped Shapefiles, downloaded validation schemas, and the databases and sort files of the disk-backed stores, which `--low-memory`, `memoryProfile: low-memory` or a `redb` store turn on. With the common umask of `022`, any local user could list these folders and read the files. Where the temporary folder is shared, as `/tmp` is on most Linux systems, another local user could read the data a run handled, including data downloaded with credentials that user doesn't have. That was possible while the run used the files and after a killed run left them behind. macOS and Windows give each user a private temporary folder by default, which keeps other users out unless `TMPDIR`, or `TMP` and `TEMP`, point at a shared one.
+
+Every release up to and including 1.3.1 is affected.
+
+**Every way of getting Cassiopeia 1.3.1 or earlier is affected where the temporary folder is shared with other users.**
+
+| How you got Cassiopeia | Affected |
+| --- | --- |
+| Release binary | Yes, on a host whose temporary folder other users share |
+| Container image | Yes, where other users share the container's `/tmp` |
+| Build from source | Yes, on a host whose temporary folder other users share |
+
+**How it is fixed.** Every folder Cassiopeia creates in the temporary folder is now named `cassiopeia-` plus a random suffix and is accessible only to the user running Cassiopeia (mode `0700` on Linux and macOS). Files inside keep their default mode, since no other user can reach them. See [Choose the source](https://github.com/vela-tools/cassiopeia/blob/v1.4.0/docs/running.md#choose-the-source).
+
+**What remains.** On Windows the folders inherit the permissions of the temporary folder, in 1.4.0 too, so a `TMP` or `TEMP` pointing at a shared folder still exposes them. Keep both pointing at your own temporary folder, which is the default.
+
+### Changes
+
+#### 🔒 Security
+
+- make temporary folders private to the user
+- escape control characters in terminal output
+- keep schema references inside the schema folders
+- limit where a redirect can take a request
+- cap the wait a Retry-After can ask for
+- limit the grid points a GRIB file declares
+- bound what a zipped Shapefile may unpack to
+- limit how deep KML, XML and WKT input may nest
+- bound what a KMZ archive may unpack to
+
+#### 🗑️ Deprecations
+
+- deprecate mapping format v4 with a warning, a support policy and a gap form
+
+#### 🚀 Features
+
+- place the diagnostic codes reference
+- say where to ask for help under a fatal error
+- invite feedback with an occasional notice
+- scaffold mappings from an NGSI-v2 broker ([#242](https://github.com/vela-tools/cassiopeia/issues/242))
+- scaffold mappings from an NGSI-v2 snapshot ([#241](https://github.com/vela-tools/cassiopeia/issues/241))
+- list the entity types a broker holds ([#237](https://github.com/vela-tools/cassiopeia/issues/237))
+- map an NGSI-v2 broker inline ([#236](https://github.com/vela-tools/cassiopeia/issues/236))
+- list, show and reset NGSI-v2 cursors ([#240](https://github.com/vela-tools/cassiopeia/issues/240))
+- read only what changed in a broker ([#239](https://github.com/vela-tools/cassiopeia/issues/239))
+- bound and pace the read of a broker ([#234](https://github.com/vela-tools/cassiopeia/issues/234))
+- read Orion brokers older than 3.1.0 ([#235](https://github.com/vela-tools/cassiopeia/issues/235))
+- select the entities an NGSI-v2 input reads ([#233](https://github.com/vela-tools/cassiopeia/issues/233))
+- read the current state of an NGSI-v2 broker ([#232](https://github.com/vela-tools/cassiopeia/issues/232))
+- read NGSI-v2 locations as geometries ([#231](https://github.com/vela-tools/cassiopeia/issues/231))
+- read local NGSI-v2 snapshots ([#230](https://github.com/vela-tools/cassiopeia/issues/230))
+- add percent_decode template filter ([#228](https://github.com/vela-tools/cassiopeia/issues/228))
+- produce one attribute instance per list item with each ([#201](https://github.com/vela-tools/cassiopeia/issues/201))
+- add a language_map filter that builds a languageMap from the record ([#200](https://github.com/vela-tools/cassiopeia/issues/200))
+- add a uri_segment filter that encodes as a URI template does ([#199](https://github.com/vela-tools/cassiopeia/issues/199))
+- read local times in a stated format and zone ([#149](https://github.com/vela-tools/cassiopeia/issues/149))
+- add date_shift and migrate v4 calls to it ([#119](https://github.com/vela-tools/cassiopeia/issues/119))
+- rank instances by rendered datasetid in v5 ([#182](https://github.com/vela-tools/cassiopeia/issues/182))
+- write mapping format v5 from the mapping wizard ([#143](https://github.com/vela-tools/cassiopeia/issues/143))
+- migrate v4 mappings to v5 with mapping migrate ([#142](https://github.com/vela-tools/cassiopeia/issues/142))
+- read data model in mapping format v5
+- link entities with ids and produce one entity per item in mapping format v5 ([#139](https://github.com/vela-tools/cassiopeia/issues/139))
+- read mapping format v5 ([#138](https://github.com/vela-tools/cassiopeia/issues/138))
+- add the as_string to as_geometry reading filters ([#136](https://github.com/vela-tools/cassiopeia/issues/136))
+- add the ascii_id and tokens template filters ([#135](https://github.com/vela-tools/cassiopeia/issues/135))
+
+#### 🐛 Bug Fixes
+
+- use Option::map_or_default now that the MSRV allows it
+- name chrono 0.4.46 in the RUSTSEC-2026-0543 ruling
+- type the feedback counts and mailbox, list every help-line code, accept off
+- refuse a stated null maxBodySize
+- let a feedback notice stderr refuses go instead of panicking
+- raise ingest-crs-assumed only for a layer that gave a geometry
+- read a NetCDF column over the shared time once per file
+- clear the rustdoc warnings and deny them in CI
+- leave out a character split where a kept body head ends
+- skip the feedback notice when another command holds its lock
+- open the feedback notice rotation with the production question
+- **docker:** let any user write the feedback notice state
+- treat a feedback state file that is not UTF-8 as damaged
+- read a refused answer's body no further than the 2 KiB kept
+- write a remote download to disk as it arrives
+- prune old log files quietly by the date in their names
+- warn on an unwritable log folder and keep seven log files
+- keep only needed NetCDF station chunks ([#115](https://github.com/vela-tools/cassiopeia/issues/115))
+- pair shapefile shapes with their own dbf records past deleted ones ([#110](https://github.com/vela-tools/cassiopeia/issues/110))
+- keep feedback notices off stopped runs and lock their state
+- bound remote response bodies by maxBodySize ([#195](https://github.com/vela-tools/cassiopeia/issues/195))
+- surface reader warnings and write log file
+- read a shapefile's numbers from the text its .dbf stores
+- read a redirected context from its final URL
+- let the image run under any --user
+- run trials alone on Orion before 2.5.0
+- count delay from the previous answer
+- name a user's servicePath in the path warning
+- show why a broker body is no JSON
+- keep generate's output flags without -w
+- address the review of the NGSI-v2 scaffold ([#241](https://github.com/vela-tools/cassiopeia/issues/241))
+- stop a types listing a broker does not page ([#236](https://github.com/vela-tools/cassiopeia/issues/236), [#237](https://github.com/vela-tools/cassiopeia/issues/237), [#238](https://github.com/vela-tools/cassiopeia/issues/238))
+- keep the time an entity was last written for ([#239](https://github.com/vela-tools/cassiopeia/issues/239))
+- read missing members in conditions as false ([#229](https://github.com/vela-tools/cassiopeia/issues/229))
+- treat comprehension variables as bound ([#197](https://github.com/vela-tools/cassiopeia/issues/197))
+- resolve the nits of the pre-pr check of v5
+- exit 2 on an unreadable manifest in --check ([#142](https://github.com/vela-tools/cassiopeia/issues/142))
+- key observed relationships by datasetid in v5 ([#182](https://github.com/vela-tools/cassiopeia/issues/182))
+- resolve the nits of the review of the minor mapping format v5 fixes
+- resolve the findings of the review of the minor mapping format v5 fixes
+- resolve the minor findings of the mapping format v5 review
+- write a migrated mapping to a .json file as plain JSON
+- leave out ascii_id from a gated synthetic peer's idiomatic id
+- exit 1 from mapping migrate --check --idiomatic when it applies an alternative
+- show why a mapping cannot be migrated under mapping migrate --check
+- warn once about a v4 mapping file however its path is written
+- report a synthetic peer of other data models as changed in mapping migrate
+- name a sub-attribute's qualifier losses by its path
+- rank a dataset two declarations of one attribute name as one instance
+- write an id several templates give as one entity of all their types
+- keep empty text in v5 structured values as a whole value keeps it
+- keep a record's repeated objects in a list relationship
+- let a later record's value fill a null field when records merge
+- rank observed relationship objects with their attribute
+- drop a v5 property whose value holds only nulls
+- give each series observation its own observed relationship objects
+- keep nested relationships apart per datasetid instance
+- drop links to unwritten entities and report v5 warnings per entity template ([#139](https://github.com/vela-tools/cassiopeia/issues/139))
+- resolve mapping v5 review findings
+- count reading filter failures per code and read the same through tera ([#136](https://github.com/vela-tools/cassiopeia/issues/136))
+
+#### ⚡ Performance
+
+- decompress shared station chunks once ([#115](https://github.com/vela-tools/cassiopeia/issues/115))
+- decode a shared NetCDF time axis once ([#115](https://github.com/vela-tools/cassiopeia/issues/115))
+- read large NetCDF grids and station archives in bounded memory ([#115](https://github.com/vela-tools/cassiopeia/issues/115))
+- keep only the record keys an each's template reads
+- share one record across an each's entities ([#193](https://github.com/vela-tools/cassiopeia/issues/193))
+
+<details>
+<summary>Internal changes (68)</summary>
+
+#### 🔧 Refactor
+
+- drop clones and bools in NetCDF series ([#115](https://github.com/vela-tools/cassiopeia/issues/115))
+- address cursor and findings review ([#226](https://github.com/vela-tools/cassiopeia/issues/226), [#227](https://github.com/vela-tools/cassiopeia/issues/227))
+- hold cursor stores of any input kind ([#227](https://github.com/vela-tools/cassiopeia/issues/227))
+- share pacing, stop check and findings ([#226](https://github.com/vela-tools/cassiopeia/issues/226))
+- extract time point and paged-read crates ([#225](https://github.com/vela-tools/cassiopeia/issues/225))
+- extract the shared cursor store ([#224](https://github.com/vela-tools/cassiopeia/issues/224))
+- compile v4 mappings into one typed model ([#137](https://github.com/vela-tools/cassiopeia/issues/137))
+
+#### 📚 Documentation
+
+- say what feedback status shows instead of when the next notice is due
+- say the NetCDF chunk cache fallback is noted in the log file only
+- say when mongodb refuses an unindexed sort
+- add the broker suite's guide sentences
+- a cycle with a failed input writes nothing
+- narrow the scaffold's relationship note row
+- list tera 2.4 built-ins and tera 1 changes ([#116](https://github.com/vela-tools/cassiopeia/issues/116))
+- write the unitCode and tokens examples of the templates guide in format v5
+- describe the v5 mapping model in the concepts and architecture pages
+- report that a migrated synthetic peer warns when its id renders nothing
+- show mapping format v5 in the readme and the guides ([#145](https://github.com/vela-tools/cassiopeia/issues/145))
+- say v5 names a smart data model by dataModel, not type ([#194](https://github.com/vela-tools/cassiopeia/issues/194))
+
+#### 📦 Dependencies
+
+- bump rust-toolchain from 1.100.0 to 1.100.1
+
+#### 🏗️ Build
+
+- wait a week before dependabot proposes an update
+- fail release notes on an unconventional commit
+- run the image's shell steps with pipefail
+
+#### 👷 CI
+
+- test the release build in the broker suite
+- build the image only for a release
+- run the broker suite only after a merge to main
+- run only the gates a change touches
+- run every check in one workflow behind ci-ok
+- check commit subjects and pull request titles
+- scan the history for secrets with gitleaks
+- lint the dockerfile with hadolint and buildkit
+- check shell scripts with shellcheck
+- audit workflows with zizmor
+- lint workflows with actionlint
+- run the broker suite when its workflow or stacks change
+- build the image when the dockerfile changes
+- drop caches from release workflows
+- keep checkout credentials out of the workspace
+- verify the declared msrv on every change
+- let the broker suite's workflow parse
+
+#### 🧪 Tests
+
+- let the log file test pass a run that crosses UTC midnight
+- run broker-suite stacks side by side
+- shorten the broker suite's slowest trials
+- record M03's generated manifest snapshot
+- run L10 on every Orion before 4.3.0
+- make room for F15 in family F
+- split F07 by Orion's idPattern answer
+- keep G10 snapshots apart by milliseconds
+- spell batch actions as each Orion reads
+- read held ids in the creDate index's order
+- end the ngsiv1 trait before Orion 4.0.0
+- suite scenarios for writers and failures
+- suite scenarios for cursors and commands
+- suite scenarios for values and paging
+- add the NGSI-v2 real-broker suite
+- record what an NGSI-v2 read writes ([#238](https://github.com/vela-tools/cassiopeia/issues/238))
+- prove and document date, before and after ([#198](https://github.com/vela-tools/cassiopeia/issues/198))
+- prove tera expression forms keep their type ([#196](https://github.com/vela-tools/cassiopeia/issues/196))
+- cover every value and uri row of mapping v5 ([#138](https://github.com/vela-tools/cassiopeia/issues/138))
+- compare the files, contexts and schemas of migrated golden runs with v4
+
+#### 🧹 Chores
+
+- update dependencies
+- update base images and pinned tools
+- update rust to 1.100.1
+- raise the MSRV to 1.100.0 for typed-builder 0.24.0
+- update dependencies
+- update dependencies
+- update dependencies
+- update dependencies
+
+</details>
+
 ## [1.3.1](https://github.com/vela-tools/cassiopeia/compare/v1.3.0...v1.3.1) - 2026-11-25
 
 ### Highlights
@@ -35,39 +443,7 @@ Every build of Cassiopeia 1.3.0 is affected, including the release binaries, the
 
 - read the c library licences
 
-<details>
-<summary>Internal changes (17)</summary>
-
-#### 📦 Dependencies
-
-- bump sigstore/cosign-installer from 4.1.3 to 4.1.4
-- bump distroless/cc-debian13 from `809d04a` to `dac90a2`
-
-#### 🏗️ Build
-
-- label the image with the project identity
-- pin the docker toolchain by digest and checksum
-- ship the third-party licence texts
-
-#### 👷 CI
-
-- fix shellcheck and actionlint findings
-- attest sboms to each platform image
-- re-attest vex to a published release
-- attest the vex document to the image
-- add the vex rulings and check the generated document
-- build the release binaries with cargo auditable
-- build the glibc release binaries on ubuntu 24.04
-- build the documentation with node 26
-- build on the ubuntu 26.04 arm and macos 26 runners
-- fetch libaec from gitlab.dkrz.de again
-
-#### 🧹 Chores
-
-- update dependencies
-- bring back unmaintained advisories
-
-</details>
+This list leaves out 17 internal changes. The [commit history](https://github.com/vela-tools/cassiopeia/compare/v1.3.0...v1.3.1) has them.
 
 ## [1.3.0](https://github.com/vela-tools/cassiopeia/compare/v1.2.0...v1.3.0) - 2026-11-19
 
