@@ -1,7 +1,7 @@
 //! Error types for the reporter library.
 
 use indicatif::style::TemplateError;
-use std::{io, path::PathBuf, result};
+use std::{path::PathBuf, result};
 use thiserror::Error;
 use tracing_appender::rolling::InitError;
 
@@ -22,22 +22,12 @@ pub enum ReporterError {
 /// None of these stops a command: it runs without a log file and warns once that it does.
 #[derive(Debug, Error)]
 pub enum LogFileError {
-    /// The file sink's folder is missing and cannot be created.
-    #[error("Log folder `{}` cannot be created", folder.display())]
-    FolderUncreatable {
-        /// The folder the file sink writes into.
-        folder: PathBuf,
-        /// What creating the folder reported.
-        #[source]
-        source: io::Error,
-    },
-
-    /// The file sink's folder exists, but the log file cannot be created or opened in it.
+    /// The file sink's folder, or the log file in it, cannot be created or opened.
     #[error("Log folder `{}` cannot be written to", folder.display())]
     FolderUnwritable {
         /// The folder the file sink writes into.
         folder: PathBuf,
-        /// What opening the log file reported.
+        /// What creating the folder or opening the log file reported.
         #[source]
         source: InitError,
     },
@@ -59,7 +49,9 @@ mod tests {
     use crate::error::{LogFileError, ReporterError};
     use indicatif::ProgressStyle;
     use pretty_assertions::assert_eq;
-    use std::{error::Error, io, path::PathBuf};
+    use std::{error::Error, path::PathBuf};
+    use tempfile::NamedTempFile;
+    use tracing_appender::rolling::RollingFileAppender;
 
     #[test]
     fn an_installed_reporter_renders_its_own_message() {
@@ -77,13 +69,16 @@ mod tests {
     }
 
     #[test]
-    fn a_log_folder_that_cannot_be_created_names_the_folder_and_keeps_the_failure_as_its_cause() {
-        let error = LogFileError::FolderUncreatable {
-            folder: PathBuf::from("/var/log/cassiopeia/logs"),
-            source: io::Error::from(io::ErrorKind::PermissionDenied),
+    fn a_log_folder_that_cannot_be_written_names_the_folder_and_keeps_the_failure_as_its_cause() {
+        let file = NamedTempFile::new().unwrap();
+        let folder = file.path().join("logs");
+        let Err(source) = RollingFileAppender::builder().build(&folder) else {
+            panic!("a folder inside a file cannot hold a log file");
         };
+        let expected = format!("Log folder `{}` cannot be written to", folder.display());
+        let error = LogFileError::FolderUnwritable { folder, source };
 
-        assert_eq!(error.to_string(), "Log folder `/var/log/cassiopeia/logs` cannot be created");
+        assert_eq!(error.to_string(), expected);
         assert!(error.source().is_some());
     }
 
