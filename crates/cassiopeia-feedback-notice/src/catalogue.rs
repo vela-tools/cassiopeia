@@ -10,10 +10,6 @@ use crate::{message::Message, theme::Theme};
 /// trailers shifts on every pass.
 pub static CATALOGUE: [Message; 25] = [
     Message::new(
-        Theme::UseCase,
-        "Building something with Cassiopeia? Tell us what the data is and where it ends up.",
-    ),
-    Message::new(
         Theme::Production,
         "Running Cassiopeia in production, or planning to? A short note on your setup helps us decide what to harden.",
     ),
@@ -31,7 +27,7 @@ pub static CATALOGUE: [Message; 25] = [
     ),
     Message::new(
         Theme::UseCase,
-        "What city, fleet or sensor problem is Cassiopeia solving for you? One sentence is enough.",
+        "Building something with Cassiopeia? Tell us what the data is and where it ends up.",
     ),
     Message::new(
         Theme::Production,
@@ -45,7 +41,7 @@ pub static CATALOGUE: [Message; 25] = [
     Message::new(Theme::ShapingProject, "A real person reads every reply. No form, no mailing list."),
     Message::new(
         Theme::UseCase,
-        "Which platform do your NGSI-LD entities end up in? Knowing the broker helps us test the right ones.",
+        "What city, fleet or sensor problem is Cassiopeia solving for you? One sentence is enough.",
     ),
     Message::new(
         Theme::Production,
@@ -62,7 +58,7 @@ pub static CATALOGUE: [Message; 25] = [
     ),
     Message::new(
         Theme::UseCase,
-        "Is Cassiopeia part of a larger pipeline? Tell us what sits before and after it.",
+        "Which platform do your NGSI-LD entities end up in? Knowing the broker helps us test the right ones.",
     ),
     Message::new(
         Theme::Production,
@@ -80,7 +76,10 @@ pub static CATALOGUE: [Message; 25] = [
         Theme::ShapingProject,
         "Found something that works well? Hearing that helps as much as hearing what is broken.",
     ),
-    Message::new(Theme::UseCase, "Moving from NGSI-v2 to NGSI-LD? Tell us how that is going and where it hurts."),
+    Message::new(
+        Theme::UseCase,
+        "Is Cassiopeia part of a larger pipeline? Tell us what sits before and after it.",
+    ),
     Message::new(Theme::Production, "Rather talk than write? Suggest a time and we will set up a short call."),
     Message::new(
         Theme::NextFeatures,
@@ -94,6 +93,7 @@ pub static CATALOGUE: [Message; 25] = [
         Theme::NextFeatures,
         "Is your data growing? Tell us roughly how big your inputs are now and where they are heading.",
     ),
+    Message::new(Theme::UseCase, "Moving from NGSI-v2 to NGSI-LD? Tell us how that is going and where it hurts."),
 ];
 
 /// The message the notice after `notices_shown` earlier ones shows.
