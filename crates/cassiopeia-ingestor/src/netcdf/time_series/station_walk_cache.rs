@@ -156,7 +156,7 @@ mod tests {
     use cassiopeia_common::channel::ChannelSender;
     use hdf5_reader::Hdf5File;
     use netcdf_reader::NcFile;
-    use netcdf_writer::NcWriteFormat;
+    use netcdf_writer::{DimensionId, NcFileBuilder, NcWriteFormat};
     use pretty_assertions::assert_eq;
     use std::{num::NonZeroUsize, path::Path, sync::mpsc::sync_channel, thread};
     use temp_dir::TempDir;
@@ -165,6 +165,12 @@ mod tests {
     /// stored in chunks of both stations by two steps, and whose time coordinate, read whole before the
     /// blocks, in four chunks, written to `path`.
     fn chunked_across_stations(path: &Path, steps: u32) {
+        let (builder, _) = across_stations(steps);
+        write(&builder, path, NcWriteFormat::Nc4);
+    }
+
+    /// The file [`chunked_across_stations`] writes, still to be written, with its time dimension.
+    fn across_stations(steps: u32) -> (NcFileBuilder, DimensionId) {
         let mut builder = feature("timeSeries");
         let station = builder.add_dimension("station", 2).unwrap();
         stations(&mut builder, station);
@@ -176,7 +182,7 @@ mod tests {
         let temp = variable(&mut builder, "temp", &[station, time], &values, &[("coordinates", "lat lon station_name")]);
         builder.set_variable_chunking(temp, [2_u64, 2]).unwrap();
         builder.set_variable_deflate(temp, Some(1), true).unwrap();
-        write(&builder, path, NcWriteFormat::Nc4);
+        (builder, time)
     }
 
     /// The chunks decompressed while the station file at `path` is read through `reader` in blocks of
@@ -259,6 +265,30 @@ mod tests {
         // The time coordinate's four chunks are read whole, before the blocks.
         assert_eq!(decompressed(&path, &sized, block_length), 4 + 600);
         assert_eq!(decompressed(&path, &NcFile::open(&path).unwrap(), block_length), 4 + 2 * 600);
+    }
+
+    #[test]
+    fn a_column_over_the_time_the_stations_share_is_read_once_and_takes_no_slot_from_the_walk() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("stations.nc");
+        let (mut builder, time) = across_stations(1_200);
+        let pressures: Vec<f64> = (0..1_200).map(f64::from).collect();
+        let pressure = variable(&mut builder, "pressure", &[time], &pressures, &[]);
+        builder.set_variable_chunking(pressure, [300_u64]).unwrap();
+        write(&builder, &path, NcWriteFormat::Nc4);
+        let block_length = NonZeroUsize::new(100).unwrap();
+
+        let file = NcFile::open(&path).unwrap();
+        let series = TimeSeries::resolve(&file, file.root_group().unwrap(), &mut SkippedVariableLog::default()).unwrap();
+        let CacheSizing::Sized(options) = station_walk_cache(&file, &path, &series, block_length).unwrap() else {
+            panic!("expected a sized cache");
+        };
+        assert_eq!(options.chunk_cache_slots, 600);
+        let sized = NcFile::open_with_options(&path, options).unwrap();
+
+        // The four chunks of the time coordinate and the four of `pressure` are read whole, before the
+        // blocks, and every chunk of `temp` is still decompressed once.
+        assert_eq!(decompressed(&path, &sized, block_length), 4 + 4 + 600);
     }
 
     #[test]
